@@ -308,10 +308,13 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         1f to neonTitle.titleEnd,
                     )
                 } else {
+                    // VIVID redesign: youthful multi-color brand gradient
+                    // (indigo -> violet -> pink), saturated enough to stay
+                    // readable on both the light and dark backgrounds.
                     Brush.horizontalGradient(
-                        0f to Color(0xFF0D47A1),
-                        0.50f to Color(0xFF1E88E5),
-                        1f to accent,
+                        0f to Color(0xFF4F46E5),
+                        0.50f to Color(0xFF8B5CF6),
+                        1f to Color(0xFFEC4899),
                     )
                 },
                 shadow = Shadow(
@@ -1703,7 +1706,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Outlined.VerifiedUser,
             homeText("Secure", "امن"),
             homeText("Encrypted", "رمزگذاری‌شده"),
-            accent,
+            Color(0xFF8B5CF6),
             compact,
             Modifier.weight(1f),
         )
@@ -1712,7 +1715,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Rounded.Bolt,
             homeText("Fast", "سریع"),
             homeText("Optimized", "بهینه"),
-            accent,
+            Color(0xFFEC4899),
             compact,
             Modifier.weight(1f),
         )
@@ -1721,7 +1724,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Rounded.Wifi,
             homeText("Stable", "پایدار"),
             homeText("Reliable", "قابل‌اعتماد"),
-            accent,
+            Color(0xFF06B6D4),
             compact,
             Modifier.weight(1f),
         )
