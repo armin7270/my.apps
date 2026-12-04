@@ -9,6 +9,15 @@ import com.tipstopnetwork.app.vpn.UacVpnService
 
 object VpnController {
     fun start(context: Context) {
+        startEngine(context)
+    }
+
+    /** Starts the service with whatever engine is selected right now. */
+    fun startEngine(context: Context) {
+        // One VPN at a time: the tunnel replaces Game DNS mode.
+        if (com.tipstopnetwork.app.engine.gamedns.GameDnsVpnService.running.value != null) {
+            com.tipstopnetwork.app.engine.gamedns.GameDnsVpnService.stop(context)
+        }
         val intent = Intent(context, UacVpnService::class.java).setAction(UacVpnService.ACTION_CONNECT)
         ContextCompat.startForegroundService(context, intent)
     }

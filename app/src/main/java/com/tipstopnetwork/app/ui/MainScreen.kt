@@ -150,6 +150,7 @@ fun MainScreen(
     var powSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var wgSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -262,7 +263,8 @@ fun MainScreen(
                 DrawerDestination.ADVANCED_SETTINGS,
                 DrawerDestination.POW_SETTINGS,
                 DrawerDestination.TOR_SETTINGS,
-                DrawerDestination.DIRECT_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.DIRECT_SETTINGS,
+                DrawerDestination.WG_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -284,6 +286,8 @@ fun MainScreen(
             torSettingsBack
         } else if (selectedDestination == DrawerDestination.DIRECT_SETTINGS) {
             directSettingsBack
+        } else if (selectedDestination == DrawerDestination.WG_SETTINGS) {
+            wgSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -378,6 +382,9 @@ fun MainScreen(
                     if (it == DrawerDestination.DIRECT_SETTINGS && selectedDestination != DrawerDestination.DIRECT_SETTINGS) {
                         directSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.WG_SETTINGS && selectedDestination != DrawerDestination.WG_SETTINGS) {
+                        wgSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -423,6 +430,12 @@ fun MainScreen(
                     onBackClick = { selectedDestination = DrawerDestination.HOME },
                 )
                 DrawerDestination.LIVE_LOGS -> LiveLogsScreen(onMenuClick = openDrawer)
+                DrawerDestination.GAME_DNS -> GameDnsScreen(
+                    onBack = { selectedDestination = DrawerDestination.HOME },
+                )
+                DrawerDestination.CLEAN_IP -> CleanIpScreen(
+                    onBack = { selectedDestination = DrawerDestination.HOME },
+                )
                 DrawerDestination.APP_BYPASS -> AppBypassScreen(onMenuClick = openDrawer)
                 DrawerDestination.BATTERY -> BatteryManagementScreen(engineMode, onMenuClick = openDrawer)
                 DrawerDestination.SETTINGS -> SettingsScreen(
@@ -448,6 +461,10 @@ fun MainScreen(
                         directSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.DIRECT_SETTINGS
                     },
+                    onWgSettingsClick = {
+                        wgSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.WG_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -462,6 +479,9 @@ fun MainScreen(
                     onBack = { selectedDestination = directSettingsBack },
                     unlocked = directOptionsUnlocked,
                     onUnlock = { directOptionsUnlocked = true },
+                )
+                DrawerDestination.WG_SETTINGS -> WgSettingsScreen(
+                    onBack = { selectedDestination = wgSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -508,6 +528,7 @@ fun MainScreen(
                         engineMode.isTor -> ConnectOverlayEngine.TOR
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT
+                        engineMode.isWireGuard -> ConnectOverlayEngine.WIREGUARD
                         else -> ConnectOverlayEngine.GENERIC
                     },
                     onOpenDetails = when {

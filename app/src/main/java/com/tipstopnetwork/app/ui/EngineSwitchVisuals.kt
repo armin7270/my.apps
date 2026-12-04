@@ -91,6 +91,7 @@ internal fun EngineMode.identityAccent(): Color = when (this) {
     EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
     EngineMode.UAC_POW -> Color(0xFF6FF6D0)
     EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
+    EngineMode.WIREGUARD -> Color(0xFFE85D63)
 }
 
 internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
@@ -98,6 +99,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.TOR_WEBTUNNEL -> HomeRemoteSlot.EngineTor
     EngineMode.UAC_POW -> HomeRemoteSlot.EnginePow
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
+    EngineMode.WIREGUARD -> HomeRemoteSlot.Other
 }
 
 @Composable
@@ -106,6 +108,7 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
     EngineMode.UAC_POW -> homeText("PoW engine", "موتور PoW")
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
+    EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
 }
 
 private fun EngineMode.identityIcon(): ImageVector = when (this) {
@@ -113,6 +116,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.TOR_WEBTUNNEL -> TorOnionIcon
     EngineMode.UAC_POW -> PowHexIcon
     EngineMode.UAC_DIRECT -> DirectArrowIcon
+    EngineMode.WIREGUARD -> WgKeyIcon
 }
 
 private fun EngineMode.shortName(): String = when (this) {
@@ -120,6 +124,7 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> "Tor"
     EngineMode.UAC_POW -> "PoW"
     EngineMode.UAC_DIRECT -> "Direct"
+    EngineMode.WIREGUARD -> "WireGuard"
 }
 
 /**
@@ -349,6 +354,24 @@ private val PowHexIcon: ImageVector by lazy {
         moveTo(12f, 2.5f); lineTo(20.2f, 7.2f); lineTo(20.2f, 16.8f); lineTo(12f, 21.5f); lineTo(3.8f, 16.8f); lineTo(3.8f, 7.2f); close()
     }, {
         moveTo(8.6f, 12.2f); lineTo(11f, 14.6f); lineTo(15.6f, 9.8f)
+    })
+}
+
+private val WgKeyIcon: ImageVector by lazy {
+    strokeIcon("Engine.WgKey", {
+        moveTo(8.2f, 15.8f)
+        curveTo(5.4f, 15.8f, 3.2f, 13.6f, 3.2f, 10.8f)
+        curveTo(3.2f, 8f, 5.4f, 5.8f, 8.2f, 5.8f)
+        curveTo(11f, 5.8f, 13.2f, 8f, 13.2f, 10.8f)
+        curveTo(13.2f, 12.2f, 12.6f, 13.5f, 11.6f, 14.4f)
+        lineTo(20.5f, 20.5f)
+        close()
+    }, {
+        moveTo(16.8f, 16.8f); lineTo(19.8f, 13.8f)
+    }, {
+        moveTo(14.8f, 14.8f); lineTo(17.4f, 12.2f)
+    }, {
+        moveTo(8.2f, 10.8f); lineTo(8.2f, 10.9f)
     })
 }
 

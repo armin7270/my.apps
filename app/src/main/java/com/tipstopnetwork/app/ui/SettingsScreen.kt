@@ -180,6 +180,7 @@ internal fun SettingsScreen(
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
+    onWgSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -270,6 +271,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onDirectSettingsClick,
+                        )
+                    }
+                    if (engineMode.isWireGuard) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.VpnKey,
+                            title = homeText("WireGuard settings", "تنظیمات WireGuard"),
+                            summary = homeText(
+                                "Tunnels, Proton VPN and Windscribe accounts",
+                                "تونل‌ها، حساب Proton VPN و Windscribe",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onWgSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

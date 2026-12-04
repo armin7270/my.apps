@@ -86,6 +86,7 @@ import com.tipstopnetwork.app.engine.direct.DirectIpScan
 import com.tipstopnetwork.app.engine.direct.DirectIpStage
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
 import com.tipstopnetwork.app.engine.direct.DirectStatus
+import com.tipstopnetwork.app.engine.wireguard.WgStatusStore
 import com.tipstopnetwork.app.engine.tor.TorFlowState
 import com.tipstopnetwork.app.engine.tor.TorLiveFlow
 import com.tipstopnetwork.app.ui.theme.AppTheme
@@ -94,7 +95,7 @@ import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.ui.theme.styleTokens
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, GENERIC }
+enum class ConnectOverlayEngine { TOR, POW, DIRECT, WIREGUARD, GENERIC }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
@@ -234,6 +235,14 @@ internal fun ConnectProgressOverlay(
                     status.startedAt,
                 )
             }
+            ConnectOverlayEngine.WIREGUARD -> {
+                val status by WgStatusStore.status.collectAsStateWithLifecycle()
+                OverlayData(
+                    ConnectProgressModel.wgSteps(status.phase),
+                    status.detail,
+                    0L,
+                )
+            }
             ConnectOverlayEngine.GENERIC -> {
                 val auto by AutoBootstrapStore.snapshot.collectAsStateWithLifecycle()
                 if (auto.active) {
@@ -293,6 +302,7 @@ internal fun ConnectProgressOverlay(
             ConnectOverlayEngine.TOR -> "Tor"
             ConnectOverlayEngine.POW -> "UAC PoW"
             ConnectOverlayEngine.DIRECT -> "UAC Direct"
+            ConnectOverlayEngine.WIREGUARD -> "WireGuard"
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }
         val detail = when {

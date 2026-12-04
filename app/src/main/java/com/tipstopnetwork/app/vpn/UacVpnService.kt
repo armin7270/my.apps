@@ -30,6 +30,9 @@ import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.direct.DirectConnectionCoordinator
+import com.tipstopnetwork.app.engine.wireguard.WgPhase
+import com.tipstopnetwork.app.engine.wireguard.WgStatusStore
+import com.tipstopnetwork.app.engine.wireguard.WireGuardConnectionCoordinator
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
@@ -161,6 +164,8 @@ class UacVpnService : VpnService() {
     private lateinit var powEngineStore: PowEngineStore
     private lateinit var powCoordinator: PowConnectionCoordinator
     private lateinit var directCoordinator: DirectConnectionCoordinator
+    private lateinit var wgCoordinator: WireGuardConnectionCoordinator
+    @Volatile private var wgHealthFailures = 0
     private lateinit var networkGuardStore: NetworkGuardStore
 
     override fun onCreate() {
@@ -195,6 +200,7 @@ class UacVpnService : VpnService() {
             runCatching { updateNotification(connected) }
         }
         directCoordinator = DirectConnectionCoordinator(this)
+        wgCoordinator = WireGuardConnectionCoordinator(this)
         networkGuardStore = NetworkGuardStore.get(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this,
@@ -572,6 +578,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isTor -> connectTorEngine(token, settings)
                         activeEngine.isPow -> connectPowEngine(token, settings)
                         activeEngine.isDirect -> connectDirectEngine(token, settings)
+                        activeEngine.isWireGuard -> connectWireGuardEngine(token, settings)
                         else -> {
                             val profile = profileStore.selectedProfile()
                             connectXray(token, settings, profile)
@@ -596,6 +603,9 @@ class UacVpnService : VpnService() {
                 if (activeEngine.isDirect && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
                     DirectStatusStore.reset()
                 }
+                if (activeEngine.isWireGuard && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
+                    WgStatusStore.reset()
+                }
             } catch (error: Throwable) {
                 if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
@@ -612,6 +622,9 @@ class UacVpnService : VpnService() {
                 }
                 if (activeEngine.isDirect) {
                     DirectStatusStore.update(DirectPhase.FAILED, 0, error.message.orEmpty().ifBlank { "UAC Direct connect failed" })
+                }
+                if (activeEngine.isWireGuard) {
+                    WgStatusStore.update { it.copy(phase = WgPhase.FAILED, detail = error.message.orEmpty().take(160)) }
                 }
                 Log.e(TAG, "connection worker failed", error)
                 AppLogRepository.error(LogSource.SERVICE, "Connection worker failed", error)
@@ -652,6 +665,10 @@ class UacVpnService : VpnService() {
         PowSocksConnectOnly.setTrafficPaused(paused)
         DomesticSocksSplit.setTrafficPaused(paused)
         when {
+            activeEngine.isWireGuard -> {
+                wgCoordinator.reload(paused)
+                AppLogRepository.info(LogSource.SERVICE, "[WG] core reloaded pause=$paused")
+            }
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS split already honors the flag; live sockets were dropped in setTrafficPaused.
                 AppLogRepository.info(
@@ -724,6 +741,7 @@ class UacVpnService : VpnService() {
             "Applying direct whitelist (${hosts.size}): ${hosts.take(8).joinToString()}",
         )
         when {
+            activeEngine.isWireGuard -> wgCoordinator.reload(VpnPauseStore.isPaused())
             activeEngine.isPow || activeEngine.isTor -> {
                 // SOCKS match is live; nothing to rebuild.
                 AppLogRepository.info(LogSource.SERVICE, "Whitelist live for PoW/Tor SOCKS (no reload)")
@@ -888,7 +906,7 @@ class UacVpnService : VpnService() {
     }
 
     private fun requestSwitchProfile() {
-        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow) {
+        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isWireGuard) {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch ignored while a dedicated engine is selected")
             return
         }
@@ -1584,6 +1602,40 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.XRAY, DirectStatusStore.status.value.detail)
     }
 
+    /** Engine 6: WireGuard (own configs, Proton VPN, Windscribe) on Xray's userspace outbound. Ported from Blackdey (AGPL-3.0). */
+    private suspend fun connectWireGuardEngine(token: Long, settings: AdvancedSettingsData) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        activeEngine = EngineMode.WIREGUARD
+        wgHealthFailures = 0
+        WgStatusStore.reset()
+        runCatching { torCoordinator.stop() }
+        runCatching { powCoordinator.stop() }
+        runCatching { directCoordinator.stop() }
+        runCatching { nativeTunEngine.stop() }
+        runCatching { proxyCore.stop() }
+        try {
+            wgCoordinator.connect(settings, sessionTunBackend) { candidateSettings -> establishTun(candidateSettings) }
+        } catch (error: Throwable) {
+            runCatching { wgCoordinator.stop() }
+            throw error
+        }
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return
+        }
+        runCatching { updateNotification(connected = true) }
+            .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        if (!isProxyMode()) startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(LogSource.SERVICE, "[WG] WireGuard active ${wgCoordinator.activeLabel()}")
+    }
+
     private fun requestApplyDirectExit() {
         if (!activeEngine.isDirect || disconnectInFlight) return
         val state = ConnectionStateStore.state.value
@@ -1664,7 +1716,7 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
     ): android.os.ParcelFileDescriptor? {
         val routing = AppRoutingPreferences.snapshot(this)
-        val torRelay = activeEngine.isTor
+        val torRelay = activeEngine.isTor || activeEngine.isWireGuard
         val dns = if (torRelay) TorTunRelayConfig.MAP_DNS else settings.nativeDns
         AppLogRepository.debug(
             LogSource.TUN,
@@ -1771,6 +1823,7 @@ class UacVpnService : VpnService() {
         runCatching { torCoordinator.stop() }
         runCatching { directCoordinator.stop() }
         runCatching { powCoordinator.stop() }
+        runCatching { wgCoordinator.stop() }
         nativeTunEngine.stop()
         proxyCore.stop()
         TunPacketFilter.stop()
@@ -1793,6 +1846,7 @@ class UacVpnService : VpnService() {
         activeEngine.isTor -> torCoordinator.tunStats()
         activeEngine.isPow -> powCoordinator.tunStats()
         activeEngine.isDirect -> directCoordinator.tunStats()
+        activeEngine.isWireGuard -> wgCoordinator.tunStats()
         else -> nativeTunEngine.stats()
     }
 
@@ -1801,6 +1855,7 @@ class UacVpnService : VpnService() {
         activeEngine.isTor -> TunStats.ZERO
         activeEngine.isPow -> TunStats.ZERO
         activeEngine.isDirect -> TunStats.ZERO
+        activeEngine.isWireGuard -> TunStats.ZERO
         else -> nativeTunEngine.probeStats()
     }
 
@@ -1810,6 +1865,7 @@ class UacVpnService : VpnService() {
         activeEngine.isPow && isProxyMode() -> powCoordinator.isOuterRunning() && powCoordinator.isRunning()
         activeEngine.isPow -> powCoordinator.isRunning()
         activeEngine.isDirect -> directCoordinator.isRunning()
+        activeEngine.isWireGuard -> wgCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
         else -> nativeTunEngine.isRunning()
     }
@@ -2041,7 +2097,7 @@ class UacVpnService : VpnService() {
 
     private fun maybePrewarm(reason: String) {
         if (!resourcesActive || ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
-        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect) return
+        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect || activeEngine.isWireGuard) return
         if (!advancedSettingsStore.snapshot().prewarm) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPrewarmAt < PREWARM_MIN_GAP_MS) return
@@ -2084,6 +2140,25 @@ class UacVpnService : VpnService() {
                         return@launch
                     }
                     nextDelayMs = TOR_WATCHDOG_INTERVAL_MS
+                    continue
+                }
+                if (activeEngine.isWireGuard) {
+                    if (!activeCoreRunning()) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[WG] core or relay exited; recovering")
+                        scheduleRuntimeRecovery(token, "WireGuard core exited", penalizeCandidate = false)
+                        return@launch
+                    }
+                    nextDelayMs = WG_WATCHDOG_INTERVAL_MS
+                    if (VpnPauseStore.isPaused() || !isScreenInteractive()) continue
+                    val ok = runCatching { wgCoordinator.healthy() }.getOrDefault(false)
+                    if (token != generation.get() || !resourcesActive) return@launch
+                    wgHealthFailures = if (ok) 0 else wgHealthFailures + 1
+                    if (wgHealthFailures >= 3) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[WG] 3 failed checks through the tunnel; reconnecting")
+                        scheduleRuntimeRecovery(token, "WireGuard watchdog failed", penalizeCandidate = false)
+                        return@launch
+                    }
+                    if (!ok) nextDelayMs = 15_000L
                     continue
                 }
                 if (activeEngine.isPow) {
@@ -2264,6 +2339,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isTor -> connectTorEngine(recoveryToken, settings)
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
                         activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
+                        activeEngine.isWireGuard -> connectWireGuardEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
                     }
                 }
@@ -2795,6 +2871,7 @@ class UacVpnService : VpnService() {
         private const val ADAPTIVE_STABILITY_WINDOW_MS = 60_000L
         private const val ADAPTIVE_PROBE_WARMUP_MS = 800L
         private const val TOR_WATCHDOG_INTERVAL_MS = 60_000L
+        private const val WG_WATCHDOG_INTERVAL_MS = 60_000L
         private const val POST_CONNECT_HEALTH_DELAY_MS = 8_000L
         private const val PREWARM_MIN_GAP_MS = 60_000L
         private const val PREWARM_TIMEOUT_MS = 4_000

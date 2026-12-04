@@ -96,6 +96,8 @@ internal enum class DrawerDestination {
     SNI_MAKER,
     ROUTE_SPEED_TEST,
     LIVE_LOGS,
+    GAME_DNS,
+    CLEAN_IP,
     APP_BYPASS,
     BATTERY,
     SETTINGS,
@@ -103,6 +105,7 @@ internal enum class DrawerDestination {
     POW_SETTINGS,
     TOR_SETTINGS,
     DIRECT_SETTINGS,
+    WG_SETTINGS,
     SUPPORT,
 }
 
@@ -132,6 +135,7 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.POW_SETTINGS -> mode.isPow
     DrawerDestination.TOR_SETTINGS -> mode.isTor
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
+    DrawerDestination.WG_SETTINGS -> mode.isWireGuard
     else -> true
 }
 
@@ -139,14 +143,17 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
     if (mode.isTor || mode.isPow) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
-    } else if (mode.isDirect) {
+    } else if (mode.isDirect || mode.isWireGuard) {
         // Engine 4 has no configs or countries: it dials sites directly.
+        // Engine 6 (WireGuard) keeps its tunnels on its own settings page instead.
     } else {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
         add(DrawerItem(DrawerDestination.ROUTE_SPEED_TEST, "Route Speed Test", Icons.Outlined.Speed))
     }
     add(DrawerItem(DrawerDestination.LIVE_LOGS, "Logs", Icons.AutoMirrored.Outlined.ListAlt))
+    add(DrawerItem(DrawerDestination.GAME_DNS, "Game DNS", Icons.Outlined.SportsEsports))
+    add(DrawerItem(DrawerDestination.CLEAN_IP, "Clean IP Scanner", Icons.Outlined.CleaningServices))
     add(DrawerItem(DrawerDestination.APP_BYPASS, "App Bypass", Icons.Outlined.Block))
     add(DrawerItem(DrawerDestination.BATTERY, "Battery Management", Icons.Outlined.BatteryChargingFull))
     add(DrawerItem(DrawerDestination.SETTINGS, "General settings", Icons.Outlined.Settings))
@@ -154,6 +161,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "PoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
+        mode.isWireGuard -> add(DrawerItem(DrawerDestination.WG_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -589,6 +597,8 @@ private fun DrawerNavItem(
                         DrawerDestination.SNI_MAKER -> "ساخت کانفیگ"
                         DrawerDestination.ROUTE_SPEED_TEST -> "تست سرعت مسیر"
                         DrawerDestination.LIVE_LOGS -> "لاگ‌ها"
+                        DrawerDestination.GAME_DNS -> "DNS بازی"
+                        DrawerDestination.CLEAN_IP -> "اسکنر آی‌پی تمیز"
                         DrawerDestination.APP_BYPASS -> "عبور انتخابی برنامه‌ها"
                         DrawerDestination.BATTERY -> "مدیریت مصرف باتری"
                         DrawerDestination.SETTINGS -> "تنظیمات کلی"
@@ -596,6 +606,7 @@ private fun DrawerNavItem(
                         DrawerDestination.POW_SETTINGS -> "تنظیمات PoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
+                        DrawerDestination.WG_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                     },
                 ),
