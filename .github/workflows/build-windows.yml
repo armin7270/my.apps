@@ -1,0 +1,76 @@
+# TipsTopNetwork — Windows EXE build.
+#
+# HOW TO ENABLE (one time, by hand — the Muse connector cannot push
+# workflow files): upload THIS file in GitHub web to
+#     .github/workflows/build-windows.yml
+# in the armin7270/my.apps repo. It then runs on every push that touches
+# windows/** and on demand (Actions → Build Windows EXE → Run workflow),
+# and publishes the installer to the Release tagged "windows-latest".
+#
+# It does NOT touch the Android build: the desktop app is a standalone
+# Gradle build under windows/ with its own settings.gradle.kts.
+
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin, includes jpackage)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # Pinned engine binary: Xray-core for Windows (64-bit).
+      # Extracted into windows/engines-bundle/engines/, which
+      # desktop/build.gradle.kts bundles into the app image resources,
+      # so xray.exe ends up in <install>/app/resources/engines/.
+      - name: Download xray.exe (pinned Xray-core v1.8.24)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/XTLS/Xray-core/releases/download/v1.8.24/Xray-windows-64.zip'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\xray.zip"
+          Expand-Archive "$env:RUNNER_TEMP\xray.zip" -DestinationPath 'engines-bundle\engines' -Force
+          Get-ChildItem 'engines-bundle\engines'
+          Get-FileHash 'engines-bundle\engines\xray.exe' -Algorithm SHA256
+
+      - name: Build EXE installer (Compose Desktop + jpackage)
+        run: gradle :desktop:packageReleaseExe --stacktrace
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TipsTopNetwork-Windows
+          path: windows/desktop/build/compose/binaries/main-release/exe/*.exe
+
+      - name: Publish to Release (tag: windows-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: TipsTopNetwork for Windows (latest build)
+          files: windows/desktop/build/compose/binaries/main-release/exe/*.exe
