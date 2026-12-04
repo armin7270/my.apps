@@ -68,7 +68,7 @@ jobs:
           name: TipsTopNetwork-Windows
           path: windows/desktop/build/compose/binaries/main-release/exe/*.exe
 
-      - name: Publish to Release (tag: windows-latest)
+      - name: "Publish to Release (tag: windows-latest)"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-latest
