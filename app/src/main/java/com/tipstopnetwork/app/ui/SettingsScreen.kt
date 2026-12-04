@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.PublicOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
@@ -181,6 +182,7 @@ internal fun SettingsScreen(
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
     onWgSettingsClick: () -> Unit = {},
+    onGephSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -284,6 +286,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onWgSettingsClick,
+                        )
+                    }
+                    if (engineMode.isGeph) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Public,
+                            title = homeText("Geph settings", "تنظیمات Geph"),
+                            summary = homeText(
+                                "Free account, sign-in and exit country",
+                                "حساب رایگان، ورود و کشور خروجی",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onGephSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

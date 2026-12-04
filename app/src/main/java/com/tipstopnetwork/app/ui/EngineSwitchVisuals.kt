@@ -92,6 +92,7 @@ internal fun EngineMode.identityAccent(): Color = when (this) {
     EngineMode.UAC_POW -> Color(0xFF6FF6D0)
     EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
     EngineMode.WIREGUARD -> Color(0xFFE85D63)
+    EngineMode.GEPH -> Color(0xFF8FD16A)
 }
 
 internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
@@ -100,6 +101,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.UAC_POW -> HomeRemoteSlot.EnginePow
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
     EngineMode.WIREGUARD -> HomeRemoteSlot.Other
+    EngineMode.GEPH -> HomeRemoteSlot.Other
 }
 
 @Composable
@@ -109,6 +111,7 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.UAC_POW -> homeText("PoW engine", "موتور PoW")
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
     EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
+    EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
 }
 
 private fun EngineMode.identityIcon(): ImageVector = when (this) {
@@ -117,6 +120,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.UAC_POW -> PowHexIcon
     EngineMode.UAC_DIRECT -> DirectArrowIcon
     EngineMode.WIREGUARD -> WgKeyIcon
+    EngineMode.GEPH -> GephGlobeIcon
 }
 
 private fun EngineMode.shortName(): String = when (this) {
@@ -125,6 +129,7 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.UAC_POW -> "PoW"
     EngineMode.UAC_DIRECT -> "Direct"
     EngineMode.WIREGUARD -> "WireGuard"
+    EngineMode.GEPH -> "Geph"
 }
 
 /**
@@ -372,6 +377,26 @@ private val WgKeyIcon: ImageVector by lazy {
         moveTo(14.8f, 14.8f); lineTo(17.4f, 12.2f)
     }, {
         moveTo(8.2f, 10.8f); lineTo(8.2f, 10.9f)
+    })
+}
+
+private val GephGlobeIcon: ImageVector by lazy {
+    strokeIcon("Engine.GephGlobe", {
+        moveTo(12f, 3f)
+        curveTo(16.9f, 3f, 21f, 7.1f, 21f, 12f)
+        curveTo(21f, 16.9f, 16.9f, 21f, 12f, 21f)
+        curveTo(7.1f, 21f, 3f, 16.9f, 3f, 12f)
+        curveTo(3f, 7.1f, 7.1f, 3f, 12f, 3f)
+        close()
+    }, {
+        moveTo(3.2f, 12f); lineTo(20.8f, 12f)
+    }, {
+        moveTo(12f, 3f)
+        curveTo(14.2f, 5.4f, 15.4f, 8.6f, 15.4f, 12f)
+        curveTo(15.4f, 15.4f, 14.2f, 18.6f, 12f, 21f)
+        curveTo(9.8f, 18.6f, 8.6f, 15.4f, 8.6f, 12f)
+        curveTo(8.6f, 8.6f, 9.8f, 5.4f, 12f, 3f)
+        close()
     })
 }
 

@@ -151,6 +151,31 @@ object ConnectProgressModel {
         }
     }
 
+    private val gephLabels = listOf(
+        Triple("account", "Account", "حساب"),
+        Triple("session", "Session", "نشست"),
+        Triple("tunnel", "Tunnel", "تونل"),
+    )
+
+    /** Engine 7 (Geph) steps, from the phases the coordinator publishes. */
+    fun gephSteps(phase: com.tipstopnetwork.app.engine.geph.GephPhase): List<MiniStep> {
+        val pos = when (phase) {
+            com.tipstopnetwork.app.engine.geph.GephPhase.CONNECTED -> gephLabels.size
+            com.tipstopnetwork.app.engine.geph.GephPhase.CONNECTING -> 1
+            else -> 0
+        }
+        val failed = phase == com.tipstopnetwork.app.engine.geph.GephPhase.FAILED
+        return gephLabels.mapIndexed { i, label ->
+            val st = when {
+                i < pos -> MiniStepState.DONE
+                i == pos && failed -> MiniStepState.FAILED
+                i == pos -> MiniStepState.RUNNING
+                else -> MiniStepState.PENDING
+            }
+            MiniStep(label.first, label.second, label.third, st)
+        }
+    }
+
     /** Index of the step the card highlights. */
     fun focusIndex(steps: List<MiniStep>): Int {
         if (steps.isEmpty()) return -1

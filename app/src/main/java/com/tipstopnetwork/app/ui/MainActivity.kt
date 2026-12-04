@@ -138,6 +138,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        // Geph's account sync only runs while the app is in front; settle it now.
+        com.tipstopnetwork.app.engine.geph.GephEngine.onAppBackground()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

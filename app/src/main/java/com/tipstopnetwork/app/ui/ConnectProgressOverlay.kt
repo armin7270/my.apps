@@ -95,7 +95,7 @@ import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.ui.theme.styleTokens
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, WIREGUARD, GENERIC }
+enum class ConnectOverlayEngine { TOR, POW, DIRECT, WIREGUARD, GEPH, GENERIC }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
@@ -243,6 +243,14 @@ internal fun ConnectProgressOverlay(
                     0L,
                 )
             }
+            ConnectOverlayEngine.GEPH -> {
+                val status by com.tipstopnetwork.app.engine.geph.GephStatusStore.status.collectAsStateWithLifecycle()
+                OverlayData(
+                    ConnectProgressModel.gephSteps(status.phase),
+                    status.detail,
+                    0L,
+                )
+            }
             ConnectOverlayEngine.GENERIC -> {
                 val auto by AutoBootstrapStore.snapshot.collectAsStateWithLifecycle()
                 if (auto.active) {
@@ -303,6 +311,7 @@ internal fun ConnectProgressOverlay(
             ConnectOverlayEngine.POW -> "UAC PoW"
             ConnectOverlayEngine.DIRECT -> "UAC Direct"
             ConnectOverlayEngine.WIREGUARD -> "WireGuard"
+            ConnectOverlayEngine.GEPH -> "Geph"
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }
         val detail = when {

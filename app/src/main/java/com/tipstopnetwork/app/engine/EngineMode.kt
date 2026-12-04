@@ -9,20 +9,24 @@ enum class EngineMode(val id: String) {
     /** Engine 4: UAC Direct, serverless direct DPI bypass on the bundled Xray core. */
     UAC_DIRECT("uac_direct"),
     /** Engine 6: WireGuard on Xray's userspace outbound (own configs, Proton VPN, Windscribe). Ported from Blackdey (AGPL-3.0). */
-    WIREGUARD("wireguard");
+    WIREGUARD("wireguard"),
+    /** Engine 7: Geph (geph5-client), free anonymous account made in the app, or the user's own. Ported from Blackdey (AGPL-3.0). */
+    GEPH("geph");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
     val isXray: Boolean get() = this == XRAY_CF
     val isPow: Boolean get() = this == UAC_POW
     val isDirect: Boolean get() = this == UAC_DIRECT
     val isWireGuard: Boolean get() = this == WIREGUARD
+    val isGeph: Boolean get() = this == GEPH
 
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
         TOR_WEBTUNNEL -> UAC_POW
         UAC_POW -> UAC_DIRECT
         UAC_DIRECT -> WIREGUARD
-        WIREGUARD -> XRAY_CF
+        WIREGUARD -> GEPH
+        GEPH -> XRAY_CF
     }
 
     fun toggled(): EngineMode = next()
