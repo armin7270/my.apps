@@ -9,6 +9,20 @@ internal object TorTunRelayConfig {
     const val DEFAULT_TCP_BUFFER = 65_536
     const val BIG_TCP_BUFFER = 262_144
 
+    /**
+     * MTU of a TUN that hev-socks5-tunnel terminates locally (Tor, Firefox VPN, WireGuard).
+     * TCP is rebuilt locally, but UDP datagrams (QUIC, games, calls) are forwarded whole through
+     * the SOCKS hop and then re-encapsulated by the outer tunnel (MASQUE, WireGuard). On Iranian
+     * mobile networks the outer path is often well under 1500, so a 1500 TUN made full-size
+     * QUIC packets vanish (slow or stalled sites) while TCP looked fine. Default: the app's own
+     * TUN MTU (1280 unless the user changed it), never above 1500.
+     * (Added for the Foxy port, Phase 3 — identical to Blackdey's, AGPL-3.0.)
+     */
+    const val RELAY_MTU = 1_280
+
+    fun relayMtu(userChoice: Int? = null, appMtu: Int = RELAY_MTU): Int =
+        userChoice?.takeIf { it in 1280..1500 } ?: appMtu.takeIf { it in 1280..1500 } ?: RELAY_MTU
+
     fun yaml(
         mtu: Int,
         socksPort: Int,

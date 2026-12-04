@@ -32,6 +32,9 @@ object DomesticDirect {
         enabled = value
     }
 
+    /** Loaded category-ir suffixes plus the built-in fallbacks. (Added for the Foxy port, Phase 3.) */
+    fun suffixSnapshot(): Set<String> = synchronized(lock) { HashSet(suffixes).apply { addAll(FALLBACK) } }
+
     fun isDomesticHost(host: String): Boolean {
         val name = host.trim().trimEnd('.').lowercase()
         if (name.length <= 3) return false

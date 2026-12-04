@@ -109,6 +109,7 @@ internal enum class DrawerDestination {
     DIRECT_SETTINGS,
     WG_SETTINGS,
     GEPH_SETTINGS,
+    FOXY_SETTINGS,
     SUPPORT,
 }
 
@@ -140,6 +141,7 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     DrawerDestination.WG_SETTINGS -> mode.isWireGuard
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
+    DrawerDestination.FOXY_SETTINGS -> mode.isFoxy
     else -> true
 }
 
@@ -147,10 +149,11 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
     if (mode.isTor || mode.isPow) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
-    } else if (mode.isDirect || mode.isWireGuard || mode.isGeph) {
+    } else if (mode.isDirect || mode.isWireGuard || mode.isGeph || mode.isFoxy) {
         // Engine 4 has no configs or countries: it dials sites directly.
         // Engine 6 (WireGuard) keeps its tunnels on its own settings page instead.
         // Engine 7 (Geph) keeps its account and exits on its own settings page instead.
+        // Engine 5 (Firefox VPN) keeps its account and countries on its own settings page instead.
     } else {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
@@ -168,6 +171,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         mode.isWireGuard -> add(DrawerItem(DrawerDestination.WG_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
+        mode.isFoxy -> add(DrawerItem(DrawerDestination.FOXY_SETTINGS, "Firefox VPN settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -614,6 +618,7 @@ private fun DrawerNavItem(
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.WG_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
+                        DrawerDestination.FOXY_SETTINGS -> "تنظیمات Firefox VPN"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                     },
                 ),

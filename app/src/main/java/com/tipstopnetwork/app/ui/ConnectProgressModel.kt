@@ -176,6 +176,32 @@ object ConnectProgressModel {
         }
     }
 
+    private val foxyLabels = listOf(
+        Triple("account", "Account", "حساب"),
+        Triple("server", "Server", "سرور"),
+        Triple("tunnel", "Tunnel", "تونل"),
+    )
+
+    /** Engine 5 (Firefox VPN) steps, from the phases the coordinator publishes. */
+    fun foxySteps(phase: com.tipstopnetwork.app.engine.foxy.FoxyPhase): List<MiniStep> {
+        val pos = when (phase) {
+            com.tipstopnetwork.app.engine.foxy.FoxyPhase.CONNECTED -> foxyLabels.size
+            com.tipstopnetwork.app.engine.foxy.FoxyPhase.PINGING,
+            com.tipstopnetwork.app.engine.foxy.FoxyPhase.TESTING -> 1
+            else -> 0
+        }
+        val failed = phase == com.tipstopnetwork.app.engine.foxy.FoxyPhase.FAILED
+        return foxyLabels.mapIndexed { i, label ->
+            val st = when {
+                i < pos -> MiniStepState.DONE
+                i == pos && failed -> MiniStepState.FAILED
+                i == pos -> MiniStepState.RUNNING
+                else -> MiniStepState.PENDING
+            }
+            MiniStep(label.first, label.second, label.third, st)
+        }
+    }
+
     /** Index of the step the card highlights. */
     fun focusIndex(steps: List<MiniStep>): Int {
         if (steps.isEmpty()) return -1

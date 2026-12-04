@@ -51,6 +51,13 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- Mozilla VPN sign-in in the browser returns here (mozilla-vpn://login/success?code=…). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mozilla-vpn" android:host="login" />
+            </intent-filter>
         </activity>
 
         <service

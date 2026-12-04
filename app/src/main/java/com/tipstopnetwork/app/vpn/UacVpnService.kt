@@ -36,6 +36,16 @@ import com.tipstopnetwork.app.engine.wireguard.WireGuardConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephPhase
 import com.tipstopnetwork.app.engine.geph.GephStatusStore
+import com.tipstopnetwork.app.engine.foxy.FoxyConnectionCoordinator
+import com.tipstopnetwork.app.engine.foxy.FoxyEngineStore
+import com.tipstopnetwork.app.engine.foxy.FoxyErrors
+import com.tipstopnetwork.app.engine.foxy.FoxyFallback
+import com.tipstopnetwork.app.engine.foxy.FoxyNotSignedInException
+import com.tipstopnetwork.app.engine.foxy.FoxyPhase
+import com.tipstopnetwork.app.engine.foxy.FoxyStatusStore
+import com.tipstopnetwork.app.engine.foxy.FoxyTransport
+import com.tipstopnetwork.app.engine.foxy.MozillaVpnAccount
+import com.tipstopnetwork.app.engine.foxy.MozillaWgPlanner
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
@@ -171,6 +181,8 @@ class UacVpnService : VpnService() {
     @Volatile private var wgHealthFailures = 0
     private lateinit var gephCoordinator: GephConnectionCoordinator
     @Volatile private var gephHealthFailures = 0
+    private lateinit var foxyCoordinator: FoxyConnectionCoordinator
+    @Volatile private var foxyHealthFailures = 0
     private lateinit var networkGuardStore: NetworkGuardStore
 
     override fun onCreate() {
@@ -207,6 +219,7 @@ class UacVpnService : VpnService() {
         directCoordinator = DirectConnectionCoordinator(this)
         wgCoordinator = WireGuardConnectionCoordinator(this)
         gephCoordinator = GephConnectionCoordinator(this)
+        foxyCoordinator = FoxyConnectionCoordinator(this)
         networkGuardStore = NetworkGuardStore.get(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this,
@@ -251,6 +264,7 @@ class UacVpnService : VpnService() {
             ACTION_SWITCH_PROFILE -> requestSwitchProfile()
             ACTION_APPLY_TOR_EXIT -> requestApplyTorExit()
             ACTION_APPLY_POW_EXIT -> requestApplyPowExit()
+            ACTION_APPLY_FOXY_COUNTRY -> requestApplyFoxyCountry()
             ACTION_APPLY_DIRECT_EXIT -> requestApplyDirectExit()
             ACTION_REFRESH_LATENCY -> requestLatencyRefresh()
             ACTION_ROUTE_MTU_PROBE -> requestRouteMtuProbe(intent.getStringExtra(EXTRA_ROUTE_PROBE_ID), startId)
@@ -584,6 +598,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isTor -> connectTorEngine(token, settings)
                         activeEngine.isPow -> connectPowEngine(token, settings)
                         activeEngine.isDirect -> connectDirectEngine(token, settings)
+                        activeEngine.isFoxy -> connectFoxyEngine(token, settings)
                         activeEngine.isWireGuard -> connectWireGuardEngine(token, settings)
                         activeEngine.isGeph -> connectGephEngine(token, settings)
                         else -> {
@@ -616,6 +631,9 @@ class UacVpnService : VpnService() {
                 if (activeEngine.isGeph && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
                     GephStatusStore.reset()
                 }
+                if (activeEngine.isFoxy && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
+                    FoxyStatusStore.reset()
+                }
             } catch (error: Throwable) {
                 if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
@@ -638,6 +656,10 @@ class UacVpnService : VpnService() {
                 }
                 if (activeEngine.isGeph) {
                     GephStatusStore.update { it.copy(phase = GephPhase.FAILED, detail = error.message.orEmpty().take(160)) }
+                }
+                if (activeEngine.isFoxy) {
+                    val reason = FoxyErrors.persian(error)
+                    FoxyStatusStore.update { it.copy(phase = FoxyPhase.FAILED, detail = reason) }
                 }
                 Log.e(TAG, "connection worker failed", error)
                 AppLogRepository.error(LogSource.SERVICE, "Connection worker failed", error)
@@ -678,6 +700,10 @@ class UacVpnService : VpnService() {
         PowSocksConnectOnly.setTrafficPaused(paused)
         DomesticSocksSplit.setTrafficPaused(paused)
         when {
+            activeEngine.isFoxy -> {
+                foxyCoordinator.reload(paused)
+                AppLogRepository.info(LogSource.SERVICE, "[FOXY] core reloaded pause=$paused")
+            }
             activeEngine.isWireGuard -> {
                 wgCoordinator.reload(paused)
                 AppLogRepository.info(LogSource.SERVICE, "[WG] core reloaded pause=$paused")
@@ -759,6 +785,7 @@ class UacVpnService : VpnService() {
             "Applying direct whitelist (${hosts.size}): ${hosts.take(8).joinToString()}",
         )
         when {
+            activeEngine.isFoxy -> foxyCoordinator.reload(VpnPauseStore.isPaused())
             activeEngine.isWireGuard -> wgCoordinator.reload(VpnPauseStore.isPaused())
             activeEngine.isPow || activeEngine.isTor || activeEngine.isGeph -> {
                 // SOCKS match is live; nothing to rebuild.
@@ -875,7 +902,9 @@ class UacVpnService : VpnService() {
     private fun forceTeardown(stopToken: Long) {
         if (generation.get() != stopToken) return
         if (activeEngine.isPow) runCatching { powCoordinator.forceRelease() }
-        // Geph runs an external process holding its SOCKS port and cache DB; never leave it behind.
+        // Foxy runs a sing-box child process; Geph runs an external process holding its
+        // SOCKS port and cache DB; never leave either behind.
+        runCatching { foxyCoordinator.stop() }
         runCatching { gephCoordinator.stop() }
         connectJob?.cancel()
         connectJob = null
@@ -926,7 +955,7 @@ class UacVpnService : VpnService() {
     }
 
     private fun requestSwitchProfile() {
-        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isWireGuard || engineModeStore.snapshot().isGeph) {
+        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isFoxy || engineModeStore.snapshot().isWireGuard || engineModeStore.snapshot().isGeph) {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch ignored while a dedicated engine is selected")
             return
         }
@@ -1622,16 +1651,151 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.XRAY, DirectStatusStore.status.value.detail)
     }
 
+    /**
+     * Engine 5 (Firefox VPN). If every Mozilla path fails or measures unusably slow,
+     * the session continues on the fallback engine the user picked (Parvaz or Shahpar).
+     * Not being signed in never falls back: the user chose Firefox VPN and must sign in first.
+     * Ported from Blackdey (AGPL-3.0).
+     */
+    private suspend fun connectFoxyEngine(token: Long, settings: AdvancedSettingsData) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        activeEngine = EngineMode.FOXY_FIREFOX
+        foxyHealthFailures = 0
+        FoxyStatusStore.reset()
+        runCatching { torCoordinator.stop() }
+        runCatching { powCoordinator.stop() }
+        runCatching { directCoordinator.stop() }
+        runCatching { nativeTunEngine.stop() }
+        runCatching { proxyCore.stop() }
+        if (tryMozillaWireGuard(token, settings)) return
+        try {
+            foxyCoordinator.connect(settings, sessionTunBackend) { candidateSettings ->
+                establishTun(candidateSettings)
+            }
+        } catch (cancelled: CancellationException) {
+            runCatching { foxyCoordinator.stop() }
+            throw cancelled
+        } catch (error: Throwable) {
+            runCatching { foxyCoordinator.stop() }
+            val fallback = FoxyEngineStore.get(this).snapshot().fallback
+            val reason = FoxyErrors.persian(error)
+            AppLogRepository.warning(LogSource.SERVICE, "[FOXY] connect failed: ${error.message.orEmpty()}", error)
+            // Auto walks its own engine list: falling back to another engine inside the
+            // Firefox VPN attempt would report that engine as Firefox VPN and eat the budget.
+            if (error is FoxyNotSignedInException || fallback == FoxyFallback.NONE ||
+                com.tipstopnetwork.app.simorgh.auto.AutoConnector.running()
+            ) throw error
+            coroutineContext.ensureActive()
+            if (token != generation.get()) throw CancellationException("stale connect generation")
+            val target = if (fallback == FoxyFallback.SHAHPAR) "Psiphon/WARP" else "Xray"
+            FoxyStatusStore.update { it.copy(phase = FoxyPhase.FALLBACK, detail = "$reason ← رفتن به موتور $target") }
+            AppLogRepository.warning(LogSource.SERVICE, "[FOXY] falling back to ${fallback.id}")
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    android.widget.Toast.makeText(
+                        this@UacVpnService,
+                        "Firefox VPN وصل نشد؛ با موتور $target ادامه می‌دهم",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            when (fallback) {
+                FoxyFallback.SHAHPAR -> connectPowEngine(token, settings)
+                else -> {
+                    activeEngine = EngineMode.XRAY_CF
+                    profileStore.clearActive()
+                    connectXray(token, settings, profileStore.selectedProfile())
+                }
+            }
+            return
+        }
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return
+        }
+        runCatching { updateNotification(connected = true) }
+            .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(LogSource.SERVICE, "[FOXY] Firefox VPN active ${foxyCoordinator.activeLabel()}")
+    }
+
+    /**
+     * Firefox VPN over Mozilla VPN WireGuard (plain UDP, UDP-over-TCP, Shadowsocks), tried
+     * before the HTTPS (MASQUE) path when the user chose it or Auto runs with a Mozilla VPN
+     * sign-in. Returns false to continue with MASQUE.
+     */
+    private suspend fun tryMozillaWireGuard(token: Long, settings: AdvancedSettingsData): Boolean {
+        val prefs = FoxyEngineStore.get(this).snapshot()
+        val account = MozillaVpnAccount.get(this)
+        val auto = com.tipstopnetwork.app.simorgh.auto.AutoConnector.running()
+        val transport = if (auto && prefs.transport == FoxyTransport.MASQUE && account.isSignedIn()) {
+            FoxyTransport.AUTO
+        } else prefs.transport
+        val order = transport.wireGuardOrder
+        if (order.isEmpty()) return false
+        if (!account.isSignedIn()) {
+            AppLogRepository.info(LogSource.SERVICE, "[FOXY] ${transport.id} needs a Mozilla VPN sign-in; using HTTPS")
+            return false
+        }
+        runCatching { foxyCoordinator.stop() }
+        runCatching { wgCoordinator.stop() }
+        FoxyStatusStore.update { it.copy(phase = FoxyPhase.PREPARING, detail = "دریافت کلید و سرورهای WireGuard موزیلا") }
+        val tunnel = try {
+            val attempts = MozillaWgPlanner.attempts(this, order, prefs.countryCode)
+            wgCoordinator.connectAttempts(settings, sessionTunBackend, attempts, { candidate -> establishTun(candidate) }) { attempt ->
+                FoxyStatusStore.update { it.copy(phase = FoxyPhase.TESTING, detail = "آزمایش ${attempt.label}") }
+            }
+        } catch (cancelled: CancellationException) {
+            runCatching { wgCoordinator.stop() }
+            throw cancelled
+        } catch (error: Throwable) {
+            runCatching { wgCoordinator.stop() }
+            AppLogRepository.warning(LogSource.SERVICE, "[FOXY] Mozilla WireGuard failed (${error.message.orEmpty().take(160)}); trying HTTPS")
+            return false
+        }
+        coroutineContext.ensureActive()
+        if (token != generation.get()) {
+            runCatching { wgCoordinator.stop() }
+            throw CancellationException("stale connect generation")
+        }
+        // The WireGuard coordinator runs the session from here (health, stats, SOCKS port).
+        activeEngine = EngineMode.WIREGUARD
+        wgHealthFailures = 0
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return true
+        }
+        FoxyStatusStore.update { it.copy(phase = FoxyPhase.CONNECTED, detail = "وصل شد · Mozilla VPN · ${tunnel.name}", countryCode = tunnel.countryCode.orEmpty()) }
+        runCatching { updateNotification(connected = true) }
+        startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(LogSource.SERVICE, "[FOXY] Firefox VPN active over Mozilla WireGuard ${wgCoordinator.activeLabel()}")
+        return true
+    }
+
     /** Engine 6: WireGuard (own configs, Proton VPN, Windscribe) on Xray's userspace outbound. Ported from Blackdey (AGPL-3.0). */
     private suspend fun connectWireGuardEngine(token: Long, settings: AdvancedSettingsData) {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
+        // A Firefox VPN session that came up over Mozilla WireGuard recovers through Firefox VPN.
+        if (engineModeStore.snapshot().isFoxy) return connectFoxyEngine(token, settings)
         activeEngine = EngineMode.WIREGUARD
         wgHealthFailures = 0
         WgStatusStore.reset()
         runCatching { torCoordinator.stop() }
         runCatching { powCoordinator.stop() }
         runCatching { directCoordinator.stop() }
+        runCatching { foxyCoordinator.stop() }
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
         try {
@@ -1666,6 +1830,7 @@ class UacVpnService : VpnService() {
         runCatching { torCoordinator.stop() }
         runCatching { powCoordinator.stop() }
         runCatching { directCoordinator.stop() }
+        runCatching { foxyCoordinator.stop() }
         runCatching { wgCoordinator.stop() }
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
@@ -1689,6 +1854,15 @@ class UacVpnService : VpnService() {
         startHealthMonitor(token)
         onSessionUp()
         AppLogRepository.success(LogSource.SERVICE, "[GEPH] Geph active ${gephCoordinator.activeLabel()}")
+    }
+
+    /** Firefox VPN country changed while connected: reconnect through the normal recovery path. */
+    private fun requestApplyFoxyCountry() {
+        if (!activeEngine.isFoxy || !resourcesActive) return
+        if (ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
+        val country = FoxyEngineStore.get(this).snapshot().countryCode.ifBlank { "fastest" }
+        AppLogRepository.info(LogSource.SERVICE, "[FOXY] reconnecting for country=$country")
+        scheduleRuntimeRecovery(generation.get(), "Firefox VPN country changed", penalizeCandidate = false)
     }
 
     private fun requestApplyDirectExit() {
@@ -1771,7 +1945,7 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
     ): android.os.ParcelFileDescriptor? {
         val routing = AppRoutingPreferences.snapshot(this)
-        val torRelay = activeEngine.isTor || activeEngine.isWireGuard || activeEngine.isGeph
+        val torRelay = activeEngine.isTor || activeEngine.isFoxy || activeEngine.isWireGuard || activeEngine.isGeph
         val dns = if (torRelay) TorTunRelayConfig.MAP_DNS else settings.nativeDns
         AppLogRepository.debug(
             LogSource.TUN,
@@ -1878,6 +2052,7 @@ class UacVpnService : VpnService() {
         runCatching { torCoordinator.stop() }
         runCatching { directCoordinator.stop() }
         runCatching { powCoordinator.stop() }
+        runCatching { foxyCoordinator.stop() }
         runCatching { wgCoordinator.stop() }
         runCatching { gephCoordinator.stop() }
         nativeTunEngine.stop()
@@ -1902,6 +2077,7 @@ class UacVpnService : VpnService() {
         activeEngine.isTor -> torCoordinator.tunStats()
         activeEngine.isPow -> powCoordinator.tunStats()
         activeEngine.isDirect -> directCoordinator.tunStats()
+        activeEngine.isFoxy -> foxyCoordinator.tunStats()
         activeEngine.isWireGuard -> wgCoordinator.tunStats()
         activeEngine.isGeph -> gephCoordinator.tunStats()
         else -> nativeTunEngine.stats()
@@ -1912,6 +2088,7 @@ class UacVpnService : VpnService() {
         activeEngine.isTor -> TunStats.ZERO
         activeEngine.isPow -> TunStats.ZERO
         activeEngine.isDirect -> TunStats.ZERO
+        activeEngine.isFoxy -> TunStats.ZERO
         activeEngine.isWireGuard -> TunStats.ZERO
         activeEngine.isGeph -> TunStats.ZERO
         else -> nativeTunEngine.probeStats()
@@ -1923,6 +2100,7 @@ class UacVpnService : VpnService() {
         activeEngine.isPow && isProxyMode() -> powCoordinator.isOuterRunning() && powCoordinator.isRunning()
         activeEngine.isPow -> powCoordinator.isRunning()
         activeEngine.isDirect -> directCoordinator.isRunning()
+        activeEngine.isFoxy -> foxyCoordinator.isRunning()
         activeEngine.isWireGuard -> wgCoordinator.isRunning()
         activeEngine.isGeph -> gephCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
@@ -2156,7 +2334,7 @@ class UacVpnService : VpnService() {
 
     private fun maybePrewarm(reason: String) {
         if (!resourcesActive || ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
-        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect || activeEngine.isWireGuard || activeEngine.isGeph) return
+        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect || activeEngine.isFoxy || activeEngine.isWireGuard || activeEngine.isGeph) return
         if (!advancedSettingsStore.snapshot().prewarm) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPrewarmAt < PREWARM_MIN_GAP_MS) return
@@ -2234,6 +2412,25 @@ class UacVpnService : VpnService() {
                     if (gephHealthFailures >= 3) {
                         AppLogRepository.warning(LogSource.SERVICE, "[GEPH] 3 failed checks through the tunnel; reconnecting")
                         scheduleRuntimeRecovery(token, "Geph watchdog failed", penalizeCandidate = false)
+                        return@launch
+                    }
+                    if (!ok) nextDelayMs = 15_000L
+                    continue
+                }
+                if (activeEngine.isFoxy) {
+                    if (!activeCoreRunning()) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[FOXY] core or relay exited; recovering")
+                        scheduleRuntimeRecovery(token, "Firefox VPN core exited", penalizeCandidate = false)
+                        return@launch
+                    }
+                    nextDelayMs = FOXY_WATCHDOG_INTERVAL_MS
+                    if (VpnPauseStore.isPaused() || !isScreenInteractive()) continue
+                    val ok = runCatching { foxyCoordinator.healthy() }.getOrDefault(false)
+                    if (token != generation.get() || !resourcesActive) return@launch
+                    foxyHealthFailures = if (ok) 0 else foxyHealthFailures + 1
+                    if (foxyHealthFailures >= 3) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[FOXY] 3 failed checks through the tunnel; reconnecting")
+                        scheduleRuntimeRecovery(token, "Firefox VPN watchdog failed", penalizeCandidate = false)
                         return@launch
                     }
                     if (!ok) nextDelayMs = 15_000L
@@ -2417,6 +2614,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isTor -> connectTorEngine(recoveryToken, settings)
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
                         activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
+                        activeEngine.isFoxy -> connectFoxyEngine(recoveryToken, settings)
                         activeEngine.isWireGuard -> connectWireGuardEngine(recoveryToken, settings)
                         activeEngine.isGeph -> connectGephEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
@@ -2534,6 +2732,8 @@ class UacVpnService : VpnService() {
     private fun lanShareUpstreamPort(): Int = when {
         activeEngine.isPow -> powCoordinator.socksPort().takeIf { it > 0 } ?: PowCoreConfig.SOCKS_PORT
         activeEngine.isDirect -> directCoordinator.socksPort()
+        activeEngine.isFoxy -> foxyCoordinator.socksPort().takeIf { it > 0 }
+            ?: FoxyEngineStore.get(this).snapshot().socksPort
         activeEngine.isGeph -> gephCoordinator.socksPort().takeIf { it > 0 } ?: advancedSettingsStore.snapshot().socksPort
         activeEngine.isTor -> torCoordinator.publicSocksPort().takeIf { it > 0 }
             ?: torEngineStore.snapshot().socksPort
@@ -2565,6 +2765,8 @@ class UacVpnService : VpnService() {
         serviceScope.launch {
             lifecycleMutex.withLock {
                 if (resourcesActive) {
+                    // Iran-direct is baked into the sing-box routing, so a rules edit restarts it.
+                    if (activeEngine.isFoxy) runCatching { foxyCoordinator.reload(VpnPauseStore.isPaused()) }
                     startLanShare()
                 } else {
                     LanShareProxy.stop()
@@ -2833,6 +3035,7 @@ class UacVpnService : VpnService() {
     private fun engineShortName(): String {
         val engine = engineModeStore.snapshot()
         return when {
+            engine.isFoxy -> "Firefox VPN"
             engine.isWireGuard -> "WireGuard"
             engine.isGeph -> "Geph"
             engine.isTor -> "Tor"
@@ -2927,6 +3130,7 @@ class UacVpnService : VpnService() {
         const val ACTION_SWITCH_PROFILE = "com.tipstopnetwork.app.SWITCH_PROFILE"
         const val ACTION_APPLY_TOR_EXIT = "com.tipstopnetwork.app.APPLY_TOR_EXIT"
         const val ACTION_APPLY_POW_EXIT = "com.tipstopnetwork.app.APPLY_POW_EXIT"
+        const val ACTION_APPLY_FOXY_COUNTRY = "com.tipstopnetwork.app.APPLY_FOXY_COUNTRY"
         const val ACTION_APPLY_DIRECT_EXIT = "com.tipstopnetwork.app.APPLY_DIRECT_EXIT"
         const val ACTION_APPLY_NETWORK_GUARD = "com.tipstopnetwork.app.APPLY_NETWORK_GUARD"
         const val ACTION_APPLY_DIRECT_WHITELIST = "com.tipstopnetwork.app.APPLY_DIRECT_WHITELIST"
@@ -2955,6 +3159,7 @@ class UacVpnService : VpnService() {
         private const val TOR_WATCHDOG_INTERVAL_MS = 60_000L
         private const val WG_WATCHDOG_INTERVAL_MS = 60_000L
         private const val GEPH_WATCHDOG_INTERVAL_MS = 60_000L
+        private const val FOXY_WATCHDOG_INTERVAL_MS = 60_000L
         private const val POST_CONNECT_HEALTH_DELAY_MS = 8_000L
         private const val PREWARM_MIN_GAP_MS = 60_000L
         private const val PREWARM_TIMEOUT_MS = 4_000

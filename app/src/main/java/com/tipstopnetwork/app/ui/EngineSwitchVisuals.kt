@@ -91,6 +91,7 @@ internal fun EngineMode.identityAccent(): Color = when (this) {
     EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
     EngineMode.UAC_POW -> Color(0xFF6FF6D0)
     EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
+    EngineMode.FOXY_FIREFOX -> Color(0xFFFF9A5C)
     EngineMode.WIREGUARD -> Color(0xFFE85D63)
     EngineMode.GEPH -> Color(0xFF8FD16A)
 }
@@ -100,6 +101,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.TOR_WEBTUNNEL -> HomeRemoteSlot.EngineTor
     EngineMode.UAC_POW -> HomeRemoteSlot.EnginePow
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
+    EngineMode.FOXY_FIREFOX -> HomeRemoteSlot.Other
     EngineMode.WIREGUARD -> HomeRemoteSlot.Other
     EngineMode.GEPH -> HomeRemoteSlot.Other
 }
@@ -110,6 +112,7 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
     EngineMode.UAC_POW -> homeText("PoW engine", "موتور PoW")
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
+    EngineMode.FOXY_FIREFOX -> homeText("Firefox VPN engine", "موتور Firefox VPN")
     EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
     EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
 }
@@ -119,6 +122,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.TOR_WEBTUNNEL -> TorOnionIcon
     EngineMode.UAC_POW -> PowHexIcon
     EngineMode.UAC_DIRECT -> DirectArrowIcon
+    EngineMode.FOXY_FIREFOX -> FoxyFoxIcon
     EngineMode.WIREGUARD -> WgKeyIcon
     EngineMode.GEPH -> GephGlobeIcon
 }
@@ -128,6 +132,7 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> "Tor"
     EngineMode.UAC_POW -> "PoW"
     EngineMode.UAC_DIRECT -> "Direct"
+    EngineMode.FOXY_FIREFOX -> "Firefox"
     EngineMode.WIREGUARD -> "WireGuard"
     EngineMode.GEPH -> "Geph"
 }
@@ -397,6 +402,21 @@ private val GephGlobeIcon: ImageVector by lazy {
         curveTo(9.8f, 18.6f, 8.6f, 15.4f, 8.6f, 12f)
         curveTo(8.6f, 8.6f, 9.8f, 5.4f, 12f, 3f)
         close()
+    })
+}
+
+private val FoxyFoxIcon: ImageVector by lazy {
+    strokeIcon("Engine.FoxyFox", {
+        // Fox head: two pointed ears, cheeks tapering to the chin.
+        moveTo(4.5f, 3.5f); lineTo(9f, 6.5f); lineTo(15f, 6.5f); lineTo(19.5f, 3.5f)
+        lineTo(19f, 11f); curveTo(18.6f, 15.5f, 15.8f, 18.6f, 12f, 20.5f)
+        curveTo(8.2f, 18.6f, 5.4f, 15.5f, 5f, 11f); close()
+    }, {
+        moveTo(9.3f, 11.5f); lineTo(9.3f, 11.6f)
+    }, {
+        moveTo(14.7f, 11.5f); lineTo(14.7f, 11.6f)
+    }, {
+        moveTo(10.6f, 15.2f); lineTo(13.4f, 15.2f); lineTo(12f, 16.8f); close()
     })
 }
 

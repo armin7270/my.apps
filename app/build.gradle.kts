@@ -330,6 +330,8 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
     // WireGuard provider accounts (Proton/Windscribe), ported from Blackdey.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Firefox VPN sign-in page: lets the WebView reach Mozilla through the anti-filter relay.
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

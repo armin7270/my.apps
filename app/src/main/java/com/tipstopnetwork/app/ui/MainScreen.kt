@@ -152,6 +152,7 @@ fun MainScreen(
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var wgSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var foxySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -266,6 +267,7 @@ fun MainScreen(
                 DrawerDestination.TOR_SETTINGS,
                 DrawerDestination.DIRECT_SETTINGS,
                 DrawerDestination.WG_SETTINGS,
+                DrawerDestination.FOXY_SETTINGS,
                 DrawerDestination.GEPH_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
@@ -292,6 +294,8 @@ fun MainScreen(
             wgSettingsBack
         } else if (selectedDestination == DrawerDestination.GEPH_SETTINGS) {
             gephSettingsBack
+        } else if (selectedDestination == DrawerDestination.FOXY_SETTINGS) {
+            foxySettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -392,6 +396,9 @@ fun MainScreen(
                     if (it == DrawerDestination.GEPH_SETTINGS && selectedDestination != DrawerDestination.GEPH_SETTINGS) {
                         gephSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.FOXY_SETTINGS && selectedDestination != DrawerDestination.FOXY_SETTINGS) {
+                        foxySettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -476,6 +483,10 @@ fun MainScreen(
                         gephSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.GEPH_SETTINGS
                     },
+                    onFoxySettingsClick = {
+                        foxySettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.FOXY_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -496,6 +507,9 @@ fun MainScreen(
                 )
                 DrawerDestination.GEPH_SETTINGS -> GephSettingsScreen(
                     onBack = { selectedDestination = gephSettingsBack },
+                )
+                DrawerDestination.FOXY_SETTINGS -> FoxySettingsScreen(
+                    onBack = { selectedDestination = foxySettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -543,6 +557,7 @@ fun MainScreen(
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT
                         engineMode.isWireGuard -> ConnectOverlayEngine.WIREGUARD
+                        engineMode.isFoxy -> ConnectOverlayEngine.FOXY
                         engineMode.isGeph -> ConnectOverlayEngine.GEPH
                         else -> ConnectOverlayEngine.GENERIC
                     },

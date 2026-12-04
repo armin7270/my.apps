@@ -55,6 +55,7 @@ object LogExport {
         EngineMode.UAC_POW -> "Engine 3 - UAC PoW"
         EngineMode.UAC_DIRECT -> "Engine 4 - UAC Direct"
         EngineMode.WIREGUARD -> "Engine 6 - WireGuard"
+        EngineMode.FOXY_FIREFOX -> "Engine 5 - Firefox VPN"
         EngineMode.GEPH -> "Engine 7 - Geph"
     }
 

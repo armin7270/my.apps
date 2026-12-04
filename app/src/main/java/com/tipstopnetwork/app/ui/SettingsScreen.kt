@@ -183,6 +183,7 @@ internal fun SettingsScreen(
     onDirectSettingsClick: () -> Unit = {},
     onWgSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
+    onFoxySettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -299,6 +300,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onGephSettingsClick,
+                        )
+                    }
+                    if (engineMode.isFoxy) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Public,
+                            title = homeText("Firefox VPN settings", "تنظیمات Firefox VPN"),
+                            summary = homeText(
+                                "Firefox account, sign-in and exit country",
+                                "حساب فایرفاکس، ورود و کشور خروجی",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onFoxySettingsClick,
                         )
                     }
                     if (engineMode.isXray) {
