@@ -104,7 +104,7 @@ private val ClassicPalette = UacPalette(
  * palette. Near-solid deep navy (#0A1633) page, flat navy card surfaces with
  * subtle blue borders, and a single accent family — brand blue #2196F3 with
  * sky/cyan-blue tints for the other states. No pink, violet or lavender
- * anywhere. It is a dark palette and stays dark in every mode.
+ * anywhere. Dark variant; light mode uses [HiddifyLightPalette].
  */
 private val HiddifyPalette = ClassicPalette.copy(
     backgroundTop = TipsTopBrandColors.Navy,
@@ -126,6 +126,39 @@ private val HiddifyPalette = ClassicPalette.copy(
     neonCyan = TipsTopBrandColors.Cyan,
     neonViolet = TipsTopBrandColors.Blue,
     settingsSurface = Color(0xE6101E42),
+)
+
+/**
+ * HIDDIFY light palette: the light-mode counterpart of [HiddifyPalette].
+ * Same clean, flat Hiddify look and single brand-blue accent family
+ * (#2196F3), re-skinned on the brand light surfaces (white / light
+ * blue-grey) with deep-navy text and brand-blue borders. Selected when the
+ * persisted [ThemeMode] resolves to light and the style is HIDDIFY
+ * (see [paletteFor]).
+ */
+private val HiddifyLightPalette = UacPalette(
+    neon = false,
+    light = true,
+    backgroundTop = TipsTopBrandColors.LightTop,
+    backgroundMiddle = TipsTopBrandColors.LightMiddle,
+    backgroundBottom = TipsTopBrandColors.LightBottom,
+    surface = TipsTopBrandColors.LightTop,
+    disconnected = TipsTopBrandColors.Blue,
+    connecting = TipsTopBrandColors.Cyan,
+    connected = TipsTopBrandColors.SuccessLight,
+    disconnecting = Color(0xFFFFB44A),
+    error = Color(0xFFFF3344),
+    textPrimary = TipsTopBrandColors.TextOnLight,
+    textSecondary = TipsTopBrandColors.TextMutedOnLight,
+    cardBorder = Color(0x2E2196F3),
+    divider = Color(0x1F2196F3),
+    buttonCenter = Color(0xFFFFFFFF),
+    buttonEdge = TipsTopBrandColors.LightBottom,
+    buttonInnerRing = Color(0xFF7FB2E5),
+    neonMagenta = TipsTopBrandColors.Blue,
+    neonCyan = TipsTopBrandColors.Cyan,
+    neonViolet = TipsTopBrandColors.Blue,
+    settingsSurface = Color(0xF2FFFFFF),
 )
 
 /**
@@ -236,9 +269,11 @@ private val SolarisPalette = NeonPalette.copy(
 internal fun Color.orDefault(default: Color): Color = if (isSpecified) this else default
 
 internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme)): UacPalette {
-    // Phase 3: light mode re-skins only the default CLASSIC style. Custom
-    // tokens never apply to CLASSIC, so the light palette is returned as-is.
+    // Phase 3: light mode re-skins the CLASSIC style and the default HIDDIFY
+    // style. Custom tokens never apply to either, so the light palettes are
+    // returned as-is.
     if (theme == AppTheme.CLASSIC && UacThemeState.isLightEffective()) return LightPalette
+    if (theme == AppTheme.HIDDIFY && UacThemeState.isLightEffective()) return HiddifyLightPalette
     if (theme == AppTheme.VIVID) return VividPalette
     if (theme == AppTheme.HIDDIFY) return HiddifyPalette
     val base = when (theme) {

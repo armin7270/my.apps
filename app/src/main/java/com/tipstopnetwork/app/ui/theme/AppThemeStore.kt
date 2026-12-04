@@ -18,8 +18,9 @@ enum class AppTheme {
 
 /**
  * Light/dark appearance mode (Phase 3). Independent of the [AppTheme] style:
- * LIGHT only re-skins the default CLASSIC style with the light brand palette;
- * NEON and SOLARIS are artistic dark themes and stay dark in every mode.
+ * LIGHT re-skins the CLASSIC style and the default HIDDIFY style with their
+ * light brand palettes; NEON and SOLARIS are artistic dark themes and stay
+ * dark in every mode.
  * SYSTEM follows the device dark-mode setting.
  */
 enum class ThemeMode {
