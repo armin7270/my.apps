@@ -1,0 +1,46 @@
+name: Build Debug APK
+
+# Build in the cloud: edit code from anywhere (even a phone), push,
+# and download the finished APK from the run's Artifacts section.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python (AAR patch scripts)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (Platform 35, Build-Tools 35, NDK 26.3, CMake 3.22.1)
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+                     "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload arm64 APK (for Redmi Note 11 Pro+ 5G)
+        uses: actions/upload-artifact@v4
+        with:
+          name: TipsTopNetwork-debug-arm64
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
