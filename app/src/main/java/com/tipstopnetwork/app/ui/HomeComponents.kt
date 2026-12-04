@@ -307,6 +307,16 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         0.45f to neonTitle.titleMid,
                         1f to neonTitle.titleEnd,
                     )
+                } else if (com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
+                    com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
+                ) {
+                    // HIDDIFY: clean blue-family brand gradient only
+                    // (white -> brand blue -> cyan-blue), no violet/pink.
+                    Brush.horizontalGradient(
+                        0f to Color.White,
+                        0.55f to TipsTopBrandColors.Blue,
+                        1f to TipsTopBrandColors.Cyan,
+                    )
                 } else {
                     // VIVID redesign: youthful multi-color brand gradient
                     // (indigo -> violet -> pink), saturated enough to stay
@@ -1680,6 +1690,13 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
     // glass fill over the palette surface and a light gradient border.
     // Colors come from palette tokens, so Neon/Solaris degrade gracefully.
     val shape = RoundedCornerShape(if (compact) 24.dp else 26.dp)
+    // HIDDIFY: feature icons are one uniform brand blue instead of the
+    // multi-color (violet/pink/cyan) tints used by the other palettes.
+    val hiddify = com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
+        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
+    val secureTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFF8B5CF6)
+    val fastTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFFEC4899)
+    val stableTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFF06B6D4)
     Row(
         modifier = modifier
             .height(if (compact) 92.dp else 102.dp)
@@ -1709,7 +1726,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Outlined.VerifiedUser,
             homeText("Secure", "امن"),
             homeText("Encrypted", "رمزگذاری‌شده"),
-            Color(0xFF8B5CF6),
+            secureTint,
             compact,
             Modifier.weight(1f),
         )
@@ -1718,7 +1735,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Rounded.Bolt,
             homeText("Fast", "سریع"),
             homeText("Optimized", "بهینه"),
-            Color(0xFFEC4899),
+            fastTint,
             compact,
             Modifier.weight(1f),
         )
@@ -1727,7 +1744,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
             Icons.Rounded.Wifi,
             homeText("Stable", "پایدار"),
             homeText("Reliable", "قابل‌اعتماد"),
-            Color(0xFF06B6D4),
+            stableTint,
             compact,
             Modifier.weight(1f),
         )

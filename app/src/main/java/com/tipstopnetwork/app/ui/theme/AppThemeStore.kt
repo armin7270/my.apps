@@ -10,6 +10,7 @@ import java.util.UUID
 
 enum class AppTheme {
     CLASSIC,
+    HIDDIFY,
     NEON,
     SOLARIS,
     VIVID,
@@ -99,6 +100,7 @@ class AppThemeStore private constructor(context: Context) {
             AppTheme.NEON -> NeonLive.tokens = tokens ?: NeonTokens()
             AppTheme.SOLARIS -> SolarisLive.tokens = tokens ?: SolarisTokens
             AppTheme.CLASSIC -> Unit
+            AppTheme.HIDDIFY -> Unit
             AppTheme.VIVID -> Unit
         }
         mutable.value = theme
@@ -125,11 +127,12 @@ class AppThemeStore private constructor(context: Context) {
     }
 
     private fun read(): AppTheme {
-        // VIVID (colorful gradient) is the default style since the redesign;
-        // a theme the user explicitly picked in Settings is still respected.
-        val stored = prefs.getString(KEY, AppTheme.VIVID.name)
+        // HIDDIFY (Hiddify-clean, brand blue) is the default style. It is only
+        // the fallback when no theme was ever stored: a theme the user
+        // explicitly picked in Settings (including VIVID) is still respected.
+        val stored = prefs.getString(KEY, AppTheme.HIDDIFY.name)
         if (stored == "FIRE") return AppTheme.CLASSIC
-        return AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.VIVID
+        return AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.HIDDIFY
     }
 
     private fun readMode(): ThemeMode {

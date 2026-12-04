@@ -86,14 +86,31 @@ internal fun engineSwitchTransition(): ContentTransform =
     fadeIn(tween(260, easing = FastOutSlowInEasing))
         .togetherWith(fadeOut(tween(180, easing = FastOutLinearInEasing)))
 
-internal fun EngineMode.identityAccent(): Color = when (this) {
-    EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
-    EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
-    EngineMode.UAC_POW -> Color(0xFF6FF6D0)
-    EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
-    EngineMode.FOXY_FIREFOX -> Color(0xFFFF9A5C)
-    EngineMode.WIREGUARD -> Color(0xFFE85D63)
-    EngineMode.GEPH -> Color(0xFF8FD16A)
+internal fun EngineMode.identityAccent(): Color {
+    // HIDDIFY: every engine identity color stays inside the brand-blue
+    // family (distinct sky/blue tints per engine, no multicolor accents).
+    if (com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
+        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
+    ) {
+        return when (this) {
+            EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
+            EngineMode.TOR_WEBTUNNEL -> Color(0xFF90CAF9)
+            EngineMode.UAC_POW -> Color(0xFF4FC3F7)
+            EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
+            EngineMode.FOXY_FIREFOX -> Color(0xFF42A5F5)
+            EngineMode.WIREGUARD -> Color(0xFF2196F3)
+            EngineMode.GEPH -> Color(0xFF29B6F6)
+        }
+    }
+    return when (this) {
+        EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
+        EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
+        EngineMode.UAC_POW -> Color(0xFF6FF6D0)
+        EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
+        EngineMode.FOXY_FIREFOX -> Color(0xFFFF9A5C)
+        EngineMode.WIREGUARD -> Color(0xFFE85D63)
+        EngineMode.GEPH -> Color(0xFF8FD16A)
+    }
 }
 
 internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {

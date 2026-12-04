@@ -596,6 +596,7 @@ internal fun styleTokens(theme: AppTheme = UacThemeState.theme): NeonTokens? = w
     AppTheme.SOLARIS -> SolarisLive.tokens
     AppTheme.NEON -> NeonLive.tokens
     AppTheme.CLASSIC -> null
+    AppTheme.HIDDIFY -> null
     AppTheme.VIVID -> null
 }
 

@@ -536,7 +536,8 @@ private fun DirectConnectDetails(
             val font = homeLocalizedFont()
             val paint = directPanelPaint(primary = true)
             val accent = paint.border
-            val resultAccent = if (UacThemeState.theme == AppTheme.CLASSIC && status.phase != DirectPhase.FAILED) {
+            val resultAccent = if ((UacThemeState.theme == AppTheme.CLASSIC ||
+                    UacThemeState.theme == AppTheme.HIDDIFY) && status.phase != DirectPhase.FAILED) {
                 UacColors.ConnectedGreen
             } else {
                 accent

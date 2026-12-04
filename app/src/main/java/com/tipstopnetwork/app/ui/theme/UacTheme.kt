@@ -100,6 +100,35 @@ private val ClassicPalette = UacPalette(
 )
 
 /**
+ * HIDDIFY palette: Hiddify/v2rayNG-clean minimal dark style on the brand
+ * palette. Near-solid deep navy (#0A1633) page, flat navy card surfaces with
+ * subtle blue borders, and a single accent family — brand blue #2196F3 with
+ * sky/cyan-blue tints for the other states. No pink, violet or lavender
+ * anywhere. It is a dark palette and stays dark in every mode.
+ */
+private val HiddifyPalette = ClassicPalette.copy(
+    backgroundTop = TipsTopBrandColors.Navy,
+    backgroundMiddle = Color(0xFF0B1836),
+    backgroundBottom = TipsTopBrandColors.NavyBottom,
+    surface = TipsTopBrandColors.NavySurface,
+    disconnected = TipsTopBrandColors.Blue,
+    connecting = TipsTopBrandColors.Cyan,
+    connected = TipsTopBrandColors.NodeAccent,
+    disconnecting = Color(0xFF7FB2E5),
+    textPrimary = TipsTopBrandColors.TextOnDark,
+    textSecondary = TipsTopBrandColors.TextMutedOnDark,
+    cardBorder = Color(0x2E42A5F5),
+    divider = Color(0x1F42A5F5),
+    buttonCenter = Color(0xFF14305C),
+    buttonEdge = TipsTopBrandColors.Navy,
+    buttonInnerRing = Color(0xFF3D6E99),
+    neonMagenta = TipsTopBrandColors.NodeAccent,
+    neonCyan = TipsTopBrandColors.Cyan,
+    neonViolet = TipsTopBrandColors.Blue,
+    settingsSurface = Color(0xE6101E42),
+)
+
+/**
  * Phase 3 light palette: the CLASSIC brand style re-skinned for light mode.
  * Same brand blue/cyan accents on white and light blue-grey surfaces, with
  * deep-navy text. Selected only when the persisted [ThemeMode] resolves to
@@ -211,8 +240,10 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
     // tokens never apply to CLASSIC, so the light palette is returned as-is.
     if (theme == AppTheme.CLASSIC && UacThemeState.isLightEffective()) return LightPalette
     if (theme == AppTheme.VIVID) return VividPalette
+    if (theme == AppTheme.HIDDIFY) return HiddifyPalette
     val base = when (theme) {
         AppTheme.CLASSIC -> ClassicPalette
+        AppTheme.HIDDIFY -> HiddifyPalette
         AppTheme.NEON -> NeonPalette
         AppTheme.SOLARIS -> SolarisPalette
         AppTheme.VIVID -> VividPalette
