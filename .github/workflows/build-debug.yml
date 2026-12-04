@@ -1,11 +1,15 @@
 name: Build Debug APK
 
 # Build in the cloud: edit code from anywhere (even a phone), push,
-# and download the finished APK from the run's Artifacts section.
+# and download the finished APK directly from the Releases page.
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
+
+# Needed so the build can publish the APK as a GitHub Release.
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -28,11 +32,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The action's default package list includes the legacy 'tools'
-          # package, which Google removed from the SDK repository; without
-          # this override sdkmanager fails with "Failed to find package
-          # 'tools'". We only need platform-tools from this step - the next
-          # step installs platform/build-tools/NDK/CMake explicitly.
           packages: platform-tools
 
       - name: Install SDK packages (Platform 35, Build-Tools 35, NDK 26.3, CMake 3.22.1)
@@ -45,9 +44,19 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Upload arm64 APK (for Redmi Note 11 Pro+ 5G)
+      - name: Upload arm64 APK as artifact (for Redmi Note 11 Pro+ 5G)
         uses: actions/upload-artifact@v4
         with:
           name: TipsTopNetwork-debug-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
+
+      - name: Publish APK to Releases (direct download, no zip)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: TipsTopNetwork — latest build
+          body: |
+            Automatic cloud build of the latest commit on main.
+            Download app-arm64-v8a-debug.apk below and install it.
+          files: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
