@@ -39,6 +39,35 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;35.0.0" \
                      "ndk;26.3.11579264" "cmake;3.22.1"
 
+      # Foxy engine: sing-box fork (Vauth/sing-box v1.0.0-masque) built with Go for the two
+      # APK ABIs, placed as jniLibs/<abi>/libfoxybox.so and exec'd from nativeLibraryDir.
+      - name: Set up Go (Foxy sing-box)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      - name: Build Foxy sing-box (Vauth/sing-box v1.0.0-masque) for arm64-v8a and armeabi-v7a
+        run: |
+          git clone --depth 1 --branch v1.0.0-masque https://github.com/Vauth/sing-box.git "$RUNNER_TEMP/foxybox"
+          cd "$RUNNER_TEMP/foxybox"
+          test "$(git rev-parse HEAD)" = 9be46c8d5c37b5832a879ec78b2c8d75f3286c20
+          build_one() { # <abi> <goarch> [goarm] [ndk clang]
+            out="$GITHUB_WORKSPACE/app/src/main/jniLibs/$1/libfoxybox.so"
+            mkdir -p "$(dirname "$out")"
+            if ! GOOS=android GOARCH="$2" GOARM="$3" CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+                -tags with_quic,with_utls -ldflags "-s -w -buildid=" -o "$out" ./cmd/sing-box; then
+              # Fallback: link with the NDK toolchain when the pure-Go build is refused for this target.
+              cc="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/$4"
+              GOOS=android GOARCH="$2" GOARM="$3" CGO_ENABLED=1 CC="$cc" go build -trimpath -buildvcs=false \
+                -tags with_quic,with_utls -ldflags "-s -w -buildid=" -o "$out" ./cmd/sing-box
+            fi
+            ls -l "$out"; sha256sum "$out"
+          }
+          export ANDROID_NDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
+          build_one arm64-v8a arm64 "" aarch64-linux-android24-clang
+          build_one armeabi-v7a arm 7 armv7a-linux-androideabi24-clang
+
       # Geph engine: geph5-client built from Geph's public source (MPL-2.0), pinned to the tag
       # geph5-client-v0.5.5 = commit cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35, for the two APK ABIs.
       # Placed as jniLibs/<abi>/libgeph.so and exec'd from nativeLibraryDir.
