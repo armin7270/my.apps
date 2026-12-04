@@ -131,7 +131,7 @@ private fun WgCompactHeader(onBack: () -> Unit) {
 }
 
 @Composable
-private fun WgCard(title: String, content: @Composable ColumnScopeContent) {
+private fun WgCard(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -151,8 +151,6 @@ private fun WgCard(title: String, content: @Composable ColumnScopeContent) {
         content()
     }
 }
-
-private typealias ColumnScopeContent = androidx.compose.foundation.layout.ColumnScope.() -> Unit
 
 @Composable
 internal fun WgSettingsPanel(onProtonClick: () -> Unit) {

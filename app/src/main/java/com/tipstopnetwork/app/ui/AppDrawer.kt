@@ -45,6 +45,8 @@ import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Gamepad
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Language
@@ -152,8 +154,8 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         add(DrawerItem(DrawerDestination.ROUTE_SPEED_TEST, "Route Speed Test", Icons.Outlined.Speed))
     }
     add(DrawerItem(DrawerDestination.LIVE_LOGS, "Logs", Icons.AutoMirrored.Outlined.ListAlt))
-    add(DrawerItem(DrawerDestination.GAME_DNS, "Game DNS", Icons.Outlined.SportsEsports))
-    add(DrawerItem(DrawerDestination.CLEAN_IP, "Clean IP Scanner", Icons.Outlined.CleaningServices))
+    add(DrawerItem(DrawerDestination.GAME_DNS, "Game DNS", Icons.Outlined.Gamepad))
+    add(DrawerItem(DrawerDestination.CLEAN_IP, "Clean IP Scanner", Icons.Outlined.Search))
     add(DrawerItem(DrawerDestination.APP_BYPASS, "App Bypass", Icons.Outlined.Block))
     add(DrawerItem(DrawerDestination.BATTERY, "Battery Management", Icons.Outlined.BatteryChargingFull))
     add(DrawerItem(DrawerDestination.SETTINGS, "General settings", Icons.Outlined.Settings))

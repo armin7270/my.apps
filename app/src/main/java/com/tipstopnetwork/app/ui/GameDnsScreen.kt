@@ -17,8 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Gamepad
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -145,7 +146,7 @@ internal fun GameDnsScreen(onBack: () -> Unit) {
 
     ToolPageScaffold(
         accent = accent,
-        header = { PowCompactHeader(accent = accent, onBack = onBack, title = "DNS بازی", subtitle = "سریع‌ترین DNS برای بازی‌ها", icon = Icons.Outlined.SportsEsports) },
+        header = { PowCompactHeader(accent = accent, onBack = onBack, title = "DNS بازی", subtitle = "سریع‌ترین DNS برای بازی‌ها", icon = Icons.Outlined.Gamepad) },
     ) {
         item(key = "state") {
             EngineCard {
