@@ -1,1 +1,165 @@
-cGFja2FnZSBjb20udGlwc3RvcG5ldHdvcmsuYXBwLnVpLnRoZW1lCgppbXBvcnQgYW5kcm9pZC5jb250ZW50LkNvbnRleHQKaW1wb3J0IGtvdGxpbnguY29yb3V0aW5lcy5mbG93Lk11dGFibGVTdGF0ZUZsb3cKaW1wb3J0IGtvdGxpbnguY29yb3V0aW5lcy5mbG93LlN0YXRlRmxvdwppbXBvcnQga290bGlueC5jb3JvdXRpbmVzLmZsb3cuYXNTdGF0ZUZsb3cKaW1wb3J0IG9yZy5qc29uLkpTT05BcnJheQppbXBvcnQgb3JnLmpzb24uSlNPTk9iamVjdAppbXBvcnQgamF2YS51dGlsLlVVSUQKCmVudW0gY2xhc3MgQXBwVGhlbWUgewogICAgQ0xBU1NJQywKICAgIE5FT04sCiAgICBTT0xBUklTLAogICAgVklWSUQsCn0KCi8qKgogKiBMaWdodC9kYXJrIGFwcGVhcmFuY2UgbW9kZSAoUGhhc2UgMykuIEluZGVwZW5kZW50IG9mIHRoZSBbQXBwVGhlbWVdIHN0eWxlOgogKiBMSUdIVCBvbmx5IHJlLXNraW5zIHRoZSBkZWZhdWx0IENMQVNTSUMgc3R5bGUgd2l0aCB0aGUgbGlnaHQgYnJhbmQgcGFsZXR0ZTsKICogTkVPTiBhbmQgU09MQVJJUyBhcmUgYXJ0aXN0aWMgZGFyayB0aGVtZXMgYW5kIHN0YXkgZGFyayBpbiBldmVyeSBtb2RlLgogKiBTWVNURU0gZm9sbG93cyB0aGUgZGV2aWNlIGRhcmstbW9kZSBzZXR0aW5nLgogKi8KZW51bSBjbGFzcyBUaGVtZU1vZGUgewogICAgREFSSywKICAgIExJR0hULAogICAgU1lTVEVNLAp9CgppbnRlcm5hbCBkYXRhIGNsYXNzIFNhdmVkQXBwVGhlbWUoCiAgICB2YWwgaWQ6IFN0cmluZywKICAgIHZhbCBuYW1lOiBTdHJpbmcsCiAgICB2YWwgYmFzZTogQXBwVGhlbWUsCiAgICB2YWwgdG9rZW5zOiBOZW9uVG9rZW5zLAopCgpjbGFzcyBBcHBUaGVtZVN0b3JlIHByaXZhdGUgY29uc3RydWN0b3IoY29udGV4dDogQ29udGV4dCkgewogICAgcHJpdmF0ZSB2YWwgcHJlZnMgPSBjb250ZXh0LmFwcGxpY2F0aW9uQ29udGV4dC5nZXRTaGFyZWRQcmVmZXJlbmNlcyhQUkVGUywgQ29udGV4dC5NT0RFX1BSSVZBVEUpCiAgICBwcml2YXRlIHZhbCBtdXRhYmxlID0gTXV0YWJsZVN0YXRlRmxvdyhyZWFkKCkpCiAgICB2YWwgdGhlbWU6IFN0YXRlRmxvdzxBcHBUaGVtZT4gPSBtdXRhYmxlLmFzU3RhdGVGbG93KCkKICAgIHByaXZhdGUgdmFsIG11dGFibGVNb2RlID0gTXV0YWJsZVN0YXRlRmxvdyhyZWFkTW9kZSgpKQogICAgdmFsIG1vZGU6IFN0YXRlRmxvdzxUaGVtZU1vZGU+ID0gbXV0YWJsZU1vZGUuYXNTdGF0ZUZsb3coKQogICAgcHJpdmF0ZSB2YWwgbXV0YWJsZVNhdmVkID0gTXV0YWJsZVN0YXRlRmxvdyhyZWFkU2F2ZWQoKSkKICAgIGludGVybmFsIHZhbCBzYXZlZFRoZW1lcyA9IG11dGFibGVTYXZlZC5hc1N0YXRlRmxvdygpCiAgICBwcml2YXRlIHZhbCBtdXRhYmxlU2VsZWN0ZWRJZCA9IE11dGFibGVTdGF0ZUZsb3cocHJlZnMuZ2V0U3RyaW5nKFNBVkVEX0lELCBudWxsKT8ubGV0IHsgaWQgLT4KICAgICAgICBtdXRhYmxlU2F2ZWQudmFsdWUuZmlyc3RPck51bGwgeyBpdC5pZCA9PSBpZCAmJiBpdC5iYXNlID09IG11dGFibGUudmFsdWUgfT8uaWQKICAgIH0pCiAgICBpbnRlcm5hbCB2YWwgc2VsZWN0ZWRJZCA9IG11dGFibGVTZWxlY3RlZElkLmFzU3RhdGVGbG93KCkKCiAgICBmdW4gc2V0KHRoZW1lOiBBcHBUaGVtZSkgewogICAgICAgIHByZWZzLmVkaXQoKS5wdXRTdHJpbmcoS0VZLCB0aGVtZS5uYW1lKS5yZW1vdmUoU0FWRURfSUQpLmFwcGx5KCkKICAgICAgICBhcHBseVNlbGVjdGlvbih0aGVtZSwgbnVsbCkKICAgIH0KCiAgICAvKiogUGVyc2lzdHMgdGhlIGxpZ2h0L2RhcmsgW1RoZW1lTW9kZV0gYW5kIGFwcGxpZXMgaXQgaW1tZWRpYXRlbHkgKG5vIHJlc3RhcnQpLiAqLwogICAgZnVuIHNldE1vZGUobW9kZTogVGhlbWVNb2RlKSB7CiAgICAgICAgcHJlZnMuZWRpdCgpLnB1dFN0cmluZyhLRVlfTU9ERSwgbW9kZS5uYW1lKS5hcHBseSgpCiAgICAgICAgbXV0YWJsZU1vZGUudmFsdWUgPSBtb2RlCiAgICAgICAgVWFjVGhlbWVTdGF0ZS5tb2RlID0gbW9kZQogICAgfQoKICAgIGludGVybmFsIGZ1biBzZWxlY3RTYXZlZChpZDogU3RyaW5nKSB7CiAgICAgICAgdmFsIHNhdmVkID0gbXV0YWJsZVNhdmVkLnZhbHVlLmZpcnN0T3JOdWxsIHsgaXQuaWQgPT0gaWQgfSA/OiByZXR1cm4KICAgICAgICBwcmVmcy5lZGl0KCkucHV0U3RyaW5nKEtFWSwgc2F2ZWQuYmFzZS5uYW1lKS5wdXRTdHJpbmcoU0FWRURfSUQsIHNhdmVkLmlkKS5hcHBseSgpCiAgICAgICAgYXBwbHlTZWxlY3Rpb24oc2F2ZWQuYmFzZSwgc2F2ZWQpCiAgICB9CgogICAgaW50ZXJuYWwgZnVuIHNhdmVUaGVtZShuYW1lOiBTdHJpbmcsIGJhc2U6IEFwcFRoZW1lLCB0b2tlbnM6IE5lb25Ub2tlbnMpOiBCb29sZWFuIHsKICAgICAgICB2YWwgdGl0bGUgPSBuYW1lLnRyaW0oKQogICAgICAgIGlmICh0aXRsZS5pc0JsYW5rKCkgfHwgdGl0bGUubGVuZ3RoID4gTUFYX05BTUVfTEVOR1RIIHx8IGJhc2UgPT0gQXBwVGhlbWUuQ0xBU1NJQyB8fAogICAgICAgICAgICBtdXRhYmxlU2F2ZWQudmFsdWUuYW55IHsgaXQubmFtZS5lcXVhbHModGl0bGUsIGlnbm9yZUNhc2UgPSB0cnVlKSB9CiAgICAgICAgKSByZXR1cm4gZmFsc2UKICAgICAgICB2YWwgc2F2ZWQgPSBTYXZlZEFwcFRoZW1lKFVVSUQucmFuZG9tVVVJRCgpLnRvU3RyaW5nKCksIHRpdGxlLCBiYXNlLCB0b2tlbnMpCiAgICAgICAgc2F2ZVRoZW1lcyhtdXRhYmxlU2F2ZWQudmFsdWUgKyBzYXZlZCwgc2F2ZWQpCiAgICAgICAgcmV0dXJuIHRydWUKICAgIH0KCiAgICBpbnRlcm5hbCBmdW4gdXBkYXRlU2VsZWN0ZWRUaGVtZSh0b2tlbnM6IE5lb25Ub2tlbnMpIHsKICAgICAgICB2YWwgY3VycmVudCA9IG11dGFibGVTYXZlZC52YWx1ZS5maXJzdE9yTnVsbCB7IGl0LmlkID09IG11dGFibGVTZWxlY3RlZElkLnZhbHVlIH0gPzogcmV0dXJuCiAgICAgICAgdmFsIHVwZGF0ZWQgPSBjdXJyZW50LmNvcHkodG9rZW5zID0gdG9rZW5zKQogICAgICAgIHNhdmVUaGVtZXMobXV0YWJsZVNhdmVkLnZhbHVlLm1hcCB7IGlmIChpdC5pZCA9PSB1cGRhdGVkLmlkKSB1cGRhdGVkIGVsc2UgaXQgfSwgdXBkYXRlZCkKICAgIH0KCiAgICBwcml2YXRlIGZ1biBzYXZlVGhlbWVzKHRoZW1lczogTGlzdDxTYXZlZEFwcFRoZW1lPiwgc2VsZWN0ZWQ6IFNhdmVkQXBwVGhlbWUpIHsKICAgICAgICB2YWwganNvbiA9IEpTT05BcnJheSgpCiAgICAgICAgZm9yIChpdGVtIGluIHRoZW1lcykgewogICAgICAgICAgICBqc29uLnB1dChKU09OT2JqZWN0KCkucHV0KCJpZCIsIGl0ZW0uaWQpLnB1dCgibmFtZSIsIGl0ZW0ubmFtZSkKICAgICAgICAgICAgICAgIC5wdXQoImJhc2UiLCBpdGVtLmJhc2UubmFtZSkucHV0KCJ0b2tlbnMiLCBUaGVtZVRva2VuQ29kZWMuZW5jb2RlKGl0ZW0udG9rZW5zKSkpCiAgICAgICAgfQogICAgICAgIHByZWZzLmVkaXQoKS5wdXRTdHJpbmcoU0FWRURfVEhFTUVTLCBqc29uLnRvU3RyaW5nKCkpCiAgICAgICAgICAgIC5wdXRTdHJpbmcoS0VZLCBzZWxlY3RlZC5iYXNlLm5hbWUpLnB1dFN0cmluZyhTQVZFRF9JRCwgc2VsZWN0ZWQuaWQpLmFwcGx5KCkKICAgICAgICBtdXRhYmxlU2F2ZWQudmFsdWUgPSB0aGVtZXMKICAgICAgICBhcHBseVNlbGVjdGlvbihzZWxlY3RlZC5iYXNlLCBzZWxlY3RlZCkKICAgIH0KCiAgICBwcml2YXRlIGZ1biBhcHBseVNlbGVjdGlvbih0aGVtZTogQXBwVGhlbWUsIHNhdmVkOiBTYXZlZEFwcFRoZW1lPykgewogICAgICAgIHZhbCB0b2tlbnMgPSBzYXZlZD8udG9rZW5zCiAgICAgICAgd2hlbiAodGhlbWUpIHsKICAgICAgICAgICAgQXBwVGhlbWUuTkVPTiAtPiBOZW9uTGl2ZS50b2tlbnMgPSB0b2tlbnMgPzogTmVvblRva2VucygpCiAgICAgICAgICAgIEFwcFRoZW1lLlNPTEFSSVMgLT4gU29sYXJpc0xpdmUudG9rZW5zID0gdG9rZW5zID86IFNvbGFyaXNUb2tlbnMKICAgICAgICAgICAgQXBwVGhlbWUuQ0xBU1NJQyAtPiBVbml0CiAgICAgICAgICAgIEFwcFRoZW1lLlZJVklEIC0+IFVuaXQKICAgICAgICB9CiAgICAgICAgbXV0YWJsZS52YWx1ZSA9IHRoZW1lCiAgICAgICAgbXV0YWJsZVNlbGVjdGVkSWQudmFsdWUgPSBzYXZlZD8uaWQKICAgICAgICBVYWNUaGVtZVN0YXRlLnRoZW1lID0gdGhlbWUKICAgIH0KCiAgICBwcml2YXRlIGZ1biByZWFkU2F2ZWQoKTogTGlzdDxTYXZlZEFwcFRoZW1lPiB7CiAgICAgICAgdmFsIGpzb24gPSBydW5DYXRjaGluZyB7IEpTT05BcnJheShwcmVmcy5nZXRTdHJpbmcoU0FWRURfVEhFTUVTLCAiW10iKSkgfS5nZXRPck51bGwoKQogICAgICAgICAgICA/OiByZXR1cm4gZW1wdHlMaXN0KCkKICAgICAgICByZXR1cm4gKDAgdW50aWwganNvbi5sZW5ndGgoKSkubWFwTm90TnVsbCB7IGluZGV4IC0+CiAgICAgICAgICAgIHZhbCBpdGVtID0ganNvbi5vcHRKU09OT2JqZWN0KGluZGV4KSA/OiByZXR1cm5AbWFwTm90TnVsbCBudWxsCiAgICAgICAgICAgIHZhbCBpZCA9IGl0ZW0ub3B0U3RyaW5nKCJpZCIpLnRha2VJZiB7IGl0LmlzTm90QmxhbmsoKSB9ID86IHJldHVybkBtYXBOb3ROdWxsIG51bGwKICAgICAgICAgICAgdmFsIG5hbWUgPSBpdGVtLm9wdFN0cmluZygibmFtZSIpLnRha2VJZiB7IGl0LmlzTm90QmxhbmsoKSB9ID86IHJldHVybkBtYXBOb3ROdWxsIG51bGwKICAgICAgICAgICAgdmFsIGJhc2UgPSB3aGVuIChpdGVtLm9wdFN0cmluZygiYmFzZSIpKSB7CiAgICAgICAgICAgICAgICBBcHBUaGVtZS5ORU9OLm5hbWUgLT4gQXBwVGhlbWUuTkVPTgogICAgICAgICAgICAgICAgQXBwVGhlbWUuU09MQVJJUy5uYW1lIC0+IEFwcFRoZW1lLlNPTEFSSVMKICAgICAgICAgICAgICAgIGVsc2UgLT4gcmV0dXJuQG1hcE5vdE51bGwgbnVsbAogICAgICAgICAgICB9CiAgICAgICAgICAgIHZhbCB0b2tlbnMgPSBpdGVtLm9wdEpTT05PYmplY3QoInRva2VucyIpID86IHJldHVybkBtYXBOb3ROdWxsIG51bGwKICAgICAgICAgICAgU2F2ZWRBcHBUaGVtZShpZCwgbmFtZSwgYmFzZSwgVGhlbWVUb2tlbkNvZGVjLmRlY29kZSh0b2tlbnMsCiAgICAgICAgICAgICAgICBpZiAoYmFzZSA9PSBBcHBUaGVtZS5TT0xBUklTKSBTb2xhcmlzVG9rZW5zIGVsc2UgTmVvblRva2VucygpKSkKICAgICAgICB9CiAgICB9CgogICAgcHJpdmF0ZSBmdW4gcmVhZCgpOiBBcHBUaGVtZSB7CiAgICAgICAgLy8gVklWSUQgKGNvbG9yZnVsIGdyYWRpZW50KSBpcyB0aGUgZGVmYXVsdCBzdHlsZSBzaW5jZSB0aGUgcmVkZXNpZ247CiAgICAgICAgLy8gYSB0aGVtZSB0aGUgdXNlciBleHBsaWNpdGx5IHBpY2tlZCBpbiBTZXR0aW5ncyBpcyBzdGlsbCByZXNwZWN0ZWQuCiAgICAgICAgdmFsIHN0b3JlZCA9IHByZWZzLmdldFN0cmluZyhLRVksIEFwcFRoZW1lLlZJVklELm5hbWUpCiAgICAgICAgaWYgKHN0b3JlZCA9PSAiRklSRSIpIHJldHVybiBBcHBUaGVtZS5DTEFTU0lDCiAgICAgICAgcmV0dXJuIEFwcFRoZW1lLmVudHJpZXMuZmlyc3RPck51bGwgeyBpdC5uYW1lID09IHN0b3JlZCB9ID86IEFwcFRoZW1lLlZJVklECiAgICB9CgogICAgcHJpdmF0ZSBmdW4gcmVhZE1vZGUoKTogVGhlbWVNb2RlIHsKICAgICAgICB2YWwgc3RvcmVkID0gcHJlZnMuZ2V0U3RyaW5nKEtFWV9NT0RFLCBUaGVtZU1vZGUuREFSSy5uYW1lKQogICAgICAgIHJldHVybiBUaGVtZU1vZGUuZW50cmllcy5maXJzdE9yTnVsbCB7IGl0Lm5hbWUgPT0gc3RvcmVkIH0gPzogVGhlbWVNb2RlLkRBUksKICAgIH0KCiAgICBjb21wYW5pb24gb2JqZWN0IHsKICAgICAgICBwcml2YXRlIGNvbnN0IHZhbCBQUkVGUyA9ICJ1YWNfYXBwX3RoZW1lIgogICAgICAgIHByaXZhdGUgY29uc3QgdmFsIEtFWSA9ICJ0aGVtZSIKICAgICAgICBwcml2YXRlIGNvbnN0IHZhbCBLRVlfTU9ERSA9ICJ0aGVtZV9tb2RlIgogICAgICAgIHByaXZhdGUgY29uc3QgdmFsIFNBVkVEX1RIRU1FUyA9ICJzYXZlZF90aGVtZXMiCiAgICAgICAgcHJpdmF0ZSBjb25zdCB2YWwgU0FWRURfSUQgPSAic2F2ZWRfdGhlbWVfaWQiCiAgICAgICAgaW50ZXJuYWwgY29uc3QgdmFsIE1BWF9OQU1FX0xFTkdUSCA9IDQ4CgogICAgICAgIEBWb2xhdGlsZQogICAgICAgIHByaXZhdGUgdmFyIGluc3RhbmNlOiBBcHBUaGVtZVN0b3JlPyA9IG51bGwKCiAgICAgICAgZnVuIGdldChjb250ZXh0OiBDb250ZXh0KTogQXBwVGhlbWVTdG9yZSB7CiAgICAgICAgICAgIGluc3RhbmNlPy5sZXQgeyByZXR1cm4gaXQgfQogICAgICAgICAgICByZXR1cm4gc3luY2hyb25pemVkKHRoaXMpIHsKICAgICAgICAgICAgICAgIGluc3RhbmNlID86IEFwcFRoZW1lU3RvcmUoY29udGV4dC5hcHBsaWNhdGlvbkNvbnRleHQpLmFsc28gewogICAgICAgICAgICAgICAgICAgIGl0LmFwcGx5U2VsZWN0aW9uKGl0LnRoZW1lLnZhbHVlLCBpdC5zYXZlZFRoZW1lcy52YWx1ZS5maXJzdE9yTnVsbCB7IHNhdmVkIC0+CiAgICAgICAgICAgICAgICAgICAgICAgIHNhdmVkLmlkID09IGl0LnNlbGVjdGVkSWQudmFsdWUKICAgICAgICAgICAgICAgICAgICB9KQogICAgICAgICAgICAgICAgICAgIFVhY1RoZW1lU3RhdGUubW9kZSA9IGl0Lm1vZGUudmFsdWUKICAgICAgICAgICAgICAgICAgICBpbnN0YW5jZSA9IGl0CiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICB9Cn0KCg==
+package com.tipstopnetwork.app.ui.theme
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class AppTheme {
+    CLASSIC,
+    NEON,
+    SOLARIS,
+    VIVID,
+}
+
+/**
+ * Light/dark appearance mode (Phase 3). Independent of the [AppTheme] style:
+ * LIGHT only re-skins the default CLASSIC style with the light brand palette;
+ * NEON and SOLARIS are artistic dark themes and stay dark in every mode.
+ * SYSTEM follows the device dark-mode setting.
+ */
+enum class ThemeMode {
+    DARK,
+    LIGHT,
+    SYSTEM,
+}
+
+internal data class SavedAppTheme(
+    val id: String,
+    val name: String,
+    val base: AppTheme,
+    val tokens: NeonTokens,
+)
+
+class AppThemeStore private constructor(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val mutable = MutableStateFlow(read())
+    val theme: StateFlow<AppTheme> = mutable.asStateFlow()
+    private val mutableMode = MutableStateFlow(readMode())
+    val mode: StateFlow<ThemeMode> = mutableMode.asStateFlow()
+    private val mutableSaved = MutableStateFlow(readSaved())
+    internal val savedThemes = mutableSaved.asStateFlow()
+    private val mutableSelectedId = MutableStateFlow(prefs.getString(SAVED_ID, null)?.let { id ->
+        mutableSaved.value.firstOrNull { it.id == id && it.base == mutable.value }?.id
+    })
+    internal val selectedId = mutableSelectedId.asStateFlow()
+
+    fun set(theme: AppTheme) {
+        prefs.edit().putString(KEY, theme.name).remove(SAVED_ID).apply()
+        applySelection(theme, null)
+    }
+
+    /** Persists the light/dark [ThemeMode] and applies it immediately (no restart). */
+    fun setMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        mutableMode.value = mode
+        UacThemeState.mode = mode
+    }
+
+    internal fun selectSaved(id: String) {
+        val saved = mutableSaved.value.firstOrNull { it.id == id } ?: return
+        prefs.edit().putString(KEY, saved.base.name).putString(SAVED_ID, saved.id).apply()
+        applySelection(saved.base, saved)
+    }
+
+    internal fun saveTheme(name: String, base: AppTheme, tokens: NeonTokens): Boolean {
+        val title = name.trim()
+        if (title.isBlank() || title.length > MAX_NAME_LENGTH || base == AppTheme.CLASSIC ||
+            mutableSaved.value.any { it.name.equals(title, ignoreCase = true) }
+        ) return false
+        val saved = SavedAppTheme(UUID.randomUUID().toString(), title, base, tokens)
+        saveThemes(mutableSaved.value + saved, saved)
+        return true
+    }
+
+    internal fun updateSelectedTheme(tokens: NeonTokens) {
+        val current = mutableSaved.value.firstOrNull { it.id == mutableSelectedId.value } ?: return
+        val updated = current.copy(tokens = tokens)
+        saveThemes(mutableSaved.value.map { if (it.id == updated.id) updated else it }, updated)
+    }
+
+    private fun saveThemes(themes: List<SavedAppTheme>, selected: SavedAppTheme) {
+        val json = JSONArray()
+        for (item in themes) {
+            json.put(JSONObject().put("id", item.id).put("name", item.name)
+                .put("base", item.base.name).put("tokens", ThemeTokenCodec.encode(item.tokens)))
+        }
+        prefs.edit().putString(SAVED_THEMES, json.toString())
+            .putString(KEY, selected.base.name).putString(SAVED_ID, selected.id).apply()
+        mutableSaved.value = themes
+        applySelection(selected.base, selected)
+    }
+
+    private fun applySelection(theme: AppTheme, saved: SavedAppTheme?) {
+        val tokens = saved?.tokens
+        when (theme) {
+            AppTheme.NEON -> NeonLive.tokens = tokens ?: NeonTokens()
+            AppTheme.SOLARIS -> SolarisLive.tokens = tokens ?: SolarisTokens
+            AppTheme.CLASSIC -> Unit
+            AppTheme.VIVID -> Unit
+        }
+        mutable.value = theme
+        mutableSelectedId.value = saved?.id
+        UacThemeState.theme = theme
+    }
+
+    private fun readSaved(): List<SavedAppTheme> {
+        val json = runCatching { JSONArray(prefs.getString(SAVED_THEMES, "[]")) }.getOrNull()
+            ?: return emptyList()
+        return (0 until json.length()).mapNotNull { index ->
+            val item = json.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val base = when (item.optString("base")) {
+                AppTheme.NEON.name -> AppTheme.NEON
+                AppTheme.SOLARIS.name -> AppTheme.SOLARIS
+                else -> return@mapNotNull null
+            }
+            val tokens = item.optJSONObject("tokens") ?: return@mapNotNull null
+            SavedAppTheme(id, name, base, ThemeTokenCodec.decode(tokens,
+                if (base == AppTheme.SOLARIS) SolarisTokens else NeonTokens()))
+        }
+    }
+
+    private fun read(): AppTheme {
+        // VIVID (colorful gradient) is the default style since the redesign;
+        // a theme the user explicitly picked in Settings is still respected.
+        val stored = prefs.getString(KEY, AppTheme.VIVID.name)
+        if (stored == "FIRE") return AppTheme.CLASSIC
+        return AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.VIVID
+    }
+
+    private fun readMode(): ThemeMode {
+        val stored = prefs.getString(KEY_MODE, ThemeMode.DARK.name)
+        return ThemeMode.entries.firstOrNull { it.name == stored } ?: ThemeMode.DARK
+    }
+
+    companion object {
+        private const val PREFS = "uac_app_theme"
+        private const val KEY = "theme"
+        private const val KEY_MODE = "theme_mode"
+        private const val SAVED_THEMES = "saved_themes"
+        private const val SAVED_ID = "saved_theme_id"
+        internal const val MAX_NAME_LENGTH = 48
+
+        @Volatile
+        private var instance: AppThemeStore? = null
+
+        fun get(context: Context): AppThemeStore {
+            instance?.let { return it }
+            return synchronized(this) {
+                instance ?: AppThemeStore(context.applicationContext).also {
+                    it.applySelection(it.theme.value, it.savedThemes.value.firstOrNull { saved ->
+                        saved.id == it.selectedId.value
+                    })
+                    UacThemeState.mode = it.mode.value
+                    instance = it
+                }
+            }
+        }
+    }
+}
+
