@@ -154,6 +154,7 @@ private fun WgCard(title: String, content: @Composable androidx.compose.foundati
 
 @Composable
 internal fun WgSettingsPanel(onProtonClick: () -> Unit) {
+    val isPersian = LocalHomePersian.current
     val context = LocalContext.current
     val store = remember(context) { WgTunnelStore.get(context) }
     val library by store.library.collectAsStateWithLifecycle()
@@ -168,13 +169,13 @@ internal fun WgSettingsPanel(onProtonClick: () -> Unit) {
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
             }.getOrNull()
             if (text.isNullOrBlank()) {
-                notice = homeText("Could not read that file", "خواندن آن فایل ممکن نشد")
+                notice = wgNotice(isPersian, "Could not read that file", "خواندن آن فایل ممکن نشد")
             } else {
                 val added = runCatching { store.importText(text) }.getOrDefault(emptyList())
                 notice = if (added.isEmpty()) {
-                    homeText("No WireGuard config found in that file", "در آن فایل کانفیگ WireGuard پیدا نشد")
+                    wgNotice(isPersian, "No WireGuard config found in that file", "در آن فایل کانفیگ WireGuard پیدا نشد")
                 } else {
-                    homeText("${added.size} tunnel(s) added", "${added.size} تونل اضافه شد")
+                    wgNotice(isPersian, "${added.size} tunnel(s) added", "${added.size} تونل اضافه شد")
                 }
             }
         }
@@ -253,10 +254,10 @@ internal fun WgSettingsPanel(onProtonClick: () -> Unit) {
                     onClick = {
                         val added = runCatching { store.importText(importText) }.getOrDefault(emptyList())
                         notice = if (added.isEmpty()) {
-                            homeText("No WireGuard config found in that text", "در آن متن کانفیگ WireGuard پیدا نشد")
+                            wgNotice(isPersian, "No WireGuard config found in that text", "در آن متن کانفیگ WireGuard پیدا نشد")
                         } else {
                             importText = ""
-                            homeText("${added.size} tunnel(s) added", "${added.size} تونل اضافه شد")
+                            wgNotice(isPersian, "${added.size} tunnel(s) added", "${added.size} تونل اضافه شد")
                         }
                     },
                 ) {
@@ -347,6 +348,7 @@ private fun WgTunnelRow(
 
 @Composable
 private fun WindscribeCard() {
+    val isPersian = LocalHomePersian.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var account by remember { mutableStateOf(Windscribe.account(context)) }
@@ -364,15 +366,15 @@ private fun WindscribeCard() {
             is Windscribe.LoginResult.Ok -> {
                 account = result.account
                 captchaArt = null
-                message = homeText("Signed in; fetching servers…", "وارد شدید؛ دریافت سرورها…")
+                message = wgNotice(isPersian, "Signed in; fetching servers…", "وارد شدید؛ دریافت سرورها…")
                 scope.launch {
                     message = when (val sync = Windscribe.sync(context)) {
-                        is Windscribe.SyncResult.Ok -> homeText(
+                        is Windscribe.SyncResult.Ok -> wgNotice(isPersian, 
                             "${sync.count} Windscribe tunnels added",
                             "${sync.count} تونل Windscribe اضافه شد",
                         )
                         is Windscribe.SyncResult.Failed -> sync.message
-                        Windscribe.SyncResult.SignedOut -> homeText("Session expired", "نشست منقضی شد")
+                        Windscribe.SyncResult.SignedOut -> wgNotice(isPersian, "Session expired", "نشست منقضی شد")
                     }
                     busy = false
                 }
@@ -380,7 +382,7 @@ private fun WindscribeCard() {
             is Windscribe.LoginResult.Captcha -> {
                 captchaArt = result.art
                 captchaToken = result.token
-                message = result.error ?: homeText("Enter the captcha text", "متن تصویر را وارد کنید")
+                message = result.error ?: wgNotice(isPersian, "Enter the captcha text", "متن تصویر را وارد کنید")
                 busy = false
             }
             is Windscribe.LoginResult.Need2fa -> {
@@ -466,14 +468,14 @@ private fun WindscribeCard() {
                         busy = true
                         scope.launch {
                             message = when (val sync = Windscribe.sync(context)) {
-                                is Windscribe.SyncResult.Ok -> homeText(
+                                is Windscribe.SyncResult.Ok -> wgNotice(isPersian, 
                                     "${sync.count} Windscribe tunnels added",
                                     "${sync.count} تونل Windscribe اضافه شد",
                                 )
                                 is Windscribe.SyncResult.Failed -> sync.message
                                 Windscribe.SyncResult.SignedOut -> {
                                     account = null
-                                    homeText("Session expired", "نشست منقضی شد")
+                                    wgNotice(isPersian, "Session expired", "نشست منقضی شد")
                                 }
                             }
                             busy = false
@@ -509,3 +511,8 @@ private fun WindscribeCard() {
         }
     }
 }
+
+/** homeText is @Composable; activity-result callbacks, click handlers and
+ * coroutines use this plain variant with the language captured in composition. */
+private fun wgNotice(isPersian: Boolean, english: String, persian: String): String =
+    if (isPersian) localizePersian(persian) else english
