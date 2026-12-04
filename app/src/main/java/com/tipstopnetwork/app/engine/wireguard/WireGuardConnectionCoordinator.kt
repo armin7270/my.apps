@@ -25,7 +25,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class WgNoTunnelException : IllegalStateException("هنوز هیچ کانفیگ WireGuard اضافه نشده است")
+class WgNoTunnelException : IllegalStateException(
+    "هنوز هیچ کانفیگ WireGuard اضافه نشده است؛ از منوی کناری «تنظیمات WireGuard» یک کانفیگ وارد کنید یا WARP بسازید",
+)
 
 /**
  * WireGuard engine: Xray's userspace WireGuard outbound behind a loopback SOCKS, TUN -> hev/zeptun

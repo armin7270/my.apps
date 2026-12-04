@@ -34,6 +34,7 @@ import com.tipstopnetwork.app.engine.wireguard.WgPhase
 import com.tipstopnetwork.app.engine.wireguard.WgStatusStore
 import com.tipstopnetwork.app.engine.wireguard.WireGuardConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
+import com.tipstopnetwork.app.engine.geph.GephMissingException
 import com.tipstopnetwork.app.engine.geph.GephPhase
 import com.tipstopnetwork.app.engine.geph.GephStatusStore
 import com.tipstopnetwork.app.engine.foxy.FoxyConnectionCoordinator
@@ -637,9 +638,24 @@ class UacVpnService : VpnService() {
             } catch (error: Throwable) {
                 if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
-                if (error is TunBackendStartException) {
+                // A failed connect must always tell the user why (the upstream build
+                // toasts the reason for every engine). Native/linkage failures carry no
+                // message at all, so fall back to a plain bilingual explanation instead
+                // of leaving a blank FAILED state the user reads as "does not work".
+                val toastReason = when {
+                    error is TunBackendStartException -> error.message
+                    activeEngine.isFoxy -> FoxyErrors.persian(error)
+                    activeEngine.isGeph && error is GephMissingException ->
+                        "هسته‌ی Geph داخل این نسخه نیست. نسخه‌ی کامل را نصب کن."
+                    activeEngine.isWireGuard || activeEngine.isGeph ->
+                        error.message.orEmpty().ifBlank { "اتصال ناموفق بود" }
+                    else -> null
+                }
+                if (!toastReason.isNullOrBlank()) {
                     withContext(Dispatchers.Main) {
-                        android.widget.Toast.makeText(this@UacVpnService, error.message, android.widget.Toast.LENGTH_LONG).show()
+                        runCatching {
+                            android.widget.Toast.makeText(this@UacVpnService, toastReason, android.widget.Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
                 if (activeEngine.isTor) {
@@ -652,10 +668,20 @@ class UacVpnService : VpnService() {
                     DirectStatusStore.update(DirectPhase.FAILED, 0, error.message.orEmpty().ifBlank { "UAC Direct connect failed" })
                 }
                 if (activeEngine.isWireGuard) {
-                    WgStatusStore.update { it.copy(phase = WgPhase.FAILED, detail = error.message.orEmpty().take(160)) }
+                    WgStatusStore.update {
+                        it.copy(
+                            phase = WgPhase.FAILED,
+                            detail = error.message.orEmpty().ifBlank { "WireGuard connect failed" }.take(160),
+                        )
+                    }
                 }
                 if (activeEngine.isGeph) {
-                    GephStatusStore.update { it.copy(phase = GephPhase.FAILED, detail = error.message.orEmpty().take(160)) }
+                    val detail = if (error is GephMissingException) {
+                        "هسته‌ی Geph داخل این نسخه نیست. نسخه‌ی کامل را نصب کن."
+                    } else {
+                        error.message.orEmpty().ifBlank { "Geph connect failed" }
+                    }
+                    GephStatusStore.update { it.copy(phase = GephPhase.FAILED, detail = detail.take(160)) }
                 }
                 if (activeEngine.isFoxy) {
                     val reason = FoxyErrors.persian(error)

@@ -3,8 +3,8 @@ package com.tipstopnetwork.app.vpn
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import androidx.annotation.Keep
-import com.tipstopnetwork.app.engine.tor.HevSocks5Tunnel
+import com.uacspoofer.mobile.engine.tor.HevSocks5Tunnel
+import com.uacspoofer.mobile.vpn.ZeptunNative
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.settings.TunBackend
@@ -101,7 +101,9 @@ internal class SocksTunRelay {
     @Synchronized
     fun isRunning(): Boolean = when (active) {
         TunBackend.HEV -> runCatching { HevSocks5Tunnel.TProxyIsRunning() }.getOrDefault(false)
-        TunBackend.ZEPTUN -> ZeptunNative.status(handle) == 1
+        // Guarded like HEV: a native-side failure must read as "not running", never
+        // escape as an Error into the watchdog/stats callers.
+        TunBackend.ZEPTUN -> runCatching { ZeptunNative.status(handle) == 1 }.getOrDefault(false)
         null -> false
     }
 
@@ -129,9 +131,11 @@ internal class SocksTunRelay {
         if (handle != 0L) {
             val stopping = handle
             handle = 0L
-            ZeptunNative.stop(stopping)
+            // Cleanup must never throw: stop() is called from teardown paths that are
+            // not all guarded, and a native Error here would take the process down.
+            runCatching { ZeptunNative.stop(stopping) }
         }
-        if (backend == TunBackend.HEV) HevSocks5Tunnel.TProxyStopService()
+        if (backend == TunBackend.HEV) runCatching { HevSocks5Tunnel.TProxyStopService() }
         if (backend != null) AppLogRepository.info(LogSource.TUN, "[TUN] ${backend.label} stopped")
     }
 
@@ -157,16 +161,4 @@ internal class SocksTunRelay {
             check(input.read() == 5 && input.read() == 0) { "Local SOCKS greeting failed" }
         }
     }
-}
-
-@Keep
-private object ZeptunNative {
-    init {
-        System.loadLibrary("zeptun-jni")
-    }
-
-    external fun start(service: VpnService, fd: Int, config: String): Long
-    external fun status(handle: Long): Int
-    external fun stats(handle: Long): LongArray?
-    external fun stop(handle: Long)
 }

@@ -331,6 +331,9 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isTor -> "UAC TOR BRIDGE"
                     engineMode.isPow -> "UAC PoW"
                     engineMode.isDirect -> "UAC DIRECT"
+                    engineMode.isFoxy -> "FIREFOX VPN"
+                    engineMode.isWireGuard -> "WIREGUARD"
+                    engineMode.isGeph -> "GEPH"
                     else -> "XRAY ENGINE"
                 },
             ),

@@ -153,7 +153,10 @@ internal fun EngineSwitchRail(
     val active = pending ?: selected
     val visibleModes = EngineMode.entries
     val tuned = styleTokens()
-    val width: Dp = if (tuned != null) neonDp(compact, 46f, 42f, tuned.railWidth) else if (compact) 42.dp else 46.dp
+    // Non-tuned (Classic/Vivid) rail widened from 46dp: at the old width the selected
+    // engine's name — the only place the rail shows a name — was ellipsized
+    // ("WireGua…"), so the engines could not be told apart by name.
+    val width: Dp = if (tuned != null) neonDp(compact, 46f, 42f, tuned.railWidth) else if (compact) 52.dp else 56.dp
     val small: Dp = if (tuned != null) neonDp(compact, 38f, 34f, tuned.railItem) else if (compact) 34.dp else 38.dp
     val big: Dp = if (tuned != null) neonDp(compact, 56f, 50f, tuned.railItemOn) else if (compact) 50.dp else 56.dp
     val gap = tuned?.railGap?.dp ?: 4.dp
