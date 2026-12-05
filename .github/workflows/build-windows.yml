@@ -85,10 +85,11 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          $rel = Invoke-RestMethod 'https://api.github.com/repos/hufrea/ByeDPI/releases/latest' -Headers @{ 'User-Agent' = 'tipstopnetwork-ci' }
-          $asset = $rel.assets | Where-Object { $_.name -match 'win.*\.zip$|windows.*\.zip$' } | Select-Object -First 1
-          if (-not $asset) { Write-Warning 'No ByeDPI Windows zip asset found; continuing without ciadpi.exe'; exit 0 }
-          Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\byedpi.zip"
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-x86_64-w64.zip'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\byedpi.zip"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\byedpi.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '70d2c94147193cb915f9c6eb5144b8d404dacbcfa90bda2383b6b211afafa456') { throw "ByeDPI archive checksum mismatch: $hash" }
           Expand-Archive "$env:RUNNER_TEMP\byedpi.zip" -DestinationPath "$env:RUNNER_TEMP\byedpi" -Force
           $exe = Get-ChildItem "$env:RUNNER_TEMP\byedpi" -Recurse -Filter 'ciadpi.exe' | Select-Object -First 1
           if ($exe) { Copy-Item $exe.FullName 'engines-bundle\engines\ciadpi.exe' -Force; Write-Host "Bundled $($exe.FullName)" }
@@ -149,11 +150,49 @@ jobs:
           }
           Get-ChildItem 'engines-bundle\engines\tor'
 
+      # ── PoW Psiphon inner hop (engine: UAC PoW chain/psiphon modes) ────
+      # Same approach as UAC-SNI-Spoofer-Windows 1.1.3: uac-psiphon.exe is
+      # BUILT from the reference repo's pow_helper/ (Psiphon tunnel-core
+      # pinned by its go.mod). Server entries are our own Android app's
+      # asset from this repo (byte-identical to the reference app's file).
+      - name: "Build uac-psiphon.exe (Psiphon tunnel-core, pinned) + server entries"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch 1.1.3 https://github.com/Floxu1/UAC-SNI-Spoofer-Windows.git "$env:RUNNER_TEMP\uac-win"
+          $mod = Get-Content "$env:RUNNER_TEMP\uac-win\pow_helper\go.mod" -Raw
+          if ($mod -notmatch 'github\.com/Psiphon-Labs/psiphon-tunnel-core\s+(\S+)') { throw 'Psiphon pin not found in pow_helper/go.mod' }
+          $pin = $Matches[1]
+          Push-Location "$env:RUNNER_TEMP\uac-win\pow_helper"
+          $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+          go build -mod=readonly -trimpath -ldflags '-s -w' -o "$env:GITHUB_WORKSPACE\windows\engines-bundle\engines\uac-psiphon.exe" .
+          Pop-Location
+          $rev = & 'engines-bundle\engines\uac-psiphon.exe' -revision
+          if ($rev -ne $pin) { throw "uac-psiphon revision mismatch: built $rev, pinned $pin" }
+          Copy-Item '..\app\src\main\assets\server_entries.txt' 'engines-bundle\engines\pow_server_entries.txt' -Force
+          Get-FileHash 'engines-bundle\engines\uac-psiphon.exe','engines-bundle\engines\pow_server_entries.txt' -Algorithm SHA256
+
+      # ── TUN frontend (upstream sing-box, pinned as in UAC 1.1.3) ───────
+      - name: "Download sing-box.exe 1.13.14 (TUN frontend, pinned)"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/SagerNet/sing-box/releases/download/v1.13.14/sing-box-1.13.14-windows-amd64.zip'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\sing-box.zip"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\sing-box.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'f580782c6dd10f7691c66cea1d7c421813c5fbf7e305d1ee7ce0c3a40d196341') { throw "sing-box archive checksum mismatch: $hash" }
+          Expand-Archive "$env:RUNNER_TEMP\sing-box.zip" -DestinationPath "$env:RUNNER_TEMP\sing-box" -Force
+          $dir = Get-ChildItem "$env:RUNNER_TEMP\sing-box" -Directory | Select-Object -First 1
+          Copy-Item "$($dir.FullName)\sing-box.exe" 'engines-bundle\engines\sing-box.exe' -Force
+          Copy-Item "$($dir.FullName)\libcronet.dll" 'engines-bundle\engines\libcronet.dll' -Force
+          Copy-Item "$($dir.FullName)\LICENSE" 'engines-bundle\engines\sing-box-LICENSE' -Force
+          Get-FileHash 'engines-bundle\engines\sing-box.exe' -Algorithm SHA256
+
       - name: Verify engines bundle
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','geph5-client.exe','foxybox.exe','tor\tor.exe','tor\lyrebird.exe') {
+          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','geph5-client.exe','foxybox.exe','tor\tor.exe','tor\lyrebird.exe','uac-psiphon.exe','pow_server_entries.txt','sing-box.exe','libcronet.dll') {
             if (-not (Test-Path "engines-bundle\engines\$f")) { throw "Missing bundled core: $f" }
           }
           Get-ChildItem 'engines-bundle\engines' -Recurse | Select-Object FullName, Length
