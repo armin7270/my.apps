@@ -66,28 +66,24 @@ compose.desktop {
         }
 
         nativeDistributions {
-            // jpackage under the hood — must run on a Windows machine/runner
-            // to produce .exe / .msi (see build-windows.yml).
-            targetFormats(TargetFormat.Exe, TargetFormat.Msi)
+            // App image ONLY. The end-user installer is built by Inno Setup
+            // (installer/TipsTopNetwork.iss, driven from build-windows.yml)
+            // from the distributable that :desktop:createReleaseDistributable
+            // produces under build/compose/binaries/main-release/app/.
+            // The old jpackage/WiX Exe+Msi installer was retired: its
+            // per-user install frequently produced no desktop shortcut and
+            // could leave a registered-but-incomplete install behind.
+            // The release ProGuard pipeline feeds this distributable exactly
+            // as it fed packageReleaseExe (same release app artifact).
+            targetFormats(TargetFormat.AppImage)
             packageName = "TipsTopNetwork"
             packageVersion = "2.0.0"
             description = "TipsTopNetwork — Windows desktop client (all 7 engines)"
             vendor = "TipsTopNetwork"
             modules("java.net.http", "jdk.crypto.ec")
-            windows {
-                // Start-menu group + entry.
-                menuGroup = "TipsTopNetwork"
-                menu = true
-                // Desktop shortcut: creates a shortcut on the user's desktop
-                // during install (jpackage --win-shortcut).
-                shortcut = true
-                // Per-user install (no admin prompt), stable identity so new
-                // versions upgrade in place instead of side-by-side installs.
-                perUserInstall = true
-                dirChooser = true
-                upgradeUuid = "b8f4c1a2-7d3e-4f5a-9c6b-2e8d1a0f3b57"
-                // iconFile.set(project.file("src/main/resources/icon.ico"))
-            }
+            // No windows { } block anymore: shortcuts, Start-menu group,
+            // per-user install and uninstall are all defined explicitly in
+            // the Inno Setup script, not by jpackage/WiX.
         }
     }
 }
