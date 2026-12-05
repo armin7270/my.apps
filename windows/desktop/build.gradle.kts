@@ -47,6 +47,14 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // BouncyCastle: Ed25519 key generation for Proton VPN, identical to the
+    // Android app (which pins the 1.78.1 jdk18on line via bcpkix).
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    // JNA: registry access via Advapi32Util/WinReg (jna-platform). The v2
+    // SystemProxy (core/) shells out to reg.exe instead, but these stay
+    // declared so any JNA-referencing source compiles.
+    implementation("net.java.dev.jna:jna:5.14.0")
+    implementation("net.java.dev.jna:jna-platform:5.14.0")
 }
 
 compose.desktop {

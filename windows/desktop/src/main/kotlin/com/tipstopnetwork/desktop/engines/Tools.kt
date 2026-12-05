@@ -78,7 +78,7 @@ object CleanIpScanner {
             tls.close()
             if (n <= 0) return null
             val text = String(buf, 0, n, Charsets.UTF_8)
-            val ms = (System.nanoTime() - started) / 1_000_000.0
+            val ms = (System.nanoTime() - started) / 1_000_000
             val colo = Regex("colo=([A-Z]+)").find(text)?.groupValues?.get(1) ?: ""
             if (text.contains("fl=") || text.startsWith("HTTP/")) ms to colo else null
         } catch (e: Exception) {
@@ -93,7 +93,7 @@ object CleanIpScanner {
                 var colo = ""
                 repeat(rounds) {
                     val r = withContext(Dispatchers.IO) { probeOnce(ip, sni) }
-                    if (r != null) { samples += r.first; if (r.second.isNotEmpty()) colo = r.second }
+                    if (r != null) { samples += r.first.toDouble(); if (r.second.isNotEmpty()) colo = r.second }
                 }
                 if (samples.isEmpty()) {
                     Result(ip, 0.0, Double.POSITIVE_INFINITY, "", 0)

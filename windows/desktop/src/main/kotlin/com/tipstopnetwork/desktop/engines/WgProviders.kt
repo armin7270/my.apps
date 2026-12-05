@@ -1,6 +1,7 @@
 package com.tipstopnetwork.desktop.engines
 
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.bouncycastle.math.ec.rfc8032.Ed25519
 import com.tipstopnetwork.desktop.net.Http
 import com.tipstopnetwork.desktop.store.WgTunnel
 
@@ -88,18 +90,15 @@ object ProtonClient {
     }
 
     fun generateEdKey(): EdKey {
-        val kpg = java.security.KeyPairGenerator.getInstance("Ed25519")
-        val kp = kpg.generateKeyPair()
-        val priv = kp.private as java.security.interfaces.EdECPrivateKey
-        val pub = kp.public as java.security.interfaces.EdECPublicKey
-        val seed = priv.seed.get()
-        // Raw Ed25519 public key = little-endian y, top bit = x odd.
-        val y = pub.point.y.toByteArray() // big-endian signed
-        val raw = ByteArray(32)
-        val rev = y.reversedArray()
-        System.arraycopy(rev, 0, raw, 0, minOf(32, rev.size))
-        if (pub.point.isXOdd) raw[31] = (raw[31].toInt() or 0x80).toByte()
-        return EdKey(seed, raw)
+        // Exactly the Android implementation (ProtonVpn.Keys): a random
+        // 32-byte seed, public key derived with BouncyCastle's Ed25519.
+        // (The JDK's EdECPrivateKey seed access did not resolve under the
+        // CI Kotlin/JDK combo, and the JDK cannot derive an Ed25519 public
+        // key from a private key anyway — BC matches Android byte-for-byte.)
+        val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val pub = ByteArray(Ed25519.PUBLIC_KEY_SIZE)
+        Ed25519.generatePublicKey(seed, 0, pub, 0)
+        return EdKey(seed, pub)
     }
 
     fun fetchTunnels(cookie: String, uid: String, key: EdKey): List<WgTunnel> {
