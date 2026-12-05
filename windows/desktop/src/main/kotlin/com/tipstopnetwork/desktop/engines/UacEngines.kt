@@ -223,8 +223,7 @@ class UacDirectEngineController : EngineController(DesktopEngine.UAC_DIRECT) {
 /**
  * Engine 3 — UAC PoW. Android's PoW is NOT an Xray strategy: it is the
  * proprietary Aether core (WARP MASQUE/WireGuard/gool) chained with
- * Psiphon. Neither native core has a Windows build anywhere, so the
- * desktop reproduces the architecture from public equivalents:
+ * Psiphon. The desktop reproduces the architecture from public equivalents:
  *
  *  - exit "warp" (default): the WARP hop exactly — Cloudflare registration
  *    (WarpClient, same POST as Android) → WireGuard via Xray. Fully working.
@@ -234,9 +233,21 @@ class UacDirectEngineController : EngineController(DesktopEngine.UAC_DIRECT) {
  *    for its own UI port; here the app port keeps one system-proxy target).
  *  - exit "psiphon": Psiphon direct with SplitTunnelRegions [IR].
  *
- * Chain/psiphon need a psiphon-tunnel-core executable: drop
- * `psiphon-tunnel-core.exe` into the app cores folder (see report). When
- * it is absent the engine says so instead of pretending to connect.
+ * The Psiphon inner hop follows UAC-SNI-Spoofer-Windows 1.1.3 (the
+ * original author's own desktop port): a small Go helper built from
+ * Psiphon-Labs/psiphon-tunnel-core (pinned by CI — see the report),
+ * invoked exactly like the reference app invokes its uac-psiphon.exe:
+ *   uac-psiphon.exe -config <json> -serverList <entries> [-meekOnly]
+ * The server entries are the same embedded entries file the Android app
+ * ships (assets/server_entries.txt, staged by CI as
+ * pow_server_entries.txt) — without them Psiphon has no servers to dial,
+ * because the config deliberately carries no RemoteServerListURL.
+ * -meekOnly (direct mode) makes the helper keep only cloudflare/fastly
+ * fronted entries, mirroring the mobile meek-front filter. A manually
+ * dropped `psiphon-tunnel-core.exe` is accepted as a fallback binary,
+ * but it only understands -config, so the entries flags are skipped
+ * for it. When no helper is bundled the engine says so instead of
+ * pretending to connect.
  */
 class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
     override suspend fun connect(): EngineSession {
@@ -262,12 +273,28 @@ class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
     }
 
     private suspend fun connectPsiphon(chained: Boolean): EngineSession {
-        val psiphonExe = runCatching { CorePaths.extractCore("psiphon-tunnel-core.exe") }.getOrNull()
+        // Prefer the CI-built helper (1.1.3 approach); accept a manually
+        // dropped psiphon-tunnel-core.exe as a fallback (see class docs).
+        val helperName = listOf("uac-psiphon.exe", "psiphon-tunnel-core.exe")
+            .firstOrNull { name -> runCatching { CorePaths.extractCore(name) }.isSuccess }
             ?: fail(
-                "The Psiphon core is not bundled in this build: Android's PoW chains the closed Aether core with Psiphon, " +
-                    "and Psiphon ships no standalone Windows core binary. Place psiphon-tunnel-core.exe in the app cores folder " +
-                    "(${CorePaths.coresDir.absolutePath}) or use the WARP exit mode, which is fully working."
+                "The Psiphon core is not bundled in this build. Reinstall TipsTopNetwork (the CI build bundles " +
+                    "uac-psiphon.exe, built from the pinned Psiphon tunnel-core), or place uac-psiphon.exe / " +
+                    "psiphon-tunnel-core.exe in the app cores folder (${CorePaths.coresDir.absolutePath}), " +
+                    "or use the WARP exit mode, which is fully working."
             )
+        val psiphonExe = CorePaths.extractCore(helperName)
+        val isUacHelper = helperName == "uac-psiphon.exe"
+        // Embedded server entries (identical to the Android app's asset).
+        // The stock fallback binary embeds its own entries, so a missing
+        // file is only fatal for the uac helper.
+        val entriesFile = runCatching { CorePaths.extractCore("pow_server_entries.txt") }.getOrNull()
+        if (isUacHelper && entriesFile == null) {
+            fail(
+                "The Psiphon server entries (pow_server_entries.txt) are not bundled in this build, " +
+                    "so Psiphon has no servers to connect to. Reinstall TipsTopNetwork from the latest CI build."
+            )
+        }
         val procs = mutableListOf<CoreProcess>()
         if (chained) {
             val warpSession = connectWarp(CHAIN_SOCKS_PORT)
@@ -276,7 +303,14 @@ class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
         val dataDir = File(CorePaths.dataDir, "psiphon").apply { mkdirs() }
         val cfgFile = File(CorePaths.runDir, "psiphon.json")
         cfgFile.writeText(PowPsiphonConfig.build(socksPort, dataDir, upstream = chained))
-        val proc = ProcessRunner.start("psiphon", psiphonExe, listOf("-config", cfgFile.absolutePath), dataDir)
+        val args = mutableListOf("-config", cfgFile.absolutePath)
+        if (isUacHelper) {
+            args += listOf("-serverList", entriesFile!!.absolutePath)
+            // Direct mode: keep only cloudflare/fastly-fronted entries —
+            // the same filter the helper applies for the mobile meek mode.
+            if (!chained) args += "-meekOnly"
+        }
+        val proc = ProcessRunner.start("psiphon", psiphonExe, args, dataDir)
         procs += proc
         val ok = SocksHealth.awaitSocks(socksPort, timeoutMs = 120_000, proc = proc)
         if (!ok) {
@@ -303,16 +337,22 @@ class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
     }
 }
 
-/** Psiphon config JSON — Android PowPsiphonProtocols.buildConfig, verbatim constants. */
+/** Psiphon config JSON — Android PowPsiphonProtocols.buildConfig constants; strategy keys per UAC-SNI-Spoofer-Windows 1.1.3. */
 object PowPsiphonConfig {
     private const val REMOTE_SERVER_LIST_SIGNATURE_PUBLIC_KEY =
         "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
 
+    /**
+     * Strategy keys follow UAC-SNI-Spoofer-Windows 1.1.3's psiphon_config()
+     * (itself a mirror of Android's PowPsiphonProtocols strategies):
+     * chained mode = strategy A (domain-fronted first, meek host names,
+     * latency multiplier); direct mode = the meek-only branch (90 s
+     * establish window, no alternate-DNS preference, IR split tunnel).
+     */
     fun build(socksPort: Int, dataDir: File, upstream: Boolean): String = buildJsonObject {
         put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
         put("SponsorId", "1111111111111111")
         put("EgressRegion", "")
-        put("EstablishTunnelTimeoutSeconds", 60)
         put("DataDirectory", dataDir.absolutePath.replace('\\', '/'))
         put("ClientVersion", "1")
         put("TunnelProtocol", "")
@@ -325,18 +365,42 @@ object PowPsiphonConfig {
         put("DeviceRegion", "IR")
         put("ConnectionWorkerPoolSize", 12)
         put("EmitDiagnosticNotices", true)
-        putJsonArray("DNSResolverPreferredAlternateServers") {
-            add(JsonPrimitive("208.67.222.222:5353")); add(JsonPrimitive("9.9.9.9:9953")); add(JsonPrimitive("208.67.220.220:5353"))
-        }
-        put("DNSResolverPreferAlternateServerProbability", 1.0)
-        put("DNSResolverAttemptsPerPreferredServer", 2)
+        // Head start for the last server that worked (1.1.3: 1500 ms).
+        put("EstablishTunnelServerAffinityGracePeriodMilliseconds", 1500)
         if (upstream) {
+            put("EstablishTunnelTimeoutSeconds", 40)
+            putJsonArray("DNSResolverPreferredAlternateServers") {
+                add(JsonPrimitive("208.67.222.222:5353")); add(JsonPrimitive("9.9.9.9:9953")); add(JsonPrimitive("208.67.220.220:5353"))
+            }
+            put("DNSResolverPreferAlternateServerProbability", 1.0)
+            put("DNSResolverAttemptsPerPreferredServer", 2)
             put("UpstreamProxyURL", "socks5://127.0.0.1:${UacPowEngineController.CHAIN_SOCKS_PORT}")
+            // Strategy A: fronted protocols first, in this order; all of
+            // them are chainable over the WARP SOCKS hop.
+            putJsonArray("InitialLimitTunnelProtocols") {
+                add(JsonPrimitive("FRONTED-MEEK-OSSH")); add(JsonPrimitive("FRONTED-MEEK-HTTP-OSSH")); add(JsonPrimitive("FRONTED-MEEK-QUIC-OSSH"))
+            }
+            put("InitialLimitTunnelProtocolsCandidateCount", 24)
+            putJsonArray("LimitTunnelProtocols") {
+                add(JsonPrimitive("FRONTED-MEEK-OSSH")); add(JsonPrimitive("FRONTED-MEEK-HTTP-OSSH")); add(JsonPrimitive("FRONTED-MEEK-QUIC-OSSH"))
+            }
+            put("NetworkLatencyMultiplier", 1.5)
+            put("MeekTransformedHostName", "cdnjs.cloudflare.com")
+            put("MeekSNIServerName", "cdnjs.cloudflare.com")
         } else {
+            put("EstablishTunnelTimeoutSeconds", 90)
+            put("DNSResolverPreferAlternateServerProbability", 0.0)
+            put("DNSResolverAttemptsPerPreferredServer", 2)
             putJsonArray("SplitTunnelRegions") { add(JsonPrimitive("IR")) }
             putJsonArray("LimitTunnelProtocols") {
                 add(JsonPrimitive("FRONTED-MEEK-OSSH")); add(JsonPrimitive("FRONTED-MEEK-HTTP-OSSH"))
             }
+            putJsonArray("InitialLimitTunnelProtocols") {
+                add(JsonPrimitive("FRONTED-MEEK-OSSH")); add(JsonPrimitive("FRONTED-MEEK-HTTP-OSSH"))
+            }
+            put("InitialLimitTunnelProtocolsCandidateCount", 16)
+            put("MeekTransformedHostName", "cdnjs.cloudflare.com")
+            put("MeekSNIServerName", "cdnjs.cloudflare.com")
         }
         put("InproxyEnabled", false)
         put("InproxyAllowClient", false)

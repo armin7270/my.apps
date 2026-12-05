@@ -60,6 +60,11 @@ data class AppState(
     val foxyUseMasque: Boolean = true,
     // UAC PoW exit mode: warp | chain (Psiphon over WARP) | psiphon (direct)
     val powExitMode: String = "warp",
+    // TUN mode (sing-box frontend, needs administrator + bundled sing-box.exe):
+    // captures all traffic into the active engine's SOCKS instead of setting
+    // the Windows system proxy. Bypass list = process exe names, one per line.
+    val tunMode: Boolean = false,
+    val bypassProcesses: String = "",
     // Mozilla VPN (paid) path inside Foxy
     val mozTokenEnc: String = "",
     val mozDeviceWgId: String = "",

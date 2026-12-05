@@ -526,6 +526,35 @@ fun SettingsPage(darkTheme: Boolean, onToggleTheme: () -> Unit) {
             }) { Text("Save port") }
             Text("Default 10808, same as Android. The Windows system proxy is pointed at this port while connected and restored on disconnect.", fontSize = 11.sp, color = BrandColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
         }
+        SectionCard("TUN mode (system-wide capture)") {
+            var tun by remember { mutableStateOf(st.tunMode) }
+            var bypass by remember { mutableStateOf(st.bypassProcesses) }
+            Row {
+                androidx.compose.material3.Checkbox(checked = tun, onCheckedChange = {
+                    tun = it
+                    AppStore.update { s -> s.copy(tunMode = it) }
+                    version++
+                })
+                Text("Route ALL traffic through a TUN adapter (sing-box) instead of the Windows system proxy", fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+            }
+            Text(
+                "Covers apps and games that ignore the system proxy (TCP + UDP). Needs administrator rights: " +
+                    "restart the app as administrator before connecting, and keep the bundled sing-box.exe. " +
+                    "Ping stays direct, Iranian/private traffic follows the engine's own routing, and the engine cores always stay direct.",
+                fontSize = 11.sp, color = BrandColors.TextMuted,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                bypass, { bypass = it },
+                label = { Text("Bypass processes — direct, one .exe per line (e.g. steam.exe)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                AppStore.update { s -> s.copy(bypassProcesses = bypass) }
+                version++
+            }) { Text("Save bypass list") }
+        }
         SectionCard("Data") {
             Text("App data folder: ${com.tipstopnetwork.desktop.core.CorePaths.dataDir.absolutePath}", fontSize = 11.sp, color = BrandColors.TextMuted)
             Text("Bundled cores are extracted to the cores subfolder on first use. Secrets are stored AES-256-GCM encrypted with a machine-local key.", fontSize = 11.sp, color = BrandColors.TextMuted)

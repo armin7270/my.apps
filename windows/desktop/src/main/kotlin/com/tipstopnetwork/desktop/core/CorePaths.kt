@@ -26,7 +26,9 @@ object CorePaths {
     /** Resource paths (relative to /engines/) known to CI's bundle layout. */
     private val knownResources = listOf(
         "xray.exe", "geoip.dat", "geosite.dat",
-        "geph5-client.exe", "foxybox.exe",
+        "geph5-client.exe", "foxybox.exe", "ciadpi.exe",
+        "uac-psiphon.exe", "pow_server_entries.txt",
+        "sing-box.exe", "libcronet.dll",
         "tor/tor.exe", "tor/lyrebird.exe", "tor/geoip", "tor/geoip6",
     )
 

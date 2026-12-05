@@ -49,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.tipstopnetwork.desktop.core.SystemProxy
+import com.tipstopnetwork.desktop.core.TunFrontend
 import com.tipstopnetwork.desktop.engines.EngineSession
 import com.tipstopnetwork.desktop.engines.controllerFor
 import com.tipstopnetwork.desktop.model.ConnectionStatus
@@ -90,12 +91,27 @@ object ConnectionManager {
         try {
             val s = controller.connect()
             session = s
-            withContext(Dispatchers.IO) { SystemProxy.set(s.socksPort) }
+            val tun = AppStore.state.tunMode
+            if (tun) {
+                // TUN mode replaces the system proxy: sing-box captures
+                // all traffic into the engine's verified SOCKS. A TUN
+                // failure fails the whole connect (outer catch tears the
+                // session down) — never a silent fallback.
+                val bypass = AppStore.state.bypassProcesses
+                    .split('\n', ',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+                withContext(Dispatchers.IO) { TunFrontend.start(s.socksPort, bypass) }
+            } else {
+                withContext(Dispatchers.IO) { SystemProxy.set(s.socksPort) }
+            }
             // The elapsed timer starts at the verified connection — the
             // controller returned only after real traffic passed through.
             startedAtMs = System.currentTimeMillis()
             status = ConnectionStatus.CONNECTED
-            message = "Connected via ${engine.displayName} — system proxy 127.0.0.1:${s.socksPort}"
+            message = if (tun) {
+                "Connected via ${engine.displayName} — TUN mode (all traffic via 127.0.0.1:${s.socksPort})"
+            } else {
+                "Connected via ${engine.displayName} — system proxy 127.0.0.1:${s.socksPort}"
+            }
         } catch (e: Exception) {
             // A failed connect must leave nothing behind: no half-started
             // session and never a system proxy pointing at a dead port.
@@ -103,6 +119,7 @@ object ConnectionManager {
             // after success above, and clear() is a no-op if never set.)
             session?.stop()
             session = null
+            runCatching { TunFrontend.stop() }
             runCatching { SystemProxy.clear() }
             status = ConnectionStatus.ERROR
             message = e.message ?: "Connection failed"
@@ -112,6 +129,7 @@ object ConnectionManager {
     fun disconnect() {
         session?.stop()
         session = null
+        runCatching { TunFrontend.stop() }
         // clear() restores the pre-connect proxy values and is a no-op
         // when no proxy was ever set — safe to call from every state, so
         // no failure path can strand the system proxy on a dead port.
@@ -122,6 +140,7 @@ object ConnectionManager {
 
     fun shutdown() {
         session?.stop()
+        runCatching { TunFrontend.stop() }
         runCatching { SystemProxy.clear() }
     }
 }
@@ -303,7 +322,7 @@ private fun HomePage(onConnectToggle: (DesktopEngine) -> Unit) {
                     Column(Modifier.padding(12.dp)) {
                         Text("PoW exit mode", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(
-                            "WARP = Cloudflare WARP exit (fully working). Chain/Psiphon need the Psiphon core (see Settings).",
+                            "WARP = Cloudflare WARP exit. Chain/Psiphon run the bundled Psiphon core (uac-psiphon) over — or without — the WARP hop.",
                             fontSize = 11.sp, color = BrandColors.TextMuted,
                         )
                         Spacer(Modifier.height(6.dp))
