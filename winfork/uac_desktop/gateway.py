@@ -1578,7 +1578,7 @@ class GatewayManager:
             check_cancelled()
             selected_engine = engine or self.engine
             if selected_engine is None:
-                raise GatewayError("UAC engine is not available")
+                raise GatewayError("TIP engine is not available")
             self.engine = selected_engine
             if not self._engine_ready(selected_engine):
                 raise GatewayError("Connect TipsTopNetwork before enabling Mobile Gateway")

@@ -25,7 +25,7 @@
 - [معرفی](#معرفی)
 - [قابلیت‌ها](#قابلیتها)
 - [موتور ۱ — Xray و SNI Spoofing](#موتور-۱--xray-و-sni-spoofing)
-- [موتور ۲ — UAC PoW سایفون روی وارپ](#موتور-۲--uac-pow-سایفون-روی-وارپ)
+- [موتور ۲ — TIP PoW سایفون روی وارپ](#موتور-۲--uac-pow-سایفون-روی-وارپ)
 - [دانلود و شروع سریع](#دانلود-و-شروع-سریع)
 - [ساخت از سورس](#ساخت-از-سورس)
 - [پرسش‌های رایج و رفع مشکل](#پرسشهای-رایج-و-رفع-مشکل)
@@ -35,9 +35,9 @@
 
 ## معرفی
 
-‏UAC SNI Spoofer Windows دو موتور کامل تونل را در یک برنامه دوزبانه (فارسی و انگلیسی، با چیدمان راست‌به‌چپ و چپ‌به‌راست) کنار هم قرار می‌دهد:
+‏TipsTopNetwork دو موتور کامل تونل را در یک برنامه دوزبانه (فارسی و انگلیسی، با چیدمان راست‌به‌چپ و چپ‌به‌راست) کنار هم قرار می‌دهد:
 
-| | موتور ۱ — <code>Xray</code> | موتور ۲ — <code>UAC PoW</code> |
+| | موتور ۱ — <code>Xray</code> | موتور ۲ — <code>TIP PoW</code> |
 |---|---|---|
 | هسته | <code>Xray</code> + هسته SNI Spoofing گروه Patterniha | <code>aether</code> (‏WARP / MASQUE) + <code>Psiphon</code> |
 | نیاز به کانفیگ | دارد (لیست پیشنهادی، کانفیگ خودتان یا سازنده کانفیگ) | ندارد |
@@ -88,7 +88,7 @@
 </tr>
 </table>
 
-## موتور ۲ — UAC PoW سایفون روی وارپ
+## موتور ۲ — TIP PoW سایفون روی وارپ
 
 بدون نیاز به کانفیگ: <code>aether</code> یک مسیر WARP (با MASQUE یا WireGuard و جستجوی آی‌پی تمیز) می‌سازد و <code>Psiphon</code> از داخل آن عبور می‌کند. کشور خروجی را انتخاب کنید یا روی «خودکار» بگذارید.
 
@@ -106,9 +106,9 @@
 
 ## دانلود و شروع سریع
 
-۱. بستهٔ <code>UAC-Spoofer-Windows-Portable.zip</code> یا نصب‌کنندهٔ <code>UAC-Spoofer-Windows-Setup.msi</code> را از **[صفحه Releases](https://github.com/armin7270/my.apps/releases/tag/windows-latest)** دریافت کنید و هش فایل را با <code>SHA256SUMS.txt</code> بسنجید.<br>
+۱. بستهٔ <code>TipsTopNetwork-2.0.0-Setup.exe</code> یا نصب‌کنندهٔ <code>TipsTopNetwork-2.0.0-Setup.exe</code> را از **[صفحه Releases](https://github.com/armin7270/my.apps/releases/tag/windows-latest)** دریافت کنید و هش فایل را با <code>SHA256SUMS.txt</code> بسنجید.<br>
 ۲. فایل MSI را اجرا کنید یا کل بستهٔ Portable را در یک پوشهٔ جدا استخراج کنید.<br>
-۳. فایل <code>UAC-Spoofer-Desktop.exe</code> را اجرا کنید و پیام UAC ویندوز را تأیید کنید (دسترسی ادمین برای درایور Spoof، حالت TUN و درگاه لازم است).<br>
+۳. فایل <code>TipsTopNetwork.exe</code> را اجرا کنید و پیام UAC ویندوز را تأیید کنید (دسترسی ادمین برای درایور Spoof، حالت TUN و درگاه لازم است).<br>
 ۴. دستیار شروع سریع را دنبال کنید و دکمه **اتصال** را بزنید.
 
 <p dir="rtl"><b>فارسی</b> · <a href="./README.en.md">English</a></p>
@@ -123,7 +123,7 @@
 git clone https://github.com/Floxu1/UAC-SNI-Spoofer-Windows.git
 cd UAC-SNI-Spoofer-Windows
 powershell -ExecutionPolicy Bypass -File .\build.ps1
-# -> dist\UAC-Spoofer-Desktop\UAC-Spoofer-Desktop.exe
+# -> dist\TipsTopNetwork\TipsTopNetwork.exe
 ```
 
 <div dir="rtl">
@@ -142,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 اجرای مستقیم از سورس: <code>pip install -r requirements.txt</code>، سپس <code>install-engine.ps1</code> و در آخر <code>python main.py</code>.
 
-برای ساخت بسته‌های انتشار، WiX را با <code>dotnet tool install --global wix --version 6.0.2</code> نصب و <code>release.ps1</code> را اجرا کنید. هر دو بستهٔ Windows x64 و هش آن‌ها در <code>github_release</code> قرار می‌گیرند. هر دو بسته را به انتشار GitHub با تگ <code>v&lt;version&gt;</code> پیوست کنید. به‌روزرسانی داخل برنامه حجم و هش اعلام‌شده در GitHub را بررسی می‌کند. کاربران نسخه‌های Portable قدیمی با استخراج یک بستهٔ Portable جدید به به‌روزرسانی داخل برنامه دسترسی پیدا می‌کنند. تنظیمات هر دو نسخه در <code>%APPDATA%\UAC Spoofer Desktop</code> ذخیره می‌شوند.
+برای ساخت بسته‌های انتشار، WiX را با <code>dotnet tool install --global wix --version 6.0.2</code> نصب و <code>release.ps1</code> را اجرا کنید. هر دو بستهٔ Windows x64 و هش آن‌ها در <code>github_release</code> قرار می‌گیرند. هر دو بسته را به انتشار GitHub با تگ <code>v&lt;version&gt;</code> پیوست کنید. به‌روزرسانی داخل برنامه حجم و هش اعلام‌شده در GitHub را بررسی می‌کند. کاربران نسخه‌های Portable قدیمی با استخراج یک بستهٔ Portable جدید به به‌روزرسانی داخل برنامه دسترسی پیدا می‌کنند. تنظیمات هر دو نسخه در <code>%APPDATA%\TipsTopNetwork</code> ذخیره می‌شوند.
 
 ## پرسش‌های رایج و رفع مشکل
 
@@ -174,7 +174,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ## تازه‌های نسخه ۱.۱.۲
 
 - دریافت خودکار کلید WARP با مسیر ‏OOB (‏<code>keyfetch-net</code> / SChannel) برای شبکه‌هایی مثل AS48944؛ محافظ TUN و رزرو پورت پروکسی.
-- موتور دوم **‏UAC PoW** (سایفون روی وارپ) با تنظیمات، انتخاب کشور خروجی و گزینه‌های سرعت.
+- موتور دوم **‏TIP PoW** (سایفون روی وارپ) با تنظیمات، انتخاب کشور خروجی و گزینه‌های سرعت.
 - دستیار شروع سریع، راهنماهای روی صفحه و سایت آموزش تصویری کامل.
 - انتخاب حالت خودکار بر اساس کیفیت واقعی (بارگذاری صفحه و سرعت) بین گزینه‌های تست‌شده هم‌زمان.
 - عبور مستقیم سایت‌های ایرانی و خاموش بودن Mux به‌طور پیش‌فرض.

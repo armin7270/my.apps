@@ -21,7 +21,7 @@ class UpdateTransfer(QObject):
         tr = window.tr
         self.dialog = QProgressDialog(tr("در حال دریافت بستهٔ سازگار…", "Downloading the compatible package…"),
                                       tr("لغو", "Cancel"), 0, 1000, window)
-        self.dialog.setWindowTitle(tr("به‌روزرسانی UAC", "UAC update"))
+        self.dialog.setWindowTitle(tr("به‌روزرسانی TIP", "TIP update"))
         self.dialog.setWindowModality(Qt.WindowModal)
         self.dialog.setAutoClose(False)
         self.dialog.setAutoReset(False)

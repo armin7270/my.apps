@@ -408,7 +408,7 @@ class PowCoordinator:
                 self._route_pending.clear()
                 self._paused = False
                 self.apply_lan_share()
-                self._status.update(PowPhase.CONNECTED, 100, "UAC PoW ready", outer_label=self._outer_label)
+                self._status.update(PowPhase.CONNECTED, 100, "TIP PoW ready", outer_label=self._outer_label)
                 self._emit_log("PoW resumed · proxy path verified" if proxy_only else "PoW resumed")
                 self._warm_path()
             except Exception as exc:
@@ -471,7 +471,7 @@ class PowCoordinator:
                     return "stopped"
                 self._fail(f"exit switch failed: {exc}")
                 return "failed"
-            self._status.update(PowPhase.CONNECTED, 100, "UAC PoW ready", outer_label=self._outer_label)
+            self._status.update(PowPhase.CONNECTED, 100, "TIP PoW ready", outer_label=self._outer_label)
             self._route_pending.clear()
             self.apply_lan_share()
             self._warm_path()
@@ -744,12 +744,12 @@ class PowCoordinator:
         with self._work_cv:
             if self._work_count <= 0:
                 return False
-            self._emit_log("Waiting for the previous UAC PoW attempt to stop")
+            self._emit_log("Waiting for the previous TIP PoW attempt to stop")
             deadline = time.monotonic() + _PREVIOUS_WORK_WAIT_S
             while self._work_count > 0 and self._epoch == epoch:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    self._emit_log("Previous UAC PoW attempt is still stopping; continuing")
+                    self._emit_log("Previous TIP PoW attempt is still stopping; continuing")
                     break
                 self._work_cv.wait(min(left, 0.5))
         return True
@@ -773,7 +773,7 @@ class PowCoordinator:
         self._start_network_detect()
         status = self._status
         status.reset()
-        status.update(PowPhase.STARTING, 5, "Starting UAC PoW")
+        status.update(PowPhase.STARTING, 5, "Starting TIP PoW")
 
         self._speed = settings
         try:
@@ -839,7 +839,7 @@ class PowCoordinator:
                 status.update(PowPhase.BRIDGING, 88, "Preparing the local PoW proxy")
                 self._enable_proxy()
             else:
-                status.update(PowPhase.BRIDGING, 90, "Routing device traffic through UAC PoW")
+                status.update(PowPhase.BRIDGING, 90, "Routing device traffic through TIP PoW")
                 self._enable_tun()
             self._ensure_active()
 
@@ -854,14 +854,14 @@ class PowCoordinator:
         )
         if chain:
             ready = (
-                f"UAC PoW ready · Tunnel through Psiphon over {outer_name}"
+                f"TIP PoW ready · Tunnel through Psiphon over {outer_name}"
                 if not self._direct_psiphon
-                else "UAC PoW ready · Tunnel through Psiphon"
+                else "TIP PoW ready · Tunnel through Psiphon"
             )
         else:
-            ready = "UAC PoW ready · WARP only"
+            ready = "TIP PoW ready · WARP only"
             if not proxy_mode:
-                ready = "UAC PoW ready · Tunnel VPN through WARP"
+                ready = "TIP PoW ready · Tunnel VPN through WARP"
         status.update(PowPhase.CONNECTED, 100, ready, outer_label=outer_name)
         self._emit_log(ready)
         self._connected.set()
@@ -875,7 +875,7 @@ class PowCoordinator:
             self._start_clean_ip_memory()
         self.refresh_exit_info(background=True)
         if proxy_mode or self._tun_fell_back:
-            return f"UAC PoW ready · Proxy 127.0.0.1:{self._exit_port}"
+            return f"TIP PoW ready · Proxy 127.0.0.1:{self._exit_port}"
         return ready
 
     def _remember_h2_for_direct(self) -> None:
@@ -3085,7 +3085,7 @@ class PowCoordinator:
                         reason = f"outer leg exited ({self._aether.exit_detail()})"
                     else:
                         reason = "Psiphon exited"
-                    self._emit_log(f"UAC PoW leg lost: {reason}")
+                    self._emit_log(f"TIP PoW leg lost: {reason}")
                     if outer_dead and not inner_dead and self._promote_parallel(epoch):
                         continue
                     if not self._recover(epoch, reason):
@@ -3260,13 +3260,13 @@ class PowCoordinator:
                             self._refresh_inner_then_warp()
                         self._verify_rebuilt_exit(previous_exit)
                         self._ensure_active()
-                        self._status.update(PowPhase.CONNECTED, 100, "UAC PoW ready", outer_label=self._outer_label)
+                        self._status.update(PowPhase.CONNECTED, 100, "TIP PoW ready", outer_label=self._outer_label)
                     except Exception as exc:
                         if stop.is_set():
                             return False
                         self._emit_log(f"PoW path refresh failed: {exc}")
                     else:
-                        self._emit_log("UAC PoW path refreshed")
+                        self._emit_log("TIP PoW path refreshed")
                         self._warm_path()
                         self.refresh_exit_info(background=True)
                         return True
@@ -3399,7 +3399,7 @@ class PowCoordinator:
                     self._verify_rebuilt_exit(previous_exit)
                     self._ensure_active()
                     self._route_pending.clear()
-                    self._status.update(PowPhase.CONNECTED, 100, "UAC PoW ready", outer_label=self._outer_label)
+                    self._status.update(PowPhase.CONNECTED, 100, "TIP PoW ready", outer_label=self._outer_label)
                 self._emit_log(f"Reconnected in {int(time.monotonic() - started)}s")
                 self.apply_lan_share()
                 self._warm_path()
@@ -3449,7 +3449,7 @@ class PowCoordinator:
         self.disconnect(quiet=True, epoch=self._epoch, keep_guard=self.protected)
         if self.protected:
             reason += ". Kill switch is still active."
-        self._emit_log(f"UAC PoW path lost: {reason}")
+        self._emit_log(f"TIP PoW path lost: {reason}")
         try:
             self._status.update(PowPhase.FAILED, 0, reason)
         except Exception:

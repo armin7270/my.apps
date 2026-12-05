@@ -108,12 +108,12 @@ class ProfileDialog(QDialog):
         self._field(identity, 3, 0, "alter_id", "شناسه جایگزین", "Alter ID")
         self._field(identity, 3, 1, "user_security", "رمزنگاری VMess", "VMess cipher")
 
-        route = self._panel(grid, 0, 1, "route", "مسیر اتصال UAC", "UAC connection route")
+        route = self._panel(grid, 0, 1, "route", "مسیر اتصال TIP", "TIP connection route")
         self._field(route, 0, 0, "uac_address", "آی‌پی اصلی", "Primary IP", span=2)
         self._field(route, 1, 0, "uac_fallback_address", "آی‌پی جایگزین", "Fallback IP", span=2)
         self._field(route, 2, 0, "uac_method", "روش اتصال", "Connection method",
                     choices={method: method.replace("_", " ").title() for method in UAC_ROUTE_METHODS})
-        self._field(route, 2, 1, "uac_port", "پورت مسیر UAC", "UAC route port", port=True)
+        self._field(route, 2, 1, "uac_port", "پورت مسیر TIP", "TIP route port", port=True)
         self._route_note = QLabel(self._t("این مسیر با آدرس و پورت سرور داخل لینک فرق دارد.",
                                          "This route uses its own IP and port."))
         self._route_note.setWordWrap(True)
@@ -139,8 +139,8 @@ class ProfileDialog(QDialog):
         self._field(security, 2, 0, "uac_spoof_fake_sni", "دامنهٔ جعلی (Fake SNI)", "Fake SNI", span=2)
         fake = self._fields["uac_spoof_fake_sni"]
         fake.setPlaceholderText(fake_sni)
-        fake.setToolTip(self._t("گزینهٔ پیشنهادی برای مسیر UAC. سیاست اپراتور می‌تواند اولویت دیگری تعیین کند.",
-                                "Preferred name for the UAC route. Carrier settings can take priority."))
+        fake.setToolTip(self._t("گزینهٔ پیشنهادی برای مسیر TIP. سیاست اپراتور می‌تواند اولویت دیگری تعیین کند.",
+                                "Preferred name for the TIP route. Carrier settings can take priority."))
         self._field(security, 3, 0, "alpn", "پروتکل‌های ALPN", "ALPN")
         self._field(security, 4, 0, "reality_public_key", "کلید عمومی REALITY", "REALITY public key", span=2)
         self._field(security, 5, 0, "reality_short_id", "شناسهٔ کوتاه", "Short ID")
@@ -466,10 +466,10 @@ class ProfileDialog(QDialog):
 
         route = {field_name: data["uac_" + field_name] for field_name in UAC_LINK_FIELDS}
         if not _port_valid(route["port"]):
-            raise ValueError(self._t("پورت مسیر UAC باید بین ۱ و ۶۵۵۳۵ باشد.", "UAC route port must be between 1 and 65535."))
+            raise ValueError(self._t("پورت مسیر TIP باید بین ۱ و ۶۵۵۳۵ باشد.", "TIP route port must be between 1 and 65535."))
         route["port"] = int(route["port"])
         if route["method"] not in UAC_ROUTE_METHODS:
-            raise ValueError(self._t("روش اتصال UAC معتبر نیست.", "Choose a supported UAC connection method."))
+            raise ValueError(self._t("روش اتصال TIP معتبر نیست.", "Choose a supported TIP connection method."))
         if self._fields["uac_address"].isEnabled():
             if not _ip_valid(route["address"]) or (route["fallback_address"] and not all(
                     _ip_valid(ip.strip()) for ip in route["fallback_address"].split(","))):

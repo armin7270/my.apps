@@ -72,8 +72,8 @@ _STAMP_RE = re.compile(r"^\[(\d{1,2}:\d{2}:\d{2})\]\s?(.*)$", re.S)
 # (regex, category) — first match wins. Order matters.
 _CATEGORY_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Setting changed", re.I), "SET"),
-    (re.compile(r"path lost|UAC PoW (?:cancelled|failed|error|stopped|disconnected)|Tunnel did not stay up|tunnel ended", re.I), "DROP"),
-    (re.compile(r"^UAC PoW ready"), "STATE"),
+    (re.compile(r"path lost|TIP PoW (?:cancelled|failed|error|stopped|disconnected)|Tunnel did not stay up|tunnel ended", re.I), "DROP"),
+    (re.compile(r"^TIP PoW ready"), "STATE"),
     (re.compile(r"^Parallel MASQUE"), "PARALLEL"),
     (re.compile(r"^Lowest-latency"), "LOWLAT"),
     (re.compile(r"^HTTP/3 on Irancell"), "H3"),
@@ -124,7 +124,7 @@ _REWRITES: list[tuple[re.Pattern, str, str, str, str]] = [
     (re.compile(r"^Direct IP scan (\d+)$"), "Direct scanning {1} addresses", "Direct در حال اسکن {1} آدرس", "info", ""),
     (re.compile(r"^TUN verified: DNS (\d+) ms, HTTPS (\d+) ms, exit (\S+) \((\S+)\)$"), "System tunnel verified ✔ (DNS {1} ms, HTTPS {2} ms, exit {3} {4})", "تونل سیستم بررسی شد ✔ (DNS {1} ms، HTTPS {2} ms، خروجی {3} {4})", "success", ""),
     (re.compile(r"^Another VPN is active: (.+)$"), "Another VPN is active ({1}); it can block the system tunnel. Turn it off for TUN", "یک VPN دیگر روشن است ({1}) و جلوی تونل سیستم را می‌گیرد؛ برای حالت TUN خاموشش کنید", "warning", ""),
-    (re.compile(r"^UAC PoW leg lost: (.+)$"), "Tunnel leg lost: {1}", "یک بخش تونل قطع شد: {1}", "warning", ""),
+    (re.compile(r"^TIP PoW leg lost: (.+)$"), "Tunnel leg lost: {1}", "یک بخش تونل قطع شد: {1}", "warning", ""),
     (re.compile(r"^Main session down; (\d+) parallel session\(s\) keep carrying traffic$"), "Main session down; {1} parallel session(s) keep traffic flowing", "جلسه‌ی اصلی قطع شد؛ {1} جلسه‌ی موازی ترافیک را ادامه می‌دهند", "warning", ""),
     (re.compile(r"^Main session back on (.+)$"), "Main session back ✔ ({1})", "جلسه‌ی اصلی برگشت ✔ ({1})", "success", ""),
     (re.compile(r"^Reconnecting: (.+)$"), "Reconnecting… ({1})", "در حال اتصال مجدد… ({1})", "warning", ""),
@@ -141,13 +141,13 @@ _REWRITES: list[tuple[re.Pattern, str, str, str, str]] = [
     (re.compile(r"^Site (\S+) via tunnel \((\S+)\)$"), "Site {1} → tunnel ({2})", "سایت {1} از تونل وصل شد ({2})", "info", ""),
     (re.compile(r"^Site (\S+) via direct \((\S+)\)$"), "Site {1} → direct ({2})", "سایت {1} مستقیم وصل شد ({2})", "info", ""),
     (re.compile(r"^Site (\S+) failed: (.+) \((\S+)\)$"), "Site {1} failed: {2} ({3})", "سایت {1} باز نشد: {2} ({3})", "warning", ""),
-    (re.compile(r"^UAC PoW ready · Tunnel through (\w+) over (.+)$"), "Connected: {1} over {2}", "وصل شد: {1} روی {2}", "success", "connected"),
-    (re.compile(r"^UAC PoW ready · Tunnel through (\w+)$"), "Connected: {1} (direct)", "وصل شد: {1} (مستقیم)", "success", "connected"),
-    (re.compile(r"^UAC PoW ready · (WARP only|Tunnel VPN through WARP)$"), "Connected: {1}", "وصل شد: {1}", "success", "connected"),
-    (re.compile(r"^UAC PoW ready · Proxy (\S+)$"), "Local proxy ready on {1}", "پروکسی محلی آماده است: {1}", "success", ""),
-    (re.compile(r"^UAC PoW path lost: (.+)$"), "Connection dropped: {1}", "اتصال قطع شد: {1}", "error", "drop"),
-    (re.compile(r"^UAC PoW cancelled$"), "Connect cancelled", "اتصال لغو شد", "warning", "stopped"),
-    (re.compile(r"^UAC PoW failed: (.+)$"), "Connect failed: {1}", "اتصال ناموفق: {1}", "error", "failed"),
+    (re.compile(r"^TIP PoW ready · Tunnel through (\w+) over (.+)$"), "Connected: {1} over {2}", "وصل شد: {1} روی {2}", "success", "connected"),
+    (re.compile(r"^TIP PoW ready · Tunnel through (\w+)$"), "Connected: {1} (direct)", "وصل شد: {1} (مستقیم)", "success", "connected"),
+    (re.compile(r"^TIP PoW ready · (WARP only|Tunnel VPN through WARP)$"), "Connected: {1}", "وصل شد: {1}", "success", "connected"),
+    (re.compile(r"^TIP PoW ready · Proxy (\S+)$"), "Local proxy ready on {1}", "پروکسی محلی آماده است: {1}", "success", ""),
+    (re.compile(r"^TIP PoW path lost: (.+)$"), "Connection dropped: {1}", "اتصال قطع شد: {1}", "error", "drop"),
+    (re.compile(r"^TIP PoW cancelled$"), "Connect cancelled", "اتصال لغو شد", "warning", "stopped"),
+    (re.compile(r"^TIP PoW failed: (.+)$"), "Connect failed: {1}", "اتصال ناموفق: {1}", "error", "failed"),
     (re.compile(r"^Outer attempt (\d+)/(\d+): (.+?) \((\d+)s.*$"), "Trying {3} (attempt {1}/{2}, up to {4}s)", "تلاش با {3} (دفعه {1} از {2}، تا {4} ثانیه)", "info", "attempt"),
     (re.compile(r"^(.+?) did not connect; fell back to (.+?), which is carrying the outer leg$"), "{1} failed → {2}", "{1} نشد ← {2}", "warning", "fallback"),
     (re.compile(r"^(\S+) is carrying the outer leg$"), "{1} is carrying the tunnel", "{1} تونل را می‌برد", "success", ""),
@@ -428,7 +428,7 @@ class LogState:
             if entry.event == "failed":
                 self.last_drop = entry.en
                 self.last_drop_stamp = entry.stamp
-        elif text.startswith(("UAC PoW stopped", "UAC PoW disconnected")):
+        elif text.startswith(("TIP PoW stopped", "TIP PoW disconnected")):
             self.status = "idle"
             self.connected_at = None
             self.parallel = 0

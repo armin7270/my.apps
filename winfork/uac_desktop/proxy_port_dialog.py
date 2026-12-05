@@ -48,7 +48,7 @@ class ProxyPortDialog(QDialog):
             [(self.t("پورت SOCKS5", "SOCKS5 port"), self.xray_socks, P.XRAY_SOCKS_DEFAULT),
              (self.t("پورت HTTP", "HTTP port"), self.xray_http, P.XRAY_HTTP_DEFAULT)])
         box2 = self._section(
-            self.t("موتور ۲ (UAC PoW)", "Engine 2 (UAC PoW)"),
+            self.t("موتور ۲ (TIP PoW)", "Engine 2 (TIP PoW)"),
             [(self.t("پورت HTTP", "HTTP port"), self.pow_http, P.POW_HTTP_DEFAULT),
              (self.t("پورت SOCKS5 (سایفون)", "SOCKS5 port (Psiphon)"), self.pow_socks, P.POW_SOCKS_DEFAULT)],
             self.t("در حالت App Bypass پورت HTTP هم HTTP و هم SOCKS است. "

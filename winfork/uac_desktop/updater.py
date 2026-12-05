@@ -347,7 +347,7 @@ def run_worker() -> int:
         if old.kind == InstallType.PORTABLE:
             _apply_portable(update)
         elif not _apply_msi(update):
-            ctypes.windll.user32.MessageBoxW(None, "Restart Windows to finish the UAC update.",
+            ctypes.windll.user32.MessageBoxW(None, "Restart Windows to finish the TIP update.",
                                             "TipsTopNetwork", 0x40)
         update.package.unlink(missing_ok=True)
         return 0

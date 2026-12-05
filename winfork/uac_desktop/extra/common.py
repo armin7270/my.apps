@@ -1,0 +1,358 @@
+"""Shared chassis for the extra engines.
+
+Every extra engine follows the same contract as the built-in engines:
+
+1. a core process serves a local SOCKS5 port,
+2. real HTTPS traffic is verified *through* that SOCKS port,
+3. only then is the Windows system proxy applied (via the transactional
+   :class:`uac_desktop.engine.WindowsProxy`, so the previous proxy is
+   restored on disconnect, exactly like engines 1-3),
+4. an HTTP relay on the paired port forwards WinINET ``http=`` traffic
+   through the same SOCKS port (the built-in engines get both ports from
+   Xray; the extra cores are SOCKS-only, hence the relay).
+"""
+from __future__ import annotations
+
+import socket
+import ssl
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from ..engine import WindowsProxy
+from ..paths import BIN, DATA_DIR
+
+StatusFn = Callable[[str, str, str], None]  # (phase, fa_text, en_text)
+
+
+class EngineError(RuntimeError):
+    """Precise, user-facing engine failure (shown verbatim in the UI)."""
+
+
+def missing_binary(name: str) -> EngineError:
+    return EngineError(
+        f"Core binary is not bundled: bin\\{name} is missing. "
+        "Reinstall TipsTopNetwork or rebuild with install-engine.ps1."
+    )
+
+
+def require_binary(name: str) -> Path:
+    path = BIN / name
+    if not path.is_file():
+        raise missing_binary(name)
+    return path
+
+
+# --------------------------------------------------------------------------
+# SOCKS5 client helpers
+# --------------------------------------------------------------------------
+
+def socks5_connect(socks_port: int, host: str, port: int, timeout: float = 10.0) -> socket.socket:
+    sock = socket.create_connection(("127.0.0.1", socks_port), timeout=timeout)
+    try:
+        sock.sendall(b"\x05\x01\x00")
+        resp = sock.recv(2)
+        if len(resp) != 2 or resp[0] != 5 or resp[1] != 0:
+            raise EngineError("SOCKS5 handshake failed")
+        try:
+            addr = b"\x01" + socket.inet_aton(host)
+        except OSError:
+            encoded = host.encode("idna")
+            addr = b"\x03" + bytes([len(encoded)]) + encoded
+        sock.sendall(b"\x05\x01\x00" + addr + int(port).to_bytes(2, "big"))
+        head = sock.recv(4)
+        if len(head) != 4 or head[1] != 0:
+            raise EngineError(f"SOCKS5 connect to {host}:{port} refused (code {head[1] if len(head) > 1 else '?'})")
+        atyp = head[3]
+        if atyp == 1:
+            sock.recv(4)
+        elif atyp == 3:
+            sock.recv(sock.recv(1)[0])
+        elif atyp == 4:
+            sock.recv(16)
+        sock.recv(2)
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
+def verify_through_socks(socks_port: int, timeout: float = 8.0) -> bool:
+    """One real HTTPS request through the tunnel; True only on a 204/200."""
+    try:
+        raw = socks5_connect(socks_port, "www.gstatic.com", 443, timeout=timeout)
+        ctx = ssl.create_default_context()
+        tls = ctx.wrap_socket(raw, server_hostname="www.gstatic.com")
+        try:
+            tls.sendall(b"GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n")
+            head = tls.recv(64).decode("latin-1", "replace")
+            return " 204" in head.split("\r\n", 1)[0] or " 200" in head.split("\r\n", 1)[0]
+        finally:
+            tls.close()
+    except Exception:
+        return False
+
+
+def wait_for_socks(socks_port: int, proc: "CoreProcess | None", timeout: float = 20.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", socks_port), timeout=1.0):
+                return True
+        except OSError:
+            time.sleep(0.25)
+    return False
+
+
+# --------------------------------------------------------------------------
+# Core process wrapper
+# --------------------------------------------------------------------------
+
+class CoreProcess:
+    def __init__(self, argv: list[str], cwd: Path | None = None,
+                 on_line: Callable[[str], None] | None = None) -> None:
+        self._proc = subprocess.Popen(
+            argv,
+            cwd=str(cwd) if cwd else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self._tail: list[str] = []
+        self._on_line = on_line
+        self._reader = threading.Thread(target=self._drain, daemon=True)
+        self._reader.start()
+
+    def _drain(self) -> None:
+        stream = self._proc.stdout
+        if stream is None:
+            return
+        for raw in stream:
+            line = raw.decode("utf-8", "replace").rstrip()
+            self._tail.append(line)
+            if len(self._tail) > 200:
+                del self._tail[:100]
+            if self._on_line is not None:
+                try:
+                    self._on_line(line)
+                except Exception:
+                    pass
+
+    def poll(self) -> int | None:
+        return self._proc.poll()
+
+    def tail(self, limit: int = 800) -> str:
+        return "\n".join(self._tail)[-limit:]
+
+    def stop(self) -> None:
+        if self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+
+
+# --------------------------------------------------------------------------
+# HTTP proxy relay -> SOCKS5 (for the WinINET http= slot)
+# --------------------------------------------------------------------------
+
+class HttpRelay:
+    def __init__(self, listen_port: int, socks_port: int) -> None:
+        self._listen_port = listen_port
+        self._socks_port = socks_port
+        self._server: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+        self._stopped = threading.Event()
+
+    def start(self) -> None:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", self._listen_port))
+        server.listen(64)
+        server.settimeout(0.5)
+        self._server = server
+        self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopped.set()
+        if self._server is not None:
+            try:
+                self._server.close()
+            except OSError:
+                pass
+
+    def _accept_loop(self) -> None:
+        assert self._server is not None
+        while not self._stopped.is_set():
+            try:
+                client, _ = self._server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client: socket.socket) -> None:
+        upstream: socket.socket | None = None
+        try:
+            client.settimeout(30)
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                chunk = client.recv(8192)
+                if not chunk:
+                    return
+                buf += chunk
+            head, _, rest = buf.partition(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            method, target, _version = lines[0].split(" ", 2)
+            if method.upper() == "CONNECT":
+                host, _, port = target.partition(":")
+                upstream = socks5_connect(self._socks_port, host, int(port or 443), timeout=15)
+                client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if rest:
+                    upstream.sendall(rest)
+            else:
+                # Absolute-form http://host[:port]/path -> origin form via SOCKS.
+                stripped = target.split("://", 1)[-1]
+                hostport, _, path = stripped.partition("/")
+                host, _, port = hostport.partition(":")
+                upstream = socks5_connect(self._socks_port, host, int(port or 80), timeout=15)
+                lines[0] = f"{method} /{path} {_version}"
+                upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + rest)
+            self._pump(client, upstream)
+        except Exception:
+            pass
+        finally:
+            for s in (client, upstream):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+    @staticmethod
+    def _pump(a: socket.socket, b: socket.socket) -> None:
+        def forward(src: socket.socket, dst: socket.socket) -> None:
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except OSError:
+                pass
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+        t = threading.Thread(target=forward, args=(a, b), daemon=True)
+        t.start()
+        forward(b, a)
+        t.join(timeout=5)
+
+
+# --------------------------------------------------------------------------
+# Coordinator base
+# --------------------------------------------------------------------------
+
+class SocksEngineCoordinator:
+    """Base: launch core -> wait for SOCKS -> verify real traffic -> apply
+    the Windows proxy -> (on stop) restore the proxy and kill the core."""
+
+    engine_id = "extra"
+    socks_port = 21808
+    http_port = 21809
+
+    def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
+        self._log = on_log or (lambda _text: None)
+        self._proxy = WindowsProxy(self._log)
+        self._proc: CoreProcess | None = None
+        self._relay: HttpRelay | None = None
+        self._lock = threading.Lock()
+        self.connected = False
+        self._cleanup_files: list[Path] = []
+
+    # -- subclass hooks ----------------------------------------------------
+    def _launch(self, status: StatusFn) -> CoreProcess:
+        raise NotImplementedError
+
+    def _verify_timeout(self) -> float:
+        return 30.0
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self, status: StatusFn) -> None:
+        with self._lock:
+            if self.connected:
+                return
+            status("starting", "در حال شروع موتور…", "Starting engine…")
+            proc = self._launch(status)
+            self._proc = proc
+            try:
+                if not wait_for_socks(self.socks_port, proc, timeout=25.0):
+                    raise EngineError(
+                        f"Core did not open its SOCKS port ({self.socks_port}).\n{proc.tail()}"
+                    )
+                status("verifying", "در حال بررسی ترافیک واقعی…", "Verifying real traffic…")
+                deadline = time.monotonic() + self._verify_timeout()
+                verified = False
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        break
+                    if verify_through_socks(self.socks_port):
+                        verified = True
+                        break
+                    time.sleep(1.0)
+                if not verified:
+                    raise EngineError(
+                        "The core started but no real traffic passed through the tunnel.\n"
+                        + proc.tail()
+                    )
+                self._relay = HttpRelay(self.http_port, self.socks_port)
+                self._relay.start()
+                self._proxy.enable(socks_port=self.socks_port, http_port=self.http_port)
+                self.connected = True
+                status("connected", "متصل شد", "Connected")
+            except Exception:
+                self._teardown()
+                raise
+
+    def stop(self, status: StatusFn | None = None) -> None:
+        with self._lock:
+            self._teardown()
+            self.connected = False
+            if status is not None:
+                status("disconnected", "قطع شد", "Disconnected")
+
+    def _teardown(self) -> None:
+        try:
+            self._proxy.disable()
+        except Exception:
+            pass
+        if self._relay is not None:
+            self._relay.stop()
+            self._relay = None
+        if self._proc is not None:
+            self._proc.stop()
+            self._proc = None
+        for path in self._cleanup_files:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._cleanup_files = []
+
+    def workdir(self, name: str) -> Path:
+        folder = DATA_DIR / "extra" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder

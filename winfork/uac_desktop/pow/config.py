@@ -1,4 +1,4 @@
-"""UAC PoW engine configuration — Windows port of the mobile engine-3 config.
+"""TIP PoW engine configuration — Windows port of the mobile engine-3 config.
 
 Mirrors ``PowCoreConfig`` + ``PowEngineSettings`` + the Psiphon strategy config
 (``PowPsiphonProtocols.buildConfig``) from the Android app, so the Windows

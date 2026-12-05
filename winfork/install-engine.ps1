@@ -166,3 +166,73 @@ Write-Host "uac-psiphon.exe ready ($psiphonRevision, $((Get-Item $psiphonExe).Le
 & (Join-Path $PSScriptRoot 'tools/install-direct-xray.ps1')
 & (Join-Path $PSScriptRoot 'tools/install-direct-mask.ps1')
 & (Join-Path $PSScriptRoot 'tools/build-pow-guard.ps1') -Destination (Join-Path $bin 'uac-direct-guard.exe')
+
+# --- Extra engines (Blackdey parity): Tor + WebTunnel -----------------------
+# Tor Expert Bundle 16.0.3, the same pin as the other TipsTopNetwork builds.
+$torVersion = '16.0.3'
+$torExe = Join-Path $bin 'tor.exe'
+$lyrebirdExe = Join-Path $bin 'lyrebird.exe'
+if (-not (Test-Path $torExe) -or -not (Test-Path $lyrebirdExe)) {
+    $torTar = Join-Path $env:TEMP "tor-expert-bundle-$torVersion.tar.gz"
+    $torUrl = "https://dist.torproject.org/torbrowser/$torVersion/tor-expert-bundle-windows-x86_64-$torVersion.tar.gz"
+    Write-Host "Downloading Tor Expert Bundle $torVersion..."
+    Get-RemoteFile $torUrl $torTar
+    $torTemp = Join-Path $env:TEMP ('tip-tor-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $torTemp | Out-Null
+    try {
+        & tar.exe -xzf $torTar -C $torTemp
+        if ($LASTEXITCODE -ne 0) { throw 'Tor Expert Bundle extraction failed.' }
+        $torDir = Get-ChildItem -LiteralPath $torTemp -Recurse -Filter 'tor.exe' | Select-Object -First 1
+        if ($null -eq $torDir) { throw 'tor.exe was not found in the Tor Expert Bundle.' }
+        $torHome = $torDir.Directory.FullName
+        Copy-Item -LiteralPath (Join-Path $torHome 'tor.exe') -Destination $torExe -Force
+        $lyre = Get-ChildItem -LiteralPath $torTemp -Recurse -Filter 'lyrebird.exe' | Select-Object -First 1
+        if ($null -eq $lyre) { throw 'lyrebird.exe was not found in the Tor Expert Bundle.' }
+        Copy-Item -LiteralPath $lyre.FullName -Destination $lyrebirdExe -Force
+        foreach ($geo in @('geoip', 'geoip6')) {
+            $geoFile = Get-ChildItem -LiteralPath $torTemp -Recurse -Filter $geo | Select-Object -First 1
+            if ($null -ne $geoFile) { Copy-Item -LiteralPath $geoFile.FullName -Destination (Join-Path $bin "tor-$geo") -Force }
+        }
+        # tor.exe needs its DLLs beside it.
+        Get-ChildItem -LiteralPath $torHome -Filter '*.dll' | Copy-Item -Destination $bin -Force
+    } finally {
+        Remove-Item -LiteralPath $torTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+Write-Host "Tor + lyrebird ready"
+
+# --- Extra engines: Geph (official Windows build) ---------------------------
+$gephExe = Join-Path $bin 'geph5-client.exe'
+if (-not (Test-Path $gephExe)) {
+    Write-Host "Downloading geph5-client (official build)..."
+    Get-RemoteFile 'https://artifacts.geph.io/windows-latest/geph5-client.exe' $gephExe
+}
+if (-not (Test-Path $gephExe)) { throw 'geph5-client.exe was not downloaded.' }
+Write-Host "geph5-client.exe ready"
+
+# --- Extra engines: Foxy (Vauth sing-box MASQUE fork, commit-pinned) --------
+$foxyExe = Join-Path $bin 'foxybox.exe'
+$foxyCommit = '9be46c8d5c37b5832a879ec78b2c8d75f3286c20'
+if (-not (Test-Path $foxyExe)) {
+    $go = Get-Command go -ErrorAction SilentlyContinue
+    if ($null -eq $go -and (Test-Path 'C:\Program Files\Go\bin\go.exe')) { $go = Get-Command 'C:\Program Files\Go\bin\go.exe' }
+    if ($null -eq $go) { throw 'Go was not found. foxybox.exe is built from the Vauth sing-box fork and needs Go.' }
+    $foxyStage = Join-Path $PSScriptRoot 'build/foxybox'
+    if (Test-Path $foxyStage) { Remove-Item -LiteralPath $foxyStage -Recurse -Force }
+    New-Item -ItemType Directory -Path $foxyStage -Force | Out-Null
+    Write-Host "Building foxybox.exe from Vauth/sing-box v1.0.0-masque..."
+    & git clone --depth 50 --branch 'v1.0.0-masque' 'https://github.com/Vauth/sing-box.git' (Join-Path $foxyStage 'src')
+    if ($LASTEXITCODE -ne 0) { throw 'Cloning Vauth/sing-box failed.' }
+    Push-Location (Join-Path $foxyStage 'src')
+    try {
+        $head = (& git rev-parse HEAD).Trim()
+        if ($head -ne $foxyCommit) { throw "Vauth/sing-box commit mismatch: $head (expected $foxyCommit)" }
+        $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+        & $go.Source build -trimpath -ldflags '-s -w' -tags 'with_quic,with_utls' -o $foxyExe ./cmd/sing-box
+        if ($LASTEXITCODE -ne 0) { throw "go build of foxybox failed (exit $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+}
+if (-not (Test-Path $foxyExe)) { throw 'foxybox.exe was not produced.' }
+Write-Host "foxybox.exe ready"

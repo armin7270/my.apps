@@ -1,6 +1,6 @@
 """Engine themes for the desktop UI.
 
-Xray keeps the original cyan/navy "cyber" palette. UAC PoW follows the PoW
+Xray keeps the original cyan/navy "cyber" palette. TIP PoW follows the PoW
 mockup (Documents/powui/mockup-target.png): the same deep navy surfaces with
 quieter, less saturated cards, neutral blue-grey hairline borders and a neon
 mint accent. The PoW look is derived from the cyber stylesheet by remapping
@@ -45,7 +45,7 @@ XRAY_DASHBOARD = {
     "active_track": "#176D7F",
 }
 
-# Single source of truth for the UAC PoW look. Change values here, or call
+# Single source of truth for the TIP PoW look. Change values here, or call
 # set_palette(...), to retune the whole PoW UI.
 POW_PALETTE: dict = {
     # Accents (mockup: Connect #3aefae..#48f3b9, toggles #2dee93,

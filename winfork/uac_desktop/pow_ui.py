@@ -1,4 +1,4 @@
-"""UAC PoW page + controller — desktop port of mobile ``PowSettingsPanel``.
+"""TIP PoW page + controller — desktop port of mobile ``PowSettingsPanel``.
 
 Owns the third engine (Psiphon-over-WARP) inside the Windows app:
 
@@ -467,8 +467,8 @@ class PowController:
         root.setSpacing(16)
         root.addWidget(
             window._page_header(
-                "موتور UAC PoW",
-                "UAC PoW Engine",
+                "موتور TIP PoW",
+                "TIP PoW Engine",
                 "سایفون روی وارپ؛ بدون دخالت Xray",
                 "Psiphon over WARP · runs without Xray",
             )
@@ -1105,12 +1105,12 @@ class PowController:
             except PowEngineError as exc:
                 self._failed_message = "" if str(exc) == "stopped" else str(exc)
                 if str(exc) != "stopped":
-                    self._thread_log(f"UAC PoW failed: {exc}")
+                    self._thread_log(f"TIP PoW failed: {exc}")
                 else:
-                    self._thread_log("UAC PoW cancelled")
+                    self._thread_log("TIP PoW cancelled")
             except Exception as exc:  # never crash the worker silently
                 self._failed_message = str(exc) or repr(exc)
-                self._thread_log(f"UAC PoW error: {exc}")
+                self._thread_log(f"TIP PoW error: {exc}")
             finally:
                 # An older attempt that unwinds late must not mark a newer
                 # connect as finished.
@@ -1133,7 +1133,7 @@ class PowController:
         self._failed_message = ""
         self._activity_kind = ""
         self._window._set_activity(
-            "در حال قطع UAC PoW…", "Disconnecting UAC PoW…")
+            "در حال قطع TIP PoW…", "Disconnecting TIP PoW…")
         if window.engine_mode == ENGINE_POW and not quiet:
             window._set_connection_visual("disconnecting")
 
@@ -1142,7 +1142,7 @@ class PowController:
                 self.disconnect_failed = self.coordinator.disconnect(quiet=quiet) is False
             except Exception as exc:
                 self.disconnect_failed = True
-                window.bridge.log.emit(f"UAC PoW disconnect failed: {exc}")
+                window.bridge.log.emit(f"TIP PoW disconnect failed: {exc}")
             finally:
                 self._disconnecting = False
 
@@ -1162,7 +1162,7 @@ class PowController:
             xray_connecting = False
         if not xray_running and not xray_connecting:
             return
-        window.bridge.log.emit("Stopping the Xray engine before UAC PoW connects")
+        window.bridge.log.emit("Stopping the Xray engine before TIP PoW connects")
         try:
             cancel = getattr(window, "_cancel_connect_attempt", None)
             if callable(cancel):
@@ -1275,7 +1275,7 @@ class PowController:
                     lambda: self._switch_target if self._switch_token is token else None
                 )
             except Exception as exc:
-                window.bridge.log.emit(f"UAC PoW exit switch failed: {exc}")
+                window.bridge.log.emit(f"TIP PoW exit switch failed: {exc}")
             finally:
                 if self._switch_token is token:
                     self._switch_target = None
@@ -1488,7 +1488,7 @@ class PowController:
             if self.coordinator.running and not self._failed_message:
                 self._on_connected()
             else:
-                self._on_failed(self._failed_message or "UAC PoW did not connect")
+                self._on_failed(self._failed_message or "TIP PoW did not connect")
             return
         try:
             self.progress.setBusy(bool(busy_phase))
@@ -1525,13 +1525,13 @@ class PowController:
             return
         label.setToolTip("")
         if snapshot.phase == PowPhase.CONNECTED or self.running:
-            label.setText(snapshot.outer_label or "UAC PoW")
+            label.setText(snapshot.outer_label or "TIP PoW")
             card.set_secondary(snapshot.detail or snapshot.exit_region or "")
         elif snapshot.phase == PowPhase.FAILED and self.coordinator.protected:
             label.setText(window.tr("کلید قطع اضطراری فعال است", "Kill switch active"))
             card.set_secondary(window.tr("برای رفع محافظت، قطع اتصال را بزنید.", "Disconnect to release protection."))
         elif snapshot.phase in (PowPhase.STARTING, PowPhase.OUTER, PowPhase.INNER, PowPhase.BRIDGING):
-            label.setText(snapshot.outer_label or "UAC PoW")
+            label.setText(snapshot.outer_label or "TIP PoW")
             card.set_secondary(snapshot.detail or window.tr("در حال برقراری مسیر", "Bringing the route up"))
         else:
             label.setText("—")
@@ -1634,7 +1634,7 @@ class PowController:
         except Exception:
             return
         self._render_connected(snapshot)
-        window.show_toast(window.tr("UAC PoW متصل شد", "UAC PoW connected"), "success")
+        window.show_toast(window.tr("TIP PoW متصل شد", "TIP PoW connected"), "success")
 
     def _on_failed(self, message: str) -> None:
         window = self._window
@@ -1686,10 +1686,10 @@ class PowController:
             )
             window._set_connection_visual("error")
         elif kind == "progress":
-            window._set_activity("در حال اتصال UAC PoW…", "Connecting UAC PoW…")
+            window._set_activity("در حال اتصال TIP PoW…", "Connecting TIP PoW…")
             window._set_connection_visual("connecting")
         elif kind == "idle":
-            window._set_activity("UAC PoW آماده است.", "UAC PoW is ready.", "success", False)
+            window._set_activity("TIP PoW آماده است.", "TIP PoW is ready.", "success", False)
             window._set_connection_visual("disconnected")
 
     def _paint_connect_button(self, state: str) -> None:
@@ -1701,5 +1701,5 @@ class PowController:
 
     def _sync_home_visual(self, state: str, message: str = "") -> None:
         """Kept so older callers compile. The home Connect button is the Xray
-        control and must not change while UAC PoW connects."""
+        control and must not change while TIP PoW connects."""
         return

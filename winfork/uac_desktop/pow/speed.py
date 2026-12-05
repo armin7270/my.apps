@@ -1,4 +1,4 @@
-"""Optional UAC PoW speed features (all off by default).
+"""Optional TIP PoW speed features (all off by default).
 
 - ``StickyRouter``: a loopback SOCKS5 front that spreads connections across
   several MASQUE sessions (parallel aether instances). The destination host

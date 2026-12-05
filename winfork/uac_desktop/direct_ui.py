@@ -286,7 +286,7 @@ class DirectPanel(QObject):
                 w.connect_button.setProperty("i18nFa", "قطع اتصال")
                 w.connect_button.setProperty("i18nEn", "Disconnect")
             activity = {
-                "idle": ("UAC Direct آماده است.", "UAC Direct is ready.", "idle", False),
+                "idle": ("TIP Direct آماده است.", "TIP Direct is ready.", "idle", False),
                 "connected": ("مسیر Direct تأیید شد.", "The Direct route is verified.", "success", False),
                 "paused": ("Direct در حالت مکث است.", "Direct is paused.", "warning", False),
                 "stopping": ("در حال بستن نشست Direct…", "Closing the Direct session…", "running", True),
@@ -336,7 +336,7 @@ class DirectPanel(QObject):
         self.window.bridge.engine_log.emit(line if line.startswith("Direct ") else f"Direct: {line}", ENGINE_DIRECT)
 
     def _export(self, dialog: QWidget) -> None:
-        filename, _ = QFileDialog.getSaveFileName(dialog, "UAC Direct", "uac-direct-settings.json", "JSON (*.json)")
+        filename, _ = QFileDialog.getSaveFileName(dialog, "TIP Direct", "uac-direct-settings.json", "JSON (*.json)")
         if filename:
             try:
                 self.store.export_settings(Path(filename), exclude=self.window.global_settings.direct_legacy_fields)
@@ -344,7 +344,7 @@ class DirectPanel(QObject):
                 self.window.show_toast(str(error), "danger")
 
     def _import(self, dialog: QWidget) -> None:
-        filename, _ = QFileDialog.getOpenFileName(dialog, "UAC Direct", "", "JSON (*.json)")
+        filename, _ = QFileDialog.getOpenFileName(dialog, "TIP Direct", "", "JSON (*.json)")
         if filename:
             try:
                 self.store.import_settings(Path(filename), exclude=self.window.global_settings.direct_legacy_fields)

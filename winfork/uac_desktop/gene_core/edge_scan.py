@@ -198,7 +198,7 @@ class EdgeScanner:
             "sample": sample,
         }
         self.log(f"EDGE SCAN start: {len(sample)} ips from {len(ranges)} /24 ranges "
-                 f"({len(seeds)} UAC edges) repeats={c.repeats} conc={c.concurrency} "
+                 f"({len(seeds)} TIP edges) repeats={c.repeats} conc={c.concurrency} "
                  f"budget={c.budget_bytes // 1024} KB")
         todo = [ip for ip in sample if ip not in results]
         total = len(sample)

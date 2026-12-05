@@ -187,7 +187,7 @@ class DirectStore:
         backup = read_json(path)
         value = backup.get("settings")
         if backup.get("format") != "uac-direct-settings" or backup.get("version") != 1 or not isinstance(value, dict):
-            raise ValueError("The file is not a supported UAC Direct settings backup")
+            raise ValueError("The file is not a supported TIP Direct settings backup")
         settings = DirectSettings.from_dict(value)
         return self.save_settings(settings, exclude=exclude)
 

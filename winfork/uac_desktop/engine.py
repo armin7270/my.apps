@@ -49,7 +49,7 @@ ECH_PATTERN_STRATEGY = "disoob_byte0"  # MCI: OOB+TTL1 bypass for cloudflare-ech
 # from here only after a real bind of 20808/20809 fails.
 PORT_SCAN_START = 38408
 PORT_SCAN_COUNT = 512
-MCI_FINALMASK_EDGES = {"uacspoofer 3": "104.18.1.1"}
+MCI_FINALMASK_EDGES = {"tip 3": "104.18.1.1"}
 INTERNET_SETTINGS = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 PROXY_STATE_FILE = DATA_DIR / "windows-proxy-restore.json"
 USER_AGENT = f"UAC-Spoofer-Desktop/{__version__}"

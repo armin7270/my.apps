@@ -1,1 +1,1 @@
-"""UAC Direct engine and Windows adapters."""
+"""TIP Direct engine and Windows adapters."""

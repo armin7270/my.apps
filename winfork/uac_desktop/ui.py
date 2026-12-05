@@ -105,7 +105,7 @@ _BaseQColor = QColor
 
 
 def QColor(*args):
-    """QColor that follows the active engine theme (UAC PoW = mint on
+    """QColor that follows the active engine theme (TIP PoW = mint on
     green-black). Painted widgets build their colours at paint time, so they
     switch with the engine without per-widget code. A factory (not a
     subclass) so Qt overload resolution stays exact."""
@@ -176,7 +176,7 @@ def prewarm_themed_art(limit=None) -> int:
 
 
 def _cube_pixmap(size: int = 46) -> QPixmap:
-    """Isometric cube mark used by the UAC PoW brand."""
+    """Isometric cube mark used by the TIP PoW brand."""
     ratio = 2.0
     art = QPixmap(int(size * ratio), int(size * ratio))
     art.setDevicePixelRatio(ratio)
@@ -477,7 +477,7 @@ def country_flag_icon(code: str, width: int = 30, height: int = 20) -> QIcon:
 
 FA_EN = {
     "خانه": "Home", "کانفیگ‌ها": "Configs", "آزمایشگاه SNI": "SNI Lab",
-    "لاگ زنده": "Live Logs", "عبور مستقیم برنامه‌ها": "App Bypass", "ابزارها": "Tools", "یو‌ای‌سی پاو": "UAC PoW", "پشتیبانی": "Support",
+    "لاگ زنده": "Live Logs", "عبور مستقیم برنامه‌ها": "App Bypass", "ابزارها": "Tools", "TIP پاو": "TIP PoW", "پشتیبانی": "Support",
     "باز کردن پوشه داده‌ها": "Open Data Folder", "کنترل اتصال": "Connection Center",
     "نسخه دسکتاپ با استفاده از Xray، System Proxy ویندوز و هسته Patterniha Wrong-Sequence": "Desktop engine powered by Xray, Windows System Proxy and the Patterniha wrong-sequence core",
     "VPN خاموش است": "VPN is OFF", "VPN متصل است": "VPN is ON",
@@ -505,7 +505,7 @@ FA_EN = {
     "تعداد probe": "Probe count", "اندازه fragment": "Fragment size", "تاخیر SNI split": "SNI split delay",
     "تاخیر TLS record": "TLS record delay", "مهلت route": "Route timeout", "اندازه pool": "Pool size",
     "تست IP مستقیم": "Direct IP Test", "نمایش IP بدون پروکسی": "Show IP without proxy",
-    "تست IP تونل": "Tunnel IP Test", "نمایش IP از پروکسی UAC": "Show IP through UAC proxy",
+    "تست IP تونل": "Tunnel IP Test", "نمایش IP از پروکسی TIP": "Show IP through TIP proxy",
     "باز کردن Log file": "Open Log File", "مشاهده فایل لاگ دائمی": "View persistent log file",
     "تست TCP و TLS مقصد": "Test target TCP and TLS", "کانال تلگرام": "Telegram Channel",
     "کانفیگی انتخاب نشده": "No config selected", "کانفیگی موجود نیست": "No config available",
@@ -2265,7 +2265,7 @@ def resolve_startup_engine(settings) -> tuple:
     """Engine shown at start-up -> (engine, migrated).
 
     Fresh installs and settings saved by older versions (no marker) open on
-    engine 2 (UAC PoW) once; the marker is then set so the user's own later
+    engine 2 (TIP PoW) once; the marker is then set so the user's own later
     engine choice (settings["engine_mode"]) is respected. Only the
     "engine_mode" and marker keys are touched.
     """
@@ -3193,7 +3193,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         switch.setFixedHeight(_layout.ENGINE_SWITCH_HEIGHT)
         from PySide6.QtWidgets import QButtonGroup
         self.engine_group = QButtonGroup(self); self.engine_group.setExclusive(True); self.engine_buttons = {}
-        modes = ((ENGINE_XRAY, "Xray"), (ENGINE_POW, "UAC\u00a0PoW"), (ENGINE_DIRECT, "UAC\u00a0Direct"))
+        modes = ((ENGINE_XRAY, "Xray"), (ENGINE_POW, "TIP\u00a0PoW"), (ENGINE_DIRECT, "TIP\u00a0Direct"))
         for (engine_key, engine_label), stretch in zip(modes, _layout.ENGINE_SWITCH_STRETCH):
             option = QPushButton(engine_label); option.setObjectName("engineOption"); option.setCheckable(True); option.setCursor(Qt.PointingHandCursor); option.setProperty("engine", engine_key)
             option.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -3220,7 +3220,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             ("activity", "لاگ زنده", "Live Logs"),
             ("shield", "عبور مستقیم برنامه‌ها", "App Bypass"),
             ("wrench", "ابزارها", "Tools"),
-            ("zap", "یو‌ای‌سی پاو", "UAC PoW"),
+            ("zap", "TIP پاو", "TIP PoW"),
             ("headphones", "پشتیبانی", "Support"),
             ("settings", "تنظیمات کلی", "Global Settings"),
             ("pow-settings", "تنظیمات PoW", "PoW Settings"),
@@ -3240,6 +3240,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
             side.addWidget(button)
         for first, second in zip(ordered_nav, ordered_nav[1:]):
             self.setTabOrder(first, second)
+        # Extra engines (Tor/WireGuard/Geph/Foxy) live on their own page,
+        # outside the 3-way engine switch; the button is always visible and
+        # is not part of self.nav (show_page's nav-index logic must not see it).
+        self.extra_nav_button = navigation_button("layers", "موتورهای بیشتر", "More Engines")
+        self.extra_nav_button.clicked.connect(lambda: self._show_extra_engines_page())
+        side.addWidget(self.extra_nav_button)
+        self.extra_nav_button.show()
         self.sidebar_compact_spacer = QWidget(sidebar)
         self.sidebar_compact_spacer.setFixedHeight(_layout.COMPACT_NAV_SPACER)
         side.addWidget(self.sidebar_compact_spacer)
@@ -3284,6 +3291,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 "directDnsPage", "directRoutingPage")):
             page.setObjectName(object_name)
             self.stack.addWidget(page)
+        from .extra_ui import ExtraEnginesPage
+        self.extra_engines_page = ExtraEnginesPage(self)
+        self.extra_engines_page.setObjectName("extraEnginesPage")
+        self.stack.addWidget(self.extra_engines_page)
+        self._extra_page_index = self.stack.count() - 1
         self.stack.currentChanged.connect(self._place_activity_bar)
         for widget, object_name in (
                 (self.add_btn, "addConfigButton"),
@@ -3355,7 +3367,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.route_source_tabs.setAccessibleName("Connection config source")
         source_row = QHBoxLayout(); source_row.setSpacing(7); source_row.addWidget(self.route_source_tabs, 1); source_row.addWidget(self.country_count)
         self.country_combo = QComboBox(); self.country_combo.setObjectName("countryCombo"); self.country_combo.setMinimumWidth(300); self.country_combo.setMinimumHeight(48); self.country_combo.setAccessibleName("Exit country"); self.country_combo.setCursor(Qt.PointingHandCursor); self.country_combo.setIconSize(QSize(30, 20))
-        self.original_configs_label = QLabel("UAC Spoof Original Configs"); self.original_configs_label.setObjectName("originalConfigsLabel"); self.original_configs_label.setMinimumWidth(300); self.original_configs_label.setMinimumHeight(48); self.original_configs_label.setAlignment(Qt.AlignCenter); self.original_configs_label.setLayoutDirection(Qt.LeftToRight)
+        self.original_configs_label = QLabel("TIP Original Configs"); self.original_configs_label.setObjectName("originalConfigsLabel"); self.original_configs_label.setMinimumWidth(300); self.original_configs_label.setMinimumHeight(48); self.original_configs_label.setAlignment(Qt.AlignCenter); self.original_configs_label.setLayoutDirection(Qt.LeftToRight)
         country_actions.addLayout(source_row); country_actions.addWidget(self.country_combo); country_actions.addWidget(self.original_configs_label)
         from .pow_ui import PowExitSelector; self.pow_country_button = PowExitSelector(); self.pow_country_button.setAccessibleName("PoW exit country"); self.pow_country_button.clicked.connect(self._open_pow_country_picker); self.pow_country_button.setVisible(False)
         country_actions.addWidget(self.pow_country_button); country_layout.addWidget(self.country_actions_widget)
@@ -4225,7 +4237,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         tool_specs = [
             ("radio", "Reality Probe", "Reality Probe", "تست TCP و TLS مقصد فعال", "Test the active target over TCP and TLS", self.reality_probe, True),
             ("globe", "تست IP مستقیم", "Direct IP Test", "نمایش IP بدون پروکسی", "Show the public IP without the tunnel", lambda: self.check_ip(False), True),
-            ("shield", "تست IP تونل", "Tunnel IP Test", "نمایش IP از پروکسی UAC", "Show the public IP through UAC proxy", lambda: self.check_ip(True), True),
+            ("shield", "تست IP تونل", "Tunnel IP Test", "نمایش IP از پروکسی TIP", "Show the public IP through TIP proxy", lambda: self.check_ip(True), True),
             ("sparkles", "شروع سریع", "Quick Start", "تشخیص خط و راه‌اندازی خودکار با یه دکمه", "Detect your line and set everything up in one tap", lambda: self._open_wizard(), True),
             ("terminal", "باز کردن فایل لاگ", "Open Log File", "مشاهده فایل لاگ دائمی", "Open the persistent diagnostic log", self._open_log_file, LOG_FILE.exists()),
         ]
@@ -4470,7 +4482,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         badge = getattr(self, "engine_badge", None)
         if badge is not None:
             try:
-                badge.setText(self.tr("⚡ موتور UAC POW", "⚡ UAC POW ENGINE") if pow_active else self.tr("موتور XRAY", "XRAY ENGINE"))
+                badge.setText(self.tr("⚡ موتور TIP POW", "⚡ TIP POW ENGINE") if pow_active else self.tr("موتور XRAY", "XRAY ENGINE"))
             except Exception:
                 pass
         logo = getattr(self, "logo_card", None)
@@ -4634,11 +4646,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
         mode = getattr(self, "engine_mode", ENGINE_XRAY)
         accent = _theme.ENGINE_BRAND_PALETTES[mode]["accent"]
         name, badge = {
-            ENGINE_XRAY: ("Spoofer", "XRAY ENGINE"),
+            ENGINE_XRAY: ("Xray", "XRAY ENGINE"),
             ENGINE_POW: ("PoW", "PoW ENGINE"),
             ENGINE_DIRECT: ("Direct", "DIRECT ENGINE"),
         }[mode]
-        brand.setText(f"UAC <span style='color:{accent}'>{name}</span>")
+        brand.setText(f"TIP <span style='color:{accent}'>{name}</span>")
         self.engine_badge.setText(f"<span style='color:{accent}'>\u25cf</span>&nbsp;&nbsp;{badge}")
         self.logo_card.set_engine(mode)
         self.logo_mark.setPixmap(_engine_mark(mode, 28 if mode == ENGINE_POW else 26, accent))
@@ -4652,7 +4664,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         checked = self._engine_checked_override or mode
         tips = {
             ENGINE_XRAY: self.tr("موتور Xray: کانفیگ‌های VLESS/Trojan با اسپوف SNI", "Xray engine: VLESS/Trojan configs with SNI spoofing"),
-            ENGINE_POW: self.tr("موتور UAC PoW: سایفون روی WARP", "UAC PoW engine: Psiphon over WARP"),
+            ENGINE_POW: self.tr("موتور TIP PoW: سایفون روی WARP", "TIP PoW engine: Psiphon over WARP"),
             ENGINE_DIRECT: self.tr("وایرگارد روی HTTP/2 یا TLS مستقیم", "WireGuard over HTTP/2 or direct TLS"),
         }
         for key, button in buttons.items():
@@ -4793,7 +4805,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.pow_country_button.setVisible(False)
             self.manual_option.setVisible(True)
             self._relayout_control_bar()
-            self.original_configs_label.setText("UAC Spoof Original Configs")
+            self.original_configs_label.setText("TIP Original Configs")
             self._restore_xray_home_controls()
             self._refresh_proxy_port_panels_for_engine()
 
@@ -5355,8 +5367,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
     def _queue_engine_coach(self):
         self._coach().enqueue(
             "engine_switch", lambda: getattr(self, "engine_switch", None),
-            "از اینجا می‌توانید بین موتورهای Xray، UAC PoW و UAC Direct جابه‌جا شوید.",
-            "Switch between Xray, UAC PoW and UAC Direct here.",
+            "از اینجا می‌توانید بین موتورهای Xray، TIP PoW و TIP Direct جابه‌جا شوید.",
+            "Switch between Xray, TIP PoW and TIP Direct here.",
             "فهمیدم", "Got it")
 
     def _queue_restart_coach(self):
@@ -5651,8 +5663,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 if route.phase not in ("connected", "paused") or not route.socks_port:
                     raise RuntimeError("The Direct route is disconnected")
                 result = trace(route.probe_port or route.socks_port)
-                return {"ip": result.get("ip"), "country": result.get("loc"), "source": "UAC Direct"}
-            label = "UAC Direct"
+                return {"ip": result.get("ip"), "country": result.get("loc"), "source": "TIP Direct"}
+            label = "TIP Direct"
         elif mode == "xray":
             port = getattr(self.engine, "probe_http_port", getattr(self.engine, "http_port", None))
             from .ip_info import cache_get as _cg, cache_put as _cp
@@ -5670,7 +5682,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             coordinator = getattr(getattr(self, "pow_controller", None), "coordinator", None)
             pow_port = int(getattr(coordinator, "forward_http_port", 0) or FORWARD_HTTP_PORT)
             loader = lambda pow_port=pow_port: fetch_details(pow_port)
-            label = "\u200fتونل \u2068UAC PoW\u2069" if fa else "UAC PoW tunnel"
+            label = "\u200fتونل \u2068TIP PoW\u2069" if fa else "TIP PoW tunnel"
         else:
             loader = direct_identity
             label = "\u200fاتصال مستقیم" if fa else "Direct connection"
@@ -7611,7 +7623,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.country_combo.clear()
             self.country_combo.addItem(
                 cyber_icon("server", "#78fff0", 19),
-                "UAC Spoof Original Configs", "ALL",
+                "TIP Original Configs", "ALL",
             )
             self.country_combo.setCurrentIndex(0)
             self.country_combo.blockSignals(False)
@@ -9301,8 +9313,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.bridge.profiles_changed.emit()
             self.bridge.log.emit(f"Original suggested configs restored: {count}")
             self._set_activity(
-                f"{count} کانفیگ اصلی UAC Spoof بازیابی شد.",
-                f"Restored {count} UAC Spoof original configs.",
+                f"{count} کانفیگ اصلی TIP بازیابی شد.",
+                f"Restored {count} TIP original configs.",
                 "success", False,
             )
         except Exception as exc:
@@ -11743,7 +11755,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         accent = QFrame(); accent.setObjectName("updateNotificationAccent"); accent.setFixedSize(4, 70); root.addWidget(accent, 0, Qt.AlignVCenter)
         icon = QLabel(); icon.setObjectName("updateNotificationIcon"); icon.setFixedSize(56, 56); icon.setAlignment(Qt.AlignCenter); icon.setPixmap(cyber_pixmap("download", "#bafff7", 28)); root.addWidget(icon, 0, Qt.AlignVCenter)
         copy = QVBoxLayout(); copy.setSpacing(2)
-        eyebrow = QLabel(self.tr("بروزرسانی جدید UAC SPOOFER", "UAC SPOOFER UPDATE")); eyebrow.setObjectName("updateNotificationEyebrow")
+        eyebrow = QLabel(self.tr("بروزرسانی جدید TIP", "TIP UPDATE")); eyebrow.setObjectName("updateNotificationEyebrow")
         title = QLabel(self.tr("نسخه جدید آماده دریافت است", "A new version is ready")); title.setObjectName("updateNotificationTitle")
         detail = QLabel(self.tr(f"نسخه نصب‌شده {ltr_isolate(info.current_version)}  ←  نسخه جدید {ltr_isolate(info.latest_version)}", f"Installed {info.current_version}  →  New {info.latest_version}")); detail.setObjectName("updateNotificationDetail"); detail.setWordWrap(True)
         copy.addWidget(eyebrow); copy.addWidget(title); copy.addWidget(detail); root.addLayout(copy, 1)
@@ -12473,11 +12485,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
         )
         if pow_active:
             self._append_log(
-                "APP BYPASS changed; restarting UAC PoW with updated process rules"
+                "APP BYPASS changed; restarting TIP PoW with updated process rules"
             )
             self._set_activity(
-                "در حال اعمال عبور مستقیم برنامه‌ها روی UAC PoW…",
-                "Applying app bypass changes on UAC PoW…",
+                "در حال اعمال عبور مستقیم برنامه‌ها روی TIP PoW…",
+                "Applying app bypass changes on TIP PoW…",
                 "running",
                 True,
             )
@@ -12534,10 +12546,24 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self._handle_error(self.tr("فایل لاگ هنوز ساخته نشده است", "The log file has not been created yet")); return
         os.startfile(LOG_FILE); self._set_activity("فایل لاگ باز شد.", "Log file opened.", "success", False)
 
+    def _show_extra_engines_page(self):
+        index = getattr(self, "_extra_page_index", None)
+        page = getattr(self, "extra_engines_page", None)
+        if index is None or page is None:
+            return
+        self._freshen_page(page)
+        self.stack.setCurrentIndex(index)
+
     def shutdown(self):
         if self._closing:
             return
         self._closing = True
+        extra_page = getattr(self, "extra_engines_page", None)
+        if extra_page is not None:
+            try:
+                extra_page.shutdown()
+            except Exception:
+                pass
         self._update_shutdown_ok = True
         transfer = getattr(self, "_update_transfer", None)
         if transfer is not None:
@@ -13216,7 +13242,7 @@ STYLE += GLOBAL_SETTINGS_STYLE
 for _name, _value in sorted(COLOR_TOKENS.items(), key=lambda item: -len(item[0])):
     STYLE = STYLE.replace(f"${_name}", _value)
 
-# UAC PoW look (mockup): same rules, green-black surfaces and mint accents.
+# TIP PoW look (mockup): same rules, green-black surfaces and mint accents.
 STYLE = _fonts.finish_style(STYLE)
 POW_STYLE = (
     _theme.map_css(STYLE) + _quick_controls.style(ENGINE_POW)

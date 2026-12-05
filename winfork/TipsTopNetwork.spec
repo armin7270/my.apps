@@ -16,6 +16,14 @@ datas = [
     ('core/aether/LICENSE', 'licenses/aether'),
     ('core/quiche/COPYING', 'licenses/quiche'),
     ('bin/keyfetch-net.ps1', 'bin'),
+
+    # Extra engines (Blackdey parity): Tor + WebTunnel, Geph, Foxy.
+    ('bin/tor.exe', 'bin'),
+    ('bin/lyrebird.exe', 'bin'),
+    ('bin/tor-geoip', 'bin'),
+    ('bin/tor-geoip6', 'bin'),
+    ('bin/geph5-client.exe', 'bin'),
+    ('bin/foxybox.exe', 'bin'),
     ('bin/uac-psiphon.exe', 'bin'),
     ('bin/uac-pow-guard.exe', 'bin'),
     ('bin/uac-direct.exe', 'bin'),

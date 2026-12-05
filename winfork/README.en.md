@@ -25,7 +25,7 @@
 - [Overview](#overview)
 - [Features](#features)
 - [Engine 1 — Xray + SNI spoofing](#engine-1--xray--sni-spoofing)
-- [Engine 2 — UAC PoW (Psiphon over WARP)](#engine-2--uac-pow-psiphon-over-warp)
+- [Engine 2 — TIP PoW (Psiphon over WARP)](#engine-2--uac-pow-psiphon-over-warp)
 - [Download & quick start](#download--quick-start)
 - [Build from source](#build-from-source)
 - [FAQ & troubleshooting](#faq--troubleshooting)
@@ -35,9 +35,9 @@
 
 ## Overview
 
-UAC SNI Spoofer Windows wraps two complete tunnel engines in one bilingual (Persian/English, RTL/LTR) desktop app:
+TipsTopNetwork wraps two complete tunnel engines in one bilingual (Persian/English, RTL/LTR) desktop app:
 
-| | Engine 1 — `Xray` | Engine 2 — `UAC PoW` |
+| | Engine 1 — `Xray` | Engine 2 — `TIP PoW` |
 |---|---|---|
 | Core | `Xray` + Patterniha SNI-spoofing core | `aether` (WARP / MASQUE) + `Psiphon` |
 | Needs configs | Yes (built-in suggested list, your own, or SNI Maker) | No |
@@ -88,7 +88,7 @@ Xray routes traffic through the Patterniha core, which disguises the TLS handsha
 </tr>
 </table>
 
-## Engine 2 — UAC PoW (Psiphon over WARP)
+## Engine 2 — TIP PoW (Psiphon over WARP)
 
 No configs needed: `aether` raises a WARP leg (MASQUE / WireGuard ladder with clean-IP scanning) and `Psiphon` runs through it. Pick an exit country or leave it on Auto.
 
@@ -106,9 +106,9 @@ Options include Psiphon-over-WARP (default), HTTP/2 fragment, parallel MASQUE se
 
 ## Download & quick start
 
-1. Download `UAC-Spoofer-Windows-Portable.zip` or `UAC-Spoofer-Windows-Setup.msi` from **[Releases](https://github.com/armin7270/my.apps/releases/tag/windows-latest)** and verify it with `SHA256SUMS.txt`.
+1. Download `TipsTopNetwork-2.0.0-Setup.exe` or `TipsTopNetwork-2.0.0-Setup.exe` from **[Releases](https://github.com/armin7270/my.apps/releases/tag/windows-latest)** and verify it with `SHA256SUMS.txt`.
 2. Run the MSI, or extract the complete Portable ZIP into its own folder.
-3. Run `UAC-Spoofer-Desktop.exe` and accept the UAC prompt (admin is needed for the spoofing driver, TUN and gateway).
+3. Run `TipsTopNetwork.exe` and accept the UAC prompt (admin is needed for the spoofing driver, TUN and gateway).
 4. Follow the quick-start wizard, then press **Connect**.
 
 [فارسی](./README.md) · **English**
@@ -121,7 +121,7 @@ Options include Psiphon-over-WARP (default), HTTP/2 fragment, parallel MASQUE se
 git clone https://github.com/Floxu1/UAC-SNI-Spoofer-Windows.git
 cd UAC-SNI-Spoofer-Windows
 powershell -ExecutionPolicy Bypass -File .\build.ps1
-# -> dist\UAC-Spoofer-Desktop\UAC-Spoofer-Desktop.exe
+# -> dist\TipsTopNetwork\TipsTopNetwork.exe
 ```
 
 `build.ps1` installs `requirements.txt`, runs `install-engine.ps1`, then PyInstaller. `install-engine.ps1` fills `bin\` idempotently:
@@ -137,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 Run from source without packaging: `python -m pip install -r requirements.txt`, `.\install-engine.ps1`, `python main.py`.
 
-To package a release, install WiX Toolset 6.0.2 with `dotnet tool install --global wix --version 6.0.2` and run `.\release.ps1`. The two Windows x64 packages and their hashes are written to `github_release`. Attach both packages to the GitHub release tagged `v<version>`. The in-app updater uses GitHub's published asset size and digest. Older Portable copies can move to the new updater by extracting a current Portable package. Both distributions keep settings in `%APPDATA%\UAC Spoofer Desktop`.
+To package a release, install WiX Toolset 6.0.2 with `dotnet tool install --global wix --version 6.0.2` and run `.\release.ps1`. The two Windows x64 packages and their hashes are written to `github_release`. Attach both packages to the GitHub release tagged `v<version>`. The in-app updater uses GitHub's published asset size and digest. Older Portable copies can move to the new updater by extracting a current Portable package. Both distributions keep settings in `%APPDATA%\TipsTopNetwork`.
 
 ## FAQ & troubleshooting
 
@@ -169,7 +169,7 @@ Start the app once and exit: it restores the saved Windows proxy and gateway sta
 ## What's new in 1.1.2
 
 - Automatic WARP key fetch via OOB lane (<code>keyfetch-net</code> / SChannel) for networks like AS48944; TUN guard and proxy port reserve.
-- Engine 2 **UAC PoW** (Psiphon over WARP) with its own settings, exit-country picker and speed options.
+- Engine 2 **TIP PoW** (Psiphon over WARP) with its own settings, exit-country picker and speed options.
 - Quick-start wizard, coach marks and a full illustrated guide site.
 - Auto mode now picks by real quality (page load + throughput) among parallel-tested candidates.
 - Iranian sites go direct by default; Mux off by default.

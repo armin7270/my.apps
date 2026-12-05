@@ -1,4 +1,4 @@
-"""Fast, animated Xray <-> UAC PoW engine switch.
+"""Fast, animated Xray <-> TIP PoW engine switch.
 
 Why this exists: swapping the whole application stylesheet on every engine
 switch made Qt re-parse ~390 rules and re-polish all ~1050 widgets (about
@@ -162,7 +162,7 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
 
 
 class EngineThumb(QWidget):
-    """The sliding highlight of the Xray / UAC PoW segmented switch.
+    """The sliding highlight of the Xray / TIP PoW segmented switch.
 
     Painted by hand so both its position and its accent colours can be
     animated smoothly (a stylesheet change would snap).

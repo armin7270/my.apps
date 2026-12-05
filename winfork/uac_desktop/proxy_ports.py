@@ -1,6 +1,6 @@
 """User-configurable local proxy ports for both desktop engines.
 
-Engine 1 (Xray) listens on a SOCKS/HTTP pair; engine 2 (UAC PoW) exposes one
+Engine 1 (Xray) listens on a SOCKS/HTTP pair; engine 2 (TIP PoW) exposes one
 local HTTP port (a mixed HTTP+SOCKS port in App Bypass mode) that the Windows
 system proxy points at. The defaults are exactly the ports the app always used,
 so nothing changes until the user picks another port.
