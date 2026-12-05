@@ -1,0 +1,280 @@
+"""Local-proxy port editors for engine settings.
+
+Engine 1 (Xray): card on the Xray settings page.
+Engine 2 (PoW): card on the PoW settings page.
+
+Reuses :mod:`uac_desktop.proxy_ports` for validation and persistence.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
+
+from . import proxy_ports as P
+
+
+def _numeric(window, value: int, minimum: int, maximum: int):
+    """Build a NumericInput (same control as the engine settings) with LTR digits."""
+    from uac_desktop.ui import NumericInput
+
+    widget = NumericInput(value, minimum, maximum)
+    widget.setRange(minimum, maximum)
+    widget.setMinimumWidth(148)
+    widget.setMaximumWidth(180)
+    widget.setLayoutDirection(Qt.LeftToRight)
+    return widget
+
+
+class PortEditor(QWidget):
+    """Shared save/validate/reset logic; hosts two NumericInputs + note/error."""
+
+    saved = Signal(str)
+
+    def __init__(self, window, mode: str = "xray", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._window = window
+        self.mode = "pow" if mode == "pow" else "xray"
+        self._loading = False
+        self.setObjectName("proxyPortEditor")
+
+        if self.mode == "xray":
+            self.socks = _numeric(window, P.XRAY_SOCKS_DEFAULT, P.PORT_MIN, P.PORT_MAX)
+            self.http = _numeric(window, P.XRAY_HTTP_DEFAULT, P.PORT_MIN, P.PORT_MAX)
+            self.pow_http = None
+            self.pow_socks = None
+            for w in (self.socks, self.http):
+                w.edit.editingFinished.connect(self._commit)
+                w.plus.clicked.connect(self._commit_soon)
+                w.minus.clicked.connect(self._commit_soon)
+        else:
+            self.socks = None
+            self.http = None
+            self.pow_http = _numeric(window, P.POW_HTTP_DEFAULT, P.PORT_MIN, P.PORT_MAX)
+            self.pow_socks = _numeric(window, P.POW_SOCKS_DEFAULT, P.PORT_MIN, P.PORT_MAX)
+            for w in (self.pow_http, self.pow_socks):
+                w.edit.editingFinished.connect(self._commit)
+                w.plus.clicked.connect(self._commit_soon)
+                w.minus.clicked.connect(self._commit_soon)
+
+        self.note = QLabel(self)
+        window._bind_text(self.note, "از اتصال بعدی اعمال می‌شود", "Applies on the next connect")
+        self.note.setObjectName("proxyPortPanelNote")
+        self.note.setWordWrap(True)
+        self.note.setVisible(False)
+
+        self.error = QLabel(self)
+        self.error.setObjectName("proxyPortPanelError")
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet("color: #ff6b6b;")
+        self.error.setVisible(False)
+
+        self.reset_btn = QPushButton()
+        window._bind_text(self.reset_btn, "پیش‌فرض", "Defaults")
+        self.reset_btn.setObjectName("proxyPortReset")
+        self.reset_btn.setCursor(Qt.PointingHandCursor)
+        self.reset_btn.setFixedHeight(28)
+        self.reset_btn.clicked.connect(self.reset_defaults)
+
+        self.reload()
+
+    def _commit_soon(self) -> None:
+        if self._loading:
+            return
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._commit)
+
+    def _tr(self, fa: str, en: str) -> str:
+        return self._window.tr(fa, en)
+
+    def _running(self) -> bool:
+        window = self._window
+        pow_controller = getattr(window, "pow_controller", None)
+        if self.mode == "xray":
+            return bool(getattr(window.engine, "running", False) or getattr(window, "connecting", False))
+        return bool(
+            getattr(pow_controller, "running", False)
+            or getattr(pow_controller, "busy", False)
+            or getattr(pow_controller, "_connecting", False)
+        )
+
+    def reload(self) -> None:
+        self._loading = True
+        try:
+            if self.mode == "xray":
+                socks, http = P.xray_ports_from_settings(self._window.storage.settings)
+                self.socks.setValue(socks)
+                self.http.setValue(http)
+            else:
+                store = getattr(getattr(self._window, "pow_controller", None), "store", None)
+                http = store.proxy_http_port() if store is not None else P.POW_HTTP_DEFAULT
+                socks = store.psiphon_socks_port() if store is not None else P.POW_SOCKS_DEFAULT
+                self.pow_http.setValue(http)
+                self.pow_socks.setValue(socks)
+            self.error.clear()
+            self.error.setVisible(False)
+            self.note.setVisible(self._running())
+        finally:
+            self._loading = False
+
+    def reset_defaults(self) -> None:
+        self._loading = True
+        try:
+            if self.mode == "xray":
+                self.socks.setValue(P.XRAY_SOCKS_DEFAULT)
+                self.http.setValue(P.XRAY_HTTP_DEFAULT)
+            else:
+                self.pow_http.setValue(P.POW_HTTP_DEFAULT)
+                self.pow_socks.setValue(P.POW_SOCKS_DEFAULT)
+        finally:
+            self._loading = False
+        self._commit()
+
+    def _current_values(self):
+        if self.mode == "xray":
+            return int(self.socks.value()), int(self.http.value())
+        return int(self.pow_http.value()), int(self.pow_socks.value())
+
+    def _saved_ports(self) -> set[int]:
+        if self.mode == "xray":
+            return set(P.xray_ports_from_settings(self._window.storage.settings))
+        store = getattr(getattr(self._window, "pow_controller", None), "store", None)
+        if store is None:
+            return {P.POW_HTTP_DEFAULT, P.POW_SOCKS_DEFAULT}
+        return {store.proxy_http_port(), store.psiphon_socks_port()}
+
+    def _problems(self) -> list[str]:
+        if self.mode == "xray":
+            socks, http = self._current_values()
+            errors = P.validate_xray_ports(socks, http, self._tr)
+            ports = [socks, http]
+        else:
+            http, socks = self._current_values()
+            errors = P.validate_pow_ports(http, socks, self._tr)
+            ports = [http, socks]
+        if errors:
+            return errors
+        saved = self._saved_ports()
+        changed = [port for port in ports if port not in saved]
+        busy = P.busy_reasons(changed, P.is_app_helper)
+        if busy:
+            return [self._tr("این پورت آزاد نیست: ", "This port is not free: ") + "; ".join(busy)]
+        return []
+
+    def _commit(self) -> None:
+        if self._loading:
+            return
+        errors = self._problems()
+        if errors:
+            self.error.setText("\n".join(errors))
+            self.error.setVisible(True)
+            return
+        self.error.clear()
+        self.error.setVisible(False)
+        running = self._running()
+        if self.mode == "xray":
+            socks, http = self._current_values()
+            self._window.storage.settings[P.XRAY_SOCKS_KEY] = socks
+            self._window.storage.settings[P.XRAY_HTTP_KEY] = http
+            self._window.storage.save_settings()
+            apply = getattr(self._window, "_apply_xray_port_setting", None)
+            if callable(apply):
+                apply()
+            line = f"PROXY PORT saved: engine 1 SOCKS={socks} HTTP={http}"
+        else:
+            http, socks = self._current_values()
+            store = getattr(getattr(self._window, "pow_controller", None), "store", None)
+            if store is None:
+                self.error.setText(self._tr("ذخیره موتور ۲ در دسترس نیست", "Engine 2 store is unavailable"))
+                self.error.setVisible(True)
+                return
+            http = store.save_proxy_http_port(http)
+            socks = store.save_psiphon_socks_port(socks)
+            line = f"PROXY PORT saved: engine 2 HTTP={http} SOCKS={socks}"
+        self.note.setVisible(running)
+        try:
+            self._window.bridge.log.emit(line)
+        except Exception:
+            pass
+        toast = getattr(self._window, "show_toast", None)
+        if callable(toast):
+            toast(self._tr(
+                "پورت پروکسی ذخیره شد" + ("؛ از اتصال بعدی اعمال می‌شود" if running else ""),
+                "Proxy port saved" + ("; it applies on the next connect" if running else ""),
+            ), "success")
+        self.saved.emit(line)
+
+
+# Back-compat alias used by older tests / callers
+class ProxyPortPanel(PortEditor):
+    """Alias — prefer PortEditor. Kept so imports do not break."""
+
+    def __init__(self, window, mode: str = "xray", parent: QWidget | None = None) -> None:
+        super().__init__(window, mode=mode, parent=parent)
+        # Minimal frame chrome if someone still embeds this widget directly.
+        self.setObjectName("proxyPortPanel")
+
+
+def build_pow_ports_section(window, controller) -> QFrame:
+    """HTTP and Psiphon SOCKS ports with their existing validation and reset."""
+    from .settings_ui import SettingsCard, SettingsRow
+
+    editor = PortEditor(window, mode="pow")
+    controller.proxy_port_editor = editor
+    # Expose fields for tests / release
+    controller.pow_http_port_input = editor.pow_http
+    controller.pow_socks_port_input = editor.pow_socks
+
+    section = SettingsCard(
+        window,
+        "پورت پروکسی محلی",
+        "Local proxy ports",
+        icon="globe",
+        trailing=editor.reset_btn,
+    )
+    section.add(SettingsRow(
+        window,
+        ("پورت HTTP", "HTTP port"),
+        (f"پیش‌فرض {P.POW_HTTP_DEFAULT} برای پروکسی سیستم ویندوز.",
+         f"Default {P.POW_HTTP_DEFAULT} for Windows system proxy."),
+        editor.pow_http,
+        stacked=True,
+    ))
+    section.add(SettingsRow(
+        window,
+        ("پورت SOCKS5 سایفون", "Psiphon SOCKS5 port"),
+        (f"پیش‌فرض {P.POW_SOCKS_DEFAULT} برای سایفون.",
+         f"Default {P.POW_SOCKS_DEFAULT} for Psiphon."),
+        editor.pow_socks,
+        stacked=True,
+    ))
+    section.body.addWidget(editor.note)
+    section.body.addWidget(editor.error)
+    return section
+
+
+def install_xray_ports_into_settings(page, window) -> QFrame:
+    editor = PortEditor(window, mode="xray", parent=page)
+    page.proxy_port_editor = editor
+    page.proxy_socks_input = editor.socks
+    page.proxy_http_input = editor.http
+    section = page._section(
+        ("پورت‌های پروکسی محلی", "Local proxy ports"),
+        ("درگاه اتصال به موتور Xray", "Ports used to connect to Xray"),
+        [
+            (("پورت SOCKS5", "SOCKS5 port"), editor.socks,
+             (f"پیش‌فرض {P.XRAY_SOCKS_DEFAULT}", f"Default {P.XRAY_SOCKS_DEFAULT}")),
+            (("پورت HTTP", "HTTP port"), editor.http,
+             (f"پیش‌فرض {P.XRAY_HTTP_DEFAULT}", f"Default {P.XRAY_HTTP_DEFAULT}")),
+        ],
+        ("با پایان ویرایش ذخیره می‌شود. وقتی وصل هستید از اتصال بعدی اعمال می‌شود.",
+         "Saved when you finish editing. Applies on the next connect if already connected."),
+        icon="network",
+    )
+    editor.reset_btn.setFixedHeight(34)
+    window._bind_text(editor.reset_btn, "پورت‌های پیش‌فرض", "Default ports")
+    section.body.addWidget(editor.reset_btn, 0, Qt.AlignLeading)
+    section.body.addWidget(editor.note)
+    section.body.addWidget(editor.error)
+    return section
