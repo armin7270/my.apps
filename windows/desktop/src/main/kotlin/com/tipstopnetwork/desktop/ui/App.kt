@@ -80,14 +80,30 @@ object ConnectionManager {
         disconnect()
         status = ConnectionStatus.CONNECTING
         message = "Starting ${engine.displayName}…"
+        val controller = controllerFor(engine)
+        // Live stage text ("Tor bootstrap 45%…", "Verifying traffic…")
+        // while CONNECTING; CONNECTED is set only after the controller
+        // returns, which now happens solely after end-to-end verification.
+        controller.stageListener = { text ->
+            if (status == ConnectionStatus.CONNECTING) message = text
+        }
         try {
-            val s = controllerFor(engine).connect()
+            val s = controller.connect()
             session = s
-            startedAtMs = System.currentTimeMillis()
             withContext(Dispatchers.IO) { SystemProxy.set(s.socksPort) }
+            // The elapsed timer starts at the verified connection — the
+            // controller returned only after real traffic passed through.
+            startedAtMs = System.currentTimeMillis()
             status = ConnectionStatus.CONNECTED
             message = "Connected via ${engine.displayName} — system proxy 127.0.0.1:${s.socksPort}"
         } catch (e: Exception) {
+            // A failed connect must leave nothing behind: no half-started
+            // session and never a system proxy pointing at a dead port.
+            // (Controllers stop their own processes; the proxy is only set
+            // after success above, and clear() is a no-op if never set.)
+            session?.stop()
+            session = null
+            runCatching { SystemProxy.clear() }
             status = ConnectionStatus.ERROR
             message = e.message ?: "Connection failed"
         }
@@ -96,9 +112,10 @@ object ConnectionManager {
     fun disconnect() {
         session?.stop()
         session = null
-        if (status == ConnectionStatus.CONNECTED || status == ConnectionStatus.CONNECTING) {
-            runCatching { SystemProxy.clear() }
-        }
+        // clear() restores the pre-connect proxy values and is a no-op
+        // when no proxy was ever set — safe to call from every state, so
+        // no failure path can strand the system proxy on a dead port.
+        runCatching { SystemProxy.clear() }
         if (status != ConnectionStatus.ERROR) status = ConnectionStatus.DISCONNECTED
         if (status == ConnectionStatus.DISCONNECTED) message = ""
     }

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import com.tipstopnetwork.desktop.core.CorePaths
 import com.tipstopnetwork.desktop.core.CoreProcess
 import com.tipstopnetwork.desktop.core.ProcessRunner
+import com.tipstopnetwork.desktop.core.ProxyVerifier
 import com.tipstopnetwork.desktop.core.SocksHealth
 import com.tipstopnetwork.desktop.model.DesktopEngine
 import com.tipstopnetwork.desktop.store.AppStore
@@ -34,7 +35,24 @@ abstract class EngineController(val engine: DesktopEngine) {
     /** The single local SOCKS port every engine serves (system proxy target). */
     protected val socksPort: Int get() = AppStore.state.socksPort
 
-    /** Start the engine; returns when its SOCKS port answers. Throws with a user-readable message on failure. */
+    /**
+     * Human-readable CONNECTING stage updates ("Tor bootstrap 45%…",
+     * "Verifying traffic…"). Wired by ConnectionManager; stages are only
+     * shown while CONNECTING — CONNECTED is declared solely by returning
+     * from [connect], which must happen only after [ProxyVerifier] has
+     * seen real traffic pass through the engine's SOCKS port.
+     */
+    @Volatile var stageListener: ((String) -> Unit)? = null
+
+    protected fun stage(text: String) {
+        stageListener?.invoke(text)
+    }
+
+    /**
+     * Start the engine; returns ONLY once real traffic is verified to pass
+     * through its SOCKS port (never merely when the port starts listening).
+     * Throws with a user-readable message on failure.
+     */
     abstract suspend fun connect(): EngineSession
 
     protected fun fail(msg: String): Nothing = throw EngineException(msg)
@@ -46,7 +64,15 @@ abstract class EngineController(val engine: DesktopEngine) {
 object XrayRunner {
     private val json = Json { prettyPrint = true }
 
-    suspend fun run(engine: DesktopEngine, tag: String, config: JsonObject, socksPort: Int, timeoutMs: Long = 30_000): EngineSession {
+    suspend fun run(
+        engine: DesktopEngine,
+        tag: String,
+        config: JsonObject,
+        socksPort: Int,
+        timeoutMs: Long = 30_000,
+        verifyTimeoutMs: Long = 25_000,
+        onStage: (String) -> Unit = {},
+    ): EngineSession {
         val exe = CorePaths.extractCore("xray.exe")
         // geoip.dat / geosite.dat must sit next to xray.exe (Xray asset lookup).
         runCatching { CorePaths.extractCore("geoip.dat") }
@@ -65,6 +91,22 @@ object XrayRunner {
             proc.stop()
             throw EngineController.EngineException(
                 "xray.exe did not open SOCKS port $socksPort." +
+                    if (tail.isNotBlank()) "\nCore log tail:\n$tail" else ""
+            )
+        }
+        // The SOCKS listener being up is NOT a connection: xray answers the
+        // handshake even when the outbound server is dead. Only declare the
+        // engine connected once a real request has passed through it.
+        onStage("${engine.displayName}: core is up — verifying real traffic through the tunnel…")
+        val verified = ProxyVerifier.awaitVerified(socksPort, verifyTimeoutMs, proc)
+        if (!verified) {
+            val tail = proc.tail.takeLast(1200)
+            proc.stop()
+            runCatching { cfgFile.delete() }
+            throw EngineController.EngineException(
+                "${engine.displayName}: xray.exe is running, but no traffic passes through it — " +
+                    "the verification request through the proxy failed, so the server is likely unreachable, blocked, or the config is dead. " +
+                    "/ هسته اجراست اما ترافیکی از آن عبور نمی‌کند — احتمالاً سرور در دسترس نیست، مسدود شده یا کانفیگ از کار افتاده است." +
                     if (tail.isNotBlank()) "\nCore log tail:\n$tail" else ""
             )
         }

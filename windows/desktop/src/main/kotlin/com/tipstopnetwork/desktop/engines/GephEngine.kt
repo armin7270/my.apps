@@ -22,6 +22,7 @@ import kotlinx.serialization.json.putJsonObject
 import com.tipstopnetwork.desktop.core.CorePaths
 import com.tipstopnetwork.desktop.core.ProcessRunner
 import com.tipstopnetwork.desktop.core.CoreProcess
+import com.tipstopnetwork.desktop.core.ProxyVerifier
 import com.tipstopnetwork.desktop.core.SocksHealth
 import com.tipstopnetwork.desktop.model.DesktopEngine
 import com.tipstopnetwork.desktop.store.AppStore
@@ -228,6 +229,21 @@ class GephEngineController : EngineController(DesktopEngine.GEPH) {
             runCatching { GephControl(ctlPort).stop() }
             proc.stop()
             fail("Geph did not connect within 75 s." + if (tail.isNotBlank()) "\nCore log tail:\n$tail" else "")
+        }
+        // geph5-client opens its SOCKS listener before the exit tunnel is
+        // actually usable — verify a real request passes through it.
+        stage("Geph: tunnel is up — verifying real traffic through Geph…")
+        val verified = ProxyVerifier.awaitVerified(socksPort, timeoutMs = 30_000, proc = proc)
+        if (!verified) {
+            val tail = proc.tail.takeLast(1200)
+            runCatching { GephControl(ctlPort).stop() }
+            proc.stop()
+            fail(
+                "Geph is running, but no traffic passes through its tunnel — the verification request through the proxy failed, " +
+                    "so the exit node is likely unreachable or blocked. Try again or pick a different exit country on the Geph page. " +
+                    "/ گف اجراست اما ترافیکی از تونل آن عبور نمی‌کند — احتمالاً نود خروجی در دسترس نیست یا مسدود شده است؛ دوباره تلاش کنید یا کشور خروجی دیگری انتخاب کنید." +
+                    if (tail.isNotBlank()) "\nCore log tail:\n$tail" else ""
+            )
         }
         return EngineSession(engine, socksPort, listOf(proc), onStop = {
             runCatching { GephControl(ctlPort).stop() }

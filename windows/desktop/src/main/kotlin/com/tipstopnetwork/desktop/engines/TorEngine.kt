@@ -1,8 +1,13 @@
 package com.tipstopnetwork.desktop.engines
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.tipstopnetwork.desktop.core.CorePaths
+import com.tipstopnetwork.desktop.core.CoreProcess
 import com.tipstopnetwork.desktop.core.ProcessRunner
+import com.tipstopnetwork.desktop.core.ProxyVerifier
 import com.tipstopnetwork.desktop.core.SocksHealth
 import com.tipstopnetwork.desktop.model.DesktopEngine
 import com.tipstopnetwork.desktop.store.AppStore
@@ -11,8 +16,10 @@ import com.tipstopnetwork.desktop.store.AppStore
  * Engine 2 — Tor + WebTunnel. Uses the Tor Expert Bundle binaries
  * (tor.exe + lyrebird.exe, which implements webtunnel/obfs4/snowflake),
  * exactly the desktop counterpart of the Android app's bundled Tor.
- * The system proxy points at Tor's SOCKS port; bootstrap can take a while,
- * so the health check budget is generous.
+ * The system proxy points at Tor's SOCKS port. Tor's SOCKS listener opens
+ * long before bootstrap completes, so "connected" is only declared after
+ * bootstrap reaches 100% AND a real request has passed through Tor
+ * (see awaitBootstrapAndVerify).
  */
 class TorEngineController : EngineController(DesktopEngine.TOR_WEBTUNNEL) {
     override suspend fun connect(): EngineSession {
@@ -40,6 +47,9 @@ class TorEngineController : EngineController(DesktopEngine.TOR_WEBTUNNEL) {
             appendLine("GeoIPFile ${File(CorePaths.coresDir, "tor/geoip").absolutePath.replace('\\', '/')}")
             appendLine("GeoIPv6File ${File(CorePaths.coresDir, "tor/geoip6").absolutePath.replace('\\', '/')}")
             appendLine("Log notice file ${File(CorePaths.logsDir, "tor-internal.log").absolutePath.replace('\\', '/')}")
+            // Also log to stdout: CoreProcess captures it, and the bootstrap
+            // percentage is parsed from it to drive the CONNECTING stage.
+            appendLine("Log notice stdout")
             appendLine("SafeLogging 1")
             appendLine("DormantCanceledByStartup 1")
             appendLine("DormantClientTimeout 20 minutes")
@@ -72,17 +82,105 @@ class TorEngineController : EngineController(DesktopEngine.TOR_WEBTUNNEL) {
             args = listOf("-f", torrc.absolutePath),
             workDir = File(CorePaths.coresDir, "tor"),
         )
-        val ok = SocksHealth.awaitSocks(socksPort, timeoutMs = 90_000, proc = proc)
-        if (!ok) {
-            val tail = proc.tail.takeLast(1200)
+        try {
+            val ok = SocksHealth.awaitSocks(socksPort, timeoutMs = 30_000, proc = proc)
+            if (!ok) {
+                val tail = proc.tail.takeLast(1200)
+                fail(
+                    "Tor did not start listening on port $socksPort." +
+                        " / تور روی پورت $socksPort شروع به کار نکرد." +
+                        if (tail.isNotBlank()) "\nTor log tail:\n$tail" else ""
+                )
+            }
+            awaitBootstrapAndVerify(proc, useBridges)
+        } catch (e: Exception) {
+            // A failed Tor connect must leave nothing running behind it.
             proc.stop()
-            fail("Tor did not become ready on port $socksPort (bootstrap can be slow; with bridges, check the bridge lines)." +
-                if (tail.isNotBlank()) "\nTor log tail:\n$tail" else "")
+            fragmentProxy?.stop()
+            throw e
         }
         return EngineSession(engine, socksPort, listOf(proc), onStop = { fragmentProxy?.stop() })
     }
 
+    /**
+     * Tor opens its SOCKS listener almost immediately — long before it can
+     * carry any traffic. (The old code declared CONNECTED at exactly that
+     * point, which is how the app could show "Connected via Tor" with a
+     * dead tunnel.) Now the connect only completes after:
+     *   1. tor's own notices report "Bootstrapped 100%", with the live
+     *      percentage surfaced as the CONNECTING stage, and
+     *   2. a real request through the SOCKS port succeeds — for Tor the
+     *      fallback endpoint also proves the traffic exits via Tor.
+     * A bootstrap whose percentage stops moving for [BOOTSTRAP_STALL_MS]
+     * fails fast with a "bridge likely unreachable/blocked" message
+     * instead of hanging until the overall budget expires.
+     */
+    private suspend fun awaitBootstrapAndVerify(proc: CoreProcess, useBridges: Boolean) {
+        val deadline = System.currentTimeMillis() + BOOTSTRAP_BUDGET_MS
+        val checker = ProxyVerifier.Checker(socksPort, attemptTimeoutMs = 8_000)
+        var maxPct = 0
+        var lastPct = -1
+        var lastProgressAt = System.currentTimeMillis()
+        stage(
+            if (useBridges) "Tor bootstrap 0% — connecting to WebTunnel bridge…"
+            else "Tor bootstrap 0% — connecting to the Tor network…"
+        )
+        while (System.currentTimeMillis() < deadline) {
+            if (!proc.isAlive) {
+                fail("Tor exited while connecting.\nTor log tail:\n${proc.tail.takeLast(1200)}")
+            }
+            val now = System.currentTimeMillis()
+            val pct = parseBootstrapPercent(proc.tail)
+            if (pct != null && pct > maxPct) {
+                maxPct = pct
+                lastProgressAt = now
+            }
+            if (pct != null && pct != lastPct) {
+                lastPct = pct
+                if (pct < 100) {
+                    stage(
+                        if (useBridges) "Tor bootstrap $pct% — connecting to WebTunnel bridge…"
+                        else "Tor bootstrap $pct% — connecting to the Tor network…"
+                    )
+                }
+            }
+            if (maxPct >= 100) {
+                stage("Tor bootstrap 100% — verifying real traffic through Tor…")
+                val ok = withContext(Dispatchers.IO) { checker.checkAny(ProxyVerifier.TOR) }
+                if (ok) return
+            } else if (now - lastProgressAt >= BOOTSTRAP_STALL_MS) {
+                fail(
+                    "Tor bootstrap stalled at $maxPct% — the " +
+                        (if (useBridges) "WebTunnel bridge" else "Tor network") +
+                        " is likely unreachable or blocked. Check your internet connection" +
+                        (if (useBridges) ", verify the bridge lines on the Tor page," else "") +
+                        " then retry or switch engine. " +
+                        "/ بوت‌استرپ تور روی $maxPct٪ متوقف شد — احتمالاً " +
+                        (if (useBridges) "پل WebTunnel" else "شبکه تور") +
+                        " در دسترس نیست یا مسدود شده است؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید یا موتور دیگری انتخاب کنید."
+                )
+            }
+            delay(800)
+        }
+        fail(
+            "Tor reached $maxPct% bootstrap but traffic through it could not be verified in time — the network is likely blocking Tor. Retry or switch engine. " +
+                "/ تور به $maxPct٪ رسید اما عبور ترافیک از آن در مهلت مقرر تأیید نشد — احتمالاً شبکه تور را مسدود کرده است؛ دوباره تلاش کنید یا موتور دیگری انتخاب کنید." +
+                "\nTor log tail:\n${proc.tail.takeLast(1200)}"
+        )
+    }
+
+    private fun parseBootstrapPercent(tail: String): Int? =
+        BOOTSTRAP_REGEX.findAll(tail).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+
     companion object {
+        /** Total budget for bootstrap + through-Tor verification. */
+        private const val BOOTSTRAP_BUDGET_MS = 150_000L
+
+        /** No bootstrap progress for this long (below 100%) = stalled. */
+        private const val BOOTSTRAP_STALL_MS = 45_000L
+
+        private val BOOTSTRAP_REGEX = Regex("""Bootstrapped (\d+)%""")
+
         /**
          * Android WebTunnelBridge.ipv4PlaceholderLine: bundled bridges carry
          * an RFC-3849 IPv6 placeholder address; Tor prefers IPv6 and fails on

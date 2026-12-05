@@ -24,7 +24,7 @@ class XrayEngineController : EngineController(DesktopEngine.XRAY) {
                 edgeAddress = st.cleanIpPool.firstOrNull() ?: "104.26.13.100",
             ),
         )
-        return XrayRunner.run(engine, "xray", config, socksPort)
+        return XrayRunner.run(engine, "xray", config, socksPort, onStage = { stage(it) })
     }
 }
 
@@ -52,7 +52,7 @@ class WireGuardEngineController : EngineController(DesktopEngine.WIREGUARD) {
         }
         wg = wg.copy(peers = resolvedPeers)
         val config = XrayConfigBuilder.buildForWireGuard(wg, XrayConfigBuilder.Options(socksPort = socksPort))
-        return XrayRunner.run(engine, "wireguard", config, socksPort)
+        return XrayRunner.run(engine, "wireguard", config, socksPort, onStage = { stage(it) })
     }
 }
 

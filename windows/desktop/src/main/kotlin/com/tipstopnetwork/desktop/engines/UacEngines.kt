@@ -10,6 +10,7 @@ import kotlinx.serialization.json.putJsonObject
 import com.tipstopnetwork.desktop.core.CorePaths
 import com.tipstopnetwork.desktop.core.ProcessRunner
 import com.tipstopnetwork.desktop.core.CoreProcess
+import com.tipstopnetwork.desktop.core.ProxyVerifier
 import com.tipstopnetwork.desktop.core.SocksHealth
 import com.tipstopnetwork.desktop.model.DesktopEngine
 import com.tipstopnetwork.desktop.store.AppStore
@@ -206,7 +207,13 @@ class UacDirectEngineController : EngineController(DesktopEngine.UAC_DIRECT) {
             }
         }
         val config = DirectConfig.build(socksPort, maskPorts)
-        val session = XrayRunner.run(engine, "uac_direct", config, socksPort)
+        val session = try {
+            XrayRunner.run(engine, "uac_direct", config, socksPort, onStage = { stage(it) })
+        } catch (e: Exception) {
+            // Never leak the ByeDPI mask processes behind a failed connect.
+            extraProcs.forEach { runCatching { it.stop() } }
+            throw e
+        }
         return EngineSession(engine, socksPort, extraProcs + session.processes, onStop = { session.processes.forEach { runCatching { it.stop() } } })
     }
 }
@@ -251,7 +258,7 @@ class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
         val wg = runCatching { WgConfParser.parse(tunnel.conf) }
             .getOrElse { fail("Stored WARP tunnel is invalid: ${it.message}") }
         val config = XrayConfigBuilder.buildForWireGuard(wg, XrayConfigBuilder.Options(socksPort = port))
-        return XrayRunner.run(engine, "uac_pow_warp", config, port)
+        return XrayRunner.run(engine, "uac_pow_warp", config, port, onStage = { stage(it) })
     }
 
     private suspend fun connectPsiphon(chained: Boolean): EngineSession {
@@ -275,6 +282,18 @@ class UacPowEngineController : EngineController(DesktopEngine.UAC_POW) {
         if (!ok) {
             procs.forEach { runCatching { it.stop() } }
             fail("Psiphon did not establish a tunnel in time.\nCore log tail:\n${proc.tail.takeLast(1000)}")
+        }
+        // Psiphon's SOCKS listener opens before its tunnel is usable —
+        // verify real traffic before calling this a connection.
+        stage("UAC PoW: Psiphon is up — verifying real traffic through the tunnel…")
+        val verified = ProxyVerifier.awaitVerified(socksPort, timeoutMs = 30_000, proc = proc)
+        if (!verified) {
+            procs.forEach { runCatching { it.stop() } }
+            fail(
+                "UAC PoW: Psiphon is running, but no traffic passes through its tunnel — the verification request through the proxy failed. " +
+                    "/ سایفون اجراست اما ترافیکی از تونل آن عبور نمی‌کند." +
+                    "\nCore log tail:\n${proc.tail.takeLast(1000)}"
+            )
         }
         return EngineSession(engine, socksPort, procs, onStop = { runCatching { cfgFile.delete() } })
     }
