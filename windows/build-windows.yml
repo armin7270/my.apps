@@ -1,0 +1,175 @@
+# TipsTopNetwork — Windows EXE build (v2: all 7 engines).
+#
+# HOW TO ENABLE (one time, by hand — the Muse connector cannot push
+# workflow files): upload THIS file in GitHub web to
+#     .github/workflows/build-windows.yml
+# in the armin7270/my.apps repo. It then runs on every push that touches
+# windows/** and on demand (Actions → Build Windows EXE → Run workflow),
+# and publishes the installer to the Release tagged "windows-latest".
+#
+# It does NOT touch the Android build: the desktop app is a standalone
+# Gradle build under windows/ with its own settings.gradle.kts.
+#
+# Cores are fetched/built here and staged into windows/engines-bundle/
+# engines/, which desktop/build.gradle.kts packs into the app resources.
+# No engine binary is ever committed to the repo.
+
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin, includes jpackage)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Go (for the Foxy sing-box fork)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      # ── Xray (engines: Xray, WireGuard, UAC PoW, UAC Direct, Foxy-Mozilla) ──
+      # Pinned Xray-core release; the zip also carries geoip.dat/geosite.dat,
+      # which the app needs for its Iran-direct routing rules.
+      - name: "Download xray.exe (pinned Xray-core v26.11.9)"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\xray.zip"
+          Expand-Archive "$env:RUNNER_TEMP\xray.zip" -DestinationPath 'engines-bundle\engines' -Force
+          Get-FileHash 'engines-bundle\engines\xray.exe' -Algorithm SHA256
+
+      # Iran geo data (geosite:category-ir / category-bank-ir, geoip:ir) —
+      # the same Chocolate4U/Iran-v2ray-rules assets the Android app ships.
+      # They REPLACE the Xray zip's stock geoip.dat/geosite.dat.
+      - name: "Download Iran geo assets (Chocolate4U/Iran-v2ray-rules)"
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download'
+          Invoke-WebRequest "$base/geoip.dat" -OutFile 'engines-bundle\engines\geoip.dat'
+          Invoke-WebRequest "$base/geosite.dat" -OutFile 'engines-bundle\engines\geosite.dat'
+          Get-FileHash 'engines-bundle\engines\geoip.dat','engines-bundle\engines\geosite.dat' -Algorithm SHA256
+
+      # ByeDPI (UAC Direct local masks: --oob / --tlsrec). Best-effort: if the
+      # release layout changes, the build continues and UAC Direct falls back
+      # to its Xray finalmask variants alone (same as Android's behaviour).
+      - name: "Download ByeDPI ciadpi.exe (best-effort)"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $rel = Invoke-RestMethod 'https://api.github.com/repos/hufrea/ByeDPI/releases/latest' -Headers @{ 'User-Agent' = 'tipstopnetwork-ci' }
+          $asset = $rel.assets | Where-Object { $_.name -match 'win.*\.zip$|windows.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { Write-Warning 'No ByeDPI Windows zip asset found; continuing without ciadpi.exe'; exit 0 }
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\byedpi.zip"
+          Expand-Archive "$env:RUNNER_TEMP\byedpi.zip" -DestinationPath "$env:RUNNER_TEMP\byedpi" -Force
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\byedpi" -Recurse -Filter 'ciadpi.exe' | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName 'engines-bundle\engines\ciadpi.exe' -Force; Write-Host "Bundled $($exe.FullName)" }
+          else { Write-Warning 'ciadpi.exe not found inside the ByeDPI zip; continuing without it' }
+
+      # ── Geph (engine: Geph) ─────────────────────────────────────────────
+      # Geph publishes its official Windows CLI build on artifacts.geph.io
+      # (the geph5 GitHub repo itself ships no Windows release assets; the
+      # Android workflow builds the same client from the pinned source tag
+      # geph5-client-v0.5.5). If this URL ever disappears, build from that
+      # tag instead: cargo build --release -p geph5-client for
+      # x86_64-pc-windows-msvc and copy the resulting geph5-client.exe here.
+      - name: Download geph5-client.exe (official Geph Windows build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force 'engines-bundle\engines' | Out-Null
+          Invoke-WebRequest 'https://artifacts.geph.io/windows-latest/geph5-client.exe' -OutFile 'engines-bundle\engines\geph5-client.exe'
+          Get-FileHash 'engines-bundle\engines\geph5-client.exe' -Algorithm SHA256
+
+      # ── Foxy (engine: Foxy MASQUE path) ─────────────────────────────────
+      # The same Vauth/sing-box fork the Android workflow builds
+      # (v1.0.0-masque = commit 9be46c8d…), cross-compiled for Windows.
+      - name: "Build foxybox.exe (Vauth/sing-box v1.0.0-masque)"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch v1.0.0-masque https://github.com/Vauth/sing-box.git "$env:RUNNER_TEMP\foxybox"
+          Push-Location "$env:RUNNER_TEMP\foxybox"
+          if ((git rev-parse HEAD) -ne '9be46c8d5c37b5832a879ec78b2c8d75f3286c20') { throw 'sing-box fork commit mismatch' }
+          $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
+          go build -trimpath -buildvcs=false -tags 'with_quic,with_utls' -ldflags '-s -w -buildid=' -o "$env:GITHUB_WORKSPACE\windows\engines-bundle\engines\foxybox.exe" ./cmd/sing-box
+          Pop-Location
+          Get-FileHash 'engines-bundle\engines\foxybox.exe' -Algorithm SHA256
+
+      # ── Tor (engine: Tor + WebTunnel) ───────────────────────────────────
+      # Tor Expert Bundle for Windows x86_64 (tor 0.4.9.17): tor.exe plus
+      # lyrebird.exe, which implements webtunnel/obfs4/snowflake. The whole
+      # tor folder is staged (tor.exe's DLLs ride along; the app extracts
+      # the full bundle via the generated index).
+      - name: "Download Tor Expert Bundle 16.0.3 (tor.exe + lyrebird.exe)"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://dist.torproject.org/torbrowser/16.0.3/tor-expert-bundle-windows-x86_64-16.0.3.tar.gz'
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\tor.tar.gz"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\torx" | Out-Null
+          tar -xzf "$env:RUNNER_TEMP\tor.tar.gz" -C "$env:RUNNER_TEMP\torx"
+          New-Item -ItemType Directory -Force 'engines-bundle\engines\tor' | Out-Null
+          $torDir = Get-ChildItem "$env:RUNNER_TEMP\torx" -Recurse -Filter 'tor.exe' | Select-Object -First 1 | ForEach-Object { $_.Directory.FullName }
+          if (-not $torDir) { throw 'tor.exe not found in expert bundle' }
+          Copy-Item "$torDir\*" 'engines-bundle\engines\tor' -Recurse -Force
+          # lyrebird may live in a pluggable_transports subfolder; the app
+          # expects it next to tor.exe.
+          $lyrebird = Get-ChildItem 'engines-bundle\engines\tor' -Recurse -Filter 'lyrebird.exe' | Select-Object -First 1
+          if ($lyrebird -and $lyrebird.Directory.FullName -ne (Resolve-Path 'engines-bundle\engines\tor').Path) {
+            Copy-Item $lyrebird.FullName 'engines-bundle\engines\tor\lyrebird.exe' -Force
+          }
+          Get-ChildItem 'engines-bundle\engines\tor'
+
+      - name: Verify engines bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','geph5-client.exe','foxybox.exe','tor\tor.exe','tor\lyrebird.exe') {
+            if (-not (Test-Path "engines-bundle\engines\$f")) { throw "Missing bundled core: $f" }
+          }
+          Get-ChildItem 'engines-bundle\engines' -Recurse | Select-Object FullName, Length
+
+      - name: Build EXE installer (Compose Desktop + jpackage)
+        run: gradle :desktop:packageReleaseExe --stacktrace
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TipsTopNetwork-Windows
+          path: windows/desktop/build/compose/binaries/main-release/exe/*.exe
+
+      - name: "Publish to Release (tag: windows-latest)"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: TipsTopNetwork for Windows (latest build)
+          files: windows/desktop/build/compose/binaries/main-release/exe/*.exe

@@ -19,7 +19,6 @@ object BrandColors {
     val TextMuted = Color(0xFF9FB3C8)
     val GlassFill = Color(0x1AFFFFFF)   // translucent glass fill for the connect button
     val Success = Color(0xFF34D399)
-    val Error = Color(0xFFF87171)
 
     val LightBackground = Color(0xFFF4F7FC)
     val LightSurface = Color(0xFFFFFFFF)
@@ -45,9 +44,9 @@ private val LightScheme = lightColorScheme(
 )
 
 /**
- * Single source of truth for the theme: [darkTheme] is a plain state value
- * held in Main, so flipping it recomposes the whole UI — the desktop fix for
- * the Android bug where the dark/light switch did not take effect.
+ * Single source of truth for the theme: [darkTheme] is a plain state value,
+ * so flipping it recomposes the whole UI — the desktop fix for the Android
+ * bug where the dark/light switch did not take effect.
  */
 @Composable
 fun TipsTopTheme(darkTheme: Boolean, content: @Composable () -> Unit) {

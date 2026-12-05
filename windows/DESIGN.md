@@ -1,5 +1,3 @@
-> **تصمیم نهایی (۲۰۲۶-۱۲-۰۵):** نسخه ویندوز داخل همان ریپوی `armin7270/my.apps` در پوشه `windows/` ساخته شد (نه ریپوی جدا). بیلد آن کاملاً مستقل از بیلد اندروید است.
-
 # نسخه ویندوز TipsTopNetwork — سند طراحی
 
 > وضعیت: طرح اولیه (v1) — برای تست و دیباگ راحت‌تر روی PC خودت (ویندوز ۱۱) و بعداً انتشار عمومی.
@@ -90,3 +88,16 @@
 
 1. ریپوی جدا (`tipstopnetwork-windows`) اوکی است یا می‌خواهی ماژول داخل همان `my.apps` باشد؟ (پیشنهاد ما: جدا)
 2. v1 با حالت **System Proxy** شروع شود (سریع‌تر و ساده‌تر) و TUN بماند فاز ۲؟ (پیشنهاد ما: بله)
+
+## v2 (2026-12-05) — full Android parity
+The v1 Xray-only skeleton was replaced by a full-parity build: all 7 engines
+(Xray, Tor/WebTunnel, UAC PoW, UAC Direct, Foxy/Firefox VPN, WireGuard, Geph)
+run their real cores as bundled child processes behind the Windows system
+proxy, with per-engine settings pages mirroring Android (Configs/subscriptions,
+WireGuard import + WARP/Proton/Windscribe, Geph account create/sign-in + exit
+picker, Foxy FxA + Mozilla VPN, Tor bridges, Clean-IP scanner, GameDNS).
+Installer: packageVersion 2.0.0, Exe+Msi, desktop shortcut + start menu,
+per-user install, stable upgradeUuid. Cores are fetched/built in CI by
+build-windows.yml (Xray v26.11.9, Iran geo assets, Geph official Windows
+build, Vauth/sing-box masque fork, Tor Expert Bundle 16.0.3, ByeDPI
+best-effort). See ~/workspace/windows-v2-report.md for the full status.
