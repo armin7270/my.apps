@@ -197,18 +197,39 @@ jobs:
           }
           Get-ChildItem 'engines-bundle\engines' -Recurse | Select-Object FullName, Length
 
-      - name: Build EXE installer (Compose Desktop + jpackage)
-        run: gradle :desktop:packageReleaseExe --stacktrace
+      - name: Build app image (Compose Desktop distributable)
+        run: gradle :desktop:createReleaseDistributable --stacktrace
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install innosetup -y --no-progress
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after choco install innosetup" }
+          Write-Host "Inno Setup ready: $iscc"
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          $dist = "$env:GITHUB_WORKSPACE\windows\desktop\build\compose\binaries\main-release\app\TipsTopNetwork"
+          if (-not (Test-Path "$dist\TipsTopNetwork.exe")) { throw "Distributable not found at $dist" }
+          & $iscc "/DDistDir=$dist" 'installer\TipsTopNetwork.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path 'installer\Output\TipsTopNetwork-2.0.0-Setup.exe')) { throw 'Inno Setup output missing' }
+          Get-FileHash 'installer\Output\TipsTopNetwork-2.0.0-Setup.exe' -Algorithm SHA256
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: TipsTopNetwork-Windows
-          path: windows/desktop/build/compose/binaries/main-release/exe/*.exe
+          path: windows/installer/Output/TipsTopNetwork-2.0.0-Setup.exe
 
       - name: "Publish to Release (tag: windows-latest)"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-latest
           name: TipsTopNetwork for Windows (latest build)
-          files: windows/desktop/build/compose/binaries/main-release/exe/*.exe
+          files: windows/installer/Output/TipsTopNetwork-2.0.0-Setup.exe
