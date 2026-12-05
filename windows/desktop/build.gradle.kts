@@ -61,6 +61,10 @@ compose.desktop {
     application {
         mainClass = "com.tipstopnetwork.desktop.MainKt"
 
+        buildTypes.release.proguard {
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
+
         nativeDistributions {
             // jpackage under the hood — must run on a Windows machine/runner
             // to produce .exe / .msi (see build-windows.yml).
