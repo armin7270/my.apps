@@ -35,6 +35,15 @@ PROBE_URLS = (
     "https://www.youtube.com/generate_204",
 )
 TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+#: Exit-IP trace endpoints, tried in order. Cloudflare's trace page refuses
+#: some VPN/Psiphon exit IPs (challenge/403 page with no ``ip=`` line), which
+#: used to fail verification of a healthy tunnel — fall back to other
+#: providers before concluding anything.
+TRACE_URLS = (
+    TRACE_URL,
+    "https://api.ipify.org",
+    "https://ipwho.is/",
+)
 
 
 def effective_mtu(preferred: int, uplink_mtu: int) -> int:
@@ -162,15 +171,43 @@ def _session():
     return s
 
 
-def _trace(session, proxies=None, timeout=8.0) -> dict:
-    r = session.get(TRACE_URL, timeout=timeout, proxies=proxies,
-                    headers={"Connection": "close"})
+def _parse_trace(text: str) -> dict:
     out = {}
-    for line in r.text.splitlines():
+    for line in text.splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip()
+    if out.get("ip"):
+        return out
+    body = text.strip()
+    # ipify-style: the whole body is the address.
+    if re.fullmatch(r"[0-9a-fA-F.:]+", body or ""):
+        return {"ip": body}
+    # JSON providers (ipwho.is and friends).
+    try:
+        import json
+
+        data = json.loads(body)
+        if isinstance(data, dict) and data.get("ip"):
+            return {"ip": str(data["ip"]), "loc": str(data.get("country_code", ""))}
+    except Exception:
+        pass
     return out
+
+
+def _trace(session, proxies=None, timeout=8.0, rounds: int = 1) -> dict:
+    """First trace endpoint that yields an exit IP wins; {} if none did."""
+    for _ in range(max(1, rounds)):
+        for url in TRACE_URLS:
+            try:
+                r = session.get(url, timeout=timeout, proxies=proxies,
+                                headers={"Connection": "close"})
+            except Exception:
+                continue
+            out = _parse_trace(r.text or "")
+            if out.get("ip"):
+                return out
+    return {}
 
 
 def verify_proxy(port: int, scheme: str, timeout: float = 6.0, *,
@@ -233,7 +270,10 @@ def verify_tun(socks_port: int, timeout: float = 8.0, *,
             return False, "verification cancelled", facts
         try:
             proxies = {"https": f"socks5h://127.0.0.1:{socks_port}"}
-            ref = _trace(session, proxies=proxies, timeout=timeout)
+            # The chained exit (WARP + Psiphon) is slow and some exits refuse
+            # the first trace provider — give this leg more time and retries.
+            ref = _trace(session, proxies=proxies,
+                         timeout=max(timeout, 15.0), rounds=2)
             facts["tunnel_ip"] = ref.get("ip", "")
         except Exception:
             facts["tunnel_ip"] = ""
