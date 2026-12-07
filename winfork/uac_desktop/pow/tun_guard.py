@@ -195,18 +195,29 @@ def _parse_trace(text: str) -> dict:
     return out
 
 
-def _trace(session, proxies=None, timeout=8.0, rounds: int = 1) -> dict:
-    """First trace endpoint that yields an exit IP wins; {} if none did."""
+def _trace(session, proxies=None, timeout=8.0, rounds: int = 1,
+           log=None, leg: str = "") -> dict:
+    """First trace endpoint that yields an exit IP wins; {} if none did.
+
+    Every attempt's outcome is logged (status, exception, body snippet) so a
+    failed verification explains itself in the app log instead of guessing.
+    """
     for _ in range(max(1, rounds)):
         for url in TRACE_URLS:
+            host = url.split("/")[2]
             try:
                 r = session.get(url, timeout=timeout, proxies=proxies,
                                 headers={"Connection": "close"})
-            except Exception:
+            except Exception as exc:
+                if log:
+                    log(f"exit trace [{leg}] {host}: {type(exc).__name__}")
                 continue
             out = _parse_trace(r.text or "")
             if out.get("ip"):
                 return out
+            if log:
+                snippet = " ".join((r.text or "").split())[:100]
+                log(f"exit trace [{leg}] {host}: HTTP {r.status_code}, no IP ({snippet})")
     return {}
 
 
@@ -234,8 +245,15 @@ def verify_proxy(port: int, scheme: str, timeout: float = 6.0, *,
 
 
 def verify_tun(socks_port: int, timeout: float = 8.0, *,
-               stop: threading.Event | None = None) -> tuple[bool, str, dict]:
-    """(ok, reason, facts). Runs with the system proxy ignored."""
+               stop: threading.Event | None = None,
+               log: Callable[[str], None] | None = None) -> tuple[bool, str, dict]:
+    """(ok, reason, facts). Runs with the system proxy ignored.
+
+    Leak policy: a proven mismatch (both exit IPs known and different) fails.
+    An *unknown* exit (trace providers unreachable from this exit, a known
+    Psiphon behaviour) no longer kills a tunnel whose probes pass — the
+    failure is logged loudly instead of disconnecting a working tunnel.
+    """
     facts: dict = {}
     cancelled = stop.is_set if stop is not None else lambda: False
     if cancelled():
@@ -262,7 +280,7 @@ def verify_tun(socks_port: int, timeout: float = 8.0, *,
         if cancelled():
             return False, "verification cancelled", facts
         try:
-            tun = _trace(session, timeout=timeout)
+            tun = _trace(session, timeout=timeout, log=log, leg="tun")
         except Exception as exc:
             return False, f"exit ip: {type(exc).__name__}", facts
         facts["ip"], facts["loc"] = tun.get("ip", ""), tun.get("loc", "")
@@ -273,16 +291,30 @@ def verify_tun(socks_port: int, timeout: float = 8.0, *,
             # The chained exit (WARP + Psiphon) is slow and some exits refuse
             # the first trace provider — give this leg more time and retries.
             ref = _trace(session, proxies=proxies,
-                         timeout=max(timeout, 15.0), rounds=2)
+                         timeout=max(timeout, 15.0), rounds=2,
+                         log=log, leg="socks")
             facts["tunnel_ip"] = ref.get("ip", "")
         except Exception:
             facts["tunnel_ip"] = ""
         if cancelled():
             return False, "verification cancelled", facts
-        if not facts["tunnel_ip"] or not facts["ip"]:
-            return False, "could not verify the TUN and SOCKS exit addresses", facts
-        if facts["ip"] != facts["tunnel_ip"]:
-            return False, f"traffic bypasses tunnel ({facts['ip']} != {facts['tunnel_ip']})", facts
+        if facts["ip"] and facts["tunnel_ip"]:
+            if facts["ip"] != facts["tunnel_ip"]:
+                return False, f"traffic bypasses tunnel ({facts['ip']} != {facts['tunnel_ip']})", facts
+            return True, "", facts
+        # No proven mismatch — the exit IP is simply unknown. The HTTPS
+        # probes above already passed through this TUN (system proxy is
+        # ignored here), so accept and say so in the log.
+        known = facts["tunnel_ip"] or facts["ip"]
+        if log:
+            log(
+                "exit check: trace providers gave no IP on "
+                f"{'either leg' if not known else 'one leg'}; accepting the "
+                "tunnel on probe evidence"
+                + (f" (exit {known})" if known else "")
+            )
+        if known and not facts["ip"]:
+            facts["ip"] = known
         return True, "", facts
     finally:
         session.close()

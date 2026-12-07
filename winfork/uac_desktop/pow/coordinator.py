@@ -2674,7 +2674,7 @@ class PowCoordinator:
                     if started_tun is not None and self._tun_process is started_tun:
                         self._stop_tun_process()
                     raise
-                ok, reason, facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop())
+                ok, reason, facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop(), log=self._emit_log)
                 if ok:
                     break
                 if self._dial_stop().wait(1.5):
@@ -2793,7 +2793,7 @@ class PowCoordinator:
             self._start_tun_process(BIN / "sing-box.exe", self._data_dir / "pow-sing-box-tun.json", stack, mtu)
         except PowEngineError:
             return False
-        ok, _reason, _facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop())
+        ok, _reason, _facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop(), log=self._emit_log)
         return ok
 
     def _stop_tun_process(self) -> bool:
@@ -3354,7 +3354,7 @@ class PowCoordinator:
         else:
             if (self._tun_process is not None and self._tun_process.poll() is None
                     and self._exit_port == previous_exit):
-                ok, why, _facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop())
+                ok, why, _facts = tun_guard.verify_tun(self._exit_port, stop=self._dial_stop(), log=self._emit_log)
                 if ok:
                     return
                 self._emit_log(f"Rebuilding TUN after verification failed: {why}")
