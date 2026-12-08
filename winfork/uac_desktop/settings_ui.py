@@ -5,7 +5,7 @@ from string import Template
 from PySide6.QtCore import QLocale, QSignalBlocker, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QSpinBox,
     QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter, QTabWidget, QToolTip, QVBoxLayout, QWidget,
 )
@@ -41,6 +41,10 @@ QPushButton#settingsAction:hover { background: #293452; border-color: #89919d; }
 QPushButton#settingsAction:focus { border-color: #00daf3; }
 QPushButton#settingsAction:pressed { background: #131e3c; }
 QPushButton#settingsAction[destructive="true"] { color: #ffb4c0; border-color: #6b3e53; }
+QPushButton#themeModeChip { background: #0a1836; color: #bfc7d4; border: 1px solid #404752; border-radius: 999px; padding: 5px 16px; min-height: 23px; font-weight: 650; }
+QPushButton#themeModeChip:hover { border-color: #89919d; color: #f1f8ff; }
+QPushButton#themeModeChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
+QPushButton#themeModeChip:focus { border-color: #00daf3; }
 """
 
 _SHARED_GLOBAL_STYLE = Template("""
@@ -475,6 +479,8 @@ class SharedGlobalSettings(QWidget):
         self.window = window
         self.controls = {}
         self.choices = {}
+        self._theme_syncing = False
+        self.theme_chips = {}
         self._icons = []
         self._engine = None
         self.scroll, body = window._scroll_page()
@@ -550,9 +556,28 @@ class SharedGlobalSettings(QWidget):
         section = self._section(("ظاهر برنامه", "Appearance"), ("رابط کاربری و پویانمایی", "Interface and motion"), "monitor")
         self.motion = ToggleSwitch()
         self.motion.toggled.connect(self._motion_changed)
-        section.set_rows((self._row(("کاهش انیمیشن‌ها", "Reduce animations"),
-                                    ("جابه‌جایی صفحه‌ها و موتورها بدون پویانمایی.",
-                                     "Skip animations when switching pages or engines."), self.motion),))
+        motion_row = self._row(("کاهش انیمیشن‌ها", "Reduce animations"),
+                               ("جابه‌جایی صفحه‌ها و موتورها بدون پویانمایی.",
+                                "Skip animations when switching pages or engines."), self.motion)
+        chips = QWidget()
+        chip_row = QHBoxLayout(chips); chip_row.setContentsMargins(0, 0, 0, 0); chip_row.setSpacing(8)
+        self._theme_group = QButtonGroup(self); self._theme_group.setExclusive(True)
+        for mode, fa, en in (("dark", "تیره", "Dark"), ("light", "روشن", "Light"), ("system", "سیستم", "System")):
+            button = self.window._bind_text(QPushButton(), fa, en)
+            button.setObjectName("themeModeChip"); button.setCheckable(True); button.setCursor(Qt.PointingHandCursor)
+            button.toggled.connect(lambda checked, m=mode: self._theme_chip_toggled(checked, m))
+            self._theme_group.addButton(button); self.theme_chips[mode] = button; chip_row.addWidget(button)
+        chip_row.addStretch(1)
+        theme_row = self._row(("حالت تم", "Theme mode"), ("تیره، روشن یا هماهنگ با ویندوز.", "Dark, light, or follow Windows."), chips)
+        section.set_rows((motion_row,), (theme_row,))
+
+    def _theme_chip_toggled(self, checked, mode):
+        if checked and not self._theme_syncing:
+            try:
+                self.window.apply_theme_mode(mode)
+            except (ValueError, OSError) as error:
+                self.window.show_toast(str(error), "danger")
+                self.refresh()
 
     def _build_connection(self):
         section = self._section(("اتصال و مسیریابی", "Connection & routing"),
@@ -693,6 +718,13 @@ class SharedGlobalSettings(QWidget):
                     control.setValue(value)
                 else:
                     window._pow_set_toggle(control, value)
+        mode = window.global_settings.theme_mode
+        self._theme_syncing = True
+        try:
+            for name, button in self.theme_chips.items():
+                button.setChecked(name == mode)
+        finally:
+            self._theme_syncing = False
         self.refresh_capabilities()
 
     def refresh_capabilities(self):

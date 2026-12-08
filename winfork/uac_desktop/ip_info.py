@@ -75,10 +75,16 @@ def _norm_ipinfo(d):
     org = str(d.get("org") or "")
     asn, _, name = org.partition(" ")
     loc = d.get("loc") or ""
+    lat = lon = None
+    try:
+        _lat, _lon = str(loc).split(",", 1)
+        lat, lon = float(_lat.strip()), float(_lon.strip())
+    except Exception:
+        lat = lon = None
     return {"ip": d.get("ip", ""), "city": d.get("city", ""), "region": d.get("region", ""),
             "country": str(d.get("country", "")).upper(), "org": name if asn.startswith("AS") else org,
             "asn": asn if asn.startswith("AS") else "", "timezone": d.get("timezone", ""),
-            "hostname": d.get("hostname", ""), "loc": loc, "source": "ipinfo.io"}
+            "hostname": d.get("hostname", ""), "loc": loc, "lat": lat, "lon": lon, "source": "ipinfo.io"}
 
 
 def _norm_ipwho(d):
@@ -90,7 +96,7 @@ def _norm_ipwho(d):
             "country": str(d.get("country_code", "")).upper(), "org": conn.get("org") or conn.get("isp") or "",
             "isp": conn.get("isp") or "",
             "asn": f"AS{conn['asn']}" if conn.get("asn") else "", "timezone": tz.get("id", "") if isinstance(tz, dict) else str(tz),
-            "hostname": "", "source": "ipwho.is"}
+            "hostname": "", "lat": d.get("latitude"), "lon": d.get("longitude"), "source": "ipwho.is"}
 
 
 def _norm_ipapi(d):
@@ -101,12 +107,12 @@ def _norm_ipapi(d):
             "country": str(d.get("countryCode", "")).upper(), "org": d.get("org") or d.get("isp") or "",
             "isp": d.get("isp") or "",
             "asn": asn if asn.startswith("AS") else "", "timezone": d.get("timezone", ""),
-            "hostname": d.get("reverse", ""), "source": "ip-api.com"}
+            "hostname": d.get("reverse", ""), "lat": d.get("lat"), "lon": d.get("lon"), "source": "ip-api.com"}
 
 
 DETAIL_SOURCES = (
     ("https://ipwho.is/", _norm_ipwho),
-    ("http://ip-api.com/json/?fields=status,message,query,city,regionName,countryCode,isp,org,as,timezone,reverse", _norm_ipapi),
+    ("http://ip-api.com/json/?fields=status,message,query,city,regionName,countryCode,isp,org,as,timezone,reverse,lat,lon", _norm_ipapi),
     ("https://ipinfo.io/json", _norm_ipinfo),
 )
 
@@ -175,6 +181,16 @@ def fetch_details(proxy_port=None, timeout: float = 4.0, get=None, include_ipinf
 def fetch_fast(proxy_port=None, timeout: float = 3.0, get=None) -> dict:
     """Card lookup: one fast source (ipwho.is, then ip-api), 3s each, no ipinfo."""
     return fetch_details(proxy_port, timeout=timeout, get=get, include_ipinfo=False)
+
+
+def fetch_ip_geo(ip, timeout: float = 4.0) -> dict:
+    """Geo details for a known IP (ipwho.is by-IP lookup)."""
+    session = _session()
+    data = session.get(f"https://ipwho.is/{ip}", timeout=timeout).json()
+    info = _norm_ipwho(data)
+    if not info.get("ip") or not info.get("country"):
+        raise RuntimeError(f"ipwho.is: no geo for {ip}")
+    return info
 
 
 def direct_identity(timeout: float = 6.0, identity_fn=None, details_fn=None) -> dict:

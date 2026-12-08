@@ -579,6 +579,22 @@ def render_text(rows: list[Row], language: str = "en", details: bool = False) ->
     return "\n".join(lines)
 
 
+def _level_chip(entry, mono):
+    if entry.cat == "APP":
+        label, bg = "APP", "#2196f3"
+    elif entry.level == "error":
+        label, bg = "ERROR", "#ff6b7d"
+    elif entry.level == "warning":
+        label, bg = "WARN", "#f2b84b"
+    elif entry.level == "muted":
+        label, bg = "INFO", "#738396"
+    else:
+        label, bg = "INFO", "#3cf0af"
+    return (f'<span dir="ltr" style="background-color:{bg}; color:#06122f; '
+            f"font-family:'{mono}'; font-size:10px; font-weight:bold; "
+            f'unicode-bidi:isolate;">&nbsp;{label}&nbsp;</span>')
+
+
 def render_html(rows: list[Row], language: str = "en", details: bool = False, mono: str = "JetBrains Mono", flag_path=None) -> str:
     fa = language == "fa"
     direction = "rtl" if fa else "ltr"
@@ -630,8 +646,9 @@ def render_html(rows: list[Row], language: str = "en", details: bool = False, mo
         # RLM between the pieces so time, tag and an IP-first message never
         # merge into one LTR run inside a Persian line.
         sep = "\u200f&nbsp;&nbsp;" if block_dir == "rtl" else "&nbsp;&nbsp;"
+        chip = _level_chip(entry, mono) if row.kind == "entry" else ""
         parts.append(
-            f'<p dir="{block_dir}" align="{block_align}" style="{style}">{stamp}{sep}{tag}{sep}'
+            f'<p dir="{block_dir}" align="{block_align}" style="{style}">{stamp}{sep}{chip}{sep}{tag}{sep}'
             f'<span style="color:{color};">{body}</span>{flag}{count}</p>'
         )
     return "".join(parts)

@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -80,8 +80,29 @@ class LogsPageMixin:
         self._log_rendering = False
         page = QWidget(); root = QVBoxLayout(page); root.setContentsMargins(34, 28, 34, 26); root.setSpacing(14)
         self.log_count_label = QLabel(self.tr("۰ خط", "0 lines")); self.log_count_label.setObjectName("summaryPill")
-        root.addWidget(self._page_header("لاگ زنده", "Live Logs", "مرحله به مرحله: کلید، اسکن، تونل، سایفون و قطعی‌ها", "Step by step: key, scan, tunnel, Psiphon and drops", self.log_count_label))
+        self.log_copied_label = QLabel(); self.log_copied_label.setObjectName("summaryPill"); self.log_copied_label.hide()
+        self.log_error_pill = QLabel(); self.log_error_pill.setObjectName("summaryPill"); self.log_error_pill.setProperty("level", "error")
+        self.log_warning_pill = QLabel(); self.log_warning_pill.setObjectName("summaryPill"); self.log_warning_pill.setProperty("level", "warning")
+        header_trailing = QWidget(); header_trailing_layout = QHBoxLayout(header_trailing); header_trailing_layout.setContentsMargins(0, 0, 0, 0); header_trailing_layout.setSpacing(6)
+        header_trailing_layout.addWidget(self.log_copied_label); header_trailing_layout.addWidget(self.log_error_pill); header_trailing_layout.addWidget(self.log_warning_pill); header_trailing_layout.addWidget(self.log_count_label)
+        root.addWidget(self._page_header("لاگ زنده", "Live Logs", "مرحله به مرحله: کلید، اسکن، تونل، سایفون و قطعی‌ها", "Step by step: key, scan, tunnel, Psiphon and drops", header_trailing))
+        self._log_copied_timer = QTimer(self); self._log_copied_timer.setSingleShot(True)
+        self._log_copied_timer.timeout.connect(self.log_copied_label.hide)
         root.addWidget(self._build_log_summary())
+        self._log_filter_mode = "all"
+        self._log_filter_chips = []
+        chips_row = QWidget(); chips_layout = QHBoxLayout(chips_row); chips_layout.setContentsMargins(0, 0, 0, 0); chips_layout.setSpacing(6)
+        self._log_filter_group = QButtonGroup(self); self._log_filter_group.setExclusive(True)
+        for mode, fa, en in (("all", "همه", "All"), ("core", "هسته", "Core"), ("problems", "مشکلات", "Problems")):
+            chip_button = QPushButton(self.tr(fa, en)); chip_button.setObjectName("logFilterChip"); chip_button.setCheckable(True)
+            if mode == "all":
+                chip_button.setChecked(True)
+            chip_button.toggled.connect(lambda checked, m=mode: self._set_log_filter_mode(m) if checked else None)
+            self._log_filter_group.addButton(chip_button)
+            self._log_filter_chips.append((mode, chip_button, fa, en))
+            chips_layout.addWidget(chip_button)
+        chips_layout.addStretch(1)
+        root.addWidget(chips_row)
         terminal = QFrame(); terminal.setObjectName("terminalCard"); terminal_layout = QVBoxLayout(terminal); terminal_layout.setContentsMargins(0, 0, 0, 0); terminal_layout.setSpacing(0)
         toolbar = QFrame(); toolbar.setObjectName("terminalToolbar"); bar = QHBoxLayout(toolbar); bar.setContentsMargins(12, 8, 12, 8); bar.setSpacing(8)
         from .ui import PulseDot, ToggleSwitch  # late: ui imports this module
@@ -196,6 +217,46 @@ class LogsPageMixin:
     def _log_language(self):
         return "fa" if getattr(self, "language", "en") == "fa" else "en"
 
+    def _set_log_filter_mode(self, mode):
+        self._log_filter_mode = mode
+        self._render_logs()
+
+    def _update_log_counters(self):
+        error_pill = getattr(self, "log_error_pill", None)
+        warning_pill = getattr(self, "log_warning_pill", None)
+        if error_pill is None and warning_pill is None:
+            return
+        model = getattr(self, "log_model", None)
+        entries = model.entries if model is not None else []
+        errors = sum(1 for entry in entries if entry.level == "error")
+        warnings = sum(1 for entry in entries if entry.level == "warning")
+        if error_pill is not None:
+            error_pill.setText(self.tr(f"{errors} خطا", f"{errors} errors"))
+        if warning_pill is not None:
+            warning_pill.setText(self.tr(f"{warnings} هشدار", f"{warnings} warnings"))
+
+    def _filter_rows(self, rows):
+        mode = getattr(self, "_log_filter_mode", "all")
+        if mode == "all":
+            return rows
+        def keep(row):
+            entry = row.entry
+            if entry is None:
+                return False
+            if mode == "problems":
+                return row.kind == "entry" and entry.level in ("error", "warning")
+            return entry.cat != "APP"  # core: engine/core lines, not app GUI lines
+        out, pending = [], None
+        for row in rows:
+            if row.kind == "section":
+                pending = row
+                continue
+            if keep(row):
+                if pending is not None:
+                    out.append(pending); pending = None
+                out.append(row)
+        return out
+
     def _render_logs(self, *_):
         if not hasattr(self, "logs") or not hasattr(self, "log_model") or self.log_pause.isChecked():
             return
@@ -204,7 +265,7 @@ class LogsPageMixin:
                                    engine=self.engine_mode)
         fa = self._log_language() == "fa"
         self.logs.setLayoutDirection(Qt.RightToLeft if fa else Qt.LeftToRight)
-        html = logfmt.render_html(rows, "fa" if fa else "en", details, flag_path=flag_path)
+        html = logfmt.render_html(self._filter_rows(rows), "fa" if fa else "en", details, flag_path=flag_path)
         bar = self.logs.verticalScrollBar()
         follow = self._log_follow and self.log_autoscroll.isChecked()
         old = bar.value()
@@ -220,7 +281,10 @@ class LogsPageMixin:
         self._set_log_jump_visible(not follow and bar.maximum() > 0)
         for button, persian, english in getattr(self, "_log_tip_buttons", []):
             button.setToolTip(self.tr(persian, english))
+        for _mode, btn, fa, en in getattr(self, "_log_filter_chips", []):
+            btn.setText(self.tr(fa, en))
         self._update_log_summary()
+        self._update_log_counters()
 
     def _log_scrolled(self, value):
         if self._log_rendering:
@@ -300,10 +364,17 @@ class LogsPageMixin:
         details = self.log_details.isChecked()
         rows = self.log_model.rows(details=details, query=self.log_filter.text(), max_rows=100000,
                                    engine=self.engine_mode)
-        return logfmt.render_text(rows, self._log_language(), details)
+        return logfmt.render_text(self._filter_rows(rows), self._log_language(), details)
 
     def _copy_logs(self):
         QApplication.clipboard().setText(self._visible_log_text())
+        copied_label = getattr(self, "log_copied_label", None)
+        if copied_label is not None:
+            copied_label.setText(self.tr("کپی شد ✓", "Copied ✓"))
+            copied_label.show()
+        copied_timer = getattr(self, "_log_copied_timer", None)
+        if copied_timer is not None:
+            copied_timer.start(1600)
         self._set_activity("لاگ‌ها کپی شد.", "Logs copied.", "success", False)
 
     def _export_logs(self):
@@ -336,7 +407,7 @@ class LogsPageMixin:
 
     def logs_clear(self):
         self.logs.clear(); self._all_log_lines.clear(); self._log_paused_lines.clear(); self.log_model.clear()
-        self._set_log_count(0); self._render_logs()
+        self._set_log_count(0); self._render_logs(); self._update_log_counters()
         self._set_activity("نمایش لاگ پاک شد.", "Log view cleared.", "success", False)
 
     # -- setting changes ------------------------------------------------------------------

@@ -70,6 +70,7 @@ from .network import (GeoLocation, ScanResult, current_ip, current_location,
                       profile_ping, profile_real_delay, scan_domains, tcp_ping)
 from .paths import ASSETS, DATA_DIR, LOG_FILE
 from .network_metrics import SharedNetworkMetrics
+from .home_panels import LatencyPanel, LocationPanel
 from .traffic import SessionTraffic
 from .profile_dialog import ProfileDialog
 from .sni_lab_ui import MetricSortItem, NumberedDomainEdit, result_metric
@@ -524,6 +525,7 @@ class Bridge(QObject):
     state = Signal(bool)
     traffic = Signal(object)
     target_latency = Signal(object, object, int)
+    panel_latency = Signal(object, int)
     maker_imported = Signal(object, object, int)
     maker_batch = Signal(object, int, int, int)
     maker_done = Signal(object, int)
@@ -3390,6 +3392,21 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.hero_card.orb = self.orb
         hero_layout.addWidget(orb_shell, 2, Qt.AlignCenter); root.addWidget(hero)
 
+        chips_card = QFrame(); self.engine_chips_card = chips_card; chips_card.setObjectName("engineChipsCard")
+        chips_layout = QHBoxLayout(chips_card); chips_layout.setContentsMargins(14, 10, 14, 10); chips_layout.setSpacing(8)
+        self.engine_chips = {}
+        for key, label in ((ENGINE_XRAY, "Xray"), (ENGINE_POW, "TIP PoW"), (ENGINE_DIRECT, "TIP Direct")):
+            chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCheckable(True); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key)
+            chip.clicked.connect(lambda _checked=False, k=key: self._engine_option_clicked(k))
+            self.engine_chips[key] = chip; chips_layout.addWidget(chip)
+        for key, label in (("wireguard", "WireGuard"), ("tor", "Tor + WebTunnel"), ("geph", "Geph"), ("foxy", "Foxy")):
+            chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key); chip.setProperty("chipRole", "shortcut")
+            chip.setToolTip(self.tr("باز کردن صفحهٔ موتورهای بیشتر", "Open the More Engines page"))
+            chip.clicked.connect(lambda _checked=False: self._show_extra_engines_page())
+            self.engine_chips[key] = chip; chips_layout.addWidget(chip)
+        chips_layout.addStretch(1)
+        root.addWidget(chips_card)
+
         self.country_card = QFrame(); self.country_card.setObjectName("countrySelectorCard"); self.country_card.setMinimumHeight(104)
         country_layout = QHBoxLayout(self.country_card); self.country_layout = country_layout; country_layout.setContentsMargins(16, 10, 16, 10); country_layout.setSpacing(12)
         country_icon = QLabel(); self.country_icon = country_icon; country_icon.setObjectName("countryIcon"); country_icon.setFixedSize(46, 46); country_icon.setAlignment(Qt.AlignCenter); country_icon.setPixmap(cyber_pixmap("globe", "#78fff0", 24)); country_layout.addWidget(country_icon, 0, Qt.AlignVCenter)
@@ -3438,6 +3455,21 @@ class MainWindow(LogsPageMixin, QMainWindow):
         from .ip_info import ClickableCard
         self._ip_click = ClickableCard(self.ip_card, self._open_ip_details)
         root.addWidget(self.network_metrics)
+
+        panels_row = QHBoxLayout(); panels_row.setSpacing(_layout.DASHBOARD_GAP)
+        self.location_panel = LocationPanel(self)
+        self.location_panel.set_provider(self._location_snapshot)
+        self.latency_panel = LatencyPanel(self)
+        self.latency_panel.set_ping_callback(self._probe_panel_latency)
+        panels_row.addWidget(self.location_panel, 5)
+        panels_row.addWidget(self.latency_panel, 3)
+        root.addLayout(panels_row)
+        self._panel_latency_busy = False
+        self._panel_latency_generation = 0
+        self.bridge.panel_latency.connect(self._panel_latency_finished)
+        self._panel_latency_timer = QTimer(self); self._panel_latency_timer.setInterval(5000)
+        self._panel_latency_timer.timeout.connect(self._probe_panel_latency); self._panel_latency_timer.start()
+        QTimer.singleShot(1500, self.location_panel.refresh)
 
         controls = QFrame(); self.quick_controls = controls; controls.setObjectName("quickControls")
         self.controls_layout = QuickControlsGrid(controls)
@@ -4733,6 +4765,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
             button.blockSignals(False)
             active = self.tr("موتور فعال", "Active engine") if key == mode else self.tr("کلیک برای تعویض موتور", "Click to switch engine")
             button.setToolTip(f"{tips.get(key, '')}\n{active}")
+        chips = getattr(self, "engine_chips", None)
+        if chips:
+            for key in (ENGINE_XRAY, ENGINE_POW, ENGINE_DIRECT):
+                chip = chips.get(key)
+                if chip is not None:
+                    chip.blockSignals(True)
+                    chip.setChecked(key == checked)
+                    chip.blockSignals(False)
         if not self._engine_switching:
             self._place_engine_thumb()
 
@@ -5458,6 +5498,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.ip_label.setText("—"); self.ip_flag.setVisible(False); self.ip_card.set_secondary("")
             self.ip_button.setEnabled(True)
             self.ip_parallel.setVisible(False)
+            location_panel = getattr(self, "location_panel", None)
+            if location_panel is not None:
+                location_panel.reset()
+                location_panel.refresh(force=True)
+            latency_panel = getattr(self, "latency_panel", None)
+            if latency_panel is not None:
+                latency_panel.reset()
             if getattr(self, "engine_mode", ENGINE_XRAY) != ENGINE_XRAY:
                 self.active_profile.setText("—"); self.active_profile.setToolTip("")
                 self.route_card.set_secondary(self.tr("هنوز وصل نشدی؛ دکمه اتصال رو بزن", "Not connected yet; tap Connect"))
@@ -5606,6 +5653,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         if controller is not None and getattr(controller, "_ip_owned", False):
             return
         self._ip_info = info
+        location_panel = getattr(self, "location_panel", None)
+        if location_panel is not None:
+            location_panel.refresh()
         if not info.get("ip"):
             self.ip_label.setText("—"); self.ip_flag.setVisible(False); self.ip_card.set_secondary("")
             self._ip_failures = getattr(self, "_ip_failures", 0) + 1
@@ -11341,6 +11391,120 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 detail = self.tr("پاسخ DNS دریافت نشد", "No DNS response")
             self.network_metrics.set_latency(milliseconds, detail)
 
+    # ---------------------------------------------------------- home panels
+    def _location_snapshot(self):
+        """Blocking geo lookup for the Home Location panel (runs off-thread).
+
+        Returns {"connected": bool, "info": {...}, "engine": name}, or None
+        on a transient failure (the panel then keeps its last display).
+        Location data is produced only for a verified-connected engine:
+        Xray core running, PoW coordinator with a verified exit, Direct in
+        its connected phase, or an extra engine whose real-traffic check
+        passed (coordinator.connected).
+        """
+        from .ip_info import cache_get, cache_put, fetch_details, fetch_fast, fetch_ip_geo
+        try:
+            page = getattr(self, "extra_engines_page", None)
+            if page is not None and getattr(page, "_active", None):
+                coord = page._coordinators[page._active]
+                card = page._cards[page._active]
+                if getattr(coord, "connected", False) and card.phase == "connected":
+                    info = fetch_details(getattr(coord, "http_port", None))
+                    names = {"tor": "Tor + WebTunnel", "wireguard": "WireGuard",
+                             "geph": "Geph", "foxy": "Foxy"}
+                    return {"connected": True, "info": info,
+                            "engine": names.get(page._active, page._active)}
+            mode = getattr(self, "engine_mode", ENGINE_XRAY)
+            if mode == ENGINE_POW:
+                coordinator = self.pow_controller.coordinator
+                ip = coordinator.exit_info.get("ip") if coordinator.running else ""
+                if not ip:
+                    return {"connected": False}
+                info = cache_get(("details", ip))
+                if not info:
+                    from .pow.coordinator import FORWARD_HTTP_PORT
+                    port = int(getattr(coordinator, "forward_http_port", 0) or FORWARD_HTTP_PORT)
+                    info = fetch_details(port)
+                    cache_put(("details", ip), info)
+                return {"connected": True, "info": info, "engine": "TIP PoW"}
+            if mode == ENGINE_DIRECT:
+                status = self.direct_controller.coordinator.status
+                if status.phase in ("connected", "paused") and status.exit_ip:
+                    info = cache_get(("details", status.exit_ip))
+                    if not info:
+                        info = fetch_ip_geo(status.exit_ip)
+                        cache_put(("details", status.exit_ip), info)
+                    return {"connected": True, "info": info, "engine": "TIP Direct"}
+                return {"connected": False}
+            if getattr(self.engine, "running", False) and not self.connecting:
+                info = getattr(self, "_ip_info", None)
+                if not (info and info.get("ip") and info.get("city")):
+                    known = self._engine_exit_info()
+                    if known and known.get("ip"):
+                        info = cache_get(("details", known["ip"])) or fetch_ip_geo(known["ip"])
+                    else:
+                        port = getattr(self.engine, "probe_http_port", getattr(self.engine, "http_port", None))
+                        info = fetch_fast(port)
+                    if info and info.get("ip"):
+                        cache_put(("details", info["ip"]), info)
+                if info and info.get("ip"):
+                    return {"connected": True, "info": dict(info), "engine": "Xray"}
+            return {"connected": False}
+        except Exception:
+            return None
+
+    def _panel_latency_port(self):
+        """SOCKS port of the verified-connected route, for panel latency probes."""
+        page = getattr(self, "extra_engines_page", None)
+        if page is not None and getattr(page, "_active", None):
+            coord = page._coordinators[page._active]
+            if getattr(coord, "connected", False):
+                return getattr(coord, "socks_port", None)
+        mode = getattr(self, "engine_mode", ENGINE_XRAY)
+        if mode == ENGINE_POW:
+            coordinator = self.pow_controller.coordinator
+            if coordinator.running and coordinator.exit_port:
+                return coordinator.exit_port
+        elif mode == ENGINE_XRAY:
+            if getattr(self.engine, "running", False) and getattr(self.engine, "socks_port", None):
+                return self.engine.probe_socks_port
+        elif mode == ENGINE_DIRECT:
+            status = self.direct_controller.coordinator.status
+            if status.phase in ("connected", "paused"):
+                return status.probe_port or status.socks_port
+        return None
+
+    def _probe_panel_latency(self):
+        if getattr(self, "_closing", False) or getattr(self, "_panel_latency_busy", False):
+            return
+        port = self._panel_latency_port()
+        if not port:
+            return
+        self._panel_latency_busy = True
+        self._panel_latency_generation = getattr(self, "_panel_latency_generation", 0) + 1
+        generation = self._panel_latency_generation
+        bridge = self.bridge
+
+        def work():
+            from .direct.probe import verify_dns
+            started = time.monotonic()
+            try:
+                result = verify_dns(port, "8.8.8.8", timeout=2.0)
+                delay = max(1.0, (time.monotonic() - started) * 1000) if result.ok else None
+            except Exception:
+                delay = None
+            bridge.panel_latency.emit(delay, generation)
+
+        threading.Thread(target=work, name="home-latency-panel", daemon=True).start()
+
+    def _panel_latency_finished(self, milliseconds, generation):
+        if generation != getattr(self, "_panel_latency_generation", -1):
+            return
+        self._panel_latency_busy = False
+        panel = getattr(self, "latency_panel", None)
+        if panel is not None:
+            panel.note_sample(milliseconds)
+
     def _flush_log_buffer(self, final=False):
         if not self._pending_file_log_lines:
             return
@@ -12757,6 +12921,37 @@ QLabel#pageEyebrow { color: #6ee9ef; font-size: 9px; font-weight: 900; letter-sp
 QLabel#pageTitle { font-size: 29px; font-weight: 900; color: #f8fcff; }
 QLabel#pageSubtitle { color: #b3c7df; font-size: 13px; font-weight: 520; }
 QLabel#summaryPill { min-height: 24px; min-width: 92px; padding: 6px 12px; color: #c9fbff; background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(7,51,68,0.86),stop:1 rgba(15,38,76,0.88)); border: 1px solid rgba(64,229,235,0.34); border-radius: 999px; font-size: 11px; font-weight: 800; }
+QLabel#summaryPill[level="error"] { color: #ff8fa0; border-color: rgba(255,107,125,0.5); }
+QLabel#summaryPill[level="warning"] { color: #ffd88a; border-color: rgba(242,184,75,0.5); }
+
+QFrame#engineChipsCard { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
+QPushButton#engineChip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 7px 14px; color: #bfc7d4; font-weight: 650; }
+QPushButton#engineChip:hover { border-color: #2196f3; color: #dae2ff; }
+QPushButton#engineChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
+QPushButton#engineChip:focus { border-color: #00daf3; }
+
+QFrame#locationPanel, QFrame#latencyPanel { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
+QLabel#locationTitle, QLabel#latencyTitle { color: #dae2ff; font-size: 15px; font-weight: 700; }
+QLabel#locationProtectedPill { background: rgba(60,240,175,0.16); color: #3cf0af; border: 1px solid rgba(60,240,175,0.45); border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#locationTile { background: rgba(10,24,54,0.55); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; color: #89919d; }
+QLabel#locationPlace { color: #dae2ff; font-size: 14px; font-weight: 650; }
+QLabel#locationCoords, QLabel#locationEngine { color: #bfc7d4; font-size: 12px; }
+QLabel#locationIp { color: #dae2ff; font-size: 13px; font-weight: 600; }
+QPushButton#locationCopyButton, QPushButton#latencyPingButton { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 4px 12px; color: #dae2ff; font-weight: 650; }
+QPushButton#locationCopyButton:hover, QPushButton#latencyPingButton:hover { border-color: #2196f3; }
+QPushButton#locationRefreshButton { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 0; }
+QPushButton#locationRefreshButton:hover { border-color: #2196f3; }
+QLabel#latencyValue { color: #dae2ff; font-size: 30px; font-weight: 700; }
+QLabel#latencyQualityPill { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#latencyQualityPill[quality="excellent"] { background: rgba(60,240,175,0.16); color: #3cf0af; border: 1px solid rgba(60,240,175,0.45); }
+QLabel#latencyQualityPill[quality="good"] { background: rgba(242,184,75,0.16); color: #f2b84b; border: 1px solid rgba(242,184,75,0.45); }
+QLabel#latencyQualityPill[quality="poor"] { background: rgba(255,107,125,0.16); color: #ff6b7d; border: 1px solid rgba(255,107,125,0.45); }
+QLabel#latencyStat { color: #bfc7d4; font-size: 12px; font-weight: 600; }
+
+QPushButton#logFilterChip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 5px 14px; color: #bfc7d4; font-weight: 650; }
+QPushButton#logFilterChip:hover { border-color: #2196f3; color: #dae2ff; }
+QPushButton#logFilterChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
+QPushButton#logFilterChip:focus { border-color: #00daf3; }
 QFrame#statusPill { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; }
 QFrame#statusPill[state="connected"] { border-color: rgba(35,245,166,0.46); background: rgba(7,43,47,0.76); }
 QFrame#statusPill[state="connecting"] { border-color: rgba(255,209,102,0.45); }
