@@ -243,6 +243,14 @@ class NinoAccessibilityService : AccessibilityService() {
         }
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString()
+        if (pkg == packageName) {
+            // Our own UI is trusted: it legitimately contains a password
+            // field (the relay bot-token field), which must not trip the
+            // secure-window check and block the flow at its very first
+            // step, when our own screen is still in front (v0.2.2 fix —
+            // found in Armin's on-device log, 2026-12-08).
+            return true
+        }
         if (pkg != null && Blocklist.isBlocked(pkg)) {
             CompanionLog.append(this, "A11Y", "Refused " + action + ": blocked package " + pkg)
             return false

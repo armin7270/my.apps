@@ -259,10 +259,15 @@ object WhatsAppFlow {
                 if (Blocklist.isBlocked(root.packageName)) {
                     throw FlowAbort("blocked package in front: " + root.packageName)
                 }
-                if (service.looksSecureQuiet(root)) {
-                    throw FlowAbort("secure window (password field) in front")
-                }
                 if (root.packageName?.toString() == WHATSAPP_PACKAGE) {
+                    // The secure-window check applies only inside WhatsApp
+                    // itself (it exists to catch WhatsApp's app-lock PIN
+                    // screen). Other windows seen while waiting — the
+                    // launcher, System UI, the keyboard, and our own app —
+                    // are neutral and must never abort the wait (v0.2.2).
+                    if (service.looksSecureQuiet(root)) {
+                        throw FlowAbort("secure window (password field) in front")
+                    }
                     val found = finder(root)
                     if (found != null) return found
                 }
