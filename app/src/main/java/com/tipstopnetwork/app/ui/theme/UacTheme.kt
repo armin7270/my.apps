@@ -2,6 +2,7 @@ package com.tipstopnetwork.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -13,8 +14,90 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.tipstopnetwork.app.R
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.ui.ProvideFixedFontScale
+
+/**
+ * Rubik (Google Fonts, OFL) — the Aurora design's display font, bundled
+ * like Vazirmatn. Static instances instanced from the official variable
+ * font. Rubik has no Arabic glyphs: Persian text keeps winning through
+ * the per-text Vazirmatn overrides (homeLocalizedFont), never through
+ * this family.
+ */
+internal val RubikFontFamily = FontFamily(
+    Font(R.font.rubik_regular, FontWeight.Normal),
+    Font(R.font.rubik_medium, FontWeight.Medium),
+    Font(R.font.rubik_semibold, FontWeight.SemiBold),
+    Font(R.font.rubik_bold, FontWeight.Bold),
+)
+
+/**
+ * Aurora type scale (DESIGN.md): Rubik display/headline/title, body in
+ * the platform default family (Open Sans approximated by Roboto).
+ * Letter-spacing follows the design's em tracking — negative on
+ * display, positive on labels. Applied ONLY when the style is AURORA;
+ * label tracking must never reach Persian text (it breaks letter
+ * joining), which is why body styles carry no tracking and no Rubik.
+ */
+private val AuroraTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.64).sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.24).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+    ),
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.28.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.36.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.44.sp,
+    ),
+)
 
 internal data class UacPalette(
     val neon: Boolean,
@@ -43,6 +126,13 @@ internal data class UacPalette(
     val dividerOverride: Color = Color.Unspecified,
     /** True only for the Phase 3 light palette; drives the Material light scheme. */
     val light: Boolean = false,
+    /**
+     * Palette-driven translucent glass fill (Aurora). When specified,
+     * [UacColors.GlassFill] returns this instead of the shared white-alpha
+     * constants; every existing palette leaves it [Color.Unspecified] and
+     * keeps the previous behavior.
+     */
+    val glassFill: Color = Color.Unspecified,
 )
 
 /**
@@ -73,6 +163,31 @@ object TipsTopBrandColors {
     val TextOnLight = Color(0xFF0A1633) // deep navy primary text on light
     val TextMutedOnLight = Color(0xFF4A6076) // secondary text on light
     val GlassSurfaceLight = Color(0x99FFFFFF) // white/60 translucent glass fill on light
+
+    // Aurora (Stitch design export, DESIGN.md tokens + screen CSS).
+    val AuroraNavy = Color(0xFF06122F) // background / surface token
+    val AuroraGlassBase = Color(0xFF0C1A3E) // glass base hue, background middle
+    val AuroraNavyLowest = Color(0xFF020C29) // surface-container-lowest
+    val AuroraSurface = Color(0xFF131E3C) // surface-container (opaque fallback)
+    val AuroraTeal = Color(0xFF00DAF3) // tertiary
+    val AuroraTealDeep = Color(0xFF00A1B4) // tertiary-container (light connected)
+    val AuroraViolet = Color(0xFF5203D5) // secondary-container
+    val AuroraCoral = Color(0xFFFF7EB3) // coral blob (screen CSS value)
+    val AuroraText = Color(0xFFDAE2FF) // on-surface
+    val AuroraTextMuted = Color(0xFFBFC7D4) // on-surface-variant
+    val AuroraError = Color(0xFFFFB4AB) // error token
+    val AuroraGlassDark = Color(0x8F0C1A3E) // navy @ 56% (.glass-panel dark)
+    val AuroraSettingsDark = Color(0xD90C1A3E) // navy @ 85%
+    val AuroraLightTop = Color(0xFFF0F7FF) // light page gradient stop 0
+    val AuroraLightMiddle = Color(0xFFF5F3FF) // light page gradient stop 50%
+    val AuroraLightBottom = Color(0xFFECFEFF) // light page gradient stop 100%
+    val AuroraTextOnLight = Color(0xFF001D36) // on-primary-fixed
+    val AuroraTextMutedOnLight = Color(0xFF00497D) // on-primary-fixed-variant
+    val AuroraGlassLight = Color(0x9EFFFFFF) // white @ 62% (.glass-panel light)
+    val AuroraSettingsLight = Color(0xD9FFFFFF) // white @ 85%
+    val AuroraErrorLight = Color(0xFFBA1A1A) // M3 light error (design ships none)
+    val AuroraRose = Color(0xFFFECDD3) // light rose blob
+    val AuroraVioletLight = Color(0xFF7C3AED) // light icon-well violet
 }
 
 private val ClassicPalette = UacPalette(
@@ -223,6 +338,73 @@ private val VividPalette = UacPalette(
     settingsSurface = Color(0xF2FFFFFF),
 )
 
+/**
+ * AURORA palette (Stitch design): Liquid-Glass + Material 3 fusion.
+ * Deep-navy page with soft aurora blobs behind translucent navy glass
+ * panels; brand blue #2196F3 anchor with violet/teal/coral accents.
+ * Note: the connected state glows teal (#00DAF3) in this design, not
+ * green — scoped to this palette only. Light mode uses
+ * [AuroraLightPalette]; both are returned early from [paletteFor] so
+ * custom Neon tokens can never override the glass alpha fills.
+ */
+private val AuroraPalette = UacPalette(
+    neon = false,
+    backgroundTop = TipsTopBrandColors.AuroraNavy,
+    backgroundMiddle = TipsTopBrandColors.AuroraGlassBase,
+    backgroundBottom = TipsTopBrandColors.AuroraNavyLowest,
+    surface = TipsTopBrandColors.AuroraSurface,
+    disconnected = TipsTopBrandColors.Blue,
+    connecting = TipsTopBrandColors.AuroraTeal,
+    connected = TipsTopBrandColors.AuroraTeal,
+    disconnecting = Color(0xFFFFB44A),
+    error = TipsTopBrandColors.AuroraError,
+    textPrimary = TipsTopBrandColors.AuroraText,
+    textSecondary = TipsTopBrandColors.AuroraTextMuted,
+    cardBorder = Color(0x3DFFFFFF),
+    divider = Color(0xFF404752),
+    buttonCenter = TipsTopBrandColors.AuroraGlassDark,
+    buttonEdge = TipsTopBrandColors.AuroraNavyLowest,
+    buttonInnerRing = Color(0xFF9ECAFF),
+    neonMagenta = TipsTopBrandColors.AuroraCoral,
+    neonCyan = TipsTopBrandColors.AuroraTeal,
+    neonViolet = TipsTopBrandColors.AuroraViolet,
+    settingsSurface = TipsTopBrandColors.AuroraSettingsDark,
+    glassFill = TipsTopBrandColors.AuroraGlassDark,
+)
+
+/**
+ * AURORA light palette: white frosted glass over a pale pastel aurora
+ * gradient (#F0F7FF -> #F5F3FF -> #ECFEFF). Text is deep navy
+ * (on-primary-fixed family); the bright teal is kept for glow only and
+ * the connected state uses the darker tertiary-container teal so it
+ * stays legible on white.
+ */
+private val AuroraLightPalette = UacPalette(
+    neon = false,
+    light = true,
+    backgroundTop = TipsTopBrandColors.AuroraLightTop,
+    backgroundMiddle = TipsTopBrandColors.AuroraLightMiddle,
+    backgroundBottom = TipsTopBrandColors.AuroraLightBottom,
+    surface = Color.White,
+    disconnected = TipsTopBrandColors.Blue,
+    connecting = TipsTopBrandColors.AuroraTeal,
+    connected = TipsTopBrandColors.AuroraTealDeep,
+    disconnecting = Color(0xFFFFB44A),
+    error = TipsTopBrandColors.AuroraErrorLight,
+    textPrimary = TipsTopBrandColors.AuroraTextOnLight,
+    textSecondary = TipsTopBrandColors.AuroraTextMutedOnLight,
+    cardBorder = Color(0xD9FFFFFF),
+    divider = Color(0x1F001D36),
+    buttonCenter = Color(0xBFFFFFFF),
+    buttonEdge = TipsTopBrandColors.AuroraLightBottom,
+    buttonInnerRing = TipsTopBrandColors.Blue,
+    neonMagenta = TipsTopBrandColors.AuroraRose,
+    neonCyan = TipsTopBrandColors.AuroraTeal,
+    neonViolet = TipsTopBrandColors.AuroraVioletLight,
+    settingsSurface = TipsTopBrandColors.AuroraSettingsLight,
+    glassFill = TipsTopBrandColors.AuroraGlassLight,
+)
+
 private val NeonPalette = UacPalette(
     neon = true,
     backgroundTop = Color(0xFF07010F),
@@ -274,6 +456,10 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
     // returned as-is.
     if (theme == AppTheme.CLASSIC && UacThemeState.isLightEffective()) return LightPalette
     if (theme == AppTheme.HIDDIFY && UacThemeState.isLightEffective()) return HiddifyLightPalette
+    // AURORA: early return in BOTH modes (before the custom-token block),
+    // so user-saved Neon page colors can never replace the glass fills.
+    if (theme == AppTheme.AURORA && UacThemeState.isLightEffective()) return AuroraLightPalette
+    if (theme == AppTheme.AURORA) return AuroraPalette
     if (theme == AppTheme.VIVID) return VividPalette
     if (theme == AppTheme.HIDDIFY) return HiddifyPalette
     val base = when (theme) {
@@ -282,6 +468,7 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
         AppTheme.NEON -> NeonPalette
         AppTheme.SOLARIS -> SolarisPalette
         AppTheme.VIVID -> VividPalette
+        AppTheme.AURORA -> AuroraPalette
     }
     val custom = tokens?.pageColors ?: return base
     return base.copy(
@@ -332,8 +519,14 @@ object UacColors {
     val BackgroundMiddle: Color get() = UacThemeState.palette.backgroundMiddle
     val BackgroundBottom: Color get() = UacThemeState.palette.backgroundBottom
     val Surface: Color get() = UacThemeState.palette.surface
-    /** Liquid Glass overlay fill: white/60 on the light palette, white/10 on dark palettes. */
-    val GlassFill: Color get() = if (UacThemeState.palette.light) TipsTopBrandColors.GlassSurfaceLight else TipsTopBrandColors.GlassSurface
+    /**
+     * Liquid Glass overlay fill. A palette that specifies its own
+     * [UacPalette.glassFill] (Aurora dark/light) wins; every other palette
+     * keeps the shared constants: white/60 on light, white/10 on dark.
+     */
+    val GlassFill: Color
+        get() = UacThemeState.palette.glassFill.takeIf { it.isSpecified }
+            ?: if (UacThemeState.palette.light) TipsTopBrandColors.GlassSurfaceLight else TipsTopBrandColors.GlassSurface
     val SurfaceOverride: Color get() = UacThemeState.palette.surfaceOverride
     val DividerOverride: Color get() = UacThemeState.palette.dividerOverride
     val SettingsSurface: Color get() = UacThemeState.palette.settingsSurface
@@ -372,6 +565,8 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
     // Feed the system dark-mode flag so ThemeMode.SYSTEM can resolve (Phase 3).
     UacThemeState.systemDark = isSystemInDarkTheme()
     val palette = UacThemeState.palette
+    // Aurora-only typography; every other style keeps the M3 default.
+    val typography = if (UacThemeState.theme == AppTheme.AURORA) AuroraTypography else Typography()
     // Phase 3: light palette -> Material light scheme with the same brand accents.
     if (palette.light) {
         val lightScheme = lightColorScheme(
@@ -396,6 +591,7 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
         ProvideFixedFontScale {
             MaterialTheme(
                 colorScheme = lightScheme,
+                typography = typography,
                 content = content,
             )
         }
@@ -425,6 +621,7 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
     ProvideFixedFontScale {
         MaterialTheme(
             colorScheme = scheme,
+            typography = typography,
             content = content,
         )
     }

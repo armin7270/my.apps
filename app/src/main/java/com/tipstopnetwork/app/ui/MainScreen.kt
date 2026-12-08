@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
@@ -102,6 +104,9 @@ import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.settings.AdvancedSettingsStore
 import com.tipstopnetwork.app.settings.BatterySettingsStore
 import com.tipstopnetwork.app.ui.theme.AppTheme
+import com.tipstopnetwork.app.ui.theme.AuroraBackground
+import com.tipstopnetwork.app.ui.theme.UacThemeState
+import com.tipstopnetwork.app.ui.theme.glassSpecularBorder
 import com.tipstopnetwork.app.ui.theme.styleTokens
 import com.tipstopnetwork.app.ui.theme.UacColors
 import com.tipstopnetwork.app.ui.theme.TipsTopNetworkTheme
@@ -847,6 +852,7 @@ private fun HomeScreenContent(
     val showGuide = guideStep != null && guideTarget?.isAttached == true
     val guideSession = guideStep?.takeIf { showGuide }?.let { HomeGuideSession(it, gotItFocus) }
     val neonHome = styleTokens()
+    val auroraHome = UacThemeState.theme == AppTheme.AURORA
 
     CompositionLocalProvider(
         LocalHomeGuideActive provides showGuide,
@@ -855,21 +861,35 @@ private fun HomeScreenContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = if (neonHome != null) {
-                        listOf(neonHome.bgTop, neonHome.bgMid, neonHome.bgBottom)
-                    } else {
-                        listOf(
-                            UacColors.BackgroundTop,
-                            UacColors.BackgroundMiddle,
-                            UacColors.BackgroundBottom,
-                        )
-                    },
-                ),
+            // Aurora paints its own layered background (gradient + blobs)
+            // as the first child below; other themes keep the gradient here.
+            .then(
+                if (auroraHome) {
+                    Modifier
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = if (neonHome != null) {
+                                listOf(neonHome.bgTop, neonHome.bgMid, neonHome.bgBottom)
+                            } else {
+                                listOf(
+                                    UacColors.BackgroundTop,
+                                    UacColors.BackgroundMiddle,
+                                    UacColors.BackgroundBottom,
+                                )
+                            },
+                        ),
+                    )
+                },
             )
             .homeRemoteDpad(onMenuClick),
     ) {
+        if (auroraHome) {
+            AuroraBackground(
+                modifier = Modifier.fillMaxSize(),
+                animate = motionEnabled,
+            )
+        }
         val innerHeight = maxHeight -
             safeDrawingPadding.calculateTopPadding() -
             safeDrawingPadding.calculateBottomPadding()
@@ -878,12 +898,16 @@ private fun HomeScreenContent(
         val wide = LocalWideShell.current || WideShell.isWide(maxWidth, maxHeight)
         val contentMax = if (wide) WideShell.HomeContentMax else maxWidth
         val selectorMaxWidth = contentMax * (neonHome?.rowWidth ?: 0.80f)
-        val headerPad = if (wide) WideShell.EdgePadding else if (compact) 20.dp else 24.dp
+        // Aurora design uses a fixed 20dp screen margin.
+        val headerPad = if (auroraHome) 20.dp else if (wide) WideShell.EdgePadding else if (compact) 20.dp else 24.dp
         val topSpacing = (innerHeight * 0.028f).coerceIn(
             if (tight) 6.dp else 10.dp,
             if (compact) 18.dp else 28.dp,
         )
 
+        // Accent wash behind the connect orb. Aurora replaces it with
+        // its own blob layer above, so the wash is skipped there.
+        if (!auroraHome) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -905,6 +929,7 @@ private fun HomeScreenContent(
                     }
                 },
         )
+        }
 
         Column(
             modifier = Modifier
@@ -999,7 +1024,11 @@ private fun HomeScreenContent(
                             TrafficStatsRow(
                                 accent = stateColors.accent,
                                 compact = compact,
-                                modifier = Modifier.fillMaxWidth(neonHome?.trafficWidth ?: 0.86f),
+                                modifier = if (auroraHome) {
+                                    Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                                } else {
+                                    Modifier.fillMaxWidth(neonHome?.trafficWidth ?: 0.86f)
+                                },
                             )
                             Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
                             ConnectionAwareFeatureCard(
@@ -1102,6 +1131,17 @@ private fun SelectedProfileRow(
     val directSettings by directStore.settings.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
     val neonRow = styleTokens()
+    val auroraRow = UacThemeState.theme == AppTheme.AURORA
+    // Latency is only recorded for Xray profiles (ProfileLatencyCache);
+    // the other engines pick exit countries, for which no per-country
+    // latency is stored, so the Aurora latency bar stays hidden there.
+    val latencyMs = remember(context, profile.id, engineMode) {
+        if (engineMode.isXray) {
+            ProfileLatencyCache(context).snapshot(setOf(profile.id))[profile.id]
+        } else {
+            null
+        }
+    }
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val selectedLabel = when {
         engineMode.isTor -> if (torSettings.exitCountryCode.isEmpty()) {
@@ -1141,8 +1181,21 @@ private fun SelectedProfileRow(
     Row(
         modifier = modifier
             .widthIn(max = maxWidth)
-            .height(neonRow?.rowHeight?.dp ?: 44.dp)
+            .height(if (auroraRow) 62.dp else neonRow?.rowHeight?.dp ?: 44.dp)
             .then(if (neonRow != null) Modifier.graphicsLayer { alpha = neonRow.rowAlpha } else Modifier)
+            // Aurora: the selector becomes a frosted-glass server card
+            // (glass fill + specular border, 32dp radius).
+            .then(
+                if (auroraRow) {
+                    Modifier
+                        .shadow(12.dp, RoundedCornerShape(32.dp))
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(UacColors.GlassFill)
+                        .border(1.dp, glassSpecularBorder(), RoundedCornerShape(32.dp))
+                } else {
+                    Modifier
+                },
+            )
             .semantics(mergeDescendants = true) { role = Role.Button }
             .then(
                 if (guideSession?.step == HomeGuideStep.Country) {
@@ -1160,12 +1213,19 @@ private fun SelectedProfileRow(
             .padding(horizontal = (neonRow?.rowPadH ?: 12f).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(neonRow?.dotSize?.dp ?: 6.5.dp).background(
-                neonRow?.dotColor ?: UacColors.DisconnectedBlue,
-                CircleShape,
-            ),
-        )
+        if (auroraRow && engineMode.isXray && profile.country.isKnown) {
+            // Aurora server card: circular flag avatar instead of the dot.
+            Box(Modifier.clip(CircleShape)) {
+                CountryFlagIcon(country = profile.country, size = 28.dp)
+            }
+        } else {
+            Box(
+                Modifier.size(neonRow?.dotSize?.dp ?: 6.5.dp).background(
+                    neonRow?.dotColor ?: UacColors.DisconnectedBlue,
+                    CircleShape,
+                ),
+            )
+        }
         Spacer(Modifier.size(7.dp))
         Text(
             homeText("Selected", "انتخاب‌شده"),
@@ -1183,28 +1243,34 @@ private fun SelectedProfileRow(
         Spacer(Modifier.size(9.dp))
         Box(Modifier.size(width = 1.dp, height = 16.dp).background(Color.White.copy(alpha = 0.13f)))
         Spacer(Modifier.size(9.dp))
-        AnimatedContent(
-            targetState = selectedLabel,
-            modifier = Modifier.widthIn(max = (maxWidth - 128.dp).coerceAtLeast(88.dp)),
-            contentAlignment = Alignment.CenterStart,
-            transitionSpec = {
-                (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                    slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { slideDistancePx })
-                    .togetherWith(fadeOut(tween(120)))
-                    .using(SizeTransform(clip = false))
-            },
-            contentKey = { selectionKey },
-            label = "selected-config",
-        ) { current ->
-            Text(
-                current,
-                color = neonRow?.selectedValueColor ?: UacColors.DisconnectedBlue,
-                fontSize = (neonRow?.selectedValueSize ?: 13.5f).sp,
-                fontWeight = if (neonRow != null) FontWeight(neonRow.selectedValueWeight) else FontWeight.Medium,
-                fontFamily = localizedFont,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Column {
+            AnimatedContent(
+                targetState = selectedLabel,
+                modifier = Modifier.widthIn(max = (maxWidth - 128.dp).coerceAtLeast(88.dp)),
+                contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { slideDistancePx })
+                        .togetherWith(fadeOut(tween(120)))
+                        .using(SizeTransform(clip = false))
+                },
+                contentKey = { selectionKey },
+                label = "selected-config",
+            ) { current ->
+                Text(
+                    current,
+                    color = neonRow?.selectedValueColor ?: UacColors.DisconnectedBlue,
+                    fontSize = (neonRow?.selectedValueSize ?: 13.5f).sp,
+                    fontWeight = if (neonRow != null) FontWeight(neonRow.selectedValueWeight) else FontWeight.Medium,
+                    fontFamily = localizedFont,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (auroraRow && latencyMs != null) {
+                Spacer(Modifier.height(3.dp))
+                AuroraLatencyBar(latencyMs = latencyMs, font = localizedFont)
+            }
         }
         Spacer(Modifier.size(7.dp))
         Icon(
@@ -1214,6 +1280,45 @@ private fun SelectedProfileRow(
             modifier = Modifier
                 .size((neonRow?.selectedChevron ?: 17f).dp)
                 .graphicsLayer { translationX = chevronOffset },
+        )
+    }
+}
+
+/**
+ * Aurora server-card latency bar: an 80dp track with a teal -> blue
+ * gradient fill whose width grows as the ping gets better, plus the
+ * numeric value. Only shown when a real measured latency exists.
+ */
+@Composable
+private fun AuroraLatencyBar(latencyMs: Long, font: FontFamily?) {
+    val fraction = (1f - (latencyMs.coerceIn(20L, 320L) - 20L).toFloat() / 300f).coerceIn(0.15f, 1f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(80.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(UacColors.TextPrimary.copy(alpha = 0.14f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(UacColors.NeonCyan, UacColors.DisconnectedBlue),
+                        ),
+                    ),
+            )
+        }
+        Spacer(Modifier.size(7.dp))
+        Text(
+            text = homeLtr("$latencyMs ms"),
+            color = UacColors.TextSecondary,
+            fontSize = 10.sp,
+            fontFamily = font,
+            maxLines = 1,
         )
     }
 }

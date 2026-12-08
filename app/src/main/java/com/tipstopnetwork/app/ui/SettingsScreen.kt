@@ -1679,10 +1679,10 @@ private fun AppThemeChoice(
             }
         }
         Text(
-            text = if (theme == AppTheme.HIDDIFY) {
-                homeText("Hiddify — Brand Blue", "هیدیفای — آبی برند")
-            } else {
-                theme.displayName()
+            text = when (theme) {
+                AppTheme.HIDDIFY -> homeText("Hiddify — Brand Blue", "هیدیفای — آبی برند")
+                AppTheme.AURORA -> homeText("Aurora", "شفق قطبی")
+                else -> theme.displayName()
             },
             color = if (selected) UacColors.TextPrimary else UacColors.TextSecondary,
             fontSize = 13.sp,

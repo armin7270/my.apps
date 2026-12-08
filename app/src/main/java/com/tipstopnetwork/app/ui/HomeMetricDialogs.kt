@@ -98,6 +98,7 @@ private val DialogSurface: Color
         com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF0A1623)
         com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF0C1A36)
         com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFFFFFFFF)
+        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.Surface
     }
 private val DialogInnerSurface: Color
     get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
@@ -106,6 +107,7 @@ private val DialogInnerSurface: Color
         com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF0D1C2B)
         com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF101E42)
         com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFFF5F3FF)
+        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.SettingsSurface
     }
 private val DialogBorder: Color
     get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
@@ -114,6 +116,7 @@ private val DialogBorder: Color
         com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0x5536516D)
         com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0x4D42A5F5)
         com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0x338B5CF6)
+        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.CardBorder
     }
 private val DialogBlue: Color
     get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
@@ -122,6 +125,7 @@ private val DialogBlue: Color
         com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF45B7FF)
         com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF2196F3)
         com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFF4F46E5)
+        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.DisconnectedBlue
     }
 
 @Composable

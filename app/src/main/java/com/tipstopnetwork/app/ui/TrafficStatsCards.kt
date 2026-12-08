@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.ui.theme.AppTheme
+import com.tipstopnetwork.app.ui.theme.GlassSurface
+import com.tipstopnetwork.app.ui.theme.RubikFontFamily
 import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.ui.theme.styleTokens
 import com.tipstopnetwork.app.ui.theme.UacColors
@@ -75,6 +77,43 @@ internal fun TrafficStatsRow(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (UacThemeState.theme == AppTheme.AURORA) {
+        // Aurora: both stats live in ONE frosted-glass card, split by a
+        // hairline divider; the cards render bare (no own fill/border).
+        GlassSurface(modifier = modifier, shape = RoundedCornerShape(32.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TrafficStatCard(
+                    title = homeText("Download", "دانلود"),
+                    download = true,
+                    icon = Icons.Rounded.ArrowDownward,
+                    accent = accent,
+                    compact = compact,
+                    bare = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(40.dp)
+                        .background(UacColors.Divider),
+                )
+                TrafficStatCard(
+                    title = homeText("Upload", "آپلود"),
+                    download = false,
+                    icon = Icons.Rounded.ArrowUpward,
+                    accent = accent,
+                    compact = compact,
+                    bare = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
@@ -106,6 +145,7 @@ private fun TrafficStatCard(
     accent: Color,
     compact: Boolean,
     modifier: Modifier,
+    bare: Boolean = false,
 ) {
     val statsState = TrafficStatsStore.stats.collectAsState()
     val totalBytes by remember(download) {
@@ -179,7 +219,9 @@ private fun TrafficStatCard(
     Box(
         modifier
             .height(
-                if (tuned != null) {
+                if (bare) {
+                    if (compact) 58.dp else 66.dp
+                } else if (tuned != null) {
                     neonDp(compact, 104f, 92f, tuned.cardHeight)
                 } else if (compact) {
                     76.dp
@@ -207,11 +249,19 @@ private fun TrafficStatCard(
         modifier = Modifier
             .fillMaxSize()
             .then(if (tuned != null) Modifier.graphicsLayer { alpha = tuned.cardAlpha } else Modifier)
-            .background(Brush.linearGradient(cardFill), shape)
-            .border(
-                if (tuned != null) tuned.cardBorder.dp else 1.dp,
-                cardBorderBrush ?: SolidColor(cardEdge),
-                shape,
+            // Bare (Aurora): the wrapping GlassSurface owns fill + border.
+            .then(
+                if (bare) {
+                    Modifier
+                } else {
+                    Modifier
+                        .background(Brush.linearGradient(cardFill), shape)
+                        .border(
+                            if (tuned != null) tuned.cardBorder.dp else 1.dp,
+                            cardBorderBrush ?: SolidColor(cardEdge),
+                            shape,
+                        )
+                },
             )
             .padding(horizontal = if (tuned != null) neonDp(compact, 11f, 8f, tuned.cardPadH) else if (compact) 8.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -219,14 +269,29 @@ private fun TrafficStatCard(
         Box(
             modifier = Modifier
                 .size(if (tuned != null) neonDp(compact, 36f, 31f, tuned.cardIconBox) else if (compact) 31.dp else 36.dp)
-                .background(accent.copy(alpha = 0.11f), CircleShape)
-                .border(1.dp, accent.copy(alpha = 0.24f), CircleShape),
+                .background(
+                    if (bare) {
+                        // Aurora icon wells: fixed-tint circles on light,
+                        // translucent accent wells on dark.
+                        if (UacThemeState.palette.light) {
+                            if (download) Color(0xFFD1E4FF) else Color(0xFF9CF0FF)
+                        } else {
+                            accent.copy(alpha = 0.14f)
+                        }
+                    } else {
+                        accent.copy(alpha = 0.11f)
+                    },
+                    CircleShape,
+                )
+                .then(
+                    if (bare) Modifier else Modifier.border(1.dp, accent.copy(alpha = 0.24f), CircleShape),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 icon,
                 null,
-                tint = iconTint,
+                tint = if (bare && UacThemeState.palette.light) UacColors.TextSecondary else iconTint,
                 modifier = Modifier.size(if (tuned != null) neonDp(compact, 21f, 18f, tuned.cardIcon) else if (compact) 18.dp else 21.dp),
             )
         }
@@ -317,9 +382,13 @@ private fun TrafficStatCard(
             ) {
                 Text(
                     total.amount,
-                    color = accent,
+                    // Bare (Aurora): numerals in palette text color, set in
+                    // Rubik — unless Persian is active, where Vazirmatn
+                    // (localizedFont) keeps winning for its digits.
+                    color = if (bare) UacColors.TextPrimary else accent,
                     fontSize = if (compact) 18.sp else 21.sp,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = if (bare) localizedFont ?: RubikFontFamily else null,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                 )

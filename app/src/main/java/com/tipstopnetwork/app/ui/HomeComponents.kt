@@ -138,8 +138,11 @@ import com.tipstopnetwork.app.engine.pow.PowStepState
 import com.tipstopnetwork.app.settings.AdvancedSettingsStore
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.NetworkGuardStore
+import com.tipstopnetwork.app.ui.theme.AppTheme
 import com.tipstopnetwork.app.ui.theme.TipsTopBrandColors
 import com.tipstopnetwork.app.ui.theme.UacColors
+import com.tipstopnetwork.app.ui.theme.UacThemeState
+import com.tipstopnetwork.app.ui.theme.glassSpecularBorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -162,6 +165,15 @@ internal fun HomeHeader(
     val buttonSize = if (neonMenu != null) neonDp(compact, 42f, 38f, neonMenu.menuButton) else if (compact) 38.dp else 42.dp
     val menuTint = neonMenu?.menuColor ?: UacColors.TextPrimary
     val menuAlpha = neonMenu?.menuAlpha ?: 1f
+    val auroraHeader = UacThemeState.theme == AppTheme.AURORA
+    // Aurora: the header buttons sit in round glass discs.
+    val glassCircle = if (auroraHeader) {
+        Modifier
+            .background(UacColors.GlassFill, CircleShape)
+            .border(1.dp, glassSpecularBorder(), CircleShape)
+    } else {
+        Modifier
+    }
     val drawerOpen = LocalDrawerOpen.current
     val guideSession = LocalHomeGuideSession.current
 
@@ -202,6 +214,7 @@ internal fun HomeHeader(
                 onClick = onMenuClick,
                 modifier = Modifier
                     .size(buttonSize)
+                    .then(glassCircle)
                     .then(if (neonMenu != null && menuAlpha != 1f) Modifier.graphicsLayer { alpha = menuAlpha } else Modifier)
                     .focusProperties { canFocus = !drawerOpen }
                     .trackHomeSlot(HomeRemoteSlot.Menu)
@@ -214,12 +227,26 @@ internal fun HomeHeader(
                     modifier = Modifier.size(iconSize),
                 )
             }
-            Icon(
-                imageVector = Icons.Outlined.VerifiedUser,
-                contentDescription = "Connection status",
-                tint = accent,
-                modifier = Modifier.size(iconSize),
-            )
+            if (auroraHeader) {
+                Box(
+                    modifier = Modifier.size(buttonSize).then(glassCircle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = "Connection status",
+                        tint = accent,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.VerifiedUser,
+                    contentDescription = "Connection status",
+                    tint = accent,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         }
         return
     }
@@ -234,6 +261,7 @@ internal fun HomeHeader(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .size(buttonSize)
+                .then(glassCircle)
                 .then(if (neonMenu != null && menuAlpha != 1f) Modifier.graphicsLayer { alpha = menuAlpha } else Modifier)
                 .focusProperties { canFocus = !drawerOpen }
                 .trackHomeSlot(HomeRemoteSlot.Menu)
@@ -475,6 +503,7 @@ internal fun ConnectButton(
     }
 
     val neonTokens = styledTokens
+    val aurora = UacThemeState.theme == AppTheme.AURORA
     val gpuGlow = neonTokens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val density = LocalDensity.current
     val outerGlow = remember { NeonGlowBuffer() }
@@ -611,6 +640,27 @@ internal fun ConnectButton(
                 }
             } else {
             val glowIntensity = if (state == ConnectionState.CONNECTING) animatedGlow.value else 1f
+            if (aurora) {
+                // Aurora halo: three soft color blobs (blue / violet /
+                // teal) glowing behind the glass core, like light
+                // refracting through it.
+                val blobRadius = atmosphericRadius * 0.85f
+                fun haloBlob(color: Color, dx: Float, dy: Float) {
+                    val c = Offset(center.x + dx, center.y + dy)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(color.copy(alpha = 0.32f * glowIntensity), Color.Transparent),
+                            center = c,
+                            radius = blobRadius,
+                        ),
+                        center = c,
+                        radius = blobRadius,
+                    )
+                }
+                haloBlob(TipsTopBrandColors.Blue, -surfaceRadius * 0.55f, -surfaceRadius * 0.40f)
+                haloBlob(UacColors.NeonViolet, surfaceRadius * 0.55f, -surfaceRadius * 0.30f)
+                haloBlob(UacColors.NeonCyan, 0f, surfaceRadius * 0.60f)
+            }
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
@@ -726,6 +776,11 @@ internal fun ConnectButton(
                     brush = Brush.radialGradient(
                         if (neonTokens != null) {
                             listOf(neonTokens.centerInner, neonTokens.centerOuter)
+                        } else if (aurora) {
+                            // Aurora: translucent glass core (the palette
+                            // glass fill) deepening to the palette edge, so
+                            // the halo blobs show through the disc.
+                            listOf(UacColors.GlassFill, UacColors.ButtonEdge)
                         } else {
                             // Liquid Glass fill: semi-transparent brand blue
                             // in the center fading to deep navy at the edge.
@@ -848,7 +903,19 @@ internal fun ConnectButton(
                 } else {
                     SolidColor(accent.copy(alpha = 0.34f * glowIntensity))
                 }
-                val discRing = if (neonDisc) {
+                val discRing = if (aurora && !neonDisc) {
+                    // Aurora gradient sweep ring: brand blue -> violet ->
+                    // teal -> blue, independent of the state accent.
+                    Brush.sweepGradient(
+                        listOf(
+                            TipsTopBrandColors.Blue,
+                            UacColors.NeonViolet,
+                            UacColors.NeonCyan,
+                            TipsTopBrandColors.Blue,
+                        ),
+                        center = center,
+                    )
+                } else if (neonDisc) {
                     discRingBrush(1f)
                 } else {
                     Brush.sweepGradient(
@@ -1143,6 +1210,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     }
 
     val neonStatus = styleTokens()
+    val auroraStatus = UacThemeState.theme == AppTheme.AURORA
     val statusColor = if (neonStatus != null && !neonStatus.statusUseAccent) neonStatus.statusColor else accent
     val showProgressInfo = (state == ConnectionState.CONNECTING || state == ConnectionState.ERROR) &&
         (statusPanel == ConnectPanelMode.CLOSED ||
@@ -1150,6 +1218,51 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val reopen = connectPanelText(R.string.connect_panel_reopen)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (auroraStatus) {
+                // Aurora: the status line becomes a frosted-glass pill
+                // with a glowing state dot; the hint stays below it.
+                Row(
+                    modifier = Modifier
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = CircleShape,
+                            ambientColor = accent.copy(alpha = 0.35f),
+                            spotColor = accent.copy(alpha = 0.50f),
+                        )
+                        .clip(CircleShape)
+                        .background(UacColors.GlassFill)
+                        .border(1.dp, glassSpecularBorder(), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .shadow(
+                                elevation = 6.dp,
+                                shape = CircleShape,
+                                ambientColor = accent,
+                                spotColor = accent,
+                            )
+                            .background(accent, CircleShape),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = status,
+                        color = statusColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = localizedFont,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            textDirection = if (isPersian) TextDirection.Rtl else TextDirection.Content,
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
             Text(
                 text = status,
                 color = statusColor,
@@ -1169,6 +1282,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
+            }
             Spacer(Modifier.height(3.dp))
             Text(
                 text = hint,

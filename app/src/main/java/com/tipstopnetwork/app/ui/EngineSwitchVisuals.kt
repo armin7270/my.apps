@@ -65,7 +65,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.tipstopnetwork.app.ui.theme.AppTheme
+import com.tipstopnetwork.app.ui.theme.RubikFontFamily
+import com.tipstopnetwork.app.ui.theme.TipsTopBrandColors
 import com.tipstopnetwork.app.ui.theme.UacColors
+import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.ui.theme.styleTokens
 import com.tipstopnetwork.app.ui.theme.neonDp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -190,9 +194,16 @@ internal fun EngineSwitchRail(
     // Liquid Glass (TipsTopNetwork): the non-tuned (Classic) rail uses
     // translucent palette surfaces so it follows the light palette too;
     // tuned Neon/Solaris token fills are unchanged.
-    val railTop = tuned?.railFillTop ?: UacColors.Surface.copy(alpha = 0.88f)
-    val railBottom = tuned?.railFillBottom ?: UacColors.BackgroundBottom.copy(alpha = 0.92f)
-    val railEdge = tuned?.railBorderColor ?: UacColors.TextPrimary.copy(alpha = 0.28f)
+    // Aurora: the rail becomes true glass (palette glass fill) with a
+    // specular top edge instead of the translucent surface fills.
+    val auroraRail = tuned == null && UacThemeState.theme == AppTheme.AURORA
+    val railTop = tuned?.railFillTop ?: if (auroraRail) UacColors.GlassFill else UacColors.Surface.copy(alpha = 0.88f)
+    val railBottom = tuned?.railFillBottom ?: if (auroraRail) UacColors.GlassFill else UacColors.BackgroundBottom.copy(alpha = 0.92f)
+    val railEdge = tuned?.railBorderColor ?: if (auroraRail) {
+        Color.White.copy(alpha = if (UacThemeState.palette.light) 0.85f else 0.24f)
+    } else {
+        UacColors.TextPrimary.copy(alpha = 0.28f)
+    }
     Box(
         modifier = modifier
             .then(if (tuned != null && tuned.railAlpha != 1f) Modifier.graphicsLayer { alpha = tuned.railAlpha } else Modifier)
@@ -222,8 +233,38 @@ internal fun EngineSwitchRail(
                     )
                 }
                 .clip(RoundedCornerShape(percent = 50))
-                .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.12f))))
-                .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(percent = 50)),
+                .background(
+                    if (auroraRail) {
+                        // Aurora selected chip: brand-blue tinted glass.
+                        Brush.verticalGradient(
+                            listOf(
+                                TipsTopBrandColors.Blue.copy(alpha = 0.32f),
+                                TipsTopBrandColors.Blue.copy(alpha = 0.14f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.12f)))
+                    },
+                )
+                .then(
+                    if (auroraRail) {
+                        // Aurora selected chip: glowing gradient border
+                        // (brand blue -> violet -> teal).
+                        Modifier.border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    TipsTopBrandColors.Blue,
+                                    UacColors.NeonViolet,
+                                    UacColors.NeonCyan,
+                                ),
+                            ),
+                            RoundedCornerShape(percent = 50),
+                        )
+                    } else {
+                        Modifier.border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(percent = 50))
+                    },
+                ),
         )
         Column(verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
             visibleModes.forEach { mode ->
@@ -320,6 +361,9 @@ private fun EngineSwitchItem(
             Text(
                 text = mode.shortName(),
                 color = Color.White,
+                // Engine names are Latin brand names in every locale, so
+                // Rubik is safe here even in Persian UI.
+                fontFamily = if (UacThemeState.theme == AppTheme.AURORA) RubikFontFamily else null,
                 fontSize = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.railLabelSize.sp else 9.5.sp,
                 fontWeight = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) {
                     FontWeight(styleTokens()!!.railLabelWeight)

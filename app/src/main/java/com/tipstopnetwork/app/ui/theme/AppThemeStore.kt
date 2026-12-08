@@ -14,6 +14,7 @@ enum class AppTheme {
     NEON,
     SOLARIS,
     VIVID,
+    AURORA,
 }
 
 /**
@@ -103,6 +104,7 @@ class AppThemeStore private constructor(context: Context) {
             AppTheme.CLASSIC -> Unit
             AppTheme.HIDDIFY -> Unit
             AppTheme.VIVID -> Unit
+            AppTheme.AURORA -> Unit
         }
         mutable.value = theme
         mutableSelectedId.value = saved?.id
