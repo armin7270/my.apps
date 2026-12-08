@@ -20,8 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Menu
@@ -42,18 +45,36 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tipstopnetwork.app.core.ConnectionState
+import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.engine.EngineMode
+import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.logging.AppLogEntry
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogLevel
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.ui.theme.UacColors
+
+private enum class LogTab { ALL, CORE, PROBLEMS }
+
+private val CoreLogSources = setOf(
+    LogSource.APP,
+    LogSource.SERVICE,
+    LogSource.ADAPTIVE,
+    LogSource.XRAY,
+    LogSource.PROXY,
+    LogSource.TUN,
+)
 
 private val LogSurface = Color(0xD90A1623)
 private val LogBorder = Color(0x4036516D)
@@ -61,15 +82,35 @@ private val LogBlue = Color(0xFF299EFF)
 
 @Composable
 internal fun LiveLogsScreen(onMenuClick: () -> Unit) {
+    val context = LocalContext.current
     val logs by AppLogRepository.entries.collectAsStateWithLifecycle()
+    val connectionState by ConnectionStateStore.state.collectAsStateWithLifecycle()
+    val engineStore = remember(context) { EngineModeStore.get(context) }
+    val engineMode by engineStore.mode.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     var autoScroll by remember { mutableStateOf(true) }
     var exportVisible by remember { mutableStateOf(false) }
     var selectedSource by remember { mutableStateOf<LogSource?>(null) }
-    val visibleLogs = remember(logs, selectedSource) {
-        selectedSource?.let { source -> logs.filter { it.source == source } } ?: logs
+    var selectedTab by remember { mutableStateOf(LogTab.ALL) }
+    var query by remember { mutableStateOf("") }
+    val copiedMessage = homeText("Activity copied to clipboard", "فعالیت در کلیپ‌بورد کپی شد")
+    val visibleLogs = remember(logs, selectedSource, selectedTab, query) {
+        val trimmedQuery = query.trim()
+        logs.filter { entry ->
+            (selectedSource == null || entry.source == selectedSource) &&
+                when (selectedTab) {
+                    LogTab.ALL -> true
+                    LogTab.CORE -> entry.source in CoreLogSources
+                    LogTab.PROBLEMS -> entry.level == LogLevel.WARNING || entry.level == LogLevel.ERROR
+                } &&
+                (trimmedQuery.isEmpty() ||
+                    entry.message.contains(trimmedQuery, ignoreCase = true) ||
+                    entry.source.label.contains(trimmedQuery, ignoreCase = true))
+        }
     }
+    val errorCount = remember(logs) { logs.count { it.level == LogLevel.ERROR } }
+    val warningCount = remember(logs) { logs.count { it.level == LogLevel.WARNING } }
 
     LaunchedEffect(visibleLogs.lastOrNull()?.id, autoScroll) {
         if (autoScroll && visibleLogs.isNotEmpty()) {
@@ -96,18 +137,32 @@ internal fun LiveLogsScreen(onMenuClick: () -> Unit) {
         ) {
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Live Logs",
+                text = homeText("Activity", "فعالیت"),
                 color = UacColors.TextPrimary,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
+                fontFamily = homeLocalizedFont(),
             )
             Text(
-                text = "Real-time app, VPN service and Xray activity",
+                text = homeText("Live diagnostics & logs", "تشخیص و لاگ زنده"),
                 color = UacColors.TextSecondary,
                 fontSize = 12.sp,
+                fontFamily = homeLocalizedFont(),
                 modifier = Modifier.padding(top = 3.dp),
             )
             Spacer(Modifier.height(14.dp))
+            LogStatCards(
+                engineMode = engineMode,
+                connectionState = connectionState,
+                errorCount = errorCount,
+                warningCount = warningCount,
+                linesShown = visibleLogs.size,
+            )
+            Spacer(Modifier.height(10.dp))
+            LogTabFilters(selectedTab = selectedTab, onSelect = { selectedTab = it })
+            Spacer(Modifier.height(8.dp))
+            LogSearchField(query = query, onQueryChange = { query = it })
+            Spacer(Modifier.height(10.dp))
             LogSummaryBar(
                 count = visibleLogs.size,
                 autoScroll = autoScroll,
@@ -115,6 +170,7 @@ internal fun LiveLogsScreen(onMenuClick: () -> Unit) {
                 onCopy = {
                     clipboard.setText(AnnotatedString(AppLogRepository.snapshotText()))
                     AppLogRepository.info(LogSource.APP, "Log snapshot copied")
+                    Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
                 },
                 onClear = { AppLogRepository.clear() },
                 onExport = { exportVisible = true },
@@ -163,6 +219,8 @@ internal fun LiveLogsScreen(onMenuClick: () -> Unit) {
                 fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
+            // Room for the floating bottom bar.
+            Spacer(Modifier.height(84.dp))
         }
     }
     if (exportVisible) {
@@ -335,5 +393,172 @@ private fun LogRow(entry: AppLogEntry) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun activityEngineName(mode: EngineMode): String = when {
+    mode.isPow -> "TIP PoW"
+    mode.isDirect -> "TIP Direct"
+    mode.isXray -> "Xray"
+    mode.isWireGuard -> "WireGuard"
+    mode.isGeph -> "Geph"
+    mode.isFoxy -> "Foxy"
+    mode.isTor -> "Tor + WebTunnel"
+    else -> mode.id
+}
+
+@Composable
+private fun activityStateLabel(state: ConnectionState): String = when (state) {
+    ConnectionState.CONNECTED -> homeText("Connected", "متصل")
+    ConnectionState.CONNECTING -> homeText("Connecting", "در حال اتصال")
+    ConnectionState.DISCONNECTING -> homeText("Disconnecting", "در حال قطع")
+    ConnectionState.ERROR -> homeText("Error", "خطا")
+    ConnectionState.DISCONNECTED -> homeText("Disconnected", "قطع")
+}
+
+@Composable
+private fun LogStatCards(
+    engineMode: EngineMode,
+    connectionState: ConnectionState,
+    errorCount: Int,
+    warningCount: Int,
+    linesShown: Int,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LogStatCard(
+                label = homeText("ENGINE", "موتور"),
+                value = activityEngineName(engineMode),
+                detail = activityStateLabel(connectionState),
+                modifier = Modifier.weight(1f),
+            )
+            LogStatCard(
+                label = homeText("LINES SHOWN", "خطوط نمایش"),
+                value = linesShown.toString(),
+                detail = homeText("after filters", "بعد از فیلترها"),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LogStatCard(
+                label = homeText("ERRORS", "خطاها"),
+                value = errorCount.toString(),
+                detail = homeText("in buffer", "در بافر"),
+                valueColor = if (errorCount > 0) Color(0xFFFF5261) else UacColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            LogStatCard(
+                label = homeText("WARNINGS", "هشدارها"),
+                value = warningCount.toString(),
+                detail = homeText("in buffer", "در بافر"),
+                valueColor = if (warningCount > 0) Color(0xFFFFC857) else UacColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogStatCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = UacColors.TextPrimary,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0D1B2A))
+            .border(1.dp, LogBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Text(label, color = LogBlue, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            value,
+            color = valueColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Text(
+            detail,
+            color = UacColors.TextSecondary,
+            fontSize = 10.sp,
+            fontFamily = homeLocalizedFont(),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun LogTabFilters(selectedTab: LogTab, onSelect: (LogTab) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LogFilterChip(homeText("ALL", "همه"), selectedTab == LogTab.ALL, { onSelect(LogTab.ALL) }, Modifier.weight(1f))
+        LogFilterChip(homeText("CORE", "هسته"), selectedTab == LogTab.CORE, { onSelect(LogTab.CORE) }, Modifier.weight(1f))
+        LogFilterChip(homeText("PROBLEMS", "مشکلات"), selectedTab == LogTab.PROBLEMS, { onSelect(LogTab.PROBLEMS) }, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun LogSearchField(query: String, onQueryChange: (String) -> Unit) {
+    val placeholder = homeText(
+        "Filter logs (e.g. xray, error, ping)…",
+        "فیلتر لاگ (مثلاً xray، error، ping)…",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0A1522))
+            .border(1.dp, LogBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.Search,
+            contentDescription = null,
+            tint = UacColors.TextSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.size(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = UacColors.TextPrimary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+            ),
+            cursorBrush = SolidColor(LogBlue),
+            modifier = Modifier.weight(1f),
+            decorationBox = { innerTextField ->
+                Box {
+                    if (query.isEmpty()) {
+                        Text(
+                            placeholder,
+                            color = UacColors.TextSecondary.copy(alpha = 0.6f),
+                            fontSize = 12.sp,
+                            fontFamily = homeLocalizedFont(),
+                            maxLines = 1,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
     }
 }

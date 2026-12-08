@@ -524,6 +524,11 @@ fun MainScreen(
                     onCheckForUpdate = checkForUpdates,
                     onUpdate = beginUpdate,
                 )
+                DrawerDestination.CHANGELOG -> ChangelogScreen(
+                    onMenuClick = openDrawer,
+                    updateState = updateState,
+                    onCheckForUpdate = checkForUpdates,
+                )
                 else -> HomeScreenContent(
                         state = state,
                         profile = if (homeCountry.isKnown) homeProfile.copy(country = homeCountry) else homeProfile,
@@ -707,6 +712,22 @@ fun MainScreen(
                         openThemeEditor = false
                         themeEditorEnabled = false
                     },
+                )
+            }
+            if (!drawerOpen && selectedDestination.showsBottomNav()) {
+                AuroraBottomNav(
+                    selected = selectedDestination.toMainTab(),
+                    onSelect = { tab ->
+                        selectedDestination = when (tab) {
+                            MainTab.CONNECT -> DrawerDestination.HOME
+                            MainTab.ACTIVITY -> DrawerDestination.LIVE_LOGS
+                            MainTab.SETTINGS -> DrawerDestination.SETTINGS
+                            MainTab.CHANGELOG -> DrawerDestination.CHANGELOG
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(90f),
                 )
             }
             DoubleBackPrompt(
@@ -951,6 +972,16 @@ private fun HomeScreenContent(
                     .padding(horizontal = headerPad),
             )
             Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
+            if (auroraHome) {
+                EngineChipsRow(
+                    engineMode = engineMode,
+                    engineStore = engineStore,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                )
+                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1054,6 +1085,10 @@ private fun HomeScreenContent(
                                 modifier = Modifier.fillMaxWidth(neonHome?.insightWidth ?: 0.86f),
                             )
                             Spacer(Modifier.height(if (tight) 2.dp else if (compact) 3.dp else 6.dp))
+                            if (auroraHome) {
+                                // Room for the floating bottom bar.
+                                Spacer(Modifier.height(84.dp))
+                            }
                         }
                     }
                 }

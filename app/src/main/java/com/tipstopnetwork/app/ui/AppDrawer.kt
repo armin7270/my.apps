@@ -111,6 +111,7 @@ internal enum class DrawerDestination {
     GEPH_SETTINGS,
     FOXY_SETTINGS,
     SUPPORT,
+    CHANGELOG,
 }
 
 internal enum class DrawerLanguage {
@@ -620,6 +621,7 @@ private fun DrawerNavItem(
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
                         DrawerDestination.FOXY_SETTINGS -> "تنظیمات Firefox VPN"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
+                        DrawerDestination.CHANGELOG -> "تغییرات"
                     },
                 ),
                 color = if (selected) DrawerText else DrawerMuted,
