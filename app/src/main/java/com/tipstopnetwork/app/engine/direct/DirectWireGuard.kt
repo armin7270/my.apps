@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.VpnService
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.pow.PowCoreConfig
+import com.tipstopnetwork.app.engine.pow.PowIdentityStatus
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.vpn.NetworkFingerprint
@@ -30,14 +31,38 @@ internal class DirectWireGuard(private val service: VpnService) {
     suspend fun start(settings: DirectEngineSettings, excludedCarrierIp: String?): Int {
         retryNetwork = null
         val fragment = settings.adaptiveClientHello || settings.fragmentEnabled
-        return startDirectH2WithFallback(
-            allowRetry = fragment && excludedCarrierIp == null,
-            startPrimary = {
-                if (excludedCarrierIp == null) startCacheFirst(settings)
-                else startProfile(settings, excludedCarrierIp)
-            },
-            startWithoutFragments = { startCompatibilityProfile(settings) },
-        )
+        return try {
+            startDirectH2WithFallback(
+                allowRetry = fragment && excludedCarrierIp == null,
+                startPrimary = {
+                    if (excludedCarrierIp == null) startCacheFirst(settings)
+                    else startProfile(settings, excludedCarrierIp)
+                },
+                startWithoutFragments = { startCompatibilityProfile(settings) },
+            )
+        } catch (error: IllegalStateException) {
+            // Every MASQUE candidate rejected/timed out. A frequent cause is a
+            // stale or half-enrolled shared identity (bad MASQUE certificate):
+            // PoW heals this by dropping the identity and re-enrolling, but the
+            // Direct path never did, so a broken identity failed forever. Heal
+            // the same way — forget the identity once and retry the full start.
+            if (error is CancellationException || excludedCarrierIp != null ||
+                error.message != "masque: candidate startup timed out"
+            ) {
+                throw error
+            }
+            val dropped = PowIdentityStatus.forget(service)
+            AppLogRepository.warning(
+                LogSource.XRAY,
+                "UAC Direct: MASQUE startup failed on all candidates; saved identity dropped=$dropped, retrying with a fresh enrollment",
+            )
+            if (!dropped) throw error
+            startDirectH2WithFallback(
+                allowRetry = fragment,
+                startPrimary = { startCacheFirst(settings) },
+                startWithoutFragments = { startCompatibilityProfile(settings) },
+            )
+        }
     }
 
     /**
