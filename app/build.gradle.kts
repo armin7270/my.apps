@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -177,7 +178,7 @@ val decodeRubikFonts by tasks.registering {
         out.mkdirs()
         srcDir.listFiles { f -> f.name.endsWith(".ttf.b64") }?.forEach { f ->
             out.resolve(f.name.removeSuffix(".b64"))
-                .writeBytes(java.util.Base64.getDecoder().decode(f.readText().trim()))
+                .writeBytes(Base64.getDecoder().decode(f.readText().trim()))
         }
     }
 }
