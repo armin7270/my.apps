@@ -104,9 +104,11 @@ jobs:
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: TipsTopNetwork-Windows-Fork
           if-no-files-found: error
+          retention-days: 1
           path: winfork/installer/Output/TipsTopNetwork-2.0.0-Setup.exe
 
       - name: Publish to Release (tag windows-latest)
