@@ -16,8 +16,8 @@ import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.HttpURLConnection
 import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -158,19 +158,128 @@ class ExitIpInfoRepository private constructor(context: Context) {
 
     private fun lookupThroughSocks(socksAddress: String, socksPort: Int, timeoutMs: Int): ExitIpInfo {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksAddress, socksPort))
-        val primary = runCatchingNonCancellation {
+        // Full-geo providers first: one request returns everything when they work.
+        val who = runCatchingNonCancellation {
             parseIpWhoIs(fetchJson("https://ipwho.is/", proxy, timeoutMs))
         }
-        if (primary.isSuccess) return primary.getOrThrow()
-        return runCatchingNonCancellation {
+        if (who.isSuccess) return who.getOrThrow()
+        val api = runCatchingNonCancellation {
             parseIpApi(fetchJson("https://ipapi.co/json/", proxy, timeoutMs))
-        }.getOrElse { fallbackError ->
-            primary.exceptionOrNull()?.let { fallbackError.addSuppressed(it) }
-            throw fallbackError
         }
+        if (api.isSuccess) return api.getOrThrow()
+        // Both geo providers refused (e.g. HTTP 403 from a WARP exit — seen with the
+        // Direct engine on 2026-12-08). Fall back to Cloudflare's trace, which answers
+        // from the same network the exit lives on: it yields the exit IP + country
+        // code, then by-IP providers enrich it with city/region/coordinates.
+        var ip = ""
+        var countryCode = ""
+        runCatchingNonCancellation {
+            fetchJson("https://www.cloudflare.com/cdn-cgi/trace", proxy, timeoutMs)
+        }.getOrNull()?.let { body ->
+            for (line in body.lineSequence()) {
+                val idx = line.indexOf('=')
+                if (idx <= 0) continue
+                when (line.substring(0, idx).trim()) {
+                    "ip" -> ip = line.substring(idx + 1).trim()
+                    "loc" -> countryCode = line.substring(idx + 1).trim().uppercase()
+                }
+            }
+        }
+        if (ip.isBlank()) {
+            ip = runCatchingNonCancellation {
+                fetchJson("https://api.ipify.org", proxy, timeoutMs).trim()
+            }.getOrNull().orEmpty()
+        }
+        check(ip.isNotBlank()) { "Exit IP providers unreachable" }
+        enrichByIp(ip, proxy, timeoutMs)?.let { enriched ->
+            return if (enriched.countryCode.isBlank() && countryCode.isNotBlank()) {
+                enriched.copy(
+                    countryCode = countryCode,
+                    country = enriched.country.ifBlank { countryNameFor(countryCode) },
+                )
+            } else {
+                enriched
+            }
+        }
+        return ExitIpInfo(
+            ipAddress = ip,
+            isp = "",
+            city = "",
+            region = "",
+            country = countryNameFor(countryCode),
+            countryCode = countryCode,
+            provider = "cloudflare-trace",
+            fetchedAtMs = System.currentTimeMillis(),
+        )
     }
+
+    /** Best-effort geo enrichment for an already-known exit IP; null when all refuse. */
+    private fun enrichByIp(ip: String, proxy: Proxy, timeoutMs: Int): ExitIpInfo? {
+        val attempts: List<() -> ExitIpInfo> = listOf(
+            { parseIpWhoIs(fetchJson("https://ipwho.is/$ip", proxy, timeoutMs)) },
+            {
+                parseIpApiCom(
+                    fetchJson(
+                        "http://ip-api.com/json/$ip?fields=status,message,country,countryCode,regionName,city,lat,lon,isp,query",
+                        proxy,
+                        timeoutMs,
+                    ),
+                )
+            },
+            { parseIpInfo(fetchJson("https://ipinfo.io/$ip/json", proxy, timeoutMs)) },
+        )
+        for (attempt in attempts) {
+            val result = runCatchingNonCancellation(attempt)
+            if (result.isSuccess) return result.getOrThrow()
+        }
+        return null
+    }
+
+    private fun parseIpApiCom(payload: String): ExitIpInfo {
+        val json = JSONObject(payload)
+        check(json.optString("status") == "success") { json.optString("message", "Lookup failed") }
+        return requireUsable(
+            ExitIpInfo(
+                ipAddress = json.optString("query"),
+                isp = json.optString("isp"),
+                city = json.optString("city"),
+                region = json.optString("regionName"),
+                country = json.optString("country"),
+                countryCode = json.optString("countryCode").uppercase(),
+                provider = "ip-api.com",
+                fetchedAtMs = System.currentTimeMillis(),
+                latitude = json.optDouble("lat", 0.0),
+                longitude = json.optDouble("lon", 0.0),
+            ),
+        )
+    }
+
+    private fun parseIpInfo(payload: String): ExitIpInfo {
+        val json = JSONObject(payload)
+        val loc = json.optString("loc")
+        val latitude = loc.substringBefore(",").toDoubleOrNull() ?: 0.0
+        val longitude = if (loc.contains(",")) loc.substringAfter(",").toDoubleOrNull() ?: 0.0 else 0.0
+        val code = json.optString("country").uppercase()
+        return requireUsable(
+            ExitIpInfo(
+                ipAddress = json.optString("ip"),
+                isp = json.optString("org"),
+                city = json.optString("city"),
+                region = json.optString("region"),
+                country = countryNameFor(code),
+                countryCode = code,
+                provider = "ipinfo.io",
+                fetchedAtMs = System.currentTimeMillis(),
+                latitude = latitude,
+                longitude = longitude,
+            ),
+        )
+    }
+
+    private fun countryNameFor(code: String): String =
+        if (code.isBlank()) "" else java.util.Locale("", code).getDisplayCountry(java.util.Locale.ENGLISH)
     private fun fetchJson(url: String, proxy: Proxy, timeoutMs: Int): String {
-        val connection = URL(url).openConnection(proxy) as HttpsURLConnection
+        val connection = URL(url).openConnection(proxy) as HttpURLConnection
         return try {
             connection.requestMethod = "GET"
             connection.connectTimeout = timeoutMs
