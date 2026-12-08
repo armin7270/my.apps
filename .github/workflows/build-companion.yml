@@ -1,0 +1,64 @@
+# Nino Phone Companion — build workflow
+#
+# Path assumptions (see app-project/README.md):
+#   * This file is uploaded BY ARMIN to .github/workflows/build-companion.yml
+#     in the private repo armin7270/my.apps (the connector cannot push
+#     workflow files, which is why it is staged outside the project).
+#   * The Android project lives at companion/app-project/ in that repo, so
+#     all Gradle steps run with working-directory: companion/app-project.
+#   * No Gradle wrapper is committed in v0.1; Gradle is provisioned with
+#     gradle/actions/setup-gradle.
+# Output: debug APK as a 1-day Actions artifact AND on the GitHub Release
+# tagged "companion-latest" (Armin downloads it from Releases to sideload).
+
+name: Build Nino Phone Companion
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "companion/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform 35 and build-tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: companion/app-project
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK as artifact (short-lived)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nino-phone-companion-debug
+          path: companion/app-project/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+
+      - name: Publish APK to Release companion-latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: companion-latest
+          name: Nino Phone Companion (latest)
+          files: companion/app-project/app/build/outputs/apk/debug/app-debug.apk
