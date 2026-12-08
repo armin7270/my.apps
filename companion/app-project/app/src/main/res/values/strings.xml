@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">همراه نینو</string>
+    <string name="accessibility_service_label">سرویس دسترسی‌پذیری همراه نینو</string>
+    <string name="accessibility_service_description">همراه نینو با اجازهٔ شما صفحهٔ گوشی را می‌خواند و فقط برای کارهایی که خودتان تعیین کرده‌اید لمس و تایپ می‌کند. برنامه‌های بانکی و پرداختی و صفحه‌های رمز همیشه مسدودند. هر لحظه با دکمهٔ توقف می‌توانید کنترل را قطع کنید. Nino Companion reads the screen only with your permission, only for tasks you name; banking, payment and password screens are always blocked, and the STOP button cuts control at any time.</string>
+
+    <string name="main_title">همراه نینو — وضعیت</string>
+    <string name="label_accessibility">سرویس دسترسی‌پذیری:</string>
+    <string name="label_notifications">دسترسی به اعلان‌ها:</string>
+    <string name="label_control">وضعیت کنترل:</string>
+    <string name="label_pairing">کد جفت‌سازی (فقط روی همین گوشی):</string>
+    <string name="label_log">گزارش فعالیت روی گوشی</string>
+
+    <string name="status_on">فعال ✅</string>
+    <string name="status_off">غیرفعال ❌</string>
+    <string name="status_control_on">کنترل فعال است</string>
+    <string name="status_control_off">کنترل با دکمهٔ توقف قطع شده است</string>
+
+    <string name="btn_accessibility_settings">باز کردن تنظیمات دسترسی‌پذیری</string>
+    <string name="btn_notification_settings">باز کردن تنظیمات دسترسی به اعلان‌ها</string>
+    <string name="btn_stop">⛔ توقف — قطع فوری کنترل</string>
+    <string name="btn_resume">فعال‌سازی دوبارهٔ کنترل</string>
+    <string name="btn_start_service">شروع سرویس پس‌زمینه</string>
+    <string name="btn_regenerate_pairing">ساخت کد جفت‌سازی جدید</string>
+    <string name="btn_refresh">به‌روزرسانی</string>
+    <string name="btn_clear_log">پاک کردن گزارش</string>
+
+    <string name="toast_stopped">کنترل قطع شد</string>
+    <string name="log_empty">هنوز چیزی ثبت نشده است.</string>
+
+    <string name="fg_channel_name">همراه نینو در حال اجرا</string>
+    <string name="fg_notification_title">Nino companion is running</string>
+    <string name="fg_notification_text">همراه نینو در حال اجراست — برای قطع کنترل، توقف را بزنید.</string>
+    <string name="action_stop">توقف</string>
+</resources>

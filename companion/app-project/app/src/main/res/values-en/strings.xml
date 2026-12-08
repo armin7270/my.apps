@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nino Companion</string>
+    <string name="accessibility_service_label">Nino Companion Accessibility Service</string>
+    <string name="accessibility_service_description">Nino Companion reads the screen only with your permission and only for tasks you name. It can tap and type on your behalf; banking, payment and password screens are always blocked, nothing works while the phone is locked, and the STOP button cuts control at any time.</string>
+
+    <string name="main_title">Nino Companion — Status</string>
+    <string name="label_accessibility">Accessibility service:</string>
+    <string name="label_notifications">Notification access:</string>
+    <string name="label_control">Control state:</string>
+    <string name="label_pairing">Pairing code (on this phone only):</string>
+    <string name="label_log">On-device activity log</string>
+
+    <string name="status_on">Enabled ✅</string>
+    <string name="status_off">Disabled ❌</string>
+    <string name="status_control_on">Control is enabled</string>
+    <string name="status_control_off">Control was cut with the STOP button</string>
+
+    <string name="btn_accessibility_settings">Open Accessibility settings</string>
+    <string name="btn_notification_settings">Open Notification access settings</string>
+    <string name="btn_stop">⛔ STOP — cut control now</string>
+    <string name="btn_resume">Re-enable control</string>
+    <string name="btn_start_service">Start background service</string>
+    <string name="btn_regenerate_pairing">Regenerate pairing code</string>
+    <string name="btn_refresh">Refresh</string>
+    <string name="btn_clear_log">Clear log</string>
+
+    <string name="toast_stopped">Control stopped</string>
+    <string name="log_empty">Nothing logged yet.</string>
+
+    <string name="fg_channel_name">Nino Companion running</string>
+    <string name="fg_notification_title">Nino companion is running</string>
+    <string name="fg_notification_text">Nino Companion is running — tap Stop to cut control.</string>
+    <string name="action_stop">Stop</string>
+</resources>
