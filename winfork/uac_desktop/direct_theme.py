@@ -1,4 +1,4 @@
-"""Carbon, graphite and ember styling for the shared desktop shell."""
+"""Aurora navy-glass styling for the Direct engine's shared shell."""
 
 from string import Template
 
@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QConicalGradient, QLinearGradient, QPainterPath, QPen, QRadialGradient
 
 from .paths import ASSETS
-from .theme import DIRECT_PALETTE
+from .theme import DIRECT_PALETTE, direct_palette_for
 
 
 # Gradient start, gradient end, button border, button text, status accent.
@@ -48,7 +48,7 @@ QFrame#statusPill[directState="{state}"] QLabel#statusPillText {{ color: {accent
     return "".join(rules)
 
 
-STYLE = Template("""
+_STYLE_TEMPLATE = Template("""
 QMainWindow, QWidget#windowRoot { background: $background; }
 QFrame#sidebar { background: $sidebar; border-right-color: $border; }
 QFrame#sidebar[rtl="true"] { border-left-color: $border; }
@@ -62,7 +62,7 @@ QPushButton#footerAction:hover { background: $surface; border-color: $border; co
 QFrame#ratingCard { background: $surface; border-color: $border; }
 QLabel#ratingTitle { color: $text; }
 QLabel#ratingText { color: $secondary; }
-QPushButton#ratingButton { background: $raised; color: $text; border-color: #3b3d41; }
+QPushButton#ratingButton { background: $raised; color: $text; border-color: $border; }
 QPushButton#ratingButton:hover { background: $selected; border-color: $ember_border; }
 QFrame#pageHeader { background: $surface; border-color: $border; }
 QWidget#homePage QFrame#pageHeader { background: transparent; border-color: transparent; }
@@ -70,15 +70,15 @@ QLabel#pageTitle { color: $text; }
 QLabel#pageSubtitle { color: $secondary; }
 QFrame#statusPill, QFrame#statusPill[state="connected"], QFrame#statusPill[state="connecting"], QFrame#statusPill[state="error"] { background: $surface; border-color: $border; }
 QLabel#statusPillText { color: $secondary; }
-QFrame#heroCard { background: #151618; border-color: transparent; }
-QFrame#orbShell { background: rgba(23,25,28,0.35); border-color: transparent; }
-QLabel#orbCaption { color: #baa492; }
+QFrame#heroCard { background: $surface; border-color: transparent; }
+QFrame#orbShell { background: $orb_shell; border-color: transparent; }
+QLabel#orbCaption { color: $secondary; }
 QLabel#heroBadge { color: $accent; }
 QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError { color: $text; }
-QLabel#heroStatusOn { color: #CFFFF9; }
+QLabel#heroStatusOn { color: $accent; }
 QLabel#heroHint { color: $secondary; }
-QPushButton#connectButton[directState="paused"] { background: $raised; color: $text; border-color: #4d5056; }
-QPushButton#connectButton[directState="paused"]:hover { background: #303338; border-color: #65686f; }
+QPushButton#connectButton[directState="paused"] { background: $raised; color: $text; border-color: $border; }
+QPushButton#connectButton[directState="paused"]:hover { background: $selected; border-color: $ember_border; }
 QFrame#countrySelectorCard, QFrame#countrySelectorCard:hover, QFrame#countrySelectorCard[mode="manual"], QFrame#quickControls, QFrame#activityBar, QFrame#card, QFrame#settingsCard { background: $surface; border-color: $border; }
 QLabel#countryIcon { background: $selected; border-color: $ember_border; }
 QLabel#countryTitle { color: $text; }
@@ -88,13 +88,29 @@ QPushButton#powExitSelector:hover, QPushButton#powExitSelector:focus { backgroun
 QLabel#powExitBadge, QLabel#powExitChevron, QPushButton#powExitSelector:hover QLabel#powExitChevron { background: transparent; border-color: transparent; }
 QLabel#powExitTitle { color: $text; }
 QLabel#fieldLabel { color: $secondary; }
-QLabel#controlLabel { color: #c4c5cb; }
+QLabel#controlLabel { color: $secondary; }
 QFrame#activityBar[state="success"], QFrame#activityBar[state="warning"], QFrame#activityBar[state="error"] { border-color: $border; }
 QLabel#activityMessage { color: $secondary; }
 QComboBox::down-arrow { image: url("$chevron"); }
 QCheckBox::indicator:checked { image: url("$check"); }
-""").substitute(DIRECT_PALETTE, chevron=(ASSETS / "ui" / "lucide-direct-chevron-down.svg").as_posix(),
-                check=(ASSETS / "ui" / "lucide-direct-check.svg").as_posix()) + _connection_style()
+""")
+
+
+def _build_style(palette) -> str:
+    return _STYLE_TEMPLATE.substitute(
+        palette, chevron=(ASSETS / "ui" / "lucide-direct-chevron-down.svg").as_posix(),
+        check=(ASSETS / "ui" / "lucide-direct-check.svg").as_posix()) + _connection_style()
+
+
+STYLE = _build_style(DIRECT_PALETTE)
+_STYLE_CACHE = {"mode": "dark", "style": STYLE}
+
+
+def style_for_mode(mode: str) -> str:
+    """Direct sheet for an Aurora mode ("dark" / "light"), cached per mode."""
+    if _STYLE_CACHE["mode"] != mode:
+        _STYLE_CACHE.update(mode=mode, style=_build_style(direct_palette_for(mode)))
+    return _STYLE_CACHE["style"]
 
 
 def paint_card_wash(painter, rect):
@@ -103,7 +119,7 @@ def paint_card_wash(painter, rect):
     mask.addRoundedRect(rect.adjusted(1, 1, -1, -1), 13, 13)
     painter.setClipPath(mask, Qt.IntersectClip)
     glow = QRadialGradient(QPointF(width * .18, height * .52), max(90, width * .42))
-    glow.setColorAt(0, QColor(153, 75, 25, 53))
+    glow.setColorAt(0, QColor(33, 150, 243, 53))
     glow.setColorAt(1, Qt.transparent)
     painter.fillRect(rect, glow)
 

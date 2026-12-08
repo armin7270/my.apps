@@ -1,6 +1,8 @@
 """Bundled UI fonts.
 
-* Inter (OFL) for English/Latin text,
+* Plus Jakarta Sans (OFL) for English/Latin body text and Outfit (OFL) for
+  Latin headings — the Aurora design system fonts,
+* Inter (OFL) kept registered for legacy painters that still ask for it,
 * Vazirmatn UI FD (OFL, same files as the Android build) for Persian,
 * JetBrains Mono (OFL) for numbers: IP, ping, speed, stats and counters.
 
@@ -10,17 +12,23 @@ frozen build.
 """
 from __future__ import annotations
 
+import base64
 import re
 
+from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from .paths import ASSETS
 
-LATIN = "Inter"
+LATIN = "Plus Jakarta Sans"
+HEADING = "Outfit"
+INTER = "Inter"
 PERSIAN = "Vazirmatn UI FD"
 MONO = "JetBrains Mono"
 
 FONT_FILES = (
+    "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Medium.ttf", "PlusJakartaSans-SemiBold.ttf",
+    "Outfit-SemiBold.ttf", "Outfit-Bold.ttf",
     "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
     "vazirmatn_ui_fd_regular.ttf", "vazirmatn_ui_fd_medium.ttf",
     "vazirmatn_ui_fd_semibold.ttf", "vazirmatn_ui_fd_bold.ttf",
@@ -30,9 +38,21 @@ FONT_FILES = (
     "Vazirmatn-Regular.ttf", "Vazirmatn-Bold.ttf",
 )
 
+# The Aurora fonts also ship through the text-only sync channel as base64
+# siblings (``<name>.b64`` next to the .ttf). When the .ttf itself is absent
+# but the sibling is present, the font is registered from the decoded bytes
+# so the family names ("Outfit", "Plus Jakarta Sans") resolve identically.
+B64_FALLBACK_FILES = frozenset({
+    "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Medium.ttf",
+    "PlusJakartaSans-SemiBold.ttf",
+    "Outfit-SemiBold.ttf", "Outfit-Bold.ttf",
+})
+
 # QSS family stacks. The fa stylesheet swaps the first two entries.
 UI_STACK_EN = f'"{LATIN}", "{PERSIAN}", "Segoe UI"'
 UI_STACK_FA = f'"{PERSIAN}", "{LATIN}", "Segoe UI"'
+HEADING_STACK_EN = f'"{HEADING}", "{LATIN}", "{PERSIAN}", "Segoe UI"'
+HEADING_STACK_FA = f'"{PERSIAN}", "{HEADING}", "{LATIN}", "Segoe UI"'
 MONO_STACK = f'"{MONO}", "{PERSIAN}", "Consolas"'
 
 DASHBOARD_WEIGHT = QFont.Weight.DemiBold
@@ -75,13 +95,23 @@ def load_fonts() -> dict[str, list[str]]:
         return dict(_LOADED)
     for name in FONT_FILES:
         path = font_dir() / name
-        if not path.exists():
-            continue
-        font_id = QFontDatabase.addApplicationFont(str(path))
+        font_id = -1
+        if path.exists():
+            font_id = QFontDatabase.addApplicationFont(str(path))
+        elif name in B64_FALLBACK_FILES:
+            encoded = font_dir() / (name + ".b64")
+            if encoded.exists():
+                try:
+                    data = base64.b64decode(encoded.read_bytes())
+                except ValueError:
+                    data = b""
+                if data:
+                    font_id = QFontDatabase.addApplicationFontFromData(QByteArray(data))
         if font_id >= 0:
             _LOADED[name] = list(QFontDatabase.applicationFontFamilies(font_id))
     # Glyph fallback in both directions (Latin inside Persian text and back).
     QFont.insertSubstitutions(LATIN, [PERSIAN, "Segoe UI"])
+    QFont.insertSubstitutions(HEADING, [LATIN, PERSIAN, "Segoe UI"])
     QFont.insertSubstitutions(PERSIAN, [LATIN, "Segoe UI"])
     QFont.insertSubstitutions(MONO, [PERSIAN, "Consolas"])
     return dict(_LOADED)
@@ -151,6 +181,11 @@ MAX_TRACKING_PX = 1.2  # uppercase micro labels: ~110% at 12px
 
 
 FONT_QSS = f"""
+QLabel#pageTitle, QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError,
+QLabel#modalTitle, QLabel#settingsTitle, QLabel#toolTitle, QLabel#supportTitle, QLabel#helpTitle,
+QLabel#powCardTitle, QLabel#powState, QLabel#brand, QLabel#globalSettingsHeading,
+QLabel#gatewayPopupTitle, QLabel#closeChoiceTitle, QLabel#updateTitle, QLabel#updateNotificationTitle,
+QLabel#powDialogTitle {{ font-family: {HEADING_STACK_EN}; }}
 QLabel#metricLabel, QLabel#fieldLabel, QLabel#pageSubtitle, QLabel#powExitSubtitle,
 QLabel#powDialogSubtitle, QLabel#gatewayPopupSubtitle, QLabel#powRowDesc {{ font-weight: 500; }}
 QLabel#metricValue[numeric="true"] {{ font-family: {MONO_STACK}; font-weight: 500; font-size: 18px; }}
@@ -175,6 +210,7 @@ def localize_style(css: str, language: str) -> str:
     if language == "fa":
         # Persian: Vazirmatn first and no tracking (letter spacing breaks joining).
         css = css.replace(UI_STACK_EN, UI_STACK_FA)
+        css = css.replace(HEADING_STACK_EN, HEADING_STACK_FA)
         css = re.sub(r"\s*letter-spacing:\s*[^;}]+;?", " ", css)
         # Live Logs body is Persian prose; JetBrains Mono first breaks Arabic joining.
         css = css.replace(

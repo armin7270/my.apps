@@ -14,25 +14,25 @@ PALETTES = {
         "action": XRAY_DASHBOARD["gradient"], "icon": XRAY_DASHBOARD["accent"], "muted_icon": XRAY_DASHBOARD["accent"],
         "text": "#E3EDF7", "secondary": XRAY_DASHBOARD["secondary"],
         "track_off": XRAY_DASHBOARD["border"], "track_on": XRAY_DASHBOARD["active_track"],
-        "thumb_off": XRAY_DASHBOARD["secondary"], "thumb_on": XRAY_DASHBOARD["accent"],
+        "thumb_off": XRAY_DASHBOARD["secondary"], "thumb_on": "#FFFFFF",
         "dropdown_surface": XRAY_DASHBOARD["surface"], "dropdown_border": XRAY_DASHBOARD["border"],
         "dropdown_focus": XRAY_DASHBOARD["accent"],
         "radius": 8,
     },
     "direct": {
-        "surface": "#17191B", "tile": "#1E2022", "border": "#303236",
-        "hover": "#242628", "hover_border": "#3B3D41", "action": "#29231F",
-        "icon": "#DE9464", "muted_icon": "#959BA4", "text": "#F2F2F4", "secondary": "#95979E",
-        "track_off": "#383B40", "track_on": "#C77E50", "thumb_off": "#95979E", "thumb_on": "#FFF2E9",
+        "surface": "#131E3C", "tile": "#1B2B52", "border": "#293452",
+        "hover": "#1E2947", "hover_border": "#3D5A80", "action": "#16294D",
+        "icon": "#00DAF3", "muted_icon": "#89919D", "text": "#DAE2FF", "secondary": "#BFC7D4",
+        "track_off": "#293452", "track_on": "#2196F3", "thumb_off": "#BFC7D4", "thumb_on": "#FFFFFF",
         "radius": 9,
     },
     "pow": {
-        "surface": "#0E1D29", "tile": "#122431", "border": "#293D4C",
-        "hover": "#182C39", "hover_border": "#3A5666", "action": "#14313A",
-        "icon": "#50CCBC", "muted_icon": "#8CA6B6", "text": "#E5EEF5", "secondary": "#A2B5C2",
-        "track_off": "#304655", "track_on": "#248E85", "thumb_off": "#91AABD", "thumb_on": "#D8FBF3",
-        "dropdown_surface": "#0D1D27", "dropdown_border": "#385261", "dropdown_focus": "#518D8F",
-        "dropdown_hover": "#162A35", "dropdown_text": "#D1E7EB",
+        "surface": "#0F1A37", "tile": "#131E3C", "border": "#293452",
+        "hover": "#1E2947", "hover_border": "#404752", "action": "#10324A",
+        "icon": "#00DAF3", "muted_icon": "#89919D", "text": "#DAE2FF", "secondary": "#BFC7D4",
+        "track_off": "#293452", "track_on": "#00A0BB", "thumb_off": "#BFC7D4", "thumb_on": "#FFFFFF",
+        "dropdown_surface": "#0F1A37", "dropdown_border": "#293452", "dropdown_focus": "#00A0BB",
+        "dropdown_hover": "#1E2947", "dropdown_text": "#DAE2FF",
         "radius": 8,
     },
 }
@@ -44,7 +44,7 @@ _TILE_SELECTORS = (
 _TILE_PREFIX = "QFrame#quickControls "
 
 _STYLE = Template("""
-QFrame#quickControls { background: $surface; border-color: $border; border-radius: 14px; }
+QFrame#quickControls { background: $surface; border-color: $border; border-radius: 24px; }
 QLabel#quickControlsTitle { color: $text; $heading_font }
 QLabel#quickControlsStamp { color: $secondary; font-size: 10px; }
 $tiles { background: $tile_fill; border: 1px solid $border; border-radius: ${radius}px; }

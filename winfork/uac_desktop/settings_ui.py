@@ -16,30 +16,30 @@ from .quick_controls import PALETTES
 
 GLOBAL_SETTINGS_STYLE = """
 QTabWidget#settingsTabs::pane { border: 0; background: transparent; }
-QTabWidget#settingsTabs QTabBar::tab { background: #0b1b2e; color: #b4c8df;
-    border: 1px solid #203b53; border-radius: 9px; min-height: 25px; padding: 4px 15px; margin: 0 3px; }
-QTabWidget#settingsTabs QTabBar::tab:hover { background: #162c43; color: #f1f8ff; }
-QTabWidget#settingsTabs QTabBar::tab:selected { background: #0e3a45; border-color: #389693; color: #eefeff; }
-QTabWidget#settingsTabs QTabBar::tab:focus { border-color: #50ebdf; }
-QFrame#settingsCard { background: #0e1c2e; border: 1px solid #24415a; border-radius: 16px; }
-QFrame#settingsDivider { background: #20374e; border: 0; }
+QTabWidget#settingsTabs QTabBar::tab { background: #131e3c; color: #bfc7d4;
+    border: 1px solid #293452; border-radius: 999px; min-height: 25px; padding: 4px 15px; margin: 0 3px; }
+QTabWidget#settingsTabs QTabBar::tab:hover { background: #1e2947; color: #f1f8ff; }
+QTabWidget#settingsTabs QTabBar::tab:selected { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
+QTabWidget#settingsTabs QTabBar::tab:focus { border-color: #00daf3; }
+QFrame#settingsCard { background: #131e3c; border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
+QFrame#settingsDivider { background: #293452; border: 0; }
 QFrame#settingsRow { border-radius: 9px; }
-QFrame#settingsRow:hover { background: #152b40; }
+QFrame#settingsRow:hover { background: rgba(255,255,255,0.06); }
 QLabel#settingsCardTitle { color: #f0f7ff; font-size: 16px; font-weight: 750; }
 QLabel#settingsRowTitle { color: #e7f1fb; font-size: 14px; font-weight: 650; }
 QLabel#settingsRowHelp { color: #acc1d9; font-size: 13px; }
-QLabel#settingsRowIcon { color: #50ebdf; background: #102a40; border: 1px solid #26465d; border-radius: 9px; }
+QLabel#settingsRowIcon { color: #00daf3; background: #1e2947; border: 1px solid #293452; border-radius: 9px; }
 QComboBox#settingsSelect, QLineEdit#settingsInput, QSpinBox#settingsNumber {
-    background: #081522; border: 1px solid #31506a; border-radius: 8px; min-height: 23px; padding: 4px 9px; }
-QComboBox#settingsSelect:hover, QLineEdit#settingsInput:hover, QSpinBox#settingsNumber:hover { border-color: #5a819a; }
-QComboBox#settingsSelect:focus, QLineEdit#settingsInput:focus, QSpinBox#settingsNumber:focus { border-color: #50ebdf; }
+    background: #0a1836; border: 1px solid #404752; border-radius: 8px; min-height: 23px; padding: 4px 9px; }
+QComboBox#settingsSelect:hover, QLineEdit#settingsInput:hover, QSpinBox#settingsNumber:hover { border-color: #89919d; }
+QComboBox#settingsSelect:focus, QLineEdit#settingsInput:focus, QSpinBox#settingsNumber:focus { border-color: #00daf3; }
 QComboBox#settingsSelect:disabled, QLineEdit#settingsInput:disabled, QSpinBox#settingsNumber:disabled {
     background: #0c1928; border-color: #21364b; color: #8296ad; }
-QPushButton#settingsAction { background: #142b42; border: 1px solid #385570; color: #e2effc;
-    border-radius: 8px; padding: 5px 12px; min-width: 54px; min-height: 23px; font-weight: 650; }
-QPushButton#settingsAction:hover { background: #1e3b54; border-color: #54819a; }
-QPushButton#settingsAction:focus { border-color: #50ebdf; }
-QPushButton#settingsAction:pressed { background: #102033; }
+QPushButton#settingsAction { background: #1e2947; border: 1px solid #404752; color: #e2effc;
+    border-radius: 999px; padding: 5px 12px; min-width: 54px; min-height: 23px; font-weight: 650; }
+QPushButton#settingsAction:hover { background: #293452; border-color: #89919d; }
+QPushButton#settingsAction:focus { border-color: #00daf3; }
+QPushButton#settingsAction:pressed { background: #131e3c; }
 QPushButton#settingsAction[destructive="true"] { color: #ffb4c0; border-color: #6b3e53; }
 """
 

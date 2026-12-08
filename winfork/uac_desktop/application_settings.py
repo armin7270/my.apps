@@ -163,6 +163,30 @@ class ApplicationSettings:
                 config["bypass_processes"] = previous
             raise
 
+    THEME_MODES = ("dark", "light", "system")
+
+    @property
+    def theme_mode(self):
+        mode = self._storage.settings.get("theme_mode")
+        return mode if mode in self.THEME_MODES else "dark"
+
+    def set_theme_mode(self, mode):
+        if mode not in self.THEME_MODES:
+            raise ValueError("Invalid theme mode.")
+        config = self._storage.settings
+        previous = config.get("theme_mode")
+        if previous == mode:
+            return
+        config["theme_mode"] = mode
+        try:
+            self._storage.save_settings()
+        except OSError:
+            if previous is None:
+                config.pop("theme_mode", None)
+            else:
+                config["theme_mode"] = previous
+            raise
+
     @property
     def reduce_navigation_motion(self):
         return self._storage.settings.get("reduce_navigation_motion") is True
@@ -189,6 +213,7 @@ class ApplicationSettings:
         language = config.get("language")
         return {"version": 1, "connection": connection,
                 "language": language if language in ("fa", "en") else "fa",
+                "theme_mode": self.theme_mode,
                 "reduce_navigation_motion": self.reduce_navigation_motion,
                 "bypass_processes": [item for item in self.processes() if _is_process_name(item)]}
 
@@ -212,6 +237,7 @@ class ApplicationSettings:
         if "ips_direct" in incoming:
             preferences = replace(preferences, ips_direct=", ".join(direct_ips(preferences.ips_direct, strict=True)))
         if ("language" in document and document["language"] not in ("fa", "en")
+                or "theme_mode" in document and document["theme_mode"] not in self.THEME_MODES
                 or "reduce_navigation_motion" in document and type(document["reduce_navigation_motion"]) is not bool):
             raise ValueError("The backup contains invalid appearance settings.")
         processes = document.get("bypass_processes")
@@ -224,6 +250,9 @@ class ApplicationSettings:
             language = document.get("language")
             if language in ("fa", "en"):
                 config["language"] = language
+            mode = document.get("theme_mode")
+            if mode in self.THEME_MODES:
+                config["theme_mode"] = mode
             reduced = document.get("reduce_navigation_motion")
             if isinstance(reduced, bool):
                 config["reduce_navigation_motion"] = reduced
@@ -232,7 +261,7 @@ class ApplicationSettings:
             self._store(preferences)
         except OSError:
             config.update(original)
-            for name in ("language", "bypass_processes", "reduce_navigation_motion"):
+            for name in ("language", "theme_mode", "bypass_processes", "reduce_navigation_motion"):
                 if name not in original:
                     config.pop(name, None)
             raise

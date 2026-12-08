@@ -1,12 +1,13 @@
 """Engine themes for the desktop UI.
 
-Xray keeps the original cyan/navy "cyber" palette. TIP PoW follows the PoW
-mockup (Documents/powui/mockup-target.png): the same deep navy surfaces with
-quieter, less saturated cards, neutral blue-grey hairline borders and a neon
-mint accent. The PoW look is derived from the cyber stylesheet by remapping
-colours, so every stylesheet rule and painted widget follows one palette.
+The Aurora design system (Google Stitch export) is the app-wide look: deep
+navy glass surfaces, brand blue #2196F3 with violet/cyan accents, in a dark
+and a light variant selected by the theme mode (dark / light / system).
+AURORA_DARK / AURORA_LIGHT hold the tokens; per-engine identity survives as
+accent tints on the shared glass base — Xray blue, TIP PoW cyan/violet via
+the POW_PALETTE remap targets, TIP Direct via DIRECT_PALETTE(_LIGHT).
 
-All tunables live in POW_PALETTE (values sampled from the mockup pixels).
+All PoW tunables live in POW_PALETTE.
 """
 
 from __future__ import annotations
@@ -19,43 +20,45 @@ XRAY_BLUE = "#2cc7ff"
 XRAY_HUD_BLUE = "#79B5FF"
 ENGINE_BRAND_PALETTES = {
     "xray": {
-        "accent": "#27DFE9", "surface": "#0B1B29", "tint": "#123747",
-        "edge": "#185567", "tray": "#081521", "glass": "#155768",
-        "pill_light": "#8AF7FC", "pill_dark": "#11BDD1",
+        "accent": "#35B6FF", "surface": "#0A1836", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "pill_light": "#9ECAFF", "pill_dark": "#2196F3",
     },
     "pow": {
-        "accent": "#37E9AC", "surface": "#0C1B24", "tint": "#133934",
-        "edge": "#1A594C", "tray": "#08171D", "glass": "#155344",
-        "pill_light": "#9FFFE4", "pill_dark": "#17C797",
+        "accent": "#00DAF3", "surface": "#0A1836", "tint": "#10324A",
+        "edge": "#1C5568", "tray": "#081226", "glass": "#0F5E6B",
+        "pill_light": "#9CF0FF", "pill_dark": "#00A0BB",
     },
     "direct": {
-        "accent": "#FF974D", "surface": "#16181C", "tint": "#35251D",
-        "edge": "#69452F", "tray": "#101316", "glass": "#5D3925",
-        "pill_light": "#FFC293", "pill_dark": "#F7893E",
+        "accent": "#38E1FF", "surface": "#0A1836", "tint": "#1B2B52",
+        "edge": "#37477A", "tray": "#081226", "glass": "#2A3F6E",
+        "pill_light": "#CDBDFF", "pill_dark": "#7C4DFF",
     },
 }
 
 XRAY_DASHBOARD = {
-    "surface": "#0A1B30",
-    "gradient": "#0C2338",
-    "border": "#17445C",
-    "accent": "#46DCE8",
-    "secondary": "#91ADC4",
-    "icon_tile": "#12364C",
-    "active_track": "#176D7F",
+    "surface": "#0F1A37",
+    "gradient": "#131E3C",
+    "border": "#293452",
+    "accent": "#00DAF3",
+    "secondary": "#BFC7D4",
+    "icon_tile": "#1E2947",
+    "active_track": "#2196F3",
 }
 
 # Single source of truth for the TIP PoW look. Change values here, or call
-# set_palette(...), to retune the whole PoW UI.
+# set_palette(...), to retune the whole PoW UI. Aurora retarget: the navy
+# surface family stays; accents move from mint to the Aurora cyan/violet
+# pair (#00DAF3 / #7C4DFF) so PoW reads as the cyan-violet engine tint.
 POW_PALETTE: dict = {
-    # Accents (mockup: Connect #3aefae..#48f3b9, toggles #2dee93,
-    # eyebrows #32eaaf/#42f0af, status dot #29e995, brand "PoW" #1ee888).
-    "accent": "#3cf0af",
-    "accent2": "#2dee93",
-    "brand_accent": "#1ee888",
-    "accent_hue": 158.0,        # cyan-side accents -> mint
-    "accent_hue_alt": 152.0,    # blue-side accents -> green (2nd gradient stop)
-    "accent_sat": 0.92,         # saturation multiplier for accents
+    # Accents (Aurora: Connect gradient #2196F3..#00DAF3, eyebrows cyan,
+    # status dot cyan, brand "PoW" violet).
+    "accent": "#00daf3",
+    "accent2": "#2196f3",
+    "brand_accent": "#7c4dff",
+    "accent_hue": 192.0,        # cyan-side accents -> Aurora cyan-blue
+    "accent_hue_alt": 258.0,    # blue-side accents -> violet (2nd gradient stop)
+    "accent_sat": 0.95,         # saturation multiplier for accents
     # Surfaces (mockup: window #050d14, sidebar #0c1823, cards #0d1a28..#101e2a,
     # inputs #0a151f) - navy, but calmer than the cyber theme.
     "surface_hue": 208.0,
@@ -69,25 +72,76 @@ POW_PALETTE: dict = {
     "hairline": "#8aa3bf",
     "hairline_alpha_max": 0.60,  # translucent accents -> neutral, never green
     # Brand cube faces.
-    "cube_top": "#6ff5c6",
-    "cube_left": "#1faf78",
-    "cube_right": "#2fd99a",
-    "cube_hole": "#0e3a2e",
+    "cube_top": "#9cf0ff",
+    "cube_left": "#00a0bb",
+    "cube_right": "#2196f3",
+    "cube_hole": "#0a2a3d",
+}
+
+# Aurora token sets (Stitch DESIGN.md). Keys match what the stylesheet
+# templates consume: ui.COLOR_TOKENS names plus the direct_theme palette
+# roles; extra roles (card/chip/selected/on_accent/aurora_image) feed the
+# shell and later phases.
+AURORA_DARK = {
+    "background": "#06122F", "bgsoft": "#0A1836",
+    "surface": "#0F1A37", "surface2": "#131E3C",
+    "border": "rgba(255,255,255,0.16)", "borderstrong": "rgba(158,202,255,0.55)",
+    "accent": "#2196F3", "accent2": "#00A0BB",
+    "accent_violet": "#7C4DFF", "accent_cyan": "#00DAF3", "purple": "#7C4DFF",
+    "success": "#3CF0AF", "warning": "#FFD166", "danger": "#FFB4AB",
+    "muted": "#89919D", "text": "#DAE2FF", "secondary": "#BFC7D4",
+    "sidebar": "rgba(15,26,55,0.72)", "card": "rgba(19,30,60,0.62)",
+    "card_raised": "rgba(30,41,71,0.70)", "well": "rgba(41,52,82,0.75)",
+    "chip": "rgba(255,255,255,0.08)", "selected": "rgba(33,150,243,0.18)",
+    "on_accent": "#FFFFFF", "hairline": "#404752",
+    "aurora_image": "aurora-dark.png",
+}
+
+AURORA_LIGHT = {
+    "background": "#F7FAFE", "bgsoft": "#FFFFFF",
+    "surface": "#FFFFFF", "surface2": "#F1F4F8",
+    "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(0,97,164,0.55)",
+    "accent": "#0061A4", "accent2": "#00A48D",
+    "accent_violet": "#7C4DFF", "accent_cyan": "#00A1B4", "purple": "#7C4DFF",
+    "success": "#0E9F6E", "warning": "#B45309", "danger": "#BA1A1A",
+    "muted": "#707883", "text": "#0F172A", "secondary": "#475569",
+    "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.62)",
+    "card_raised": "rgba(255,255,255,0.78)", "well": "rgba(255,255,255,0.45)",
+    "chip": "rgba(15,23,42,0.05)", "selected": "rgba(33,150,243,0.14)",
+    "on_accent": "#FFFFFF", "hairline": "#BFC7D4",
+    "aurora_image": "aurora-light.png",
 }
 
 DIRECT_PALETTE = {
-    "background": "#0d0e10",
-    "surface": "#17191c",
-    "border": "#2b2d31",
-    "primary": "#f67b36",
-    "accent": "#ffad6e",
-    "text": "#f2f2f4",
-    "secondary": "#95979e",
-    "sidebar": "#121315",
-    "raised": "#202225",
-    "selected": "#2b211b",
-    "ember_border": "#574031",
-    "steel": "#9b9089",
+    "background": "#06122F",
+    "surface": "#131E3C",
+    "border": "#293452",
+    "primary": "#2196F3",
+    "accent": "#00DAF3",
+    "text": "#DAE2FF",
+    "secondary": "#BFC7D4",
+    "sidebar": "#0F1A37",
+    "raised": "#1E2947",
+    "selected": "#1B2B52",
+    "ember_border": "#3D5A80",
+    "steel": "#89919D",
+    "orb_shell": "rgba(19,30,60,0.35)",
+}
+
+DIRECT_PALETTE_LIGHT = {
+    "background": "#F7FAFE",
+    "surface": "rgba(255,255,255,0.62)",
+    "border": "rgba(15,23,42,0.10)",
+    "primary": "#0061A4",
+    "accent": "#00A48D",
+    "text": "#0F172A",
+    "secondary": "#475569",
+    "sidebar": "rgba(255,255,255,0.65)",
+    "raised": "rgba(255,255,255,0.78)",
+    "selected": "rgba(33,150,243,0.14)",
+    "ember_border": "rgba(0,97,164,0.35)",
+    "steel": "#707883",
+    "orb_shell": "rgba(255,255,255,0.45)",
 }
 
 IP_DETAILS_PALETTES = {
@@ -142,7 +196,9 @@ def connection_wave_colors(engine):
     return ()
 
 
-_STATE = {"engine": "xray", "version": 0}
+_STATE = {"engine": "xray", "version": 0, "theme_preference": "dark", "mode": "dark"}
+
+THEME_MODES = ("dark", "light", "system")
 
 
 def set_engine(engine: str) -> None:
@@ -181,6 +237,68 @@ def set_palette(**changes) -> None:
     POW_PALETTE.update(changes)
     map_rgba.cache_clear()
     _STATE["version"] += 1
+
+
+def system_prefers_light() -> bool:
+    """Windows "apps theme" (AppsUseLightTheme); dark on any failure."""
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        try:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+        finally:
+            winreg.CloseKey(key)
+        return bool(value)
+    except Exception:
+        return False
+
+
+def theme_mode() -> str:
+    """The stored preference: "dark", "light" or "system"."""
+    return str(_STATE["theme_preference"])
+
+
+def effective_mode() -> str:
+    """The resolved mode actually painted: "dark" or "light"."""
+    return str(_STATE["mode"])
+
+
+def is_light() -> bool:
+    return _STATE["mode"] == "light"
+
+
+def set_theme_mode(preference: str) -> str:
+    """Set the Dark/Light/System preference; returns the effective mode.
+
+    Rides the set_palette() invalidation path: when the effective mode
+    flips, palette_version() bumps so every style/icon cache rebuilds.
+    """
+    if preference not in THEME_MODES:
+        raise ValueError(f"unknown theme mode: {preference!r}")
+    if preference == "system":
+        resolved = "light" if system_prefers_light() else "dark"
+    else:
+        resolved = preference
+    _STATE["theme_preference"] = preference
+    if resolved != _STATE["mode"]:
+        _STATE["mode"] = resolved
+        direct_rgba.cache_clear()
+        _STATE["version"] += 1
+    return resolved
+
+
+def aurora_palette(mode: str | None = None) -> dict:
+    return AURORA_LIGHT if (mode or effective_mode()) == "light" else AURORA_DARK
+
+
+def direct_palette_for(mode: str) -> dict:
+    return DIRECT_PALETTE_LIGHT if mode == "light" else DIRECT_PALETTE
+
+
+def direct_palette() -> dict:
+    return direct_palette_for(effective_mode())
 
 
 def _hex_rgb(value: str) -> tuple[int, int, int]:
@@ -222,21 +340,25 @@ def map_rgb(r: int, g: int, b: int) -> tuple[int, int, int]:
 
 @lru_cache(maxsize=8192)
 def direct_rgba(r: int, g: int, b: int, alpha: int = 255) -> tuple[int, int, int]:
-    """Translate the shared chrome's color roles to graphite and ember."""
+    """Translate the shared chrome's color roles to the Direct palette."""
+    palette = direct_palette()
     h, light, saturation = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
     if saturation < .10 or h * 360 < 74 or h * 360 > 326:
         return r, g, b
     if light < .27:
+        if is_light():
+            return _hex_rgb(palette["surface"] if palette["surface"].startswith("#")
+                            else "#FFFFFF")
         shade = min(42, round(11 + 109 * light))
         return shade, shade + 1, shade + 3
     if light > .86:
-        return _hex_rgb(DIRECT_PALETTE["text"])
+        return _hex_rgb(palette["text"])
     if saturation >= .52 and .39 <= light <= .83:
         if alpha < 115:
-            return _hex_rgb(DIRECT_PALETTE["steel"])
+            return _hex_rgb(palette["steel"])
         role = "primary" if light < .65 else "accent"
-        return _hex_rgb(DIRECT_PALETTE[role])
-    return _hex_rgb(DIRECT_PALETTE["secondary"])
+        return _hex_rgb(palette[role])
+    return _hex_rgb(palette["secondary"])
 
 
 def _hex(rgb: tuple[int, int, int]) -> str:
@@ -286,6 +408,73 @@ def map_css(text: str, direct: bool = False) -> str:
         alpha = float(alpha_text)
         alpha_255 = round(alpha * 255) if alpha <= 1.0 else round(alpha)
         nr, ng, nb = mapper(r, g, b, max(0, min(255, alpha_255)))
+        return f"rgba({nr},{ng},{nb},{alpha_text})"
+
+    return _RGB_RE.sub(_rgb_sub, _HEX_RE.sub(_hex_sub, text))
+
+
+@lru_cache(maxsize=8192)
+def aurora_rgba(r: int, g: int, b: int, a: int = 255, mode: str = "dark") -> tuple[int, int, int]:
+    """Literal colour -> Aurora colour for the given mode (alpha kept by caller).
+
+    Dark is the identity: the dark sheet carries Aurora through its tokens
+    and hand-tuned rules. Light re-derives the dark literal palette into
+    white-glass surfaces, slate text and deepened accents, the same way
+    map_rgba derives the PoW look. Mode-correct tokens are substituted
+    AFTER this remap (see ui._build_base_style), so they are never remapped.
+    """
+    if mode != "light":
+        return (r, g, b)
+    if (r, g, b) == (255, 255, 255):
+        return (r, g, b)  # pure white: text on accent fills, toggle thumbs
+    h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+    hue = h * 360.0
+    if max(r, g, b) - min(r, g, b) <= 26:  # near-neutral: greys, tinted whites/blacks
+        if l >= 0.85:
+            return _hex_rgb("#0F172A")
+        if l <= 0.30:
+            return _hex_rgb("#F7FAFE")
+        return _hex_rgb("#475569")
+    if l >= 0.88:  # saturated pale tints (accent text) -> deepen, keep hue
+        nh, nl, ns = hue, 0.36, min(1.0, s)
+    elif l <= 0.30:  # dark fills
+        if s >= 0.55 and hue < 200.0:
+            nh, nl, ns = hue, max(l, 0.30), min(s, 0.85)  # rich accent fill stays rich
+        else:
+            nh, nl, ns = hue, 0.965 - l * 0.10, min(s * 0.5, 0.30)  # navy -> white glass
+    elif s >= 0.45:  # mid accents
+        nh = 172.0 if 150.0 <= hue < 185.0 else hue
+        nl, ns = (0.34 if hue < 215.0 else 0.48), min(s, 0.92)
+    else:  # muted mid tones: secondary text and borders
+        nh, nl, ns = hue, 0.42, min(s, 0.28)
+    rr, gg, bb = colorsys.hls_to_rgb((nh % 360.0) / 360.0, nl, ns)
+    return (round(rr * 255), round(gg * 255), round(bb * 255))
+
+
+def aurora_map_css(text: str, mode: str | None = None) -> str:
+    """Remap literal colors in a stylesheet to the Aurora palette of `mode`."""
+    mode = mode or effective_mode()
+    if mode != "light":
+        return text
+
+    def _hex_sub(match: re.Match) -> str:
+        digits = match.group(1)
+        if len(digits) == 3:
+            digits = "".join(ch * 2 for ch in digits)
+        try:
+            rgb = _hex_rgb(digits)
+        except ValueError:
+            return match.group(0)
+        return _hex(aurora_rgba(*rgb, mode=mode))
+
+    def _rgb_sub(match: re.Match) -> str:
+        r, g, b = (min(255, int(match.group(i))) for i in (1, 2, 3))
+        alpha_text = match.group(4)
+        if alpha_text is None:
+            return "rgb({},{},{})".format(*aurora_rgba(r, g, b, mode=mode))
+        alpha = float(alpha_text)
+        alpha_255 = round(alpha * 255) if alpha <= 1.0 else round(alpha)
+        nr, ng, nb = aurora_rgba(r, g, b, max(0, min(255, alpha_255)), mode=mode)
         return f"rgba({nr},{ng},{nb},{alpha_text})"
 
     return _RGB_RE.sub(_rgb_sub, _HEX_RE.sub(_hex_sub, text))
