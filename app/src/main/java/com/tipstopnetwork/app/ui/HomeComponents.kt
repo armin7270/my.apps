@@ -165,7 +165,7 @@ internal fun HomeHeader(
     val buttonSize = if (neonMenu != null) neonDp(compact, 42f, 38f, neonMenu.menuButton) else if (compact) 38.dp else 42.dp
     val menuTint = neonMenu?.menuColor ?: UacColors.TextPrimary
     val menuAlpha = neonMenu?.menuAlpha ?: 1f
-    val auroraHeader = UacThemeState.theme == AppTheme.AURORA
+    val auroraHeader = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     // Aurora: the header buttons sit in round glass discs.
     val glassCircle = if (auroraHeader) {
         Modifier
@@ -503,7 +503,7 @@ internal fun ConnectButton(
     }
 
     val neonTokens = styledTokens
-    val aurora = UacThemeState.theme == AppTheme.AURORA
+    val aurora = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     val gpuGlow = neonTokens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val density = LocalDensity.current
     val outerGlow = remember { NeonGlowBuffer() }
@@ -1210,7 +1210,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     }
 
     val neonStatus = styleTokens()
-    val auroraStatus = UacThemeState.theme == AppTheme.AURORA
+    val auroraStatus = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     val statusColor = if (neonStatus != null && !neonStatus.statusUseAccent) neonStatus.statusColor else accent
     val showProgressInfo = (state == ConnectionState.CONNECTING || state == ConnectionState.ERROR) &&
         (statusPanel == ConnectPanelMode.CLOSED ||

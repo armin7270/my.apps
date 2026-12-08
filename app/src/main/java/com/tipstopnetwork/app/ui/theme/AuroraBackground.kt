@@ -43,13 +43,16 @@ import androidx.compose.ui.unit.dp
 fun AuroraBackground(
     modifier: Modifier = Modifier,
     animate: Boolean = true,
+    vivid: Boolean = false,
 ) {
     val light = UacThemeState.palette.light
     val blue = TipsTopBrandColors.Blue
-    val violet = if (light) Color(0xFFDDD6FE) else UacColors.NeonViolet
-    val teal = if (light) Color(0xFFA7F3D0) else UacColors.NeonCyan
-    val coral = if (light) Color(0xFFFECDD3) else UacColors.NeonMagenta
-    val sky = if (light) Color(0xFFBAE6FD) else blue
+    // Aurora Vivid fusion: the blobs take Vivid's lavender / sky / pink
+    // hues (saturated forms of its page gradient) over the Vivid palette.
+    val violet = if (vivid) Color(0xFFC4B5FD) else if (light) Color(0xFFDDD6FE) else UacColors.NeonViolet
+    val teal = if (vivid) Color(0xFF7DD3FC) else if (light) Color(0xFFA7F3D0) else UacColors.NeonCyan
+    val coral = if (vivid) Color(0xFFF9A8D4) else if (light) Color(0xFFFECDD3) else UacColors.NeonMagenta
+    val sky = if (vivid) Color(0xFFA78BFA) else if (light) Color(0xFFBAE6FD) else blue
     val blueAlpha = if (light) 0.85f else 0.50f
     val violetAlpha = if (light) 0.80f else 0.45f
     val tealAlpha = if (light) 0.70f else 0.35f

@@ -5,6 +5,7 @@ import java.util.zip.ZipFile
 internal data class ReleaseApkAsset(
     val name: String,
     val url: String,
+    val updatedAtMs: Long = 0L,
 )
 
 internal const val APK_VARIANT_ARM64 = "arm64-v8a"

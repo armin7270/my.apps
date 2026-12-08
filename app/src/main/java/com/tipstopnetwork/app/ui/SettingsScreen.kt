@@ -229,6 +229,8 @@ internal fun SettingsScreen(
         ) {
             item(key = SettingsSection.APPEARANCE) {
                 SettingsGroup(homeText("App appearance", "ظاهر برنامه")) {
+                    AppThemeStyleSettingsRow()
+                    SettingsHairline()
                     ThemeModeSettingsRow()
                     SettingsHairline()
                     LanguageSettingsRow()
@@ -1431,6 +1433,64 @@ private fun LanShareValueRow(
  * [AppThemeStore] under the same SharedPreferences as the app theme style.
  * Light mode re-skins the default Classic style; Neon/Solaris stay dark.
  */
+/**
+ * Style picker: Aurora, and Armin's own Vivid style fused with Aurora
+ * ("Aurora Vivid"). These are the only two styles the app ships.
+ */
+@Composable
+private fun AppThemeStyleSettingsRow() {
+    val context = LocalContext.current
+    val store = remember(context) { AppThemeStore.get(context) }
+    val theme by store.theme.collectAsStateWithLifecycle()
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Text(
+            homeText("App style", "سبک برنامه"),
+            color = UacColors.TextSecondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 2.dp, bottom = 8.dp).semantics { heading() },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (item in listOf(AppTheme.AURORA, AppTheme.VIVID)) {
+                val selected = theme == item
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            if (selected) UacColors.DisconnectedBlue.copy(alpha = 0.85f)
+                            else UacColors.DisconnectedBlue.copy(alpha = 0.10f),
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) UacColors.ConnectingCyan.copy(alpha = 0.6f)
+                            else UacColors.CardBorder,
+                            RoundedCornerShape(percent = 50),
+                        )
+                        .selectable(selected = selected, role = Role.RadioButton) { store.set(item) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        when (item) {
+                            AppTheme.AURORA -> homeText("Aurora", "شفق قطبی")
+                            AppTheme.VIVID -> homeText("Aurora Vivid", "شفق رنگی")
+                            else -> item.name
+                        },
+                        color = if (selected) Color.White else UacColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = homeLocalizedFont(),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ThemeModeSettingsRow() {
     val context = LocalContext.current

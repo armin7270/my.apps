@@ -51,9 +51,11 @@ class AppThemeStore private constructor(context: Context) {
     internal val selectedId = mutableSelectedId.asStateFlow()
 
     fun set(theme: AppTheme) {
-        // Only Aurora remains; coerce any legacy caller (e.g. backup restore).
-        prefs.edit().putString(KEY, AppTheme.AURORA.name).remove(SAVED_ID).apply()
-        applySelection(AppTheme.AURORA, null)
+        // Aurora and the Aurora-Vivid fusion are the only styles; coerce
+        // any legacy caller (e.g. backup restore) to Aurora.
+        val effective = if (theme == AppTheme.VIVID) AppTheme.VIVID else AppTheme.AURORA
+        prefs.edit().putString(KEY, effective.name).remove(SAVED_ID).apply()
+        applySelection(effective, null)
     }
 
     /** Persists the light/dark [ThemeMode] and applies it immediately (no restart). */
@@ -132,9 +134,11 @@ class AppThemeStore private constructor(context: Context) {
     }
 
     private fun read(): AppTheme {
-        // Aurora is the app's only visual style (Armin's decision, 2026-12-08):
-        // it is the default and any legacy stored style resolves to it.
-        return AppTheme.AURORA
+        // Aurora is the default style; VIVID returns fused with Aurora
+        // ("Aurora Vivid" — Armin's own theme, restored 2026-12-08). Any
+        // other stored value (the retired styles) resolves to Aurora.
+        val stored = prefs.getString(KEY, AppTheme.AURORA.name)
+        return if (stored == AppTheme.VIVID.name) AppTheme.VIVID else AppTheme.AURORA
     }
 
     private fun readMode(): ThemeMode {

@@ -163,7 +163,10 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             result = verifyRound(round + 1)
         }
         if (result.ok) {
-            if (chainedPort != null) wireGuard.rememberVerifiedCompatibilityRoute()
+            if (chainedPort != null) {
+                wireGuard.rememberVerifiedCompatibilityRoute()
+                wireGuard.rememberVerifiedPeer()
+            }
             AppLogRepository.success(LogSource.XRAY, "UAC Direct DNS and HTTPS verified: ${result.detail}")
         }
         return result

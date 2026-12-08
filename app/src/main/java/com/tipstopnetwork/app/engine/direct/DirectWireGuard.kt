@@ -32,9 +32,77 @@ internal class DirectWireGuard(private val service: VpnService) {
         val fragment = settings.adaptiveClientHello || settings.fragmentEnabled
         return startDirectH2WithFallback(
             allowRetry = fragment && excludedCarrierIp == null,
-            startPrimary = { startProfile(settings, excludedCarrierIp) },
+            startPrimary = {
+                if (excludedCarrierIp == null) startCacheFirst(settings)
+                else startProfile(settings, excludedCarrierIp)
+            },
             startWithoutFragments = { startCompatibilityProfile(settings) },
         )
+    }
+
+    /**
+     * Cache-first connect (Task 5): when this network already has a
+     * verified working peer, skip the connect-time range scan entirely —
+     * TURBO mode makes the core probe only its known/hint carriers, with
+     * the cached peer seeded first in the profile hint file. Any failure
+     * falls back to the normal full-scan start, so a stale cached peer
+     * can never make the app unable to connect.
+     */
+    private suspend fun startCacheFirst(settings: DirectEngineSettings): Int {
+        val network = captureNetwork()
+        val cached = network?.let { cachedPeerFor(it) }
+        if (cached == null) return startProfile(settings, null)
+        seedProfileHints(cached)
+        AppLogRepository.info(
+            LogSource.XRAY,
+            "UAC Direct cache-first: verified peer $cached for this network; range scan skipped",
+        )
+        return try {
+            startProfile(settings, null, forceTurbo = true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.XRAY,
+                "UAC Direct cache-first attempt failed (${error.message}); falling back to a full scan",
+            )
+            startProfile(settings, null)
+        }
+    }
+
+    private fun cachedPeerFor(network: NetworkFingerprint): String? =
+        if (retryPrefs.getString("primaryNetwork", null) == network.exactStorageKey()) {
+            retryPrefs.getString("primaryPeer", null)
+        } else {
+            null
+        }
+
+    /** Remembers the peer that just passed real-traffic verification, scoped to this network. */
+    fun rememberVerifiedPeer() {
+        val network = captureNetwork() ?: return
+        val peer = selectedCarrierIp()
+            ?: DirectStatusStore.status.value.ipScan?.checks
+                ?.firstOrNull { it.stage == DirectIpStage.SELECTED }?.address
+            ?: return
+        retryPrefs.edit()
+            .putString("primaryNetwork", network.exactStorageKey())
+            .putString("primaryPeer", peer)
+            .apply()
+    }
+
+    private fun seedProfileHints(cachedPeer: String) {
+        runCatching {
+            val directory = File(service.filesDir, "direct-wireguard")
+            check(directory.isDirectory || directory.mkdirs()) { "Could not create the WireGuard identity directory" }
+            val file = File(directory, PowCoreConfig.cleanH2File(service).name)
+            val existing = if (file.isFile) {
+                Regex("\"([0-9a-fA-F.:]+)\"").findAll(file.readText()).map { it.groupValues[1] }.toList()
+            } else {
+                emptyList()
+            }
+            val peers = (listOf(cachedPeer) + existing).distinct().take(8)
+            file.writeText(JSONObject().put("peers", JSONArray(peers)).toString())
+        }
     }
 
     private suspend fun startCompatibilityProfile(settings: DirectEngineSettings): Int {
@@ -77,6 +145,7 @@ internal class DirectWireGuard(private val service: VpnService) {
         settings: DirectEngineSettings,
         excludedCarrierIp: String?,
         compatibilityProfile: File? = null,
+        forceTurbo: Boolean = false,
     ): Int {
         val compatibility = compatibilityProfile != null
         val profile = when {
@@ -84,9 +153,13 @@ internal class DirectWireGuard(private val service: VpnService) {
             excludedCarrierIp != null -> "alternate_carrier"
             else -> "primary"
         }
-        val scanMode = if (compatibility) DirectScanMode.TURBO else settings.scanMode
+        val scanMode = if (compatibility || forceTurbo) DirectScanMode.TURBO else settings.scanMode
         val fragmentation = !compatibility && (settings.adaptiveClientHello || settings.fragmentEnabled)
-        val startupBudgetMs = if (compatibility) 25_000L else scanMode.startupTimeoutMs
+        val startupBudgetMs = when {
+            compatibility -> 25_000L
+            forceTurbo -> 30_000L
+            else -> scanMode.startupTimeoutMs
+        }
         val startedAt = SystemClock.elapsedRealtime()
         val network = captureNetwork()
         AppLogRepository.info(

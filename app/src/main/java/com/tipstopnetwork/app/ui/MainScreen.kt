@@ -226,7 +226,7 @@ fun MainScreen(
                     }
                     UpdateUiState.Ready(
                         release,
-                        "Download finished. Tap the download notification to install.",
+                        "Download finished. If the installer did not open, tap the download notification to install.",
                     )
                 } catch (error: Throwable) {
                     UpdateUiState.Error(error.message ?: "The update could not be downloaded", release)
@@ -875,7 +875,7 @@ private fun HomeScreenContent(
     val showGuide = guideStep != null && guideTarget?.isAttached == true
     val guideSession = guideStep?.takeIf { showGuide }?.let { HomeGuideSession(it, gotItFocus) }
     val neonHome = styleTokens()
-    val auroraHome = UacThemeState.theme == AppTheme.AURORA
+    val auroraHome = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
 
     CompositionLocalProvider(
         LocalHomeGuideActive provides showGuide,
@@ -911,6 +911,7 @@ private fun HomeScreenContent(
             AuroraBackground(
                 modifier = Modifier.fillMaxSize(),
                 animate = motionEnabled,
+                vivid = UacThemeState.theme == AppTheme.VIVID,
             )
         }
         val innerHeight = maxHeight -
@@ -972,16 +973,6 @@ private fun HomeScreenContent(
                     .padding(horizontal = headerPad),
             )
             Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
-            if (auroraHome) {
-                EngineChipsRow(
-                    engineMode = engineMode,
-                    engineStore = engineStore,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                )
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1181,7 +1172,7 @@ private fun SelectedProfileRow(
     val directSettings by directStore.settings.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
     val neonRow = styleTokens()
-    val auroraRow = UacThemeState.theme == AppTheme.AURORA
+    val auroraRow = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     // Latency is only recorded for Xray profiles (ProfileLatencyCache);
     // the other engines pick exit countries, for which no per-country
     // latency is stored, so the Aurora latency bar stays hidden there.

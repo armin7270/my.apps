@@ -460,7 +460,15 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
     // so user-saved Neon page colors can never replace the glass fills.
     if (theme == AppTheme.AURORA && UacThemeState.isLightEffective()) return AuroraLightPalette
     if (theme == AppTheme.AURORA) return AuroraPalette
-    if (theme == AppTheme.VIVID) return VividPalette
+    // Aurora Vivid fusion: Vivid's own lavender -> sky -> pink colors,
+    // with the matching Aurora palette's glass fill so every panel gets
+    // the Aurora glass treatment. Early return like AURORA, so custom
+    // Neon tokens can never touch it either.
+    if (theme == AppTheme.VIVID) {
+        val glass = if (UacThemeState.isLightEffective()) AuroraLightPalette.glassFill
+        else AuroraPalette.glassFill
+        return VividPalette.copy(glassFill = glass)
+    }
     if (theme == AppTheme.HIDDIFY) return HiddifyPalette
     val base = when (theme) {
         AppTheme.CLASSIC -> ClassicPalette
@@ -566,7 +574,7 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
     UacThemeState.systemDark = isSystemInDarkTheme()
     val palette = UacThemeState.palette
     // Aurora-only typography; every other style keeps the M3 default.
-    val typography = if (UacThemeState.theme == AppTheme.AURORA) AuroraTypography else Typography()
+    val typography = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) AuroraTypography else Typography()
     // Phase 3: light palette -> Material light scheme with the same brand accents.
     if (palette.light) {
         val lightScheme = lightColorScheme(

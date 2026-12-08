@@ -77,7 +77,7 @@ internal fun TrafficStatsRow(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (UacThemeState.theme == AppTheme.AURORA) {
+    if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) {
         // Aurora: both stats live in ONE frosted-glass card, split by a
         // hairline divider; the cards render bare (no own fill/border).
         GlassSurface(modifier = modifier, shape = RoundedCornerShape(32.dp)) {

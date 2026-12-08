@@ -2,9 +2,11 @@ package com.tipstopnetwork.app.update
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.Settings
 import com.tipstopnetwork.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -22,6 +24,8 @@ internal data class AppRelease(
     val apkName: String,
     val apkUrl: String,
     val releaseUrl: String,
+    /** Asset upload time; the `latest` tag has no version, so this is the update signal. */
+    val apkUpdatedAtMs: Long = 0L,
 )
 
 internal sealed interface UpdateCheckResult {
@@ -44,9 +48,9 @@ internal class AppUpdateManager(context: Context) {
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
-        // TipsTopNetwork: update checks stay OFF until Armin's own release
-        // repository exists (see UPDATE_REPO below). While disabled this
-        // performs no network request at all and reports "current".
+        // TipsTopNetwork: checks Armin's own release repo (UPDATE_REPO
+        // below), pinned to the fixed `latest` tag the cloud build
+        // publishes to.
         if (!UPDATE_CHECK_ENABLED) return@withContext UpdateCheckResult.Current
         val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = NETWORK_TIMEOUT_MS
@@ -64,7 +68,11 @@ internal class AppUpdateManager(context: Context) {
                 connection.inputStream.bufferedReader().use { it.readText() },
                 resolveInstalledApkVariant(),
             )
-            if (isVersionNewer(release.version, BuildConfig.VERSION_NAME)) {
+            val installed = runCatching {
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            }.getOrNull()
+            val newerByAsset = installed != null && release.apkUpdatedAtMs > installed.lastUpdateTime
+            if (isVersionNewer(release.version, BuildConfig.VERSION_NAME) || newerByAsset) {
                 UpdateCheckResult.Available(release)
             } else {
                 UpdateCheckResult.Current
@@ -101,7 +109,10 @@ internal class AppUpdateManager(context: Context) {
         while (true) {
             val snapshot = queryDownload(downloadManager, downloadId)
             when (snapshot.status) {
-                DownloadManager.STATUS_SUCCESSFUL -> return
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    launchInstaller(downloadManager, downloadId)
+                    return
+                }
                 DownloadManager.STATUS_FAILED -> error("Download failed (code ${snapshot.reason})")
                 DownloadManager.STATUS_PENDING,
                 DownloadManager.STATUS_PAUSED,
@@ -115,6 +126,25 @@ internal class AppUpdateManager(context: Context) {
             }
             delay(DOWNLOAD_POLL_MS)
         }
+    }
+
+    private fun launchInstaller(downloadManager: DownloadManager, downloadId: Long) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !appContext.packageManager.canRequestPackageInstalls()
+        ) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${appContext.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { appContext.startActivity(settingsIntent) }
+            error("Allow installs from TipsTopNetwork in Settings, then tap Install again")
+        }
+        val uri = downloadManager.getUriForDownloadedFile(downloadId)
+            ?: error("The downloaded APK is no longer available")
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, APK_MIME_TYPE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        appContext.startActivity(intent)
     }
 
     private fun resolveInstalledApkVariant(): String {
@@ -135,7 +165,7 @@ internal class AppUpdateManager(context: Context) {
         val tagName = root.getString("tag_name")
         val version = extractVersion(tagName)
             ?: extractVersion(root.optString("name"))
-            ?: error("The latest release has no readable version")
+            ?: tagName
         val assets = root.getJSONArray("assets")
         val apkAssets = buildList {
             for (index in 0 until assets.length()) {
@@ -146,6 +176,7 @@ internal class AppUpdateManager(context: Context) {
                     ReleaseApkAsset(
                         name = name,
                         url = asset.getString("browser_download_url"),
+                        updatedAtMs = parseGitHubTime(asset.optString("updated_at")),
                     ),
                 )
             }
@@ -160,8 +191,15 @@ internal class AppUpdateManager(context: Context) {
             apkName = apk.name,
             apkUrl = apk.url,
             releaseUrl = root.getString("html_url"),
+            apkUpdatedAtMs = apk.updatedAtMs,
         )
     }
+
+    private fun parseGitHubTime(raw: String): Long = runCatching {
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+        format.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        format.parse(raw)?.time ?: 0L
+    }.getOrDefault(0L)
 
     private data class DownloadSnapshot(val status: Int, val reason: Int, val progress: Int?)
 
@@ -183,13 +221,15 @@ internal class AppUpdateManager(context: Context) {
         internal const val REPOSITORY_URL = "https://github.com/Floxu1/UAC-SNI-Spoofer-Android"
         internal const val RELEASES_URL = "$REPOSITORY_URL/releases"
 
-        // TipsTopNetwork release repository (placeholder). Create this repo
-        // under Armin's own GitHub account, publish releases there, and only
-        // then set UPDATE_CHECK_ENABLED = true.
-        internal const val UPDATE_REPO = "TipsTopNetwork/TipsTopNetwork"
-        internal const val UPDATE_CHECK_ENABLED = false
+        // TipsTopNetwork release repository: Armin's own repo, where the
+        // cloud build publishes every build under the fixed `latest` tag.
+        // NOTE: the repo is private, so unauthenticated API calls answer
+        // 404 until it (or a release mirror) becomes public — no credential
+        // is ever embedded in the app.
+        internal const val UPDATE_REPO = "armin7270/my.apps"
+        internal const val UPDATE_CHECK_ENABLED = true
         private const val LATEST_RELEASE_API =
-            "https://api.github.com/repos/$UPDATE_REPO/releases/latest"
+            "https://api.github.com/repos/$UPDATE_REPO/releases/tags/latest"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val PREFERENCES_NAME = "app_update_state"
         private const val KEY_INSTALLED_APK_VARIANT = "installed_apk_variant"

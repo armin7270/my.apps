@@ -196,7 +196,7 @@ internal fun EngineSwitchRail(
     // tuned Neon/Solaris token fills are unchanged.
     // Aurora: the rail becomes true glass (palette glass fill) with a
     // specular top edge instead of the translucent surface fills.
-    val auroraRail = tuned == null && UacThemeState.theme == AppTheme.AURORA
+    val auroraRail = tuned == null && (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     val railTop = tuned?.railFillTop ?: if (auroraRail) UacColors.GlassFill else UacColors.Surface.copy(alpha = 0.88f)
     val railBottom = tuned?.railFillBottom ?: if (auroraRail) UacColors.GlassFill else UacColors.BackgroundBottom.copy(alpha = 0.92f)
     val railEdge = tuned?.railBorderColor ?: if (auroraRail) {
@@ -363,7 +363,7 @@ private fun EngineSwitchItem(
                 color = Color.White,
                 // Engine names are Latin brand names in every locale, so
                 // Rubik is safe here even in Persian UI.
-                fontFamily = if (UacThemeState.theme == AppTheme.AURORA) RubikFontFamily else null,
+                fontFamily = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) RubikFontFamily else null,
                 fontSize = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.railLabelSize.sp else 9.5.sp,
                 fontWeight = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) {
                     FontWeight(styleTokens()!!.railLabelWeight)

@@ -19,6 +19,14 @@ val signingProperties = Properties().apply {
 val releaseSigningAvailable = signingPropertiesFile.isFile &&
     signingProperties.getProperty("storeFile").orEmpty().isNotBlank()
 
+// Fixed CI signing (Task: stable signature across builds). When the
+// KEYSTORE_PATH env var is set (GitHub Actions decodes the keystore from
+// secrets), every build type is signed with this one keystore so new
+// builds update in place instead of requiring an uninstall.
+val fixedKeystorePath = providers.environmentVariable("KEYSTORE_PATH").orNull
+    ?.takeIf { it.isNotBlank() }
+val fixedSigningAvailable = fixedKeystorePath != null
+
 val gpsMockTest = providers.gradleProperty("uacGpsMockTest").orNull == "true"
 if (gpsMockTest) {
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("gps-mock-test/app"))
@@ -44,6 +52,18 @@ android {
     }
 
     signingConfigs {
+        if (fixedSigningAvailable) {
+            create("fixed") {
+                storeFile = file(fixedKeystorePath!!)
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        }
         if (releaseSigningAvailable) {
             create("release") {
                 // AGP 8.7 has no lineage field. This pre-signs with the original key.
@@ -66,7 +86,9 @@ android {
             if (gpsMockTest) {
                 buildConfigField("boolean", "GPS_MOCK_TEST", "true")
             }
-            if (releaseSigningAvailable) {
+            if (fixedSigningAvailable) {
+                signingConfig = signingConfigs.getByName("fixed")
+            } else if (releaseSigningAvailable) {
                 signingConfig = signingConfigs.getByName("release")
             }
             ndk {
@@ -76,7 +98,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = signingConfigs.findByName("fixed") ?: signingConfigs.findByName("release")
             ndk {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
             }
