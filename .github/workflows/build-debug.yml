@@ -110,7 +110,19 @@ jobs:
             ls -l "app/src/main/jniLibs/$abi/libgeph.so"; sha256sum "app/src/main/jniLibs/$abi/libgeph.so"
           done
 
+      - name: Decode fixed signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/keystore/tipstopnetwork.jks"
+
       - name: Build debug APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/keystore/tipstopnetwork.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug --stacktrace
