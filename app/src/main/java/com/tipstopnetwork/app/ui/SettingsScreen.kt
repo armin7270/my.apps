@@ -229,8 +229,6 @@ internal fun SettingsScreen(
         ) {
             item(key = SettingsSection.APPEARANCE) {
                 SettingsGroup(homeText("App appearance", "ظاهر برنامه")) {
-                    AppThemeSettingsRow(themeEditorEnabled, onEditTheme)
-                    SettingsHairline()
                     ThemeModeSettingsRow()
                     SettingsHairline()
                     LanguageSettingsRow()
@@ -1428,77 +1426,6 @@ private fun LanShareValueRow(
     }
 }
 
-@Composable
-private fun AppThemeSettingsRow(themeEditorEnabled: Boolean, onEditTheme: () -> Unit) {
-    val context = LocalContext.current
-    val store = remember(context) { AppThemeStore.get(context) }
-    val theme by store.theme.collectAsStateWithLifecycle()
-    val savedThemes by store.savedThemes.collectAsStateWithLifecycle()
-    val selectedId by store.selectedId.collectAsStateWithLifecycle()
-    val unlockTaps = remember { FiveTapSequence() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (base in AppTheme.entries) {
-            AppThemeChoice(
-                theme = base,
-                selected = theme == base && selectedId == null,
-                onClick = {
-                    if (store.theme.value != base || store.selectedId.value != null) store.set(base)
-                    if (base == AppTheme.NEON) {
-                        if (unlockTaps.tap(SystemClock.elapsedRealtime())) onEditTheme()
-                    } else {
-                        unlockTaps.reset()
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-    if (themeEditorEnabled && savedThemes.isNotEmpty()) {
-        SettingsHairline()
-        Text(
-            homeText("Saved themes", "تم‌های ذخیره‌شده"),
-            color = UacColors.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 14.dp, top = 12.dp).semantics { heading() },
-        )
-        for (saved in savedThemes) {
-            val selected = selectedId == saved.id
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = {
-                        unlockTaps.reset()
-                        store.selectSaved(saved.id)
-                    })
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RadioButton(selected = selected, onClick = null)
-                Column(Modifier.weight(1f)) {
-                    Text(homeText(saved.name, saved.name), color = UacColors.TextPrimary, fontSize = 15.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(saved.base.displayName(), color = UacColors.TextSecondary, fontSize = 13.sp)
-                }
-                IconButton(onClick = {
-                    unlockTaps.reset()
-                    store.selectSaved(saved.id)
-                    onEditTheme()
-                }) {
-                    Icon(Icons.Outlined.Edit, homeText("Edit ${saved.name}", "ویرایش ${saved.name}"),
-                        tint = UacColors.TextPrimary)
-                }
-            }
-        }
-    }
-}
-
 /**
  * Phase 3: light/dark mode picker (Dark / Light / System), persisted by
  * [AppThemeStore] under the same SharedPreferences as the app theme style.
@@ -1521,7 +1448,7 @@ private fun ThemeModeSettingsRow() {
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (item in ThemeMode.entries) {
+            for (item in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
                 val selected = mode == item
                 Box(
                     modifier = Modifier
@@ -1629,67 +1556,6 @@ internal class FiveTapSequence {
 
     fun reset() {
         count = 0
-    }
-}
-
-private fun AppTheme.displayName(): String = name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercaseChar() }
-
-@Composable
-private fun AppThemeChoice(
-    theme: AppTheme,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = remember(theme) { paletteFor(theme, tokens = null) }
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) UacColors.DisconnectedBlue.copy(alpha = 0.12f) else Color.Transparent)
-            .border(1.dp, if (selected) UacColors.DisconnectedBlue else UacColors.Divider, shape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Brush.linearGradient(listOf(palette.backgroundTop, palette.settingsSurface, palette.backgroundBottom))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier.size(31.dp)
-                    .border(1.dp, palette.connected.copy(alpha = 0.5f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(23.dp).background(palette.surface, CircleShape)
-                    .border(1.dp, palette.connected, CircleShape))
-            }
-            if (selected) {
-                Icon(
-                    Icons.Outlined.Check,
-                    contentDescription = null,
-                    tint = palette.backgroundTop,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(15.dp)
-                        .background(palette.connected, CircleShape).padding(2.dp),
-                )
-            }
-        }
-        Text(
-            text = when (theme) {
-                AppTheme.HIDDIFY -> homeText("Hiddify — Brand Blue", "هیدیفای — آبی برند")
-                AppTheme.AURORA -> homeText("Aurora", "شفق قطبی")
-                else -> theme.displayName()
-            },
-            color = if (selected) UacColors.TextPrimary else UacColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            textAlign = TextAlign.Center,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        )
     }
 }
 

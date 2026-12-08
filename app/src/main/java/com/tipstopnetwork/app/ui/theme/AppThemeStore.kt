@@ -51,15 +51,17 @@ class AppThemeStore private constructor(context: Context) {
     internal val selectedId = mutableSelectedId.asStateFlow()
 
     fun set(theme: AppTheme) {
-        prefs.edit().putString(KEY, theme.name).remove(SAVED_ID).apply()
-        applySelection(theme, null)
+        // Only Aurora remains; coerce any legacy caller (e.g. backup restore).
+        prefs.edit().putString(KEY, AppTheme.AURORA.name).remove(SAVED_ID).apply()
+        applySelection(AppTheme.AURORA, null)
     }
 
     /** Persists the light/dark [ThemeMode] and applies it immediately (no restart). */
     fun setMode(mode: ThemeMode) {
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
-        mutableMode.value = mode
-        UacThemeState.mode = mode
+        val effective = if (mode == ThemeMode.SYSTEM) ThemeMode.DARK else mode
+        prefs.edit().putString(KEY_MODE, effective.name).apply()
+        mutableMode.value = effective
+        UacThemeState.mode = effective
     }
 
     internal fun selectSaved(id: String) {
@@ -130,17 +132,16 @@ class AppThemeStore private constructor(context: Context) {
     }
 
     private fun read(): AppTheme {
-        // HIDDIFY (Hiddify-clean, brand blue) is the default style. It is only
-        // the fallback when no theme was ever stored: a theme the user
-        // explicitly picked in Settings (including VIVID) is still respected.
-        val stored = prefs.getString(KEY, AppTheme.HIDDIFY.name)
-        if (stored == "FIRE") return AppTheme.CLASSIC
-        return AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.HIDDIFY
+        // Aurora is the app's only visual style (Armin's decision, 2026-12-08):
+        // it is the default and any legacy stored style resolves to it.
+        return AppTheme.AURORA
     }
 
     private fun readMode(): ThemeMode {
+        // Only DARK and LIGHT remain (2026-12-08); a stored SYSTEM falls back to DARK.
         val stored = prefs.getString(KEY_MODE, ThemeMode.DARK.name)
-        return ThemeMode.entries.firstOrNull { it.name == stored } ?: ThemeMode.DARK
+        val parsed = ThemeMode.entries.firstOrNull { it.name == stored } ?: ThemeMode.DARK
+        return if (parsed == ThemeMode.SYSTEM) ThemeMode.DARK else parsed
     }
 
     companion object {
