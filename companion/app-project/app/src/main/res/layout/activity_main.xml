@@ -229,6 +229,13 @@
             android:text="@string/btn_refresh" />
 
         <Button
+            android:id="@+id/copyLogButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/btn_copy_log" />
+
+        <Button
             android:id="@+id/clearLogButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

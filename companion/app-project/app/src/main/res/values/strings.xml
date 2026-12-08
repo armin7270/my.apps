@@ -27,6 +27,9 @@
     <string name="btn_regenerate_pairing">ساخت کد جفت‌سازی جدید</string>
     <string name="btn_refresh">به‌روزرسانی</string>
     <string name="btn_clear_log">پاک کردن گزارش</string>
+    <string name="btn_copy_log">کپی کردن گزارش</string>
+    <string name="toast_log_copied">گزارش کپی شد</string>
+    <string name="toast_log_empty">گزارش خالی است</string>
 
     <string name="toast_stopped">کنترل قطع شد</string>
     <string name="log_empty">هنوز چیزی ثبت نشده است.</string>

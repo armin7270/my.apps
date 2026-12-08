@@ -27,6 +27,9 @@
     <string name="btn_regenerate_pairing">Regenerate pairing code</string>
     <string name="btn_refresh">Refresh</string>
     <string name="btn_clear_log">Clear log</string>
+    <string name="btn_copy_log">Copy log</string>
+    <string name="toast_log_copied">Log copied</string>
+    <string name="toast_log_empty">Log is empty</string>
 
     <string name="toast_stopped">Control stopped</string>
     <string name="log_empty">Nothing logged yet.</string>

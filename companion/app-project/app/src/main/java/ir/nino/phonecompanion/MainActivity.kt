@@ -128,6 +128,20 @@ class MainActivity : Activity() {
             refresh()
         }
         findViewById<Button>(R.id.refreshButton).setOnClickListener { refresh() }
+        findViewById<Button>(R.id.copyLogButton).setOnClickListener {
+            val log = CompanionLog.read(this)
+            if (log.isEmpty()) {
+                Toast.makeText(this, R.string.toast_log_empty, Toast.LENGTH_SHORT).show()
+            } else {
+                // Copy the log in its stored (chronological) order, not the
+                // newest-first display order, so pasted logs read naturally.
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Nino Companion log", log)
+                )
+                Toast.makeText(this, R.string.toast_log_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
         findViewById<Button>(R.id.clearLogButton).setOnClickListener {
             CompanionLog.clear(this)
             refresh()
