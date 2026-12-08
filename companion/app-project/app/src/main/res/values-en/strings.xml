@@ -31,6 +31,27 @@
     <string name="toast_stopped">Control stopped</string>
     <string name="log_empty">Nothing logged yet.</string>
 
+    <string name="label_wa_test">WhatsApp test (types, waits before sending)</string>
+    <string name="hint_contact">Contact name</string>
+    <string name="hint_message">Message text</string>
+    <string name="btn_run_wa_test">Run WhatsApp test</string>
+    <string name="toast_wa_fields_empty">Enter a contact name and a message</string>
+    <string name="toast_a11y_not_connected">Accessibility service is not connected</string>
+    <string name="toast_wa_started">WhatsApp test started</string>
+
+    <string name="label_relay">Telegram relay (optional)</string>
+    <string name="label_relay_status">Relay:</string>
+    <string name="status_relay_on">Configured ✅</string>
+    <string name="status_relay_off">Not configured ❌</string>
+    <string name="hint_bot_token">Telegram bot token</string>
+    <string name="hint_chat_id">Chat id</string>
+    <string name="btn_save_relay">Save relay settings</string>
+    <string name="toast_relay_saved">Relay settings saved</string>
+
+    <string name="approval_channel_name">Message send approval</string>
+    <string name="action_send">Send</string>
+    <string name="action_discard">Discard</string>
+
     <string name="fg_channel_name">Nino Companion running</string>
     <string name="fg_notification_title">Nino companion is running</string>
     <string name="fg_notification_text">Nino Companion is running — tap Stop to cut control.</string>

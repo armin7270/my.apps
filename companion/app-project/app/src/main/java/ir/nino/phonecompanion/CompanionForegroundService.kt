@@ -21,6 +21,9 @@ class CompanionForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /** Telegram relay (v0.2); runs only while token + chat id are saved. */
+    private var relayClient: RelayClient? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -39,6 +42,8 @@ class CompanionForegroundService : Service() {
         acquireWakeLock()
         ControlState.setServiceRunning(this, true)
         CompanionLog.append(this, "FG", "Foreground service started")
+        relayClient = RelayClient(this)
+        reconcileRelay()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,14 +53,29 @@ class CompanionForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Settings may have changed while the service was already running
+        // (MainActivity re-starts the service after saving relay settings).
+        reconcileRelay()
         return START_STICKY
     }
 
     override fun onDestroy() {
+        relayClient?.stop()
+        relayClient = null
         ControlState.setServiceRunning(this, false)
         releaseWakeLock()
         CompanionLog.append(this, "FG", "Foreground service stopped")
         super.onDestroy()
+    }
+
+    /** Keeps the relay's run state matched to the saved settings. */
+    private fun reconcileRelay() {
+        val client = relayClient ?: return
+        if (ControlState.isRelayConfigured(this)) {
+            client.start()
+        } else {
+            client.stop()
+        }
     }
 
     private fun buildNotification(): Notification {

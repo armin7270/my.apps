@@ -31,6 +31,27 @@
     <string name="toast_stopped">کنترل قطع شد</string>
     <string name="log_empty">هنوز چیزی ثبت نشده است.</string>
 
+    <string name="label_wa_test">تست واتساپ (تایپ می‌کند، قبل از ارسال صبر می‌کند)</string>
+    <string name="hint_contact">نام مخاطب</string>
+    <string name="hint_message">متن پیام</string>
+    <string name="btn_run_wa_test">اجرای تست واتساپ</string>
+    <string name="toast_wa_fields_empty">نام مخاطب و متن پیام را بنویسید</string>
+    <string name="toast_a11y_not_connected">سرویس دسترسی‌پذیری وصل نیست</string>
+    <string name="toast_wa_started">تست واتساپ شروع شد</string>
+
+    <string name="label_relay">رلهٔ تلگرام (اختیاری)</string>
+    <string name="label_relay_status">وضعیت رله:</string>
+    <string name="status_relay_on">پیکربندی شده ✅</string>
+    <string name="status_relay_off">پیکربندی نشده ❌</string>
+    <string name="hint_bot_token">توکن ربات تلگرام</string>
+    <string name="hint_chat_id">شناسهٔ چت (chat id)</string>
+    <string name="btn_save_relay">ذخیرهٔ تنظیمات رله</string>
+    <string name="toast_relay_saved">تنظیمات رله ذخیره شد</string>
+
+    <string name="approval_channel_name">تأیید ارسال پیام</string>
+    <string name="action_send">ارسال</string>
+    <string name="action_discard">رد کردن</string>
+
     <string name="fg_channel_name">همراه نینو در حال اجرا</string>
     <string name="fg_notification_title">Nino companion is running</string>
     <string name="fg_notification_text">همراه نینو در حال اجراست — برای قطع کنترل، توقف را بزنید.</string>

@@ -10,10 +10,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 /**
  * Core of the companion (DESIGN.md): observes window events and logs them,
  * and carries INTERNAL helper methods to read the active window as text and
- * to tap / swipe / type. In v0.1 nothing outside the app can call these
- * helpers — there is deliberately no network and no external trigger yet;
- * they exist so the on-device test round can exercise them from a debugger
- * or a future, separately-approved command channel.
+ * to tap / swipe / type. In v0.2 the only callers are the app's own
+ * components: [WhatsAppFlow] (started from the on-device panel or the
+ * Telegram relay) and the approval actions below, invoked by
+ * [CommandActionReceiver]. There is still no way for another app or an
+ * unauthenticated network peer to reach these helpers.
  *
  * Hard blocks (DESIGN.md), checked before any read or action:
  *  - control disabled via the STOP flag,
@@ -26,6 +27,7 @@ class NinoAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         CompanionLog.append(this, "A11Y", "Accessibility service connected")
     }
 
@@ -34,6 +36,7 @@ class NinoAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         CompanionLog.append(this, "A11Y", "Accessibility service destroyed")
         super.onDestroy()
     }
@@ -145,6 +148,87 @@ class NinoAccessibilityService : AccessibilityService() {
     }
 
     // ------------------------------------------------------------------
+    // v0.2 flow surface — used by WhatsAppFlow and CommandActionReceiver.
+    // ------------------------------------------------------------------
+
+    /** The root of the active window, or null when there is none. */
+    internal fun activeRoot(): AccessibilityNodeInfo? = rootInActiveWindow
+
+    /**
+     * The shared guard, exposed for the flow: STOP flag -> blocklist ->
+     * secure window, in that order, logging the refusal reason.
+     */
+    internal fun guardAction(action: String): Boolean = guardActiveWindow(action)
+
+    /**
+     * Quiet secure-window check for polling loops, where logging every
+     * cycle would flood the log. Same password-node heuristic as the
+     * logged guard.
+     */
+    internal fun looksSecureQuiet(root: AccessibilityNodeInfo): Boolean = looksSecure(root)
+
+    /**
+     * Approval action "Send": finds WhatsApp's Send button in the current
+     * chat window and clicks it. This is the ONLY code path in the app
+     * that can send a message, and it is reachable solely from the
+     * approval notification's Send action. Re-runs the full guard chain
+     * first and reports the outcome back to [WhatsAppFlow].
+     */
+    internal fun approveSend() {
+        if (!guardActiveWindow("approve send")) {
+            WhatsAppFlow.onApprovalOutcome(
+                sent = false, discarded = false, detail = "guard refused the send"
+            )
+            return
+        }
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != WhatsAppFlow.WHATSAPP_PACKAGE) {
+            CompanionLog.append(this, "A11Y", "Approve send failed: WhatsApp is not in front")
+            WhatsAppFlow.onApprovalOutcome(
+                sent = false, discarded = false, detail = "WhatsApp not in front"
+            )
+            return
+        }
+        val sendButton = NodeSearch.findByContentDescription(root, "Send")
+        val clicked = sendButton != null && NodeSearch.click(sendButton)
+        if (clicked) {
+            CompanionLog.append(this, "A11Y", "Approval Send: message sent")
+            ApprovalNotifier.cancel(this)
+            WhatsAppFlow.onApprovalOutcome(sent = true, discarded = false, detail = "sent")
+        } else {
+            CompanionLog.append(this, "A11Y", "Approve send failed: Send button not found")
+            WhatsAppFlow.onApprovalOutcome(
+                sent = false, discarded = false, detail = "Send button not found"
+            )
+        }
+    }
+
+    /**
+     * Approval action "Discard": clears the typed message from the chat
+     * field and leaves the conversation with a Back press. Guarded like
+     * every other action.
+     */
+    internal fun approveDiscard() {
+        if (!guardActiveWindow("approve discard")) {
+            WhatsAppFlow.onApprovalOutcome(
+                sent = false, discarded = true, detail = "guard refused the discard"
+            )
+            return
+        }
+        val root = rootInActiveWindow
+        if (root != null && root.packageName?.toString() == WhatsAppFlow.WHATSAPP_PACKAGE) {
+            val field = NodeSearch.findEditable(root)
+            if (field != null) {
+                NodeSearch.setText(field, "")
+            }
+        }
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        CompanionLog.append(this, "A11Y", "Approval Discard: message cleared, back pressed")
+        ApprovalNotifier.cancel(this)
+        WhatsAppFlow.onApprovalOutcome(sent = false, discarded = true, detail = "discarded")
+    }
+
+    // ------------------------------------------------------------------
     // Guards and tree walking
     // ------------------------------------------------------------------
 
@@ -217,6 +301,16 @@ class NinoAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        /**
+         * The currently connected service instance, or null when the
+         * accessibility service is off. Set in [onServiceConnected] and
+         * cleared in [onDestroy]; used by MainActivity, the relay and
+         * [CommandActionReceiver] to ask the service to run a flow.
+         */
+        @Volatile
+        var activeInstance: NinoAccessibilityService? = null
+            private set
+
         private const val CONTENT_LOG_INTERVAL_MS = 2_000L
         private const val TAP_DURATION_MS = 60L
         private const val SWIPE_DURATION_MS = 300L

@@ -9,17 +9,23 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Status screen (v0.1 skeleton):
+ * Status screen:
  *  - whether Accessibility and Notification Listener access are granted,
  *    with buttons into the matching Android Settings pages,
  *  - the local pairing code (generated/stored on-device, Regenerate button),
  *  - the shared on-device activity log,
  *  - a prominent STOP button that sets the shared "control disabled" flag,
- *    plus a re-enable button and a start/stop for the foreground service.
+ *    plus a re-enable button and a start/stop for the foreground service,
+ *  - (v0.2) the WhatsApp test panel: contact + message fields and a run
+ *    button; the flow types the message and waits for the approval
+ *    notification before anything is sent,
+ *  - (v0.2) the Telegram relay settings: bot token + chat id, dormant
+ *    until both are saved.
  */
 class MainActivity : Activity() {
 
@@ -29,6 +35,11 @@ class MainActivity : Activity() {
     private lateinit var serviceStatus: TextView
     private lateinit var pairingCodeView: TextView
     private lateinit var logView: TextView
+    private lateinit var waContactInput: EditText
+    private lateinit var waMessageInput: EditText
+    private lateinit var relayStatus: TextView
+    private lateinit var botTokenInput: EditText
+    private lateinit var relayChatIdInput: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +63,16 @@ class MainActivity : Activity() {
         serviceStatus = findViewById(R.id.serviceStatus)
         pairingCodeView = findViewById(R.id.pairingCode)
         logView = findViewById(R.id.logView)
+        waContactInput = findViewById(R.id.waContactInput)
+        waMessageInput = findViewById(R.id.waMessageInput)
+        relayStatus = findViewById(R.id.relayStatus)
+        botTokenInput = findViewById(R.id.botTokenInput)
+        relayChatIdInput = findViewById(R.id.relayChatIdInput)
+
+        // Prefill the relay fields once; refresh() must not rewrite them
+        // while Armin is typing.
+        botTokenInput.setText(ControlState.getBotToken(this))
+        relayChatIdInput.setText(ControlState.getRelayChatId(this))
 
         findViewById<Button>(R.id.openAccessibilitySettings).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -86,6 +107,26 @@ class MainActivity : Activity() {
             CompanionLog.append(this, "UI", "Foreground service start requested")
             refresh()
         }
+        findViewById<Button>(R.id.runWhatsAppButton).setOnClickListener {
+            runWhatsAppTest()
+        }
+        findViewById<Button>(R.id.saveRelayButton).setOnClickListener {
+            ControlState.setBotToken(this, botTokenInput.text.toString())
+            ControlState.setRelayChatId(this, relayChatIdInput.text.toString())
+            CompanionLog.append(this, "UI", "Relay settings saved")
+            // Make sure the foreground service (the relay's host) runs so
+            // the new settings take effect immediately.
+            if (ControlState.isRelayConfigured(this)) {
+                val intent = Intent(this, CompanionForegroundService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
+                } else {
+                    startService(intent)
+                }
+            }
+            Toast.makeText(this, R.string.toast_relay_saved, Toast.LENGTH_SHORT).show()
+            refresh()
+        }
         findViewById<Button>(R.id.refreshButton).setOnClickListener { refresh() }
         findViewById<Button>(R.id.clearLogButton).setOnClickListener {
             CompanionLog.clear(this)
@@ -98,6 +139,32 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+    }
+
+    /** Starts the v0.2 WhatsApp test flow from the on-device panel. */
+    private fun runWhatsAppTest() {
+        val contact = waContactInput.text.toString().trim()
+        val message = waMessageInput.text.toString().trim()
+        if (contact.isEmpty() || message.isEmpty()) {
+            Toast.makeText(this, R.string.toast_wa_fields_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val service = NinoAccessibilityService.activeInstance
+        if (service == null) {
+            CompanionLog.append(
+                this, "UI",
+                "WhatsApp test aborted: accessibility service is not connected"
+            )
+            Toast.makeText(this, R.string.toast_a11y_not_connected, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val started = WhatsAppFlow.start(service, contact, message, null)
+        if (started) {
+            CompanionLog.append(this, "UI", "WhatsApp test started for contact: " + contact)
+            Toast.makeText(this, R.string.toast_wa_started, Toast.LENGTH_SHORT).show()
+        } else {
+            CompanionLog.append(this, "UI", "WhatsApp test refused: a flow is already active")
+        }
     }
 
     private fun refresh() {
@@ -113,6 +180,13 @@ class MainActivity : Activity() {
                 R.string.status_service_on
             } else {
                 R.string.status_service_off
+            }
+        )
+        relayStatus.text = getString(
+            if (ControlState.isRelayConfigured(this)) {
+                R.string.status_relay_on
+            } else {
+                R.string.status_relay_off
             }
         )
         pairingCodeView.text = ControlState.ensurePairingCode(this)
