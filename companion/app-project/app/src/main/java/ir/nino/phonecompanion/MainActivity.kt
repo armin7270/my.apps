@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var accessibilityStatus: TextView
     private lateinit var notificationStatus: TextView
     private lateinit var controlStatus: TextView
+    private lateinit var serviceStatus: TextView
     private lateinit var pairingCodeView: TextView
     private lateinit var logView: TextView
 
@@ -33,9 +34,22 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // Android 13+: without this runtime grant the foreground service
+        // runs but its persistent notification never appears in the shade.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_POST_NOTIFICATIONS
+            )
+        }
+
         accessibilityStatus = findViewById(R.id.accessibilityStatus)
         notificationStatus = findViewById(R.id.notificationStatus)
         controlStatus = findViewById(R.id.controlStatus)
+        serviceStatus = findViewById(R.id.serviceStatus)
         pairingCodeView = findViewById(R.id.pairingCode)
         logView = findViewById(R.id.logView)
 
@@ -94,9 +108,25 @@ class MainActivity : Activity() {
         } else {
             getString(R.string.status_control_off)
         }
+        serviceStatus.text = getString(
+            if (ControlState.isServiceRunning(this)) {
+                R.string.status_service_on
+            } else {
+                R.string.status_service_off
+            }
+        )
         pairingCodeView.text = ControlState.ensurePairingCode(this)
         val log = CompanionLog.read(this)
-        logView.text = if (log.isEmpty()) getString(R.string.log_empty) else log
+        // Newest first, so the latest events are visible without scrolling.
+        logView.text = if (log.isEmpty()) {
+            getString(R.string.log_empty)
+        } else {
+            log.trimEnd().lines().reversed().joinToString("\n")
+        }
+    }
+
+    companion object {
+        private const val REQUEST_POST_NOTIFICATIONS = 1001
     }
 
     private fun statusText(enabled: Boolean): String {

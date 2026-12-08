@@ -16,6 +16,15 @@ object ControlState {
     private const val PREFS = "companion_state"
     private const val KEY_DISABLED = "control_disabled"
     private const val KEY_PAIRING_CODE = "pairing_code"
+    private const val KEY_SERVICE_RUNNING = "service_running"
+
+    fun isServiceRunning(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_SERVICE_RUNNING, false)
+    }
+
+    fun setServiceRunning(context: Context, running: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SERVICE_RUNNING, running).apply()
+    }
 
     fun isControlEnabled(context: Context): Boolean {
         return !prefs(context).getBoolean(KEY_DISABLED, false)

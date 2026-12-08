@@ -37,6 +37,7 @@ class CompanionForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         acquireWakeLock()
+        ControlState.setServiceRunning(this, true)
         CompanionLog.append(this, "FG", "Foreground service started")
     }
 
@@ -51,6 +52,7 @@ class CompanionForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        ControlState.setServiceRunning(this, false)
         releaseWakeLock()
         CompanionLog.append(this, "FG", "Foreground service stopped")
         super.onDestroy()

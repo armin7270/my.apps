@@ -15,6 +15,9 @@
     <string name="status_off">Disabled ❌</string>
     <string name="status_control_on">Control is enabled</string>
     <string name="status_control_off">Control was cut with the STOP button</string>
+    <string name="label_service">Background service:</string>
+    <string name="status_service_on">Running ✅</string>
+    <string name="status_service_off">Stopped ❌</string>
 
     <string name="btn_accessibility_settings">Open Accessibility settings</string>
     <string name="btn_notification_settings">Open Notification access settings</string>

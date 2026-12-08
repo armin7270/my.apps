@@ -15,6 +15,9 @@
     <string name="status_off">غیرفعال ❌</string>
     <string name="status_control_on">کنترل فعال است</string>
     <string name="status_control_off">کنترل با دکمهٔ توقف قطع شده است</string>
+    <string name="label_service">سرویس پس‌زمینه:</string>
+    <string name="status_service_on">در حال اجرا ✅</string>
+    <string name="status_service_off">متوقف است ❌</string>
 
     <string name="btn_accessibility_settings">باز کردن تنظیمات دسترسی‌پذیری</string>
     <string name="btn_notification_settings">باز کردن تنظیمات دسترسی به اعلان‌ها</string>
