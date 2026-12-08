@@ -226,7 +226,7 @@ internal class AppUpdateManager(context: Context) {
         // NOTE: the repo is private, so unauthenticated API calls answer
         // 404 until it (or a release mirror) becomes public — no credential
         // is ever embedded in the app.
-        internal const val UPDATE_REPO = "armin7270/my.apps"
+        internal const val UPDATE_REPO = "armin7270/tipstopnetwork-releases"
         internal const val UPDATE_CHECK_ENABLED = true
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/$UPDATE_REPO/releases/tags/latest"
