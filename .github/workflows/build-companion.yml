@@ -40,6 +40,10 @@ jobs:
       # SDK preinstalled (ANDROID_HOME set), so sdkmanager is used directly.
       - name: Install Android SDK platform 35 and build-tools
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          if ! command -v sdkmanager > /dev/null; then
+            export PATH="$(echo $ANDROID_HOME/cmdline-tools/*/bin):$PATH"
+          fi
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
