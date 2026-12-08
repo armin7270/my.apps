@@ -202,6 +202,53 @@ object ConnectProgressModel {
         }
     }
 
+    private val genericLabels = listOf(
+        Triple("identity", "Set up identity", "ساخت هویت"),
+        Triple("endpoint", "Find an endpoint", "یافتن نقطه اتصال"),
+        Triple("verify", "Verify the tunnel", "تأیید تونل"),
+        Triple("proxy", "Proxy ready", "آماده‌سازی پروکسی"),
+        Triple("devicevpn", "Device VPN", "VPN دستگاه"),
+    )
+
+    /**
+     * Canonical 5-step checklist for engines without their own live stepper
+     * (plain Xray / generic connects). The "Verify the tunnel" step is the
+     * real-traffic rule: it completes ONLY when [connected] flips true, which
+     * the app sets solely after a real request has passed through the tunnel.
+     * While connecting, earlier steps advance on a conservative time budget so
+     * the card never claims the tunnel is verified early.
+     */
+    fun genericSteps(connected: Boolean, elapsedMs: Long): List<MiniStep> {
+        val verifyDetailEn = "Checking real traffic through the tunnel…"
+        return genericLabels.mapIndexed { i, label ->
+            val st = when {
+                connected -> MiniStepState.DONE
+                i == 0 -> if (elapsedMs >= 700L) MiniStepState.DONE else MiniStepState.RUNNING
+                i == 1 -> when {
+                    elapsedMs >= 3_000L -> MiniStepState.DONE
+                    elapsedMs >= 700L -> MiniStepState.RUNNING
+                    else -> MiniStepState.PENDING
+                }
+                i == 2 -> if (elapsedMs >= 3_000L) MiniStepState.RUNNING else MiniStepState.PENDING
+                else -> MiniStepState.PENDING
+            }
+            // Step detail lines follow the same convention as the engine
+            // steppers: short status text; the step label itself is localized.
+            val detail = if (label.first == "verify") {
+                if (connected) "Real traffic verified" else verifyDetailEn
+            } else {
+                ""
+            }
+            MiniStep(
+                key = label.first,
+                english = label.second,
+                persian = label.third,
+                state = st,
+                detail = detail,
+            )
+        }
+    }
+
     /** Index of the step the card highlights. */
     fun focusIndex(steps: List<MiniStep>): Int {
         if (steps.isEmpty()) return -1

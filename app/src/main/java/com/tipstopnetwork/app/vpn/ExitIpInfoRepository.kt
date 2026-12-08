@@ -37,6 +37,9 @@ data class ExitIpInfo(
     val countryCode: String,
     val provider: String,
     val fetchedAtMs: Long,
+    /** Exit-point coordinates for the home "My Location" map card (0.0 = unknown). */
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
 )
 
 data class ExitIpInfoState(
@@ -211,6 +214,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 countryCode = json.optString("country_code").uppercase(),
                 provider = "ipwho.is",
                 fetchedAtMs = System.currentTimeMillis(),
+                latitude = json.optDouble("latitude", 0.0),
+                longitude = json.optDouble("longitude", 0.0),
             ),
         )
     }
@@ -228,6 +233,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 countryCode = json.optString("country_code").uppercase(),
                 provider = "ipapi.co",
                 fetchedAtMs = System.currentTimeMillis(),
+                latitude = json.optDouble("latitude", 0.0),
+                longitude = json.optDouble("longitude", 0.0),
             ),
         )
     }
@@ -250,6 +257,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 countryCode = json.optString("countryCode"),
                 provider = json.optString("provider"),
                 fetchedAtMs = json.optLong("fetchedAtMs"),
+                latitude = json.optDouble("lat", 0.0),
+                longitude = json.optDouble("lon", 0.0),
             ).takeIf { it.ipAddress.isNotBlank() && it.fetchedAtMs > 0L }
         }.getOrNull()
     }
@@ -266,6 +275,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 .put("countryCode", info.countryCode)
                 .put("provider", info.provider)
                 .put("fetchedAtMs", info.fetchedAtMs)
+                .put("lat", info.latitude)
+                .put("lon", info.longitude)
                 .toString(),
         ).apply()
     }

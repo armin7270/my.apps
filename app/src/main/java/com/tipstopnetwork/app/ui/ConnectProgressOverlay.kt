@@ -267,7 +267,18 @@ internal fun ConnectProgressOverlay(
                     val detail = if (mode == OverlayMode.FAILED && auto.error.isNotBlank()) auto.error else focused
                     OverlayData(steps, detail, auto.startedAt, bootstrapping = true)
                 } else {
-                    OverlayData(emptyList(), "", 0L)
+                    // No engine-specific stepper (plain Xray / generic connect):
+                    // fall back to the canonical 5-step checklist whose verify
+                    // step completes only on real connection (OverlayMode is
+                    // SUCCESS only after ConnectionState.CONNECTED, which the
+                    // app sets solely after real-traffic verification).
+                    val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                    val steps = ConnectProgressModel.genericSteps(
+                        connected = mode == OverlayMode.SUCCESS,
+                        elapsedMs = elapsed,
+                    )
+                    val focused = steps.getOrNull(ConnectProgressModel.focusIndex(steps))?.detail.orEmpty()
+                    OverlayData(steps, focused, startedAt)
                 }
             }
         }

@@ -17,6 +17,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -965,6 +967,10 @@ private fun HomeScreenContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxHeight()
+                                // P0 Aurora dashboard: the home column scrolls so
+                                // the location/latency/session cards fit below
+                                // the connect orb on any screen height.
+                                .verticalScroll(rememberScrollState())
                                 .then(
                                     if (wide) {
                                         Modifier.widthIn(max = contentMax).fillMaxWidth()
@@ -977,14 +983,13 @@ private fun HomeScreenContent(
                             AppTitle(compact = compact, accent = stateColors.accent)
                             Column(
                                 modifier = Modifier
-                                    .weight(1f)
                                     .fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 BoxWithConstraints(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
+                                        .fillMaxWidth()
+                                        .height((innerHeight * 0.36f).coerceIn(190.dp, 320.dp)),
                                 ) {
                                     val halo = when {
                                         tight || maxHeight < 280.dp -> 22.dp
@@ -1019,6 +1024,16 @@ private fun HomeScreenContent(
                                         modifier = Modifier.onGloballyPositioned { countryLayout = it },
                                     )
                                 }
+                            }
+                            if (auroraHome) {
+                                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                                HomeLocationDashboard(
+                                    state = state,
+                                    profile = profile,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp),
+                                )
                             }
                             Spacer(Modifier.height(if (compact) 6.dp else 9.dp))
                             TrafficStatsRow(
