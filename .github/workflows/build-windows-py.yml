@@ -68,6 +68,14 @@ jobs:
       #     uac-pow-guard.exe, uac-direct*.exe (tools/build-direct.ps1 et al.)
       #   PyInstaller TipsTopNetwork.spec -> dist\TipsTopNetwork\
       #   PyInstaller onefile update worker -> dist\TipsTopNetwork\TipsTopNetwork-Update.exe
+      - name: Stamp build identity (updater contract)
+        working-directory: ${{ env.FORK_DIR }}
+        run: |
+          $buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+          $body = "BUILD_NUMBER = ${{ github.run_number }}`nBUILD_DATE = `"$buildDate`"`n"
+          Set-Content -Path uac_desktop\build_info.py -Value $body -Encoding utf8
+          Write-Host "Stamped build_info.py for build ${{ github.run_number }}"
+
       - name: Build app + engines (build.ps1)
         working-directory: ${{ env.FORK_DIR }}
         run: .\build.ps1
@@ -86,6 +94,30 @@ jobs:
           }
           Write-Host 'Distributable complete.'
 
+      - name: Sign application binaries (fixed cert)
+        working-directory: ${{ env.FORK_DIR }}
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $targets = @("dist\TipsTopNetwork\TipsTopNetwork.exe", "dist\TipsTopNetwork\TipsTopNetwork-Update.exe")
+
+          if (-not $env:WINDOWS_CERT_BASE64) { Write-Host "Signing secrets not configured; skipping signing."; return }
+          $certPath = Join-Path $env:RUNNER_TEMP "tipstopnetwork-sign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          try {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { Write-Warning "signtool.exe not found; skipping signing."; return }
+            foreach ($target in $targets) {
+              if (Test-Path $target) {
+                & $signtool.FullName sign /f $certPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target
+                if ($LASTEXITCODE -ne 0) { Write-Warning "signtool failed for $target (exit $LASTEXITCODE); continuing." }
+              }
+            }
+          } finally {
+            Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Install Inno Setup 6
         run: |
           choco install innosetup --yes --no-progress
@@ -101,6 +133,30 @@ jobs:
           $setup = 'installer\Output\TipsTopNetwork-2.0.0-Setup.exe'
           if (-not (Test-Path $setup)) { throw "Installer not produced: $setup" }
           Get-FileHash $setup -Algorithm SHA256
+
+      - name: Sign installer (fixed cert)
+        working-directory: ${{ env.FORK_DIR }}
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $targets = @("installer\Output\TipsTopNetwork-2.0.0-Setup.exe")
+
+          if (-not $env:WINDOWS_CERT_BASE64) { Write-Host "Signing secrets not configured; skipping signing."; return }
+          $certPath = Join-Path $env:RUNNER_TEMP "tipstopnetwork-sign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          try {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { Write-Warning "signtool.exe not found; skipping signing."; return }
+            foreach ($target in $targets) {
+              if (Test-Path $target) {
+                & $signtool.FullName sign /f $certPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target
+                if ($LASTEXITCODE -ne 0) { Write-Warning "signtool failed for $target (exit $LASTEXITCODE); continuing." }
+              }
+            }
+          } finally {
+            Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -118,7 +174,8 @@ jobs:
           $setup = 'winfork\installer\Output\TipsTopNetwork-2.0.0-Setup.exe'
           gh release view windows-latest 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create windows-latest --title 'TipsTopNetwork for Windows (latest build)' --notes 'Automated build'
+            gh release create windows-latest --title 'Windows build ${{ github.run_number }}' --notes 'Automated build'
           }
           gh release upload windows-latest $setup --clobber
+          gh release edit windows-latest --title 'Windows build ${{ github.run_number }}'
           if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
