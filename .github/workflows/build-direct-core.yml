@@ -1,0 +1,84 @@
+name: Build Direct Core (Rust)
+
+# Rebuilds libDirect.so (the TIP Direct native core) from the pinned
+# Blackdey v1.0.4 source with our patches in core-patches/ applied —
+# currently the connect-ip shape negotiation (probe extended CONNECT
+# like the Aether session's clean-edge dialer instead of forcing the
+# plain cf-connect-proto shape that the edge answers with status 400).
+# The rebuilt binary is committed back to main and the APK build is
+# dispatched (a GITHUB_TOKEN push alone would not trigger it).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install SDK packages (NDK 26.3, CMake 3.22.1)
+        run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Install host build tools (libclang for bindgen, ninja for BoringSSL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev ninja-build
+
+      - name: Install Rust (1.100.1, same toolchain as the Geph build)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk 4.1.2
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Clone Blackdey v1.0.4 (pinned) and apply our patches
+        run: |
+          git clone --depth 1 --branch v1.0.4 https://github.com/luciferee6ih/blackdey.git "$RUNNER_TEMP/blackdey"
+          cd "$RUNNER_TEMP/blackdey"
+          test "$(git rev-parse HEAD)" = f0f27aa1537df20d35f5dc58a380b0ac7a28fcd4
+          git apply "$GITHUB_WORKSPACE"/core-patches/*.patch
+          grep -n "connect-ip shape" core/direct/src/route.rs
+
+      - name: Restore cargo target cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/blackdey/core/aether/target-android
+          key: direct-core-target-v1-${{ hashFiles('core-patches/**') }}
+          restore-keys: direct-core-target-v1-
+
+      - name: Build libDirect.so (arm64-v8a)
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_SDK_ROOT}/ndk/26.3.11579264"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so' 2>/dev/null | head -n 1)")"
+          echo "LIBCLANG_PATH=$LIBCLANG_PATH"
+          cd "$RUNNER_TEMP/blackdey/core"
+          ./build-android.sh -Core Direct -Abi arm64-v8a -Api 24
+          ls -l "$RUNNER_TEMP/blackdey/app/src/main/jniLibs/arm64-v8a/libDirect.so"
+          sha256sum "$RUNNER_TEMP/blackdey/app/src/main/jniLibs/arm64-v8a/libDirect.so"
+
+      - name: Commit rebuilt libDirect.so and dispatch APK build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp "$RUNNER_TEMP/blackdey/app/src/main/jniLibs/arm64-v8a/libDirect.so" app/src/main/jniLibs/arm64-v8a/libDirect.so
+          sha256sum app/src/main/jniLibs/arm64-v8a/libDirect.so
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/jniLibs/arm64-v8a/libDirect.so
+          git commit -m "Rebuild libDirect.so: negotiate connect-ip shape (extended CONNECT probe)"
+          git push
+          gh workflow run build-debug.yml --ref main
