@@ -112,6 +112,53 @@ AURORA_LIGHT = {
     "aurora_image": "aurora-light.png",
 }
 
+# Orbital Glass token sets (Stitch Concept A, chosen 2026-12-09 — the same
+# design Android ships as AppTheme.ORBITAL). Same keys as AURORA_*; these are
+# now the default skin for both theme modes (see aurora_palette()).
+ORBITAL_DARK = {
+    "background": "#06122F", "bgsoft": "#0F1A37",
+    "surface": "#0F1A37", "surface2": "#1B284B",
+    "border": "rgba(255,255,255,0.22)", "borderstrong": "rgba(99,176,255,0.55)",
+    "accent": "#2196F3", "accent2": "#00DAF3",
+    "accent_violet": "#B39CFF", "accent_cyan": "#00DAF3", "purple": "#B39CFF",
+    "success": "#00E0B4", "warning": "#FFBA4B", "danger": "#FF897D",
+    "muted": "#8590B3", "text": "#EEF0FF", "secondary": "#BBC5EB",
+    "sidebar": "rgba(15,26,55,0.72)", "card": "rgba(255,255,255,0.08)",
+    "card_raised": "rgba(27,40,75,0.70)", "well": "rgba(27,40,75,0.75)",
+    "chip": "rgba(255,255,255,0.08)", "selected": "rgba(33,150,243,0.18)",
+    "on_accent": "#FFFFFF", "hairline": "#3B4665",
+    "aurora_image": "aurora-dark.png",
+}
+
+ORBITAL_LIGHT = {
+    "background": "#EFF5FF", "bgsoft": "#F5F9FF",
+    "surface": "#FFFFFF", "surface2": "#F5F9FF",
+    "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(0,97,164,0.55)",
+    "accent": "#0061A4", "accent2": "#006875",
+    "accent_violet": "#4F00D0", "accent_cyan": "#00A1B4", "purple": "#4F00D0",
+    "success": "#009E7E", "warning": "#DD8A00", "danger": "#BA1A1A",
+    "muted": "#6B7698", "text": "#0F1A37", "secondary": "#3B4665",
+    "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.68)",
+    "card_raised": "rgba(255,255,255,0.85)", "well": "rgba(245,249,255,0.90)",
+    "chip": "rgba(15,26,55,0.06)", "selected": "rgba(0,97,164,0.14)",
+    "on_accent": "#FFFFFF", "hairline": "#BBC5EB",
+    "aurora_image": "aurora-light.png",
+}
+
+#: Orbital connection-state colours (design system verbatim).
+ORBITAL_STATE_COLORS = {
+    "dark": {"connected": "#00E0B4", "connecting": "#FFBA4B",
+             "disconnected": "#9A7B86", "error": "#FF897D"},
+    "light": {"connected": "#009E7E", "connecting": "#DD8A00",
+              "disconnected": "#9A7B86", "error": "#BA1A1A"},
+}
+
+
+def orbital_state_color(state: str, mode: str | None = None) -> str:
+    colors = ORBITAL_STATE_COLORS["light" if (mode or effective_mode()) == "light" else "dark"]
+    return colors.get(state, colors["disconnected"])
+
+
 DIRECT_PALETTE = {
     "background": "#06122F",
     "surface": "#131E3C",
@@ -290,7 +337,9 @@ def set_theme_mode(preference: str) -> str:
 
 
 def aurora_palette(mode: str | None = None) -> dict:
-    return AURORA_LIGHT if (mode or effective_mode()) == "light" else AURORA_DARK
+    # Orbital Glass is the default skin (Stitch Concept A, Android parity);
+    # the AURORA_* sets remain for reference/rollback.
+    return ORBITAL_LIGHT if (mode or effective_mode()) == "light" else ORBITAL_DARK
 
 
 def direct_palette_for(mode: str) -> dict:

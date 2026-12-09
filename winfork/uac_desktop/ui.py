@@ -88,6 +88,8 @@ from .sni_maker_widgets import (
 from .storage import Storage
 from .velocity_flow import VelocityFlow
 from . import direct_theme as _direct_theme
+from . import orbital_orb as _orbital_orb
+from . import build_update as _build_update
 from . import desktop_layout as _layout
 from . import quick_controls as _quick_controls
 from .application_settings import ApplicationSettings
@@ -542,6 +544,10 @@ class Bridge(QObject):
     processes_failed = Signal(str)
     update_checked = Signal(object, int)
     update_failed = Signal(str, int, bool)
+    build_update_available = Signal(object)
+    build_update_progress = Signal(int)
+    build_update_done = Signal(object, str)
+    build_update_note = Signal(object)
     proxy_mode_applied = Signal(bool, bool, str, int, int)
     tun_mode_applied = Signal(bool, bool, str, int, int)
     gateway_mode_applied = Signal(bool, bool, str, int, int)
@@ -2983,6 +2989,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.storage.save_settings()
         self._scan_generation = 0; self._scan_cancel_event = threading.Event(); self._scan_results_by_domain: dict[str, ScanResult] = {}; self._scan_context = {}
         self._update_generation = 0; self._update_in_progress = False; self._latest_update: UpdateInfo | None = None
+        self._build_update_checking = False; self._build_update_info = None; self._build_update_dialog = None
         self._update_notification = None; self._update_notification_timer = None; self._update_notification_animation = None; self._pending_update_notification = None
         self._closing = False
         self._force_quit = False
@@ -3128,8 +3135,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             QTimer.singleShot(0, self.assistant_controller.enable)
         self._target_latency_timer = QTimer(self); self._target_latency_timer.setInterval(10000); self._target_latency_timer.timeout.connect(self._queue_target_latency_probe); self._target_latency_timer.start()
         QTimer.singleShot(300, self._queue_target_latency_probe)
-        QTimer.singleShot(1800, lambda: self.check_for_updates(manual=False))
-        self._update_poll_timer = QTimer(self); self._update_poll_timer.setInterval(12 * 3600 * 1000); self._update_poll_timer.timeout.connect(lambda: self.check_for_updates(manual=False)); self._update_poll_timer.start()
+        QTimer.singleShot(1800, lambda: self._check_build_update(manual=False))
+        self._update_poll_timer = QTimer(self); self._update_poll_timer.setInterval(12 * 3600 * 1000); self._update_poll_timer.timeout.connect(lambda: self._check_build_update(manual=False)); self._update_poll_timer.start()
 
     def _bind_text(self, widget, persian, english):
         widget.setProperty("i18nFa", persian)
@@ -3388,7 +3395,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         hero_copy.addLayout(actions)
         hero_layout.addLayout(hero_copy, 3)
         orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell"); orb_shell.setMinimumWidth(284); orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(18, 8, 18, 10); orb_layout.setSpacing(2)
-        self.orb = ConnectionOrb(); orb_caption = QLabel("NETWORK CORE"); self.orb_caption = orb_caption; orb_caption.setObjectName("orbCaption"); orb_caption.setAlignment(Qt.AlignCenter); orb_layout.addWidget(self.orb, alignment=Qt.AlignCenter); orb_layout.addWidget(orb_caption)
+        self.orb = _orbital_orb.OrbitalOrb(); orb_caption = QLabel("NETWORK CORE"); self.orb_caption = orb_caption; orb_caption.setObjectName("orbCaption"); orb_caption.setAlignment(Qt.AlignCenter); orb_layout.addWidget(self.orb, alignment=Qt.AlignCenter); orb_layout.addWidget(orb_caption)
         self.hero_card.orb = self.orb
         hero_layout.addWidget(orb_shell, 2, Qt.AlignCenter); root.addWidget(hero)
 
@@ -4367,7 +4374,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.update_versions = QLabel(self.tr(f"نصب‌شده: {ltr_isolate(__version__)}  •  آخرین نسخه: —", f"Installed: {__version__}  •  Latest: —")); self.update_versions.setObjectName("updateVersions")
         update_copy.addWidget(update_title); update_copy.addWidget(self.update_status); update_copy.addWidget(self.update_versions); update_layout.addLayout(update_copy, 1)
         update_actions = QVBoxLayout(); update_actions.setSpacing(7)
-        self.update_check_button = self._action_button("بررسی دوباره", "Check Again", "refresh", "secondaryAction"); self.update_check_button.clicked.connect(lambda: self.check_for_updates(manual=True))
+        self.update_check_button = self._action_button("بررسی دوباره", "Check Again", "refresh", "secondaryAction"); self.update_check_button.clicked.connect(lambda: self._check_build_update(manual=True))
         self.update_download_button = self._action_button("دریافت بروزرسانی", "Download Update", "download", "primaryAction"); self.update_download_button.setEnabled(False); self.update_download_button.clicked.connect(self._open_latest_update)
         update_actions.addWidget(self.update_check_button); update_actions.addWidget(self.update_download_button); update_layout.addLayout(update_actions); root.addWidget(self.update_card)
         info_grid = QGridLayout(); info_grid.setSpacing(14)
@@ -4386,7 +4393,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.assistant_warnings_toggle.toggled.connect(self._assistant_warnings_changed)
         self.assistant_replay_button.clicked.connect(self._replay_assistant_guide)
         self.bridge.engine_log.connect(self._append_log)
-        self.bridge.log.connect(self._append_log); self.bridge.state.connect(self._set_state); self.bridge.traffic.connect(self._set_traffic); self.bridge.target_latency.connect(self._target_latency_finished); self.bridge.maker_imported.connect(self._maker_import_finished); self.bridge.maker_batch.connect(self._maker_test_batch); self.bridge.maker_done.connect(self._maker_test_done); self.bridge.maker_failed.connect(self._maker_failed); self.bridge.scan_progress.connect(self._scan_progress); self.bridge.scan_done.connect(self._scan_done); self.bridge.scan_failed.connect(self._scan_failed); self.bridge.error.connect(self._handle_error); self.bridge.profiles_changed.connect(self.refresh_profiles); self.bridge.profile_pings_done.connect(self._profile_pings_finished); self.bridge.ip.connect(self._ip_checked); self.bridge.hint.connect(self._set_xray_hint); self.bridge.activity.connect(self.activity_bar.set_activity); self.bridge.processes.connect(self._populate_processes); self.bridge.processes_failed.connect(self._process_refresh_failed); self.bridge.update_checked.connect(self._update_checked); self.bridge.update_failed.connect(self._update_failed); self.bridge.proxy_mode_applied.connect(self._proxy_mode_apply_finished); self.bridge.tun_mode_applied.connect(self._tun_mode_apply_finished); self.bridge.gateway_mode_applied.connect(self._gateway_mode_apply_finished); self.bridge.gateway_runtime_state.connect(self._gateway_runtime_state_changed); self.bridge.gateway_devices_changed.connect(self._gateway_devices_updated); self.bridge.gateway_device_names_changed.connect(self._gateway_device_names_updated)
+        self.bridge.log.connect(self._append_log); self.bridge.state.connect(self._set_state); self.bridge.traffic.connect(self._set_traffic); self.bridge.target_latency.connect(self._target_latency_finished); self.bridge.maker_imported.connect(self._maker_import_finished); self.bridge.maker_batch.connect(self._maker_test_batch); self.bridge.maker_done.connect(self._maker_test_done); self.bridge.maker_failed.connect(self._maker_failed); self.bridge.scan_progress.connect(self._scan_progress); self.bridge.scan_done.connect(self._scan_done); self.bridge.scan_failed.connect(self._scan_failed); self.bridge.error.connect(self._handle_error); self.bridge.profiles_changed.connect(self.refresh_profiles); self.bridge.profile_pings_done.connect(self._profile_pings_finished); self.bridge.ip.connect(self._ip_checked); self.bridge.hint.connect(self._set_xray_hint); self.bridge.activity.connect(self.activity_bar.set_activity); self.bridge.processes.connect(self._populate_processes); self.bridge.processes_failed.connect(self._process_refresh_failed); self.bridge.update_checked.connect(self._update_checked); self.bridge.update_failed.connect(self._update_failed); self.bridge.build_update_available.connect(self._on_build_update_available); self.bridge.build_update_progress.connect(self._on_build_update_progress); self.bridge.build_update_done.connect(self._on_build_update_done); self.bridge.build_update_note.connect(self._on_build_update_note); self.bridge.proxy_mode_applied.connect(self._proxy_mode_apply_finished); self.bridge.tun_mode_applied.connect(self._tun_mode_apply_finished); self.bridge.gateway_mode_applied.connect(self._gateway_mode_apply_finished); self.bridge.gateway_runtime_state.connect(self._gateway_runtime_state_changed); self.bridge.gateway_devices_changed.connect(self._gateway_devices_updated); self.bridge.gateway_device_names_changed.connect(self._gateway_device_names_updated)
         self._traffic_timer = QTimer(self)
         self._traffic_timer.setInterval(1000)
         self._traffic_timer.timeout.connect(self._poll_traffic)
@@ -12044,6 +12051,110 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self._update_in_progress = False; self.update_check_button.setEnabled(True); self.update_status.setText(self.tr("بررسی بروزرسانی انجام نشد", "Update check could not be completed")); self.update_card.setProperty("state", "error"); _restyle(self.update_card)
         if manual: self.show_toast(message, "danger")
 
+    # -- public build-number auto-update (WS4, Android parity) -------------
+    def _check_build_update(self, manual=False):
+        """Check the public releases repo for a newer Windows build."""
+        if self._build_update_checking:
+            return
+        self._build_update_checking = True
+
+        def work():
+            from . import build_update
+
+            try:
+                latest = build_update.fetch_latest()
+            except Exception as error:
+                self.bridge.activity.emit(
+                    self.tr(f"بررسی بروزرسانی ناموفق بود: {error}", f"Update check failed: {error}"),
+                    "error", False)
+                self._build_update_checking = False
+                if manual:
+                    self.bridge.build_update_note.emit(("بررسی بروزرسانی ناموفق بود", "Update check failed", "danger"))
+                return
+            self._build_update_checking = False
+            if latest is None:
+                if manual:
+                    self.bridge.build_update_note.emit(("اطلاعات نسخه جدید در دسترس نیست", "No release information available", "warning"))
+                return
+            if not build_update.is_newer(latest):
+                if manual:
+                    self.bridge.build_update_note.emit(("برنامه به‌روز است", "The app is up to date", "success"))
+                return
+            self.bridge.build_update_available.emit(latest)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_build_update_note(self, note):
+        fa, en, kind = note
+        self.show_toast(self.tr(fa, en), kind)
+
+    def _on_build_update_available(self, build):
+        self._build_update_info = build
+        size_mb = build.size / (1024 * 1024)
+        message = self.tr(
+            f"نسخه جدید آماده است: {ltr_isolate(build.release_name)} (نصب فعلی: ساخت {ltr_isolate(str(_build_update.current_build_number()))}).\nحجم دانلود: {size_mb:.0f} مگابایت\n\nالان دانلود و نصب شود؟ برنامه برای تکمیل نصب بسته می‌شود.",
+            f"A new version is available: {build.release_name} (installed: build {_build_update.current_build_number()}).\nDownload size: {size_mb:.0f} MB\n\nDownload and install now? The app will close to finish installing.")
+        answer = QMessageBox.question(
+            self, self.tr("بروزرسانی جدید", "Update available"), message,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if answer == QMessageBox.Yes:
+            self._start_build_update_download(build)
+
+    def _start_build_update_download(self, build):
+        dialog = QProgressDialog(
+            self.tr("در حال دانلود بروزرسانی…", "Downloading update…"),
+            self.tr("لغو", "Cancel"), 0, 100, self)
+        dialog.setWindowTitle(self.tr("بروزرسانی", "Update"))
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setValue(0)
+        self._build_update_dialog = dialog
+        cancel = threading.Event()
+        dialog.canceled.connect(cancel.set)
+
+        def work():
+            from . import build_update
+
+            try:
+                path = build_update.download_setup(
+                    build, cancel,
+                    lambda received, total: self.bridge.build_update_progress.emit(
+                        int(received * 100 / total) if total else 0))
+            except Exception as error:
+                self.bridge.build_update_done.emit(None, str(error))
+                return
+            self.bridge.build_update_done.emit(str(path), "")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_build_update_progress(self, percent):
+        if self._build_update_dialog is not None:
+            self._build_update_dialog.setValue(int(percent))
+
+    def _on_build_update_done(self, path, error):
+        dialog, self._build_update_dialog = self._build_update_dialog, None
+        if dialog is not None:
+            dialog.close()
+        if error or not path:
+            if error != "Update download cancelled":
+                self.bridge.activity.emit(
+                    self.tr(f"دانلود بروزرسانی ناموفق بود: {error}", f"Update download failed: {error}"),
+                    "error", False)
+                self.show_toast(self.tr("دانلود بروزرسانی ناموفق بود", "Update download failed"), "danger")
+            return
+        from . import build_update
+
+        try:
+            build_update.launch_setup(Path(path))
+        except Exception as launch_error:
+            self.show_toast(self.tr(f"اجرای نصب‌کننده ناموفق بود: {launch_error}", f"Could not launch the installer: {launch_error}"), "danger")
+            return
+        self.bridge.activity.emit(
+            self.tr("نصب‌کننده بروزرسانی اجرا شد؛ برنامه بسته می‌شود.", "The update installer is running; the app will now close."),
+            "running", False)
+        self._force_quit = True
+        QApplication.quit()
+
     def _open_latest_update(self):
         url = self._latest_update.release_url if self._latest_update else str(self.storage.settings.get("latest_release_url", ""))
         from .app_config import UPDATE_REPOSITORY_URL
@@ -12878,9 +12989,9 @@ _ICON_TOKENS = {
     "chevronicon": str(ASSETS / "ui" / "chevron-down.svg").replace("\\", "/"),
 }
 
-# Dark Aurora is the import-time default; base_style() rebuilds the sheet
-# from _theme.AURORA_LIGHT when the theme mode flips to light.
-COLOR_TOKENS = {**_theme.AURORA_DARK, **_ICON_TOKENS}
+# Dark Orbital is the import-time default; base_style() rebuilds the sheet
+# from _theme.ORBITAL_LIGHT when the theme mode flips to light.
+COLOR_TOKENS = {**_theme.ORBITAL_DARK, **_ICON_TOKENS}
 
 _STYLE_TEMPLATE = """
 * { font-family: "Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"; font-size: 13px; color: $text; outline: 0; }
@@ -12930,7 +13041,7 @@ QPushButton#engineChip:hover { border-color: #2196f3; color: #dae2ff; }
 QPushButton#engineChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
 QPushButton#engineChip:focus { border-color: #00daf3; }
 
-QFrame#locationPanel, QFrame#latencyPanel { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
+QFrame#locationPanel, QFrame#latencyPanel { background: $card; border: 1px solid $border; border-radius: 28px; }
 QLabel#locationTitle, QLabel#latencyTitle { color: #dae2ff; font-size: 15px; font-weight: 700; }
 QLabel#locationProtectedPill { background: rgba(60,240,175,0.16); color: #3cf0af; border: 1px solid rgba(60,240,175,0.45); border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 QLabel#locationTile { background: rgba(10,24,54,0.55); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; color: #89919d; }
@@ -13502,7 +13613,7 @@ def _build_base_style(mode: str) -> str:
     Literal colours are remapped first (light mode only; dark is identity),
     then the mode's own tokens are substituted — tokens are never remapped.
     """
-    tokens = {**(_theme.AURORA_LIGHT if mode == "light" else _theme.AURORA_DARK), **_ICON_TOKENS}
+    tokens = {**_theme.aurora_palette(mode), **_ICON_TOKENS}
     css = _theme.aurora_map_css(_STYLE_TEMPLATE, mode)
     for _name, _value in sorted(tokens.items(), key=lambda item: -len(item[0])):
         css = css.replace(f"${_name}", _value)

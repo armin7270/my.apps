@@ -15,7 +15,7 @@ from ..pow.coordinator import _physical_uplink_mtu, detect_network
 from ..pow.kill_switch import VpnKillSwitch
 from ..pow.network_watch import NetworkNotifications
 from ..pow.psiphon import PsiphonProcess, find_helper
-from .carrier import DirectCancelled, DirectCarrier, NativeAttempt, ensure_active, loopback_port
+from .carrier import AetherAttempt, AetherCarrier, DirectCancelled, DirectCarrier, NativeAttempt, ensure_active, loopback_port
 from .country import start_country
 from .output import (
     DIRECT_MASK, DIRECT_NATIVE, DIRECT_XRAY, OwnedHelper, OutputError,
@@ -76,7 +76,7 @@ class _Route:
     dns_lab_port: int
     traffic: SessionTraffic
     is_chained: bool
-    carrier: NativeAttempt | None
+    carrier: NativeAttempt | AetherAttempt | None
     xray: OwnedHelper
     tun: OwnedHelper | None
     country: PsiphonProcess | None
@@ -117,7 +117,17 @@ class DirectCoordinator:
         self._proxy: WindowsProxy | None = None
         self._system_proxy_requested = False
         self._status = DirectStatus()
-        self._carrier = DirectCarrier(self.store, identity_path(pow_directory), _network_key, log)
+        self._pow_directory = Path(pow_directory)
+        # Primary carrier is the Aether session (Android build #75 parity);
+        # the legacy H2-only native carrier remains as fallback for installs
+        # where aether.exe is missing.
+        from ..pow.runner import find_aether_binary
+
+        self._aether_binary = find_aether_binary()
+        if self._aether_binary is not None:
+            self._carrier = AetherCarrier(self._pow_directory, log)
+        else:
+            self._carrier = DirectCarrier(self.store, identity_path(pow_directory), _network_key, log)
 
     @property
     def status(self) -> DirectStatus:
@@ -271,7 +281,8 @@ class DirectCoordinator:
                             psiphon = find_helper()
                             if psiphon is None:
                                 raise OutputError("Direct VPN protection requires the packaged Psiphon helper")
-                            guard = VpnKillSwitch(BIN / "uac-direct-guard.exe", DIRECT_NATIVE, psiphon,
+                            carrier_binary = self._aether_binary if self._aether_binary is not None else DIRECT_NATIVE
+                            guard = VpnKillSwitch(BIN / "uac-direct-guard.exe", carrier_binary, psiphon,
                                                   direct_helpers=(DIRECT_XRAY, DIRECT_MASK))
                             self._publish(protected=True)
                     allow = guard.set_tunnel if guard else lambda _allowed: None

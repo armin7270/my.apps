@@ -266,3 +266,120 @@ class DirectCarrier:
             self._store.save_verified("direct", attempt.network, attempt.selected_peer, attempt.config)
         if attempt.profile == "compatibility":
             self._store.save_compatibility_hint(attempt.network, attempt.selected_peer)
+
+
+# ---------------------------------------------------------------------------
+# Aether carrier (primary since the H2 connect-ip shape started being
+# rejected by the Cloudflare clean edge — same fix as Android build #75).
+#
+# Direct rides the Aether session core (the TIP PoW core) instead of the
+# H2-only uac-direct.exe helper: MASQUE-led auto ladder, no Psiphon layer,
+# the session SOCKS on 127.0.0.1:1826 is the hop the Direct Xray config
+# routes through. The PoW identity file is shared exactly as on mobile.
+# ---------------------------------------------------------------------------
+
+#: 1819-1821 belong to the PoW session/chain ports; 1826 is Direct's.
+DIRECT_AETHER_PORT = 1826
+
+
+class AetherAttempt:
+    """Attempt surface compatible with NativeAttempt for the coordinator."""
+
+    def __init__(self, process, protocol: str, config: dict) -> None:
+        self.port = DIRECT_AETHER_PORT
+        self.config = config
+        self.profile = f"aether_{protocol}"
+        self.network = ""
+        self.selected_peer: str | None = None
+        self._process = process
+
+    def running(self) -> bool:
+        return self._process.running
+
+    def close(self) -> None:
+        self._process.stop()
+
+
+class AetherCarrier:
+    """Starts the Aether session as Direct's carrier, transport by transport."""
+
+    def __init__(self, pow_directory: Path, log: Callable[[str], None]) -> None:
+        self._pow_directory = Path(pow_directory)
+        self._log = log
+
+    def start(self, settings: DirectSettings, cancel: threading.Event,
+              excluded_ip: str | None = None) -> AetherAttempt:
+        from dataclasses import replace as _replace
+
+        from ..pow.config import (
+            OUTER_AUTO, RECIPE_AUTO, candidates, outer_label, uses_mci_firewall,
+        )
+        from ..pow.store import PowStore
+
+        ensure_active(cancel)
+        if excluded_ip:
+            # The Aether session manages its own candidate set; there is no
+            # single carrier IP to exclude (same as Android build #75).
+            self._log(f"Direct Aether: retrying with a fresh session (previous peer {excluded_ip} unusable)")
+        snapshot = PowStore(self._pow_directory).snapshot()
+        # Direct always negotiates with the auto recipe/ladder; a PoW recipe
+        # pinned to MASQUE/H2 would reintroduce the dead H2 path.
+        forced = _replace(snapshot, outer_transport=OUTER_AUTO, link_recipe=RECIPE_AUTO).validated()
+        mci = uses_mci_firewall(forced)
+        ladder = ["masque"] + [p for p in candidates(forced, mci) if p != "masque"]
+        last_error: Exception | None = None
+        for protocol in ladder:
+            ensure_active(cancel)
+            try:
+                return self._start_session(protocol, forced, settings, mci, cancel)
+            except DirectCancelled:
+                raise
+            except CarrierError as error:
+                last_error = error
+                self._log(f"Direct Aether: {outer_label(protocol)} carrier did not come up ({error}); "
+                          "trying the next transport")
+        raise CarrierError(str(last_error) if last_error else "No WARP transport could start")
+
+    def _start_session(self, protocol: str, pow_settings, settings: DirectSettings,
+                       mci: bool, cancel: threading.Event) -> AetherAttempt:
+        from ..pow.config import SCAN_THOROUGH, SCAN_TURBO, chain_outer_json, outer_label
+        from ..pow.runner import AetherProcess, prepare_identity
+
+        label = outer_label(protocol)
+        scan = SCAN_THOROUGH if protocol == "masque" else SCAN_TURBO
+        if protocol == "masque":
+            budget_ms = max(STARTUP_BUDGET[settings.scan_mode], 90) * 1000
+        elif protocol == "gool":
+            budget_ms = 40_000
+        else:
+            budget_ms = 30_000
+        self._log(f"Direct Aether startup: transport={label} scan={scan} budget_ms={budget_ms}")
+        try:
+            prepare_identity(self._pow_directory, pow_settings, protocol,
+                             on_log=self._log, stop=cancel)
+        except Exception as error:
+            ensure_active(cancel)
+            raise CarrierError(f"{label} identity preparation failed: {error}") from error
+        ensure_active(cancel)
+        payload = json.loads(chain_outer_json(self._pow_directory, protocol, pow_settings,
+                                              scan_mode=scan, mci=mci))
+        payload["listen"] = f"127.0.0.1:{DIRECT_AETHER_PORT}"
+        process = AetherProcess(on_log=self._log)
+        started_at = time.monotonic()
+        try:
+            process.start(json.dumps(payload))
+        except Exception as error:
+            raise CarrierError(f"{label} session could not start: {error}") from error
+        if process.wait_ready(DIRECT_AETHER_PORT, budget_ms, cancel):
+            ensure_active(cancel)
+            elapsed_ms = int((time.monotonic() - started_at) * 1000)
+            self._log(f"Direct Aether ready: transport={label} elapsed_ms={elapsed_ms}")
+            return AetherAttempt(process, protocol, payload)
+        detail = process.exit_detail()
+        process.stop()
+        ensure_active(cancel)
+        raise CarrierError(f"{label} carrier did not become ready within {budget_ms // 1000}s: {detail}")
+
+    def remember_verified(self, attempt: AetherAttempt) -> None:
+        # The Aether session keeps its own path memory (same as Android).
+        return None
