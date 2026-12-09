@@ -38,6 +38,17 @@ internal val RubikFontFamily = FontFamily(
 )
 
 /**
+ * Reddit Mono (Google Fonts, OFL) — the Orbital Glass design's telemetry
+ * face for IP addresses, session timers and ping values (tabular digits).
+ * Latin/digits only; never applied to Persian text.
+ */
+internal val TelemetryMonoFamily = FontFamily(
+    Font(R.font.reddit_mono_regular, FontWeight.Normal),
+    Font(R.font.reddit_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.reddit_mono_semibold, FontWeight.Bold),
+)
+
+/**
  * Aurora type scale (DESIGN.md): Rubik display/headline/title, body in
  * the platform default family (Open Sans approximated by Roboto).
  * Letter-spacing follows the design's em tracking — negative on
@@ -405,6 +416,63 @@ private val AuroraLightPalette = UacPalette(
     glassFill = TipsTopBrandColors.AuroraGlassLight,
 )
 
+/**
+ * ORBITAL GLASS palettes (Stitch Concept A, chosen 2026-12-09): the Liquid
+ * Glass design system tokens verbatim — state colors connected #00E0B4,
+ * connecting #FFBA4B, disconnected #9A7B86; glass fills white 8% (dark) /
+ * 68% (light); navy containers #0F1A37 / #1B284B.
+ */
+private val OrbitalPalette = UacPalette(
+    neon = false,
+    backgroundTop = Color(0xFF06122F),
+    backgroundMiddle = Color(0xFF0F1A37),
+    backgroundBottom = Color(0xFF040C22),
+    surface = Color(0xFF0F1A37),
+    disconnected = Color(0xFF9A7B86),
+    connecting = Color(0xFFFFBA4B),
+    connected = Color(0xFF00E0B4),
+    disconnecting = Color(0xFFFFBA4B),
+    error = Color(0xFFFF897D),
+    textPrimary = Color(0xFFEEF0FF),
+    textSecondary = Color(0xFFBBC5EB),
+    cardBorder = Color(0x47FFFFFF),
+    divider = Color(0xFF3B4665),
+    buttonCenter = Color(0xFF0F1A37),
+    buttonEdge = Color(0xFF040C22),
+    buttonInnerRing = Color(0xFF63B0FF),
+    neonMagenta = Color(0xFFFF7EB3),
+    neonCyan = Color(0xFF00DAF3),
+    neonViolet = Color(0xFFB39CFF),
+    settingsSurface = Color(0xF20F1A37),
+    glassFill = Color(0x14FFFFFF),
+)
+
+private val OrbitalLightPalette = UacPalette(
+    neon = false,
+    light = true,
+    backgroundTop = Color(0xFFEFF5FF),
+    backgroundMiddle = Color(0xFFF5F9FF),
+    backgroundBottom = Color(0xFFDCE6F8),
+    surface = Color.White,
+    disconnected = Color(0xFF9A7B86),
+    connecting = Color(0xFFDD8A00),
+    connected = Color(0xFF009E7E),
+    disconnecting = Color(0xFFDD8A00),
+    error = Color(0xFFBA1A1A),
+    textPrimary = Color(0xFF0F1A37),
+    textSecondary = Color(0xFF3B4665),
+    cardBorder = Color(0xD9FFFFFF),
+    divider = Color(0xFFBBC5EB),
+    buttonCenter = Color(0xBFFFFFFF),
+    buttonEdge = Color(0xFFDCE6F8),
+    buttonInnerRing = Color(0xFF0061A4),
+    neonMagenta = Color(0xFFFF7EB3),
+    neonCyan = Color(0xFF00DAF3),
+    neonViolet = Color(0xFF4F00D0),
+    settingsSurface = Color(0xF2FFFFFF),
+    glassFill = Color(0xADFFFFFF),
+)
+
 private val NeonPalette = UacPalette(
     neon = true,
     backgroundTop = Color(0xFF07010F),
@@ -460,6 +528,8 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
     // so user-saved Neon page colors can never replace the glass fills.
     if (theme == AppTheme.AURORA && UacThemeState.isLightEffective()) return AuroraLightPalette
     if (theme == AppTheme.AURORA) return AuroraPalette
+    if (theme == AppTheme.ORBITAL && UacThemeState.isLightEffective()) return OrbitalLightPalette
+    if (theme == AppTheme.ORBITAL) return OrbitalPalette
     // Aurora Vivid fusion: Vivid's own lavender -> sky -> pink colors,
     // with the matching Aurora palette's glass fill so every panel gets
     // the Aurora glass treatment. Early return like AURORA, so custom
@@ -477,6 +547,7 @@ internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme
         AppTheme.SOLARIS -> SolarisPalette
         AppTheme.VIVID -> VividPalette
         AppTheme.AURORA -> AuroraPalette
+        AppTheme.ORBITAL -> OrbitalPalette
     }
     val custom = tokens?.pageColors ?: return base
     return base.copy(
@@ -574,7 +645,7 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
     UacThemeState.systemDark = isSystemInDarkTheme()
     val palette = UacThemeState.palette
     // Aurora-only typography; every other style keeps the M3 default.
-    val typography = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) AuroraTypography else Typography()
+    val typography = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)) AuroraTypography else Typography()
     // Phase 3: light palette -> Material light scheme with the same brand accents.
     if (palette.light) {
         val lightScheme = lightColorScheme(

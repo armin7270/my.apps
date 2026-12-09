@@ -877,7 +877,7 @@ private fun HomeScreenContent(
     val showGuide = guideStep != null && guideTarget?.isAttached == true
     val guideSession = guideStep?.takeIf { showGuide }?.let { HomeGuideSession(it, gotItFocus) }
     val neonHome = styleTokens()
-    val auroraHome = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
+    val auroraHome = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)
 
     CompositionLocalProvider(
         LocalHomeGuideActive provides showGuide,

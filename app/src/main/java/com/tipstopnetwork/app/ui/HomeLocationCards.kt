@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -64,8 +65,11 @@ import com.tipstopnetwork.app.engine.pow.PowLiveExit
 import com.tipstopnetwork.app.engine.tor.TorEngineStore
 import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.profiles.ProxyProfile
+import com.tipstopnetwork.app.ui.theme.AppTheme
 import com.tipstopnetwork.app.ui.theme.GlassSurface
+import com.tipstopnetwork.app.ui.theme.TelemetryMonoFamily
 import com.tipstopnetwork.app.ui.theme.UacColors
+import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.vpn.ExitIpInfo
 import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.ExitIpInfoState
@@ -98,6 +102,11 @@ import kotlinx.coroutines.withContext
  * library). When tiles or coordinates are unavailable the card degrades to a
  * stylised Aurora gradient grid, so it never blocks the home screen offline.
  */
+
+/** Orbital Glass renders telemetry (timer, exit IP, ping) in Reddit Mono. */
+@Composable
+private fun telemetryFont(): FontFamily? =
+    if (UacThemeState.theme == AppTheme.ORBITAL) TelemetryMonoFamily else null
 
 private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isPow -> "TIP PoW"
@@ -389,6 +398,7 @@ private fun MyLocationCard(
                             color = UacColors.NeonCyan,
                             fontSize = 12.sp,
                             maxLines = 1,
+                            fontFamily = telemetryFont(),
                         )
                         IconButton(
                             onClick = {
@@ -625,6 +635,7 @@ private fun LatencyCard(state: ConnectionState, engineName: String) {
                     color = if (last != null) qualityColor else UacColors.TextSecondary,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = telemetryFont(),
                 )
                 Spacer(Modifier.weight(1f))
                 Button(
@@ -763,6 +774,7 @@ private fun SessionGatewayRow(state: ConnectionState, info: ExitIpInfo?) {
                     color = UacColors.TextPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = telemetryFont(),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(

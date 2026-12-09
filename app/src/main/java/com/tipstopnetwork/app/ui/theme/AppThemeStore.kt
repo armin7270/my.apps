@@ -15,6 +15,7 @@ enum class AppTheme {
     SOLARIS,
     VIVID,
     AURORA,
+    ORBITAL,
 }
 
 /**
@@ -53,7 +54,11 @@ class AppThemeStore private constructor(context: Context) {
     fun set(theme: AppTheme) {
         // Aurora and the Aurora-Vivid fusion are the only styles; coerce
         // any legacy caller (e.g. backup restore) to Aurora.
-        val effective = if (theme == AppTheme.VIVID) AppTheme.VIVID else AppTheme.AURORA
+        val effective = when (theme) {
+            AppTheme.VIVID -> AppTheme.VIVID
+            AppTheme.ORBITAL -> AppTheme.ORBITAL
+            else -> AppTheme.AURORA
+        }
         prefs.edit().putString(KEY, effective.name).remove(SAVED_ID).apply()
         applySelection(effective, null)
     }
@@ -109,6 +114,7 @@ class AppThemeStore private constructor(context: Context) {
             AppTheme.HIDDIFY -> Unit
             AppTheme.VIVID -> Unit
             AppTheme.AURORA -> Unit
+            AppTheme.ORBITAL -> Unit
         }
         mutable.value = theme
         mutableSelectedId.value = saved?.id
@@ -138,7 +144,11 @@ class AppThemeStore private constructor(context: Context) {
         // ("Aurora Vivid" — Armin's own theme, restored 2026-12-08). Any
         // other stored value (the retired styles) resolves to Aurora.
         val stored = prefs.getString(KEY, AppTheme.AURORA.name)
-        return if (stored == AppTheme.VIVID.name) AppTheme.VIVID else AppTheme.AURORA
+        return when (stored) {
+            AppTheme.VIVID.name -> AppTheme.VIVID
+            AppTheme.ORBITAL.name -> AppTheme.ORBITAL
+            else -> AppTheme.AURORA
+        }
     }
 
     private fun readMode(): ThemeMode {

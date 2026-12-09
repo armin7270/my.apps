@@ -599,6 +599,7 @@ internal fun styleTokens(theme: AppTheme = UacThemeState.theme): NeonTokens? = w
     AppTheme.HIDDIFY -> null
     AppTheme.VIVID -> null
     AppTheme.AURORA -> null
+    AppTheme.ORBITAL -> null
 }
 
 internal fun neonSize(compact: Boolean, regular: Float, compactValue: Float, tuned: Float): Float {

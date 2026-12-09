@@ -1489,7 +1489,7 @@ private fun AppThemeStyleSettingsRow() {
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (item in listOf(AppTheme.AURORA, AppTheme.VIVID)) {
+            for (item in listOf(AppTheme.AURORA, AppTheme.VIVID, AppTheme.ORBITAL)) {
                 val selected = theme == item
                 Box(
                     modifier = Modifier
@@ -1513,6 +1513,7 @@ private fun AppThemeStyleSettingsRow() {
                         when (item) {
                             AppTheme.AURORA -> homeText("Aurora", "شفق قطبی")
                             AppTheme.VIVID -> homeText("Aurora Vivid", "شفق رنگی")
+                            AppTheme.ORBITAL -> homeText("Orbital Glass", "شیشه مداری")
                             else -> item.name
                         },
                         color = if (selected) Color.White else UacColors.TextPrimary,

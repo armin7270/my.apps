@@ -116,7 +116,7 @@ fun TipsTopGlassButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(percent = 50)
-    val aurora = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
+    val aurora = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)
     // Liquid Glass: translucent blue -> cyan gradient fill.
     val fill = Brush.linearGradient(
         listOf(
@@ -174,7 +174,7 @@ fun TipsTopGlassButton(
             text = text,
             // Aurora glass is light in light mode: white text would vanish,
             // so the label follows the palette text color there.
-            color = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) UacColors.TextPrimary else Color.White,
+            color = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)) UacColors.TextPrimary else Color.White,
             fontWeight = FontWeight.SemiBold,
         )
     }
