@@ -221,7 +221,10 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         // get a third slot (FoxyPathPlan).
         val pick: List<Pair<ProxyCandidate, FoxyPingResult>> = when (method) {
             AntiFilterMethod.CLEAN_IP -> cleanEdges(ranked, netKey)
-            else -> FoxyPathPlan.pickServers(usable.map { it.second }).map { usable[it] }
+            else -> FoxyPathPlan.pickServers(
+                usable.map { it.second },
+                wide = method == AntiFilterMethod.PLAIN,
+            ).map { usable[it] }
         }
         for ((candidate, ping) in pick) {
             val perServer = mutableListOf<Pair<Int, FoxyPathResult>>()

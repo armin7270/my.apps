@@ -177,7 +177,9 @@ fun MainScreen(
     var homeConfigsVisible by remember { mutableStateOf(false) }
     var homeTorCountriesVisible by remember { mutableStateOf(false) }
     var homePowCountriesVisible by remember { mutableStateOf(false) }
-    var directOptionsUnlocked by rememberSaveable { mutableStateOf(false) }
+    // Direct's location/profile options used to sit behind an unlock gate that
+    // was effectively invisible; they are simply available now.
+    var directOptionsUnlocked by rememberSaveable { mutableStateOf(true) }
     var homeConfigsLibrary by remember { mutableStateOf(profileStore.snapshot()) }
     var homeConfigLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }

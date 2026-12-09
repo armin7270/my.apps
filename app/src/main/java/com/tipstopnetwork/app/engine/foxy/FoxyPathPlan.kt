@@ -7,10 +7,19 @@ internal object FoxyPathPlan {
      * then one more edge that only answered TCP or QUIC. With no TLS edge at all, up to two of
      * the others.
      */
-    fun pickServers(ranked: List<FoxyPingResult>): List<Int> {
+    fun pickServers(ranked: List<FoxyPingResult>, wide: Boolean = false): List<Int> {
+        // Distinct edge addresses first: several countries can share one anycast
+        // address, and re-trying the same address under another flag is waste.
         val tls = ranked.indices.filter { ranked[it].reachable }
+            .distinctBy { ranked[it].address ?: ranked[it].host }
         val rest = ranked.indices.filter { !ranked[it].reachable && ranked[it].answered }
-        return if (tls.isEmpty()) rest.take(2) else tls.take(2) + rest.take(1)
+            .distinctBy { ranked[it].address ?: ranked[it].host }
+        return if (wide) {
+            // Last full-strength step: sweep more distinct edges before giving up.
+            if (tls.isEmpty()) rest.take(6) else tls.take(4) + rest.take(2)
+        } else {
+            if (tls.isEmpty()) rest.take(2) else tls.take(2) + rest.take(1)
+        }
     }
 
     /**
