@@ -27,6 +27,14 @@ val fixedKeystorePath = providers.environmentVariable("KEYSTORE_PATH").orNull
     ?.takeIf { it.isNotBlank() }
 val fixedSigningAvailable = fixedKeystorePath != null
 
+// Real versioning (Armin, 2026-12-10): every CI build takes the workflow
+// run number as its versionCode and "2.0.<run>" as versionName, so builds
+// are distinguishable and Android treats each one as a true upgrade.
+// Before this, every build shipped as versionCode 1 / "1.0.0".
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+val appVersionCode = if (ciRunNumber > 1) ciRunNumber else 1
+val appVersionName = if (ciRunNumber > 0) "2.0.$ciRunNumber" else "2.0.0-dev"
+
 val gpsMockTest = providers.gradleProperty("uacGpsMockTest").orNull == "true"
 if (gpsMockTest) {
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("gps-mock-test/app"))
@@ -42,8 +50,8 @@ android {
         applicationId = "com.tipstopnetwork.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         buildConfigField("boolean", "TV_MODE", "false")
         buildConfigField("boolean", "GPS_MOCK_TEST", "false")
