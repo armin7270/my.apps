@@ -66,7 +66,7 @@ jobs:
           export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so' 2>/dev/null | head -n 1)")"
           echo "LIBCLANG_PATH=$LIBCLANG_PATH"
           cd "$RUNNER_TEMP/blackdey/core"
-          ./build-android.sh -Core Direct -Abi arm64-v8a -Api 24
+          bash ./build-android.sh -Core Direct -Abi arm64-v8a -Api 24
           ls -l "$RUNNER_TEMP/blackdey/app/src/main/jniLibs/arm64-v8a/libDirect.so"
           sha256sum "$RUNNER_TEMP/blackdey/app/src/main/jniLibs/arm64-v8a/libDirect.so"
 
