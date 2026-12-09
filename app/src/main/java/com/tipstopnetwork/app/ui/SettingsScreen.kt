@@ -329,6 +329,7 @@ internal fun SettingsScreen(
                         )
                     }
                     AutoConnectSettingsRow(showDivider = true)
+                    AutoReconnectSettingsRow(showDivider = true)
                     LanShareSettingsRow(showDivider = true)
                     QuicBlockSettingsRow(showDivider = true)
                     IranDirectSettingsRow(showDivider = true)
@@ -716,6 +717,27 @@ private fun AutoConnectSettingsRow(showDivider: Boolean) {
 }
 
 @Composable
+private fun AutoReconnectSettingsRow(showDivider: Boolean) {
+    val context = LocalContext.current
+    val store = remember(context) { NetworkGuardStore.get(context) }
+    val settings by store.settings.collectAsStateWithLifecycle()
+    SettingsToggleRow(
+        icon = Icons.Outlined.Autorenew,
+        title = homeText("Auto reconnect after disconnect", "اتصال مجدد خودکار پس از قطع شدن"),
+        summary = if (settings.autoReconnect) homeText("On", "روشن") else homeText("Off", "خاموش"),
+        enabled = settings.autoReconnect,
+        help = homeText(
+            "When the connection drops or fails, the app retries on its own with backoff (up to 8 attempts). Disconnecting manually never triggers it.",
+            "اگر اتصال قطع شود یا برقرار نشود، برنامه خودش با فاصلهٔ زمانی دوباره تلاش می‌کند (تا ۸ بار). قطع کردن دستی هرگز باعث اتصال مجدد نمی‌شود.",
+        ),
+        showDivider = showDivider,
+        onCheckedChange = { checked ->
+            store.setAutoReconnect(checked)
+        },
+    )
+}
+
+@Composable
 private fun LanShareSettingsRow(showDivider: Boolean) {
     val context = LocalContext.current
     val store = remember(context) { NetworkGuardStore.get(context) }
@@ -866,13 +888,25 @@ private fun IranDirectSettingsRow(showDivider: Boolean) {
                 SimpleDateFormat("d MMM", if (isPersian) Locale("fa") else Locale.US)
                     .format(Date(st.updatedAtMs))
             }.getOrNull()
-            when {
+            val base = when {
                 st.tag.startsWith("latest@") && day != null ->
                     pick("Updated · $day", "به‌روز · $day")
                 day != null ->
                     pick("Ready · $day", "آماده · $day")
                 else ->
                     pick("Ready", "آماده")
+            }
+            // The downloaded geosite data lives in its own database, not in the
+            // manual "my direct domains" list — surface the loaded count here so
+            // a successful update is visible.
+            val count = runCatching { DomesticDirect.suffixSnapshot().size }.getOrDefault(0)
+            if (count > 0) {
+                val formatted = String.format(
+                    if (isPersian) Locale("fa") else Locale.US, "%,d", count,
+                )
+                "$base · ${pick("$formatted domains", "$formatted دامنه")}"
+            } else {
+                base
             }
         }
     }

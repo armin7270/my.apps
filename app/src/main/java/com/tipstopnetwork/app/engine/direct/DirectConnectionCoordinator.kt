@@ -379,7 +379,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         DirectPhase.CONNECTED, 100,
         when {
             exitCountryCode.isNotEmpty() -> "WireGuard over Direct · verified exit $exitCountryCode"
-            exitSocksPort != null -> "WireGuard over Direct · data verified"
+            exitSocksPort != null -> "Direct carrier · data verified"
             else -> "Direct · HTTPS reachability verified"
         },
         usingWireGuard = exitSocksPort != null,

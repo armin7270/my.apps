@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class NetworkGuardSettings(
     val killSwitch: Boolean = false,
     val autoConnect: Boolean = false,
+    val autoReconnect: Boolean = true,
     val lanShare: Boolean = false,
     val dnsSinkhole: Boolean = true,
     val webRtcBlock: Boolean = true,
@@ -39,6 +40,12 @@ class NetworkGuardStore private constructor(context: Context) {
     @Synchronized
     fun setAutoConnect(enabled: Boolean) {
         persist(mutableSettings.value.copy(autoConnect = enabled))
+        if (enabled) clearUserStopped()
+    }
+
+    @Synchronized
+    fun setAutoReconnect(enabled: Boolean) {
+        persist(mutableSettings.value.copy(autoReconnect = enabled))
         if (enabled) clearUserStopped()
     }
 
@@ -92,6 +99,7 @@ class NetworkGuardStore private constructor(context: Context) {
     private fun read(): NetworkGuardSettings = NetworkGuardSettings(
         killSwitch = prefs.getBoolean(KEY_KILL_SWITCH, false),
         autoConnect = prefs.getBoolean(KEY_AUTO_CONNECT, false),
+        autoReconnect = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
         lanShare = prefs.getBoolean(KEY_LAN_SHARE, false),
         dnsSinkhole = prefs.getBoolean(KEY_DNS_SINKHOLE, true),
         webRtcBlock = prefs.getBoolean(KEY_WEBRTC_BLOCK, true),
@@ -108,6 +116,7 @@ class NetworkGuardStore private constructor(context: Context) {
         prefs.edit()
             .putBoolean(KEY_KILL_SWITCH, value.killSwitch)
             .putBoolean(KEY_AUTO_CONNECT, value.autoConnect)
+            .putBoolean(KEY_AUTO_RECONNECT, value.autoReconnect)
             .putBoolean(KEY_LAN_SHARE, value.lanShare)
             .putString(KEY_LAN_MODE, value.lanShareMode.id)
             .putInt(KEY_LAN_PORT, value.lanSharePort)
@@ -124,6 +133,7 @@ class NetworkGuardStore private constructor(context: Context) {
         private const val PREFS = "network_guard_v1"
         private const val KEY_KILL_SWITCH = "kill_switch"
         private const val KEY_AUTO_CONNECT = "auto_connect"
+        private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_LAN_SHARE = "lan_share"
         private const val KEY_LAN_MODE = "lan_share_mode"
         private const val KEY_LAN_PORT = "lan_share_port"

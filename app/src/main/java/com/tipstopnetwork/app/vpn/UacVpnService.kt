@@ -2722,6 +2722,10 @@ class UacVpnService : VpnService() {
             NetworkGuardStore.setBlocking(true)
             runCatching { updateKillSwitchNotification() }
             maybeScheduleAutoReconnect()
+        } else if (maybeScheduleAutoReconnect()) {
+            // Auto-reconnect is armed: stay in the foreground so the scheduled
+            // retry can run; the failure notification tells the user.
+            runCatching { updateFailureNotification() }
         } else {
             runCatching { updateFailureNotification() }
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -2729,23 +2733,25 @@ class UacVpnService : VpnService() {
         }
     }
 
-    private fun maybeScheduleAutoReconnect() {
+    /** Returns true when a reconnect attempt was scheduled. */
+    private fun maybeScheduleAutoReconnect(): Boolean {
         autoReconnectJob?.cancel()
-        if (!networkGuardStore.snapshot().autoConnect) return
-        if (NetworkGuardStore.userStoppedThisProcess) return
-        if (autoReconnectAttempts >= 8) return
+        if (!networkGuardStore.snapshot().autoReconnect) return false
+        if (NetworkGuardStore.userStoppedThisProcess) return false
+        if (autoReconnectAttempts >= 8) return false
         val delayMs = (3_000L * (1L shl autoReconnectAttempts.coerceAtMost(4))).coerceAtMost(60_000L)
         autoReconnectAttempts += 1
         val job = serviceScope.launch {
             delay(delayMs)
             if (resourcesActive || connectJob?.isActive == true) return@launch
-            if (!networkGuardStore.snapshot().autoConnect) return@launch
+            if (!networkGuardStore.snapshot().autoReconnect) return@launch
             if (NetworkGuardStore.userStoppedThisProcess) return@launch
             val state = ConnectionStateStore.state.value
             if (state != ConnectionState.ERROR && state != ConnectionState.DISCONNECTED) return@launch
             requestConnect()
         }
         autoReconnectJob = job
+        return true
     }
 
     private fun onSessionUp() {
