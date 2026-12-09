@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.VpnService
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.pow.PowCoreConfig
-import com.tipstopnetwork.app.engine.pow.PowIdentityStatus
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.vpn.NetworkFingerprint
@@ -51,12 +50,19 @@ internal class DirectWireGuard(private val service: VpnService) {
             ) {
                 throw error
             }
-            val dropped = PowIdentityStatus.forget(service)
+            // The poisoned state lives in Direct's OWN identity files: the
+            // native core loads carrier.toml (MASQUE account + certificate)
+            // as-is when present and never re-checks it on a personal account,
+            // so one bad enrollment fails every connect forever. Drop both
+            // identity files so the retry re-provisions from scratch.
+            val directory = File(service.filesDir, "direct-wireguard")
+            val masqueDropped = File(directory, "carrier.toml").let { it.isFile && it.delete() }
+            val wgDropped = File(directory, "wireguard.toml").let { it.isFile && it.delete() }
             AppLogRepository.warning(
                 LogSource.XRAY,
-                "UAC Direct: MASQUE startup failed on all candidates; saved identity dropped=$dropped, retrying with a fresh enrollment",
+                "UAC Direct: MASQUE startup failed on all candidates; saved carrier identity dropped=$masqueDropped/$wgDropped, retrying with a fresh enrollment",
             )
-            if (!dropped) throw error
+            if (!masqueDropped && !wgDropped) throw error
             startDirectH2WithFallback(
                 allowRetry = fragment,
                 startPrimary = { startCacheFirst(settings) },
