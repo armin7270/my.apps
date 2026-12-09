@@ -722,7 +722,7 @@ private fun AutoReconnectSettingsRow(showDivider: Boolean) {
     val store = remember(context) { NetworkGuardStore.get(context) }
     val settings by store.settings.collectAsStateWithLifecycle()
     SettingsToggleRow(
-        icon = Icons.Outlined.Autorenew,
+        icon = Icons.Outlined.Refresh,
         title = homeText("Auto reconnect after disconnect", "اتصال مجدد خودکار پس از قطع شدن"),
         summary = if (settings.autoReconnect) homeText("On", "روشن") else homeText("Off", "خاموش"),
         enabled = settings.autoReconnect,
