@@ -133,10 +133,10 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         val tried = mutableListOf<FoxyPathResult>()
         var winner: Session? = null
         var winnerMethod = AntiFilterMethod.PLAIN
-        for (step in steps) {
+        for ((stepIndex, step) in steps.withIndex()) {
             coroutineContext.ensureActive()
             val found = withTimeoutOrNull(step.timeoutMs) {
-                tryMethod(step.method, ranked, usable, versions, pass, port, proxyMode, iranRuleSet, netKey, tried)
+                tryMethod(step.method, ranked, usable, versions, pass, port, proxyMode, iranRuleSet, netKey, tried, offset = stepIndex * 2)
             }
             if (found != null) {
                 winner = found
@@ -216,6 +216,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         iranRuleSet: String?,
         netKey: String,
         tried: MutableList<FoxyPathResult>,
+        offset: Int = 0,
     ): Session? {
         // Two TLS-reachable edges when there are any; edges whose TLS handshake was reset only
         // get a third slot (FoxyPathPlan).
@@ -224,6 +225,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
             else -> FoxyPathPlan.pickServers(
                 usable.map { it.second },
                 wide = method == AntiFilterMethod.PLAIN,
+                offset = offset,
             ).map { usable[it] }
         }
         for ((candidate, ping) in pick) {

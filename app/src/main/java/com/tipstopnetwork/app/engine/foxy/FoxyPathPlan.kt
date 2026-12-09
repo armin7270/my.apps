@@ -7,18 +7,30 @@ internal object FoxyPathPlan {
      * then one more edge that only answered TCP or QUIC. With no TLS edge at all, up to two of
      * the others.
      */
-    fun pickServers(ranked: List<FoxyPingResult>, wide: Boolean = false): List<Int> {
-        // Distinct edge addresses first: several countries can share one anycast
-        // address, and re-trying the same address under another flag is waste.
+    fun pickServers(ranked: List<FoxyPingResult>, wide: Boolean = false, offset: Int = 0): List<Int> {
+        // Distinct edges first: several countries can share one anycast address,
+        // and re-trying the same address under another flag is waste. Distinct
+        // by HOST as well as address: each Mozilla hostname is a different SNI,
+        // and an SNI-based filter kills one name while a sibling may pass.
         val tls = ranked.indices.filter { ranked[it].reachable }
-            .distinctBy { ranked[it].address ?: ranked[it].host }
+            .distinctBy { ranked[it].host }
         val rest = ranked.indices.filter { !ranked[it].reachable && ranked[it].answered }
-            .distinctBy { ranked[it].address ?: ranked[it].host }
+            .distinctBy { ranked[it].host }
+        // Each anti-filter method starts at a different point of the list, so
+        // four methods sweep up to a dozen distinct hostnames instead of all
+        // burning their budget on the same first (dead) edge.
+        fun <T> List<T>.rotated(n: Int): List<T> {
+            if (size <= 1) return this
+            val k = ((n % size) + size) % size
+            return drop(k) + take(k)
+        }
+        val tlsR = tls.rotated(offset)
+        val restR = rest.rotated(offset)
         return if (wide) {
             // Last full-strength step: sweep more distinct edges before giving up.
-            if (tls.isEmpty()) rest.take(6) else tls.take(4) + rest.take(2)
+            if (tlsR.isEmpty()) restR.take(6) else tlsR.take(4) + restR.take(2)
         } else {
-            if (tls.isEmpty()) rest.take(2) else tls.take(2) + rest.take(1)
+            if (tlsR.isEmpty()) restR.take(2) else tlsR.take(2) + restR.take(1)
         }
     }
 
