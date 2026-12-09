@@ -168,8 +168,9 @@ Write-Host "uac-psiphon.exe ready ($psiphonRevision, $((Get-Item $psiphonExe).Le
 & (Join-Path $PSScriptRoot 'tools/build-pow-guard.ps1') -Destination (Join-Path $bin 'uac-direct-guard.exe')
 
 # --- Extra engines (Blackdey parity): Tor + WebTunnel -----------------------
-# Tor Expert Bundle 16.0.3, the same pin as the other TipsTopNetwork builds.
-$torVersion = '16.0.3'
+# Tor Expert Bundle 16.0.4 (16.0.3 was removed from dist.torproject.org
+# when 16.0.4 shipped on 2026-12-08 — the old pin 404s and broke CI).
+$torVersion = '16.0.4'
 $torExe = Join-Path $bin 'tor.exe'
 $lyrebirdExe = Join-Path $bin 'lyrebird.exe'
 if (-not (Test-Path $torExe) -or -not (Test-Path $lyrebirdExe)) {
