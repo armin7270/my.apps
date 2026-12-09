@@ -1,0 +1,11 @@
+--- a/core/aether/src/main.rs
++++ b/core/aether/src/main.rs
+@@ -1604,7 +1604,7 @@
+     Exhausted,
+ }
+ 
+-fn saved_h2_config(identity: &account::Identity, peer: SocketAddr) -> masque_h2::H2TunnelConfig {
++pub fn saved_h2_config(identity: &account::Identity, peer: SocketAddr) -> masque_h2::H2TunnelConfig {
+     masque_h2::H2TunnelConfig {
+         peer,
+         sni: consts::L4_CONNECT_SNI.to_string(),

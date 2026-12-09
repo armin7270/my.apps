@@ -1,0 +1,36 @@
+--- a/core/direct/src/route.rs
++++ b/core/direct/src/route.rs
+@@ -6,8 +6,9 @@
+ use route_support::direct_support::{
+     apply_runtime_options, certificate_retry_peers, connect_tcp, direct_range_peers, establish_wg,
+     join_outcome, load_clean_h2, load_or_provision_masque, load_or_provision_warp, mark_ready,
+-    masque_config_path, masque_scan_peers, open_scan_carrier, record_log, remember_clean_h2, serve,
+-    unique_scan_peers, use_extended_connect, warp_config_path, Carrier, CarrierStartupStage,
++    masque_config_path, masque_scan_peers, open_scan_carrier, record_log, remember_clean_h2,
++    saved_h2_config, serve, unique_scan_peers, use_extended_connect, verify_h2_extended,
++    warp_config_path, Carrier, CarrierStartupStage,
+     CarrierStartupTrace, ForwarderGuard, INNER_MTU, MASQUE_SEEDS, MAX_DATAGRAM_SIZE,
+ };
+ use route_support::error::{AetherError as CoreError, Result};
+@@ -157,7 +158,20 @@
+     let masque = load_or_provision_masque(&masque_config_path(&options), false).await?;
+     record_log("Direct startup stage=wireguard_identity");
+     let wireguard = load_or_provision_warp(&warp_config_path(&options)).await?;
+-    use_extended_connect(false);
++    // Negotiate the connect-ip request shape the way the Aether session
++    // does: its clean-edge dialer probes extended CONNECT first because the
++    // edge can reject the plain cf-connect-proto shape with status 400.
++    // Direct historically forced the plain shape and broke the moment the
++    // edge flipped; probe once here and reuse the shape that answers.
++    let shape_cfg = saved_h2_config(&masque, "162.159.199.1:443".parse().unwrap());
++    let extended = verify_h2_extended(&shape_cfg, Duration::from_secs(6))
++        .await
++        .is_ok();
++    use_extended_connect(extended);
++    record_log(format!(
++        "Direct connect-ip shape={}",
++        if extended { "extended" } else { "plain" }
++    ));
+     let wg_peer = wireguard
+         .assigned_endpoint
+         .parse::<SocketAddr>()

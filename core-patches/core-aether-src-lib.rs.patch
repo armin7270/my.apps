@@ -1,0 +1,14 @@
+--- a/core/aether/src/lib.rs
++++ b/core/aether/src/lib.rs
+@@ -61,8 +61,10 @@
+     pub use crate::app::{
+         apply_runtime_options, certificate_retry_peers, establish_wg, join_outcome, load_clean_h2,
+         load_or_provision_masque, load_or_provision_warp, masque_config_path, open_scan_carrier,
+-        remember_clean_h2, unique_scan_peers, warp_config_path, ForwarderGuard, INNER_MTU,
++        remember_clean_h2, saved_h2_config, unique_scan_peers, warp_config_path, ForwarderGuard,
++        INNER_MTU,
+     };
++    pub use crate::masque_h2::{verify_h2, verify_h2_extended};
+     pub use crate::ffi::{
+         aether_is_ready as is_ready, aether_is_running as is_running, aether_last_error as last_error,
+         aether_last_log as last_log, aether_stop as stop, mark_ready, record_log, run_session,
