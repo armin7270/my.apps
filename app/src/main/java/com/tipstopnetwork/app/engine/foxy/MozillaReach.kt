@@ -33,12 +33,15 @@ import kotlinx.coroutines.withContext
  * (TCP), the same two tricks the tunnel's anti-filter uses, so the SNI is never in one packet.
  * The sign-in WebView (ProxyController) and the control-plane OkHttp client use the relay only
  * when a direct handshake failed and a split one worked; otherwise everything stays direct.
+ * A fourth mode, CARRIER, instead routes the control-plane client through the local SOCKS port
+ * of a running Direct carrier tunnel when Mozilla is unreachable on the plain network at all.
  */
 object MozillaReach {
     enum class Mode(val id: String, val fa: String) {
         DIRECT("direct", "مستقیم"),
         RECORD("record", "تکه‌کردن رکورد TLS"),
         TCP("tcp", "تکه‌کردن TCP"),
+        CARRIER("carrier", "تونل دایرکت"),
     }
 
     private const val TAG = "MozillaReach"
@@ -52,12 +55,40 @@ object MozillaReach {
     @Volatile private var decidedAt = 0L
     @Volatile private var relay: SplitRelay? = null
 
-    /** Loopback port of the relay while it is in use, else null. */
-    fun relayPort(): Int? = relay?.takeIf { mode.value != Mode.DIRECT }?.port
+    /** Loopback SOCKS port of the Direct carrier while the control plane rides it, else null. */
+    @Volatile var carrierPort: Int? = null
+        private set
 
-    /** For OkHttp: the relay while in use, otherwise direct. */
+    /**
+     * Route the control plane through the Direct carrier's local SOCKS port (the "Foxy over
+     * Direct" rescue, used when Mozilla's control servers are unreachable on the plain network).
+     * The carrier is left running by the caller; [clearCarrier] ends this mode.
+     */
+    fun useCarrier(port: Int) {
+        carrierPort = port
+        mutableMode.value = Mode.CARRIER
+        decidedAt = System.currentTimeMillis()
+    }
+
+    /** End the carrier rescue: back to plain direct control-plane access. */
+    fun clearCarrier() {
+        mutableMode.value = Mode.DIRECT
+        carrierPort = null
+        decidedAt = 0L
+    }
+
+    /** Loopback port of the relay while it is in use, else null. */
+    fun relayPort(): Int? = relay?.takeIf { mode.value != Mode.DIRECT && mode.value != Mode.CARRIER }?.port
+
+    /** For OkHttp: the carrier or the relay while one is in use, otherwise direct. */
     val proxySelector: ProxySelector = object : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> {
+            // The carrier is a SOCKS proxy; createUnresolved is REQUIRED so the host name is
+            // resolved remotely at the WARP exit, not by the (filtered) local DNS.
+            val carrier = carrierPort
+            if (mode.value == Mode.CARRIER && carrier != null) {
+                return listOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", carrier)))
+            }
             val port = relayPort() ?: return listOf(Proxy.NO_PROXY)
             return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress(InetAddress.getLoopbackAddress(), port)))
         }
@@ -77,6 +108,8 @@ object MozillaReach {
      */
     suspend fun prepare(force: Boolean = false): Mode = withContext(Dispatchers.IO) {
         mutex.withLock {
+            // A running carrier rescue is owned by the Foxy coordinator; never re-decide it away.
+            if (mode.value == Mode.CARRIER && carrierPort != null) return@withLock mode.value
             val now = System.currentTimeMillis()
             if (!force && decidedAt > 0 && now - decidedAt < DECISION_TTL_MS) return@withLock mode.value
             val chosen = runCatching { decide() }.getOrElse {

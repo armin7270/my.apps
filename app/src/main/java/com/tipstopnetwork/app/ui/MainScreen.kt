@@ -92,6 +92,7 @@ import androidx.compose.material3.Icon
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.foxy.FoxyAccount
 import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.pow.PowRegions
@@ -543,6 +544,12 @@ fun MainScreen(
                             ConnectionState.ERROR -> onConnect
                         },
                         onMenuClick = openDrawer,
+                        onFoxySettingsClick = {
+                            // Mirror the drawer exactly: opening Foxy settings
+                            // from Home returns Back to Home.
+                            foxySettingsBack = DrawerDestination.HOME
+                            selectedDestination = DrawerDestination.FOXY_SETTINGS
+                        },
                         showProfileSelector = !engineMode.isDirect || directOptionsUnlocked,
                         onConfigClick = {
                             when {
@@ -838,12 +845,14 @@ private fun HomeScreenContent(
     onMenuClick: () -> Unit,
     showProfileSelector: Boolean = true,
     onConfigClick: () -> Unit = {},
+    onFoxySettingsClick: () -> Unit = {},
 ) {
     val stateColors = colorsFor(state)
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
     val context = LocalContext.current.applicationContext
     val engineStore = remember(context) { EngineModeStore.get(context) }
     val engineMode by engineStore.mode.collectAsStateWithLifecycle()
+    val foxyAccount = remember(context) { FoxyAccount.get(context) }
     val guideStore = remember(context) { HomeGuideStore.get(context) }
     val drawerOpen = LocalDrawerOpen.current
     var engineSeen by remember { mutableStateOf(guideStore.engineSeen()) }
@@ -1039,6 +1048,19 @@ private fun HomeScreenContent(
                                 }
                                 Spacer(Modifier.height(if (tight) 4.dp else if (compact) 7.dp else 11.dp))
                                 ConnectionStatus(state = state, accent = stateColors.accent)
+                                if (mode.isFoxy && !foxyAccount.hasStoredSession()) {
+                                    // Foxy cannot connect without a Firefox
+                                    // account session: surface the sign-in
+                                    // entry right on Home instead of only
+                                    // burying it in the drawer/settings panel.
+                                    // Opens the exact same Foxy settings panel
+                                    // the drawer item opens.
+                                    Spacer(Modifier.height(if (tight) 4.dp else if (compact) 7.dp else 11.dp))
+                                    EnginePrimaryButton(
+                                        text = homeText("Sign in to Firefox account", "ورود به حساب فایرفاکس"),
+                                        onClick = onFoxySettingsClick,
+                                    )
+                                }
                                 if (showProfileSelector) {
                                     Spacer(Modifier.height(if (tight) 2.dp else if (compact) 5.dp else 7.dp))
                                     SelectedProfileRow(

@@ -142,7 +142,11 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     DrawerDestination.WG_SETTINGS -> mode.isWireGuard
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
-    DrawerDestination.FOXY_SETTINGS -> mode.isFoxy
+    // FOXY_SETTINGS stays reachable for every engine: the Firefox account
+    // entry in General settings must open the Foxy panel regardless of the
+    // currently selected engine (the drawer *item* is still Foxy-only,
+    // which is controlled separately by drawerItemsFor).
+    DrawerDestination.FOXY_SETTINGS -> true
     else -> true
 }
 
@@ -172,7 +176,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         mode.isWireGuard -> add(DrawerItem(DrawerDestination.WG_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
-        mode.isFoxy -> add(DrawerItem(DrawerDestination.FOXY_SETTINGS, "Firefox VPN settings", Icons.Outlined.Tune))
+        mode.isFoxy -> add(DrawerItem(DrawerDestination.FOXY_SETTINGS, "تنظیمات فاکس (فایرفاکس)", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -619,7 +623,7 @@ private fun DrawerNavItem(
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.WG_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
-                        DrawerDestination.FOXY_SETTINGS -> "تنظیمات Firefox VPN"
+                        DrawerDestination.FOXY_SETTINGS -> "تنظیمات فاکس (فایرفاکس)"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },

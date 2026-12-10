@@ -80,7 +80,10 @@ import com.tipstopnetwork.app.auto.AutoStage
 import com.tipstopnetwork.app.auto.AutoStageState
 import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.profiles.DirectCompatProfileParser
+import com.tipstopnetwork.app.profiles.ProfileCountryRepository
+import com.tipstopnetwork.app.profiles.ProfileEndpoint
 import com.tipstopnetwork.app.profiles.ProfileStore
+import com.tipstopnetwork.app.profiles.ProfileUriParser
 import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.profiles.RouteTransferMeasurementMode
 import com.tipstopnetwork.app.profiles.RouteTransferProbe
@@ -1252,7 +1255,28 @@ class UacVpnService : VpnService() {
         }
         if (pinnedAuto != null) AppLogRepository.info(LogSource.ADAPTIVE, "AUTO pinned server preferred: ${pinnedAuto.take(60)}")
 
-        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri).filter { it != failedUri }.pinnedFirst()
+        // Country lock: when the user locked Auto to specific countries, only
+        // candidates resolved to a locked country stay eligible; candidates with
+        // an unknown country are kept only when nothing resolves into the lock.
+        // The pinned server stays first even when the lock filters it out.
+        val lockedCountries = autoBootstrapper.store.lockedCountries()
+        fun List<String>.countryLocked(): List<String> {
+            if (lockedCountries.isEmpty() || isEmpty()) return this
+            val codes = associateWith { autoCandidateCountryCode(it) }
+            val inLock = filter { val code = codes[it]; code != null && code in lockedCountries }
+            val unknown = filter { codes[it] == null }
+            var eligible = if (inLock.isNotEmpty()) inLock else unknown
+            val p = pinnedAuto
+            if (p != null && p in this && p !in eligible) eligible = listOf(p) + eligible
+            AppLogRepository.info(
+                LogSource.ADAPTIVE,
+                "AUTO country lock ${lockedCountries.sorted().joinToString(", ", "[", "]")}: " +
+                    "${eligible.size} of $size candidates eligible",
+            )
+            return eligible
+        }
+
+        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri).filter { it != failedUri }.countryLocked().pinnedFirst()
         if (cached.isNotEmpty()) {
             AppLogRepository.info(LogSource.ADAPTIVE, "AUTO using ${cached.size} cached configs for this network")
             listOf(AutoStage.OPERATOR, AutoStage.LIST, AutoStage.CLEAN_IP, AutoStage.TEST).forEach {
@@ -1271,6 +1295,7 @@ class UacVpnService : VpnService() {
         val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns)
             .map(AutoRankedEntry::uri)
             .filter { it != failedUri }
+            .countryLocked()
             .pinnedFirst()
         if (ranked.isNotEmpty() && tryEntries(ranked.take(AUTO_FAILOVER_TRIES))) return
         if (AutoBootstrapStore.snapshot.value.error.isBlank()) {
@@ -1278,6 +1303,23 @@ class UacVpnService : VpnService() {
         }
         AppLogRepository.error(LogSource.SERVICE, "AUTO found no working config for this network")
         failClosedLocked(token)
+    }
+
+    /**
+     * Country code of an Auto candidate URI, resolved through the shared
+     * profile-country machinery: the [ProfileCountryRepository] resolution for
+     * the profile/endpoint built from the URI (the same construction the Auto
+     * bootstrapper uses), falling back to the country metadata embedded in the
+     * link itself. Null when the country is unknown; no new geo lookup is made.
+     */
+    private fun autoCandidateCountryCode(uri: String): String? {
+        val profile = runCatching { ProfileUriParser.parse(uri) }.getOrNull() ?: return null
+        val direct = runCatching { DirectCompatProfileParser.parse(profile) }.getOrNull() ?: return null
+        val endpoint = ProfileEndpoint(direct.address, direct.port)
+        val resolved = runCatching {
+            ProfileCountryRepository.get(this).resolutionFor(profile, endpoint)
+        }.getOrNull()
+        return resolved?.country?.countryCode ?: profile.country.countryCode
     }
 
     /**

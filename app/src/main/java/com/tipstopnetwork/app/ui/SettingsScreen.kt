@@ -303,19 +303,20 @@ internal fun SettingsScreen(
                             onClick = onGephSettingsClick,
                         )
                     }
-                    if (engineMode.isFoxy) {
-                        SettingsNavRow(
-                            icon = Icons.Outlined.Public,
-                            title = homeText("Firefox VPN settings", "تنظیمات Firefox VPN"),
-                            summary = homeText(
-                                "Firefox account, sign-in and exit country",
-                                "حساب فایرفاکس، ورود و کشور خروجی",
-                            ),
-                            isPersian = isPersian,
-                            showDivider = true,
-                            onClick = onFoxySettingsClick,
-                        )
-                    }
+                    // The Firefox/Foxy account entry is always shown, whatever
+                    // engine is selected: sign-in state must be reachable (and
+                    // fixable) without first switching to the Foxy engine.
+                    SettingsNavRow(
+                        icon = Icons.Outlined.Public,
+                        title = homeText("Firefox VPN settings", "تنظیمات فاکس (فایرفاکس)"),
+                        summary = homeText(
+                            "Firefox account, sign-in and exit country",
+                            "حساب فایرفاکس، ورود و کشور خروجی",
+                        ),
+                        isPersian = isPersian,
+                        showDivider = true,
+                        onClick = onFoxySettingsClick,
+                    )
                     if (engineMode.isXray) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Tune,

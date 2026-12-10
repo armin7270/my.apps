@@ -42,12 +42,28 @@ internal class DirectWireGuard(private val service: VpnService) {
             linkRecipe = PowCoreConfig.RECIPE_AUTO,
         )
         val mci = PowCoreConfig.usesMciFirewall(service, powSettings)
-        val ladder = (listOf("masque") + PowCoreConfig.candidates(powSettings, mci)).distinct()
+        // Cold start: try a fast MASQUE turbo scan first so the usual case
+        // connects quickly, then fall back to the thorough MASQUE scan, and
+        // only then walk the remaining candidate transports (turbo each).
+        val attempts = mutableListOf(
+            Triple("masque", PowCoreConfig.SCAN_TURBO, 30_000L),
+            Triple("masque", PowCoreConfig.SCAN_THOROUGH, 90_000L),
+        )
+        PowCoreConfig.candidates(powSettings, mci)
+            .filter { candidate -> candidate != "masque" }
+            .distinct()
+            .forEach { protocol ->
+                val budgetMs = when (protocol) {
+                    "gool" -> 40_000L
+                    else -> 30_000L
+                }
+                attempts += Triple(protocol, PowCoreConfig.SCAN_TURBO, budgetMs)
+            }
         var lastError: Throwable? = null
-        for (protocol in ladder) {
+        for ((protocol, scanMode, budgetMs) in attempts) {
             currentCoroutineContext().ensureActive()
             try {
-                return startSession(protocol, powSettings, settings, mci)
+                return startSession(protocol, scanMode, budgetMs, powSettings, mci)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -65,21 +81,12 @@ internal class DirectWireGuard(private val service: VpnService) {
 
     private suspend fun startSession(
         protocol: String,
+        scanMode: String,
+        budgetMs: Long,
         powSettings: PowEngineSettings,
-        settings: DirectEngineSettings,
         mci: Boolean,
     ): Int {
         val label = PowCoreConfig.outerLabel(protocol)
-        val scanMode = if (protocol == "masque") {
-            PowCoreConfig.SCAN_THOROUGH
-        } else {
-            PowCoreConfig.SCAN_TURBO
-        }
-        val budgetMs = when (protocol) {
-            "masque" -> settings.scanMode.startupTimeoutMs.coerceAtLeast(90_000L)
-            "gool" -> 40_000L
-            else -> 30_000L
-        }
         val config = JSONObject(
             PowCoreConfig.chainOuterJson(
                 service, protocol, powSettings, scanMode = scanMode, mci = mci,

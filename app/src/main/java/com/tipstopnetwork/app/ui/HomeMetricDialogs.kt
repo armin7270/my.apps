@@ -18,6 +18,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -84,8 +86,13 @@ import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.engine.tor.TorExitCountry
 import com.tipstopnetwork.app.logging.AppLogEntry
 import com.tipstopnetwork.app.logging.LogLevel
+import android.content.Context
 import com.tipstopnetwork.app.profiles.CountryMetadata
+import com.tipstopnetwork.app.profiles.DirectCompatProfileParser
+import com.tipstopnetwork.app.profiles.ProfileCountryRepository
+import com.tipstopnetwork.app.profiles.ProfileEndpoint
 import com.tipstopnetwork.app.profiles.ProfileLibrary
+import com.tipstopnetwork.app.profiles.ProfileUriParser
 import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.profiles.ProxyProtocol
 import com.tipstopnetwork.app.ui.theme.UacColors
@@ -521,6 +528,7 @@ internal fun HomePingDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeConfigsDialog(
     visible: Boolean,
@@ -541,11 +549,23 @@ internal fun HomeConfigsDialog(
     val autoStore = remember { com.tipstopnetwork.app.auto.AutoConfigStore(dialogContext) }
     var autoCandidates by remember { mutableStateOf<List<com.tipstopnetwork.app.auto.AutoCandidate>>(emptyList()) }
     var autoPinned by remember { mutableStateOf<String?>(null) }
+    var autoLockedCountries by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoRefreshing by remember { mutableStateOf(false) }
     val autoScope = rememberCoroutineScope()
+    // Country of each cached candidate, resolved the same way the rest of the
+    // app resolves a config URI; candidates without a resolution get no chip.
+    val autoCountryByUri = remember(autoCandidates) {
+        autoCandidates.associate { candidate ->
+            candidate.uri to autoCandidateCountryCode(dialogContext, candidate.uri)
+        }
+    }
+    val autoCountries = remember(autoCountryByUri) {
+        autoCountryByUri.values.filterNotNull().distinct().sorted()
+    }
     LaunchedEffect(visible) {
         if (visible) {
             autoPinned = autoStore.pinnedUri()
+            autoLockedCountries = autoStore.lockedCountries()
             autoCandidates = autoStore.cachedList()
                 ?.let { com.tipstopnetwork.app.auto.PatternihaList.parse(it) }.orEmpty()
         }
@@ -618,6 +638,53 @@ internal fun HomeConfigsDialog(
                         modifier = Modifier.size(30.dp),
                     ) {
                         Icon(Icons.Rounded.Refresh, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+            if (autoCountries.isNotEmpty() || autoLockedCountries.isNotEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            homeText("Country lock", "قفل کشور"),
+                            color = UacColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            fontFamily = localizedFont,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (autoLockedCountries.isNotEmpty()) {
+                                AutoCountryLockChip(
+                                    label = homeText("All", "همه"),
+                                    country = null,
+                                    selected = false,
+                                    onClick = {
+                                        autoLockedCountries = emptySet()
+                                        autoStore.setLockedCountries(emptySet())
+                                    },
+                                )
+                            }
+                            autoCountries.forEach { code ->
+                                val chipSelected = code in autoLockedCountries
+                                AutoCountryLockChip(
+                                    label = code,
+                                    country = CountryMetadata.resolve(code, null),
+                                    selected = chipSelected,
+                                    onClick = {
+                                        val next = if (chipSelected) {
+                                            autoLockedCountries - code
+                                        } else {
+                                            autoLockedCountries + code
+                                        }
+                                        autoLockedCountries = next
+                                        autoStore.setLockedCountries(next)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1073,6 +1140,58 @@ private fun HomeTorCountryBadge(country: CountryMetadata?, emphasized: Boolean) 
         } else {
             Icon(Icons.Outlined.Public, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
         }
+    }
+}
+
+/**
+ * Country code of an Auto candidate URI, resolved through the shared
+ * profile-country machinery: the [ProfileCountryRepository] resolution for
+ * the profile/endpoint built from the URI, falling back to the country
+ * metadata embedded in the link itself. Null when there is no resolution.
+ */
+private fun autoCandidateCountryCode(context: Context, uri: String): String? {
+    val profile = runCatching { ProfileUriParser.parse(uri) }.getOrNull() ?: return null
+    val direct = runCatching { DirectCompatProfileParser.parse(profile) }.getOrNull() ?: return null
+    val endpoint = ProfileEndpoint(direct.address, direct.port)
+    val resolved = runCatching {
+        ProfileCountryRepository.get(context).resolutionFor(profile, endpoint)
+    }.getOrNull()
+    return resolved?.country?.countryCode ?: profile.country.countryCode
+}
+
+@Composable
+private fun AutoCountryLockChip(
+    label: String,
+    country: CountryMetadata?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val localizedFont = homeLocalizedFont()
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(if (selected) DialogBlue.copy(alpha = 0.18f) else DialogInnerSurface, shape)
+            .border(
+                1.dp,
+                if (selected) DialogBlue.copy(alpha = 0.7f) else DialogBorder.copy(alpha = 0.5f),
+                shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (country != null) {
+            CountryFlagIcon(country, size = 15.dp)
+            Spacer(Modifier.size(5.dp))
+        }
+        Text(
+            label,
+            color = if (selected) DialogBlue else UacColors.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = localizedFont,
+        )
     }
 }
 

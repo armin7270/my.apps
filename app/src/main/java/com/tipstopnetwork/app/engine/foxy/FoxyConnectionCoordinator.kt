@@ -52,6 +52,8 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
     @Volatile private var session: Session? = null
     /** "Foxy over Direct" relay carrier, only when this session needed it. */
     @Volatile private var relayCarrier: DirectWireGuard? = null
+    /** Local SOCKS port of [relayCarrier] while it is running, else null. */
+    @Volatile private var relayCarrierPort: Int? = null
 
     private data class Session(
         val candidate: ProxyCandidate,
@@ -104,16 +106,22 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         // split ClientHello when the plain handshake to Mozilla is reset (MozillaReach).
         val reach = runCatching { MozillaReach.prepare() }.getOrDefault(MozillaReach.Mode.DIRECT)
         AppLogger.i(TAG, "control plane reach: ${reach.id}")
-        val (pass, ranked) = kotlinx.coroutines.coroutineScope {
-            val passJob = async { bounded(90_000L, "proxy pass") { mintPass(account) } }
-            val rankJob = async {
-                val countries = bounded(30_000L, "server list") { loadCountries() }
-                val candidates = candidatesFor(countries, prefs.countryCode)
-                if (candidates.isEmpty()) throw FoxyUnusableException("No Mozilla server for ${prefs.countryCode.ifBlank { "auto" }}")
-                publish(FoxyPhase.PINGING, "اندازه‌گیری پینگ واقعی سرورها")
-                bounded(30_000L, "ping") { FoxyPing.rank(candidates.take(16), parallel = 6) }
-            }
-            passJob.await() to rankJob.await()
+        val (pass, ranked) = try {
+            mintAndRank(prefs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FoxyNotSignedInException) {
+            throw e
+        } catch (e: Exception) {
+            // Control-plane rescue: Mozilla's account/Guardian/server-list servers are
+            // unreachable on the plain network (DNS/TLS failures), so the edge steps — and
+            // with them the old Plan B relay — would never even run. Bring the Direct
+            // carrier up first, route the control plane through it (MozillaReach CARRIER)
+            // and retry the mint once; the carrier is left running for the session.
+            AppLogger.i(TAG, "control plane failed directly: $e; rescuing via Direct carrier")
+            val carrierPort = startRelayCarrier() ?: throw e
+            MozillaReach.useCarrier(carrierPort)
+            mintAndRank(prefs)
         }
         val port = if (proxyMode) settings.socksPort else prefs.socksPort
         val iranRuleSet = iranRuleSetIfEnabled()
@@ -278,11 +286,53 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
     }
 
     /**
+     * The control plane on the plain network: mint the Guardian pass, load the server list
+     * and rank the chosen country's edges by real ping. The pass and the list do not depend
+     * on each other beyond list -> ping, so they run concurrently. Control-plane HTTP goes
+     * through ControlPlaneHttp, i.e. direct, split-ClientHello, or the Direct carrier,
+     * whichever MozillaReach currently selects.
+     */
+    private suspend fun mintAndRank(prefs: FoxyEngineSettings): Pair<ProxyPass, List<Pair<ProxyCandidate, FoxyPingResult>>> {
+        val account = FoxyAccount.get(app)
+        return kotlinx.coroutines.coroutineScope {
+            val passJob = async { bounded(90_000L, "proxy pass") { mintPass(account) } }
+            val rankJob = async {
+                val countries = bounded(30_000L, "server list") { loadCountries() }
+                val candidates = candidatesFor(countries, prefs.countryCode)
+                if (candidates.isEmpty()) throw FoxyUnusableException("No Mozilla server for ${prefs.countryCode.ifBlank { "auto" }}")
+                publish(FoxyPhase.PINGING, "اندازه‌گیری پینگ واقعی سرورها")
+                bounded(30_000L, "ping") { FoxyPing.rank(candidates.take(16), parallel = 6) }
+            }
+            passJob.await() to rankJob.await()
+        }
+    }
+
+    /**
+     * Starts the Direct Aether carrier and stores it in [relayCarrier] so [stopInternal]
+     * stops it with the session; returns its local SOCKS port, or null when the carrier did
+     * not come up. When a carrier is already running (e.g. started for the control-plane
+     * rescue in [connect]) its port is returned and no second carrier is created.
+     */
+    private suspend fun startRelayCarrier(): Int? {
+        relayCarrierPort?.let { existing -> if (relayCarrier != null) return existing }
+        val carrier = DirectWireGuard(service)
+        val directSettings = DirectEngineStore.get(service).snapshot()
+        val carrierPort = runCatching { carrier.start(directSettings, null) }
+            .onFailure { AppLogger.i(TAG, "relay carrier did not start: ${it.message}") }
+            .getOrNull() ?: return null
+        relayCarrier = carrier
+        relayCarrierPort = carrierPort
+        return carrierPort
+    }
+
+    /**
      * Plan B — "Foxy over Direct": start the Direct Aether carrier (which
      * connects on networks where Fastly is blocked) and retry the plain
      * Mozilla paths with the box detoured through the carrier's SOCKS port.
      * The winning session keeps the detour; [relayCarrier] is stopped by
-     * [stopInternal] when the session ends.
+     * [stopInternal] when the session ends. A carrier already running for the
+     * control-plane rescue is reused as-is and left running on failure too —
+     * the control plane still rides it and [stopInternal] owns its lifetime.
      */
     private suspend fun tryRelay(
         ranked: List<Pair<ProxyCandidate, FoxyPingResult>>,
@@ -296,20 +346,17 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         tried: MutableList<FoxyPathResult>,
     ): Session? {
         publish(FoxyPhase.TESTING, "تلاش از مسیر رله دایرکت")
-        val carrier = DirectWireGuard(service)
-        val directSettings = DirectEngineStore.get(service).snapshot()
-        val carrierPort = runCatching { carrier.start(directSettings, null) }
-            .onFailure { AppLogger.i(TAG, "relay carrier did not start: ${it.message}") }
-            .getOrNull() ?: return null
-        relayCarrier = carrier
-        AppLogger.i(TAG, "relay carrier ready on 127.0.0.1:$carrierPort — retrying Mozilla edges through Direct")
+        val reused = relayCarrier != null
+        val carrierPort = startRelayCarrier() ?: return null
+        AppLogger.i(TAG, "relay carrier ${if (reused) "reused" else "ready"} on 127.0.0.1:$carrierPort — retrying Mozilla edges through Direct")
         val found = tryMethod(
             AntiFilterMethod.PLAIN, ranked, usable, versions, pass, port,
             proxyMode, iranRuleSet, netKey, tried, offset = 0, detourPort = carrierPort,
         )
-        if (found == null) {
-            runCatching { carrier.stop() }
-            if (relayCarrier === carrier) relayCarrier = null
+        if (found == null && !reused) {
+            relayCarrier?.let { carrier -> runCatching { carrier.stop() } }
+            relayCarrier = null
+            relayCarrierPort = null
         }
         return found
     }
@@ -495,6 +542,8 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         runCatching { box.stop() }
         relayCarrier?.let { carrier -> runCatching { carrier.stop() } }
         relayCarrier = null
+        relayCarrierPort = null
+        MozillaReach.clearCarrier()
     }
 
     private fun publish(

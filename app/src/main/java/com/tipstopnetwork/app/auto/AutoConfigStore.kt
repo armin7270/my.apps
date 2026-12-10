@@ -30,6 +30,22 @@ class AutoConfigStore(context: Context) {
         }.apply()
     }
 
+    /** Countries Auto is locked to (empty set = no lock), as uppercase ISO codes. */
+    fun lockedCountries(): Set<String> = prefs.getString("locked_countries:auto", null)
+        ?.split(',')
+        ?.map { it.trim().uppercase() }
+        ?.filter { it.isNotEmpty() }
+        ?.toSet()
+        .orEmpty()
+
+    fun setLockedCountries(countries: Set<String>) {
+        val normalized = countries.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.distinct().sorted()
+        prefs.edit().apply {
+            if (normalized.isEmpty()) remove("locked_countries:auto")
+            else putString("locked_countries:auto", normalized.joinToString(","))
+        }.apply()
+    }
+
     fun dpi(networkKey: String, now: Long = System.currentTimeMillis()): DpiType? {
         val raw = prefs.getString("dpi:$networkKey", null) ?: return null
         val at = raw.substringAfter('|', "").toLongOrNull() ?: return null
