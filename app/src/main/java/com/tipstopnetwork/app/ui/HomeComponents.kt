@@ -113,6 +113,8 @@ import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeChangeResult
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.canChangeEngineMode
 import com.tipstopnetwork.app.engine.tor.TorStatusStore
 import com.tipstopnetwork.app.engine.pow.PowStatusStore
@@ -140,7 +142,10 @@ internal fun HomeHeader(
     val context = LocalContext.current.applicationContext
     val engineStore = remember(context) { EngineModeStore.get(context) }
     val engineMode by engineStore.mode.collectAsStateWithLifecycle()
+    val autoStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
     var pendingEngine by remember { mutableStateOf<EngineMode?>(null) }
+    var pendingAuto by remember { mutableStateOf(false) }
     val iconSize = if (compact) 22.dp else 24.dp
     val buttonSize = if (compact) 38.dp else 42.dp
     val menuTint = UacColors.TextPrimary
@@ -166,11 +171,35 @@ internal fun HomeHeader(
                 return@LaunchedEffect
             }
         }
+        autoStore.setEnabled(false)
+        AutoRaceStore.reset()
         if (engineStore.setMode(target) == EngineModeChangeResult.APPLIED && reconnect) {
             delay(250)
             VpnController.start(context)
         }
         pendingEngine = null
+    }
+
+    LaunchedEffect(pendingAuto) {
+        if (!pendingAuto) return@LaunchedEffect
+        val state = ConnectionStateStore.state.value
+        val reconnect = state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING
+        if (reconnect) {
+            ConnectionStateStore.tryBeginDisconnect()
+            runCatching { VpnController.stop(context) }
+            val settled = withTimeoutOrNull(15_000L) {
+                ConnectionStateStore.state.first { canChangeEngineMode(it) }
+            }
+            if (settled == null) {
+                pendingAuto = false
+                return@LaunchedEffect
+            }
+        }
+        if (autoStore.setEnabled(true) == EngineModeChangeResult.APPLIED && reconnect) {
+            delay(250)
+            VpnController.start(context)
+        }
+        pendingAuto = false
     }
 
     val headerHeight = if (compact) 44.dp else 48.dp
@@ -230,10 +259,22 @@ internal fun HomeHeader(
             selected = engineMode,
             pending = pendingEngine,
             compact = compact,
-            enabled = pendingEngine == null,
-            onSelect = { target ->
-                if (pendingEngine != null || target == engineStore.snapshot()) return@EngineSwitchRail
+            enabled = pendingEngine == null && !pendingAuto,
+            autoSelected = autoEnabled,
+            onSelectAuto = {
+                if (pendingEngine != null || pendingAuto || autoStore.snapshot()) return@EngineSwitchRail
                 if (canChangeEngineMode(ConnectionStateStore.state.value)) {
+                    autoStore.setEnabled(true)
+                } else {
+                    pendingAuto = true
+                }
+            },
+            onSelect = { target ->
+                if (pendingEngine != null || pendingAuto) return@EngineSwitchRail
+                if (!autoStore.snapshot() && target == engineStore.snapshot()) return@EngineSwitchRail
+                if (canChangeEngineMode(ConnectionStateStore.state.value)) {
+                    autoStore.setEnabled(false)
+                    AutoRaceStore.reset()
                     engineStore.setMode(target)
                 } else {
                     pendingEngine = target
@@ -263,6 +304,10 @@ internal fun HomeHeader(
 @Composable
 internal fun AppTitle(compact: Boolean, accent: Color) {
     val engineMode = rememberDisplayedEngineMode()
+    val context = LocalContext.current.applicationContext
+    val autoStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
+    val race by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -283,9 +328,17 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
         Text(
             text = homeLtr(
                 when {
-                    engineMode.isTor -> "UAC TOR BRIDGE"
-                    engineMode.isPow -> "UAC PoW"
-                    engineMode.isDirect -> "UAC DIRECT"
+                    autoEnabled -> when (race.winner) {
+                        EngineMode.TOR_WEBTUNNEL -> "AUTO · TOR"
+                        EngineMode.UAC_POW -> "AUTO · TIP PoW"
+                        EngineMode.UAC_DIRECT -> "AUTO · TIP DIRECT"
+                        EngineMode.GEPH -> "AUTO · GEPH"
+                        EngineMode.XRAY_CF -> "AUTO · XRAY"
+                        null -> "AUTO ENGINE"
+                    }
+                    engineMode.isTor -> "TOR BRIDGE"
+                    engineMode.isPow -> "TIP PoW"
+                    engineMode.isDirect -> "TIP DIRECT"
                     engineMode.isGeph -> "GEPH"
                     else -> "XRAY ENGINE"
                 },

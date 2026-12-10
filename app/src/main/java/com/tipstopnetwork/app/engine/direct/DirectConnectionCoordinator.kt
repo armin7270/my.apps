@@ -10,6 +10,7 @@ import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
+import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.SocksDnsProbe
 import com.tipstopnetwork.app.vpn.TunPacketFilter
 import com.tipstopnetwork.app.vpn.TunStats
@@ -75,6 +76,25 @@ class DirectConnectionCoordinator(private val context: VpnService) {
                 stopConnection(keepTun = true)
             },
         )
+    }
+
+    /**
+     * Auto-race probe: run the normal proxy-mode start (SOCKS only, no TUN —
+     * including its own DNS/HTTPS verification), measure one real ping
+     * through the SOCKS port, then stop cleanly. Returns ping ms or null.
+     */
+    suspend fun probe(advanced: AdvancedSettingsData): Long? {
+        return try {
+            connect(advanced, proxyMode = true) { null }
+            LivePing.measure(advanced.socksAddress, advanced.socksPort, LivePing.TIMEOUT_MS)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { stop() }
+            DirectStatusStore.reset()
+        }
     }
 
     private suspend fun startAndVerify(

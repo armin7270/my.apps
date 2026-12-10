@@ -95,7 +95,10 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material3.Icon
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.VpnController
+import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.geph.GephAccount
 import com.tipstopnetwork.app.engine.geph.GephExits
 import com.tipstopnetwork.app.engine.geph.GephStore
@@ -145,6 +148,9 @@ fun MainScreen(
     val batterySettings by batteryStore.settings.collectAsStateWithLifecycle()
     val engineModeStore = remember(context) { EngineModeStore.get(context) }
     val engineMode by engineModeStore.mode.collectAsStateWithLifecycle()
+    val autoModeStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoModeStore.enabled.collectAsStateWithLifecycle()
+    val autoRace by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
     val torEngineStore = remember(context) { TorEngineStore.get(context) }
     val torSettings by torEngineStore.settings.collectAsStateWithLifecycle()
     val powEngineStore = remember(context) { PowEngineStore.get(context) }
@@ -543,6 +549,14 @@ fun MainScreen(
                 ConnectProgressOverlay(
                     state = state,
                     engine = when {
+                        // Auto race: visible probe steps while racing, then
+                        // the winner's own stepper once it is connecting.
+                        autoEnabled && autoRace.active -> ConnectOverlayEngine.AUTO_RACE
+                        autoEnabled && autoRace.winner == EngineMode.TOR_WEBTUNNEL -> ConnectOverlayEngine.TOR
+                        autoEnabled && autoRace.winner == EngineMode.UAC_POW -> ConnectOverlayEngine.POW
+                        autoEnabled && autoRace.winner == EngineMode.UAC_DIRECT -> ConnectOverlayEngine.DIRECT
+                        autoEnabled && autoRace.winner == EngineMode.GEPH -> ConnectOverlayEngine.GEPH
+                        autoEnabled && autoRace.winner == EngineMode.XRAY_CF -> ConnectOverlayEngine.GENERIC
                         engineMode.isTor -> ConnectOverlayEngine.TOR
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT

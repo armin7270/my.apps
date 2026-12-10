@@ -8,6 +8,9 @@ import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.tor.TorFlowSnapshot
 import com.tipstopnetwork.app.engine.tor.TorFlowStageId
 import com.tipstopnetwork.app.engine.tor.TorFlowState
+import com.tipstopnetwork.app.engine.EngineMode
+import com.tipstopnetwork.app.engine.auto.AutoProbeState
+import com.tipstopnetwork.app.engine.auto.AutoRaceSnapshot
 
 enum class MiniStepState { PENDING, RUNNING, DONE, FAILED, SKIPPED }
 
@@ -196,6 +199,36 @@ object ConnectProgressModel {
                 detail = detail,
             )
         }
+    }
+
+    /**
+     * Auto engine race steps: one row per engine with its live probe state
+     * and measured ping, so the user watches the race like the other
+     * engines' visible scan steps.
+     */
+    fun autoRaceSteps(snap: AutoRaceSnapshot): List<MiniStep> = snap.entries.map { entry ->
+        val (english, persian) = when (entry.engine) {
+            EngineMode.XRAY_CF -> "Xray" to "Xray"
+            EngineMode.TOR_WEBTUNNEL -> "Tor" to "Tor"
+            EngineMode.UAC_POW -> "TIP PoW" to "TIP PoW"
+            EngineMode.UAC_DIRECT -> "TIP Direct" to "TIP Direct"
+            EngineMode.GEPH -> "Geph" to "Geph"
+        }
+        val state = when (entry.state) {
+            AutoProbeState.PENDING -> MiniStepState.PENDING
+            AutoProbeState.PROBING -> MiniStepState.RUNNING
+            AutoProbeState.DONE -> MiniStepState.DONE
+            AutoProbeState.FAILED -> MiniStepState.FAILED
+            AutoProbeState.SKIPPED -> MiniStepState.SKIPPED
+        }
+        val detail = when {
+            entry.state == AutoProbeState.DONE && (entry.pingMs ?: 0L) > 0L ->
+                "${entry.pingMs}ms"
+            entry.state == AutoProbeState.PROBING -> "probing…"
+            entry.state == AutoProbeState.FAILED -> "failed"
+            else -> ""
+        }
+        MiniStep(entry.engine.id, english, persian, state, detail)
     }
 
     /** Index of the step the card highlights. */

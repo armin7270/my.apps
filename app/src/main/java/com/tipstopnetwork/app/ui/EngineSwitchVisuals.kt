@@ -141,6 +141,8 @@ internal fun EngineSwitchRail(
     enabled: Boolean,
     onSelect: (EngineMode) -> Unit,
     modifier: Modifier = Modifier,
+    autoSelected: Boolean = false,
+    onSelectAuto: () -> Unit = {},
 ) {
     val active = pending ?: selected
     val visibleModes = EngineMode.entries
@@ -151,11 +153,12 @@ internal fun EngineSwitchRail(
     val big: Dp = if (compact) 50.dp else 56.dp
     val gap = 4.dp
     val pad = 4.dp
-    val activeIndex = visibleModes.indexOf(active).coerceAtLeast(0)
+    // The Auto entry sits on top of the rail; real engines shift by one.
+    val activeIndex = if (autoSelected) 0 else visibleModes.indexOf(active).coerceAtLeast(0) + 1
     val spring = spring<Dp>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
     val indicatorY by animateDpAsState((small + gap) * activeIndex, spring, label = "engine-indicator-y")
     val accent by animateColorAsState(
-        active.identityAccent(),
+        if (autoSelected) Color(0xFF2196F3) else active.identityAccent(),
         tween(320),
         label = "engine-indicator-color",
     )
@@ -199,14 +202,31 @@ internal fun EngineSwitchRail(
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
+            EngineSwitchItem(
+                icon = AutoSparkIcon,
+                name = "Auto",
+                description = homeText("Automatic engine", "موتور خودکار"),
+                accent = Color(0xFF2196F3),
+                slot = HomeRemoteSlot.Other,
+                selected = autoSelected,
+                spinning = false,
+                enabled = enabled,
+                width = width - pad * 2,
+                height = if (autoSelected) big else small,
+                onClick = onSelectAuto,
+            )
             visibleModes.forEach { mode ->
                 EngineSwitchItem(
-                    mode = mode,
-                    selected = active == mode,
+                    icon = mode.identityIcon(),
+                    name = mode.shortName(),
+                    description = mode.switchContentDescription(),
+                    accent = mode.identityAccent(),
+                    slot = mode.toHomeRemoteSlot(),
+                    selected = !autoSelected && active == mode,
                     spinning = pending == mode,
                     enabled = enabled,
                     width = width - pad * 2,
-                    height = if (active == mode) big else small,
+                    height = if (!autoSelected && active == mode) big else small,
                     onClick = { onSelect(mode) },
                 )
             }
@@ -216,7 +236,11 @@ internal fun EngineSwitchRail(
 
 @Composable
 private fun EngineSwitchItem(
-    mode: EngineMode,
+    icon: ImageVector,
+    name: String,
+    description: String,
+    accent: Color,
+    slot: HomeRemoteSlot,
     selected: Boolean,
     spinning: Boolean,
     enabled: Boolean,
@@ -224,7 +248,7 @@ private fun EngineSwitchItem(
     height: Dp,
     onClick: () -> Unit,
 ) {
-    val identity = mode.identityAccent()
+    val identity = accent
     val h by animateDpAsState(height, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), label = "engine-item-h")
     val tint by animateColorAsState(
         if (selected) Color.White else identity.copy(alpha = 0.55f),
@@ -246,13 +270,12 @@ private fun EngineSwitchItem(
             label = "engine-item-spin-deg",
         )
     } else null
-    val description = mode.switchContentDescription()
     Column(
         modifier = Modifier
             .size(width, h)
             .then(if (scaling) Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value } else Modifier)
             .clip(RoundedCornerShape(percent = 50))
-            .trackHomeSlot(mode.toHomeRemoteSlot())
+            .trackHomeSlot(slot)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Tab, onClick = onClick)
             .keyboardFocusRing()
             .semantics(mergeDescendants = true) {
@@ -264,7 +287,7 @@ private fun EngineSwitchItem(
     ) {
         Crossfade(targetState = selected, animationSpec = tween(260), label = "engine-item-icon") { sel ->
             Icon(
-                imageVector = mode.identityIcon(),
+                imageVector = icon,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier
@@ -278,7 +301,7 @@ private fun EngineSwitchItem(
             exit = fadeOut(tween(120)) + shrinkVertically(),
         ) {
             Text(
-                text = mode.shortName(),
+                text = name,
                 color = Color.White,
                 // Engine names are Latin brand names in every locale, so
                 // Rubik is safe here even in Persian UI.
@@ -305,6 +328,16 @@ private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.
             )
         }
     }.build()
+
+private val AutoSparkIcon: ImageVector by lazy {
+    strokeIcon("Engine.AutoSpark", {
+        moveTo(11f, 3.5f); lineTo(12.7f, 9.3f); lineTo(18.5f, 11f); lineTo(12.7f, 12.7f)
+        lineTo(11f, 18.5f); lineTo(9.3f, 12.7f); lineTo(3.5f, 11f); lineTo(9.3f, 9.3f); close()
+    }, {
+        moveTo(18.6f, 3.8f); lineTo(19.3f, 6.1f); lineTo(21.6f, 6.8f); lineTo(19.3f, 7.5f)
+        lineTo(18.6f, 9.8f); lineTo(17.9f, 7.5f); lineTo(15.6f, 6.8f); lineTo(17.9f, 6.1f); close()
+    })
+}
 
 private val XrayBoltIcon: ImageVector by lazy {
     strokeIcon("Engine.XrayBolt", {

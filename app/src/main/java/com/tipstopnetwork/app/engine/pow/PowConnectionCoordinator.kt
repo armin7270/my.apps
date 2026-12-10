@@ -22,6 +22,7 @@ import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.TunBackend
+import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.TunStats
 import com.tipstopnetwork.app.vpn.VpnPauseStore
 import java.net.InetSocketAddress
@@ -205,10 +206,18 @@ class PowConnectionCoordinator(
         )
     }
 
+    /**
+     * [probeOnly] is the Auto-race probe: the caller passes proxy-mode
+     * settings, so no TUN is opened, and the session-keeping side effects
+     * (markConnected, watchers, page-turbo, DNS warm, sidecar) are skipped —
+     * the probe measures a ping through the SOCKS port and stops. With the
+     * default false this is exactly the existing connect flow.
+     */
     suspend fun connect(
         settings: AdvancedSettingsData,
         backend: TunBackend,
         establishTun: (PowTun2Socks.PrivateAddress, Int) -> ParcelFileDescriptor?,
+        probeOnly: Boolean = false,
     ) {
         lifecycle.withLock { stopLocked() }
         tunBackend = backend
@@ -360,24 +369,28 @@ class PowConnectionCoordinator(
                 innerReady = true
                 startupSelecting = false
                 recordLadderWinner()
-                maybeStartSidecar()
-                rememberConnectedMode()
+                if (!probeOnly) maybeStartSidecar()
+                if (!probeOnly) rememberConnectedMode()
                 val ready = when {
                     proxyMode -> "UAC PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
                     warpOnly -> "UAC PoW ready · Tunnel VPN through WARP"
                     directPsiphon -> "UAC PoW ready · Tunnel VPN through Psiphon"
                     else -> "UAC PoW ready · Tunnel VPN through Psiphon over WARP"
                 }
-                PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outerName)
-                AppLogRepository.success(LogSource.POW, ready)
+                if (!probeOnly) {
+                    PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outerName)
+                }
+                AppLogRepository.success(LogSource.POW, if (probeOnly) "TIP PoW probe ready" else ready)
                 // Arm before markConnected: VPN-up callbacks race the service's second
                 // markConnected and must not treat TUN bring-up as path loss.
                 connectGraceUntilMs = SystemClock.elapsedRealtime() + CONNECT_GRACE_MS
-                ConnectionStateStore.markConnected()
+                if (!probeOnly) ConnectionStateStore.markConnected()
             }
-            startSessionWatch()
-            PowPageTurbo.kick(qualityScope, socksPort, keepWarm = true)
-            kickDnsWarm(force = true)
+            if (!probeOnly) {
+                startSessionWatch()
+                PowPageTurbo.kick(qualityScope, socksPort, keepWarm = true)
+                kickDnsWarm(force = true)
+            }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { stop() }
             throw cancelled
@@ -389,6 +402,28 @@ class PowConnectionCoordinator(
             )
             withContext(NonCancellable) { stop() }
             throw error
+        }
+    }
+
+    /**
+     * Auto-race probe: bring the full chain up SOCKS-only (proxy-mode
+     * settings copy, [connect] with probeOnly so nothing marks Connected or
+     * starts session watchers), measure one real ping through the SOCKS
+     * port, then stop cleanly. Returns ping ms or null. PoW and TIP Direct
+     * share the Aether core — the race treats them as variants of one family.
+     */
+    suspend fun probe(settings: AdvancedSettingsData): Long? {
+        val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
+        return try {
+            connect(proxySettings, tunBackend, { _, _ -> null }, probeOnly = true)
+            LivePing.measure("127.0.0.1", socksPort(), LivePing.TIMEOUT_MS)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { stop() }
+            PowStatusStore.reset()
         }
     }
 

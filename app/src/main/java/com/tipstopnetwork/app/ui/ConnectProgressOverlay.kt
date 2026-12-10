@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tipstopnetwork.app.R
 import com.tipstopnetwork.app.auto.AutoBootstrapStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.engine.pow.PowPhase
 import com.tipstopnetwork.app.engine.pow.PowStatusStore
@@ -91,7 +92,7 @@ import com.tipstopnetwork.app.engine.tor.TorLiveFlow
 import com.tipstopnetwork.app.ui.theme.UacColors
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, GENERIC }
+enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, GENERIC, AUTO_RACE }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
@@ -234,6 +235,24 @@ internal fun ConnectProgressOverlay(
                     0L,
                 )
             }
+            ConnectOverlayEngine.AUTO_RACE -> {
+                // Auto engine race: one visible step per engine with its
+                // live probe state and measured ping.
+                val race by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
+                val steps = ConnectProgressModel.autoRaceSteps(race)
+                val probing = race.entries.firstOrNull {
+                    it.state == com.tipstopnetwork.app.engine.auto.AutoProbeState.PROBING
+                }
+                OverlayData(
+                    steps,
+                    if (probing != null) {
+                        homeText("Probing engines…", "در حال تست موتورها…")
+                    } else {
+                        ""
+                    },
+                    race.startedAt,
+                )
+            }
             ConnectOverlayEngine.GENERIC -> {
                 val auto by AutoBootstrapStore.snapshot.collectAsStateWithLifecycle()
                 val flow by com.tipstopnetwork.app.auto.XrayLiveFlow.snapshot.collectAsStateWithLifecycle()
@@ -324,9 +343,10 @@ internal fun ConnectProgressOverlay(
         }
         val engineName = when (engine) {
             ConnectOverlayEngine.TOR -> "Tor"
-            ConnectOverlayEngine.POW -> "UAC PoW"
-            ConnectOverlayEngine.DIRECT -> "UAC Direct"
+            ConnectOverlayEngine.POW -> "TIP PoW"
+            ConnectOverlayEngine.DIRECT -> "TIP Direct"
             ConnectOverlayEngine.GEPH -> "Geph"
+            ConnectOverlayEngine.AUTO_RACE -> homeText("Auto", "خودکار")
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }
         val detail = when {

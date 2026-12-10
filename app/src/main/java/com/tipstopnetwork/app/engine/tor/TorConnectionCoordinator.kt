@@ -11,6 +11,7 @@ import com.tipstopnetwork.app.mci.DomesticSocksSplit
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
+import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.NetworkFingerprintResolver
 import com.tipstopnetwork.app.vpn.TunStats
 import java.net.InetSocketAddress
@@ -192,6 +193,29 @@ class TorConnectionCoordinator(
             "Tor engine connected mode=${settings.connectionMode} bridge=${winner?.label ?: "unknown"} " +
                 "bootstrap=${bootstrapMs}ms warm=${!daemon.lastStartWasCold} fragment=$fragmented",
         )
+    }
+
+    /**
+     * Auto-race probe: bootstrap Tor SOCKS-only (proxy-mode settings copy,
+     * no TUN), measure one real ping through the front SOCKS port, then
+     * stop the daemon cleanly. Returns ping ms or null. Tor is probed last
+     * in the race — bootstrap is the slowest of the five engines.
+     */
+    suspend fun probe(settings: AdvancedSettingsData): Long? {
+        val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
+        return try {
+            connect(proxySettings, TunBackend.HEV) { null }
+            val port = publicSocksPort().takeIf { it > 0 } ?: return null
+            LivePing.measure("127.0.0.1", port, LivePing.TOR_TIMEOUT_MS)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { stop() }
+            TorStatusStore.reset()
+            TorLiveFlow.reset()
+        }
     }
 
     fun isDaemonRunning(): Boolean = daemon.isRunning()

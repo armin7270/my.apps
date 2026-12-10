@@ -29,6 +29,8 @@ import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.direct.DirectConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephMissingException
@@ -95,7 +97,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -549,6 +554,8 @@ class UacVpnService : VpnService() {
         val settings = advancedSettingsStore.snapshot()
         activeConnectionMode = settings.connectionMode
         activeEngine = engineModeStore.snapshot()
+        val autoMode = AutoModeStore.get(this).snapshot()
+        val fallbackEngine = activeEngine
         sessionTunBackend = TunBackendStore(this).selected()
         if (!isProxyMode() && !activeEngine.isDirect) {
             AppLogRepository.info(LogSource.TUN, "[TUN] Selected backend: ${sessionTunBackend.label}")
@@ -558,9 +565,13 @@ class UacVpnService : VpnService() {
         autoReconnectJob?.cancel()
         AppLogRepository.info(
             LogSource.SERVICE,
-            "Connection requested engine=${activeEngine.id} mode=$activeConnectionMode",
+            if (autoMode) {
+                "Connection requested engine=auto fallback=${fallbackEngine.id} mode=$activeConnectionMode"
+            } else {
+                "Connection requested engine=${activeEngine.id} mode=$activeConnectionMode"
+            },
         )
-        if (activeEngine.isXray) {
+        if (!autoMode && activeEngine.isXray) {
             profileStore.clearActive()
         }
         ConnectionStateStore.markConnecting()
@@ -578,18 +589,14 @@ class UacVpnService : VpnService() {
         val job = serviceScope.launch {
             try {
                 lifecycleMutex.withLock {
-                    when {
-                        activeEngine.isTor -> connectTorEngine(token, settings)
-                        activeEngine.isPow -> connectPowEngine(token, settings)
-                        activeEngine.isDirect -> connectDirectEngine(token, settings)
-                        activeEngine.isGeph -> connectGephEngine(token, settings)
-                        else -> {
-                            val profile = profileStore.selectedProfile()
-                            connectXray(token, settings, profile)
-                        }
+                    if (autoMode) {
+                        connectAutoRace(token, settings, fallbackEngine)
+                    } else {
+                        connectEngineByMode(activeEngine, token, settings)
                     }
                 }
             } catch (_: CancellationException) {
+                if (autoMode) AutoRaceStore.reset()
                 if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
                 if (
@@ -1601,6 +1608,226 @@ class UacVpnService : VpnService() {
         )
         if (failClosed) failClosedLocked(token)
         return false
+    }
+
+
+    /** Existing per-engine connect path, shared by manual selection and the Auto race winner. */
+    private suspend fun connectEngineByMode(mode: EngineMode, token: Long, settings: AdvancedSettingsData) {
+        activeEngine = mode
+        when {
+            mode.isTor -> connectTorEngine(token, settings)
+            mode.isPow -> connectPowEngine(token, settings)
+            mode.isDirect -> connectDirectEngine(token, settings)
+            mode.isGeph -> connectGephEngine(token, settings)
+            else -> {
+                profileStore.clearActive()
+                connectXray(token, settings, profileStore.selectedProfile())
+            }
+        }
+    }
+
+    /**
+     * Auto mode (Armin's request, 2026-12-10): probe every engine SOCKS-only
+     * (no TUN), pick the lowest real ping, then hand the winner to the
+     * existing connect path. Visible steps ride [AutoRaceStore] into the
+     * connect overlay. A fresh per-network winner connects directly and the
+     * race only runs when that connect fails. If every probe fails, the
+     * user's previously selected engine is tried instead of dead-ending;
+     * if the winner's real connect fails, the next-best probed engine gets
+     * one attempt before the error surfaces.
+     */
+    private suspend fun connectAutoRace(
+        token: Long,
+        settings: AdvancedSettingsData,
+        fallbackEngine: EngineMode,
+    ) {
+        val autoStore = AutoModeStore.get(this)
+        val snapshot = runCatching { fingerprintResolver.captureAdaptiveContext() }.getOrNull()
+        val networkKey = snapshot?.let { autoBootstrapper.networkKey(it) }.orEmpty()
+
+        // Fast path: this network already has a fresh winner.
+        val cached = autoStore.cachedWinner(networkKey)
+        if (cached != null) {
+            AppLogRepository.info(LogSource.SERVICE, "[AUTO] cached winner=${cached.id} for this network")
+            AutoRaceStore.begin(listOf(cached))
+            AutoRaceStore.probing(cached)
+            try {
+                connectEngineByMode(cached, token, settings)
+                AutoRaceStore.done(cached, 0L)
+                AutoRaceStore.finish(cached)
+                AppLogRepository.success(LogSource.SERVICE, "[AUTO] winner=${cached.id} (cached)")
+                return
+            } catch (cancelled: CancellationException) {
+                AutoRaceStore.reset()
+                throw cancelled
+            } catch (error: Throwable) {
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] cached winner ${cached.id} failed (${error.message.orEmpty().take(120)}); racing",
+                )
+                autoStore.clearWinner(networkKey)
+                runCatching { cleanupRoute() }
+                ConnectionStateStore.markConnecting()
+            }
+        }
+
+        // Probe order: cheapest/most-likely first, Tor last (slowest
+        // bootstrap). TIP Direct and TIP PoW share the Aether core, so they
+        // are variants of one family: Direct (no Psiphon) is probed first
+        // and an early-exit win there skips PoW entirely.
+        val order = listOf(
+            EngineMode.XRAY_CF,
+            EngineMode.GEPH,
+            EngineMode.UAC_DIRECT,
+            EngineMode.UAC_POW,
+            EngineMode.TOR_WEBTUNNEL,
+        )
+        AutoRaceStore.begin(order)
+        val results = mutableListOf<Pair<EngineMode, Long>>()
+        val probed = mutableSetOf<EngineMode>()
+        var earlyWinner: EngineMode? = null
+        for (engine in order) {
+            coroutineContext.ensureActive()
+            if (token != generation.get()) throw CancellationException("stale connect generation")
+            probed += engine
+            AutoRaceStore.probing(engine)
+            val ping = probeEngine(engine, settings, snapshot)
+            if (ping != null) {
+                AutoRaceStore.done(engine, ping)
+                results += engine to ping
+                AppLogRepository.info(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} ping=${ping}ms")
+                if (ping <= AUTO_EARLY_EXIT_PING_MS) {
+                    earlyWinner = engine
+                    AppLogRepository.info(
+                        LogSource.SERVICE,
+                        "[AUTO] early exit: ${engine.id} at ${ping}ms is good enough",
+                    )
+                    break
+                }
+            } else {
+                AutoRaceStore.failed(engine)
+                AppLogRepository.info(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} failed")
+            }
+        }
+        order.filter { it !in probed }.forEach { AutoRaceStore.skipped(it) }
+
+        val ranked = results.sortedBy { it.second }.map { it.first }
+        val candidates = when {
+            earlyWinner != null -> listOf(earlyWinner) + ranked.filter { it != earlyWinner }
+            ranked.isNotEmpty() -> ranked + listOf(fallbackEngine).filter { it !in ranked }
+            else -> listOf(fallbackEngine)
+        }
+        if (ranked.isEmpty() && earlyWinner == null) {
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] every probe failed; falling back to ${fallbackEngine.id}",
+            )
+        }
+
+        var lastError: Throwable? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            if (index > 1) break // winner + one fallback attempt, then surface the error
+            coroutineContext.ensureActive()
+            if (token != generation.get()) throw CancellationException("stale connect generation")
+            try {
+                AppLogRepository.info(LogSource.SERVICE, "[AUTO] winner=${candidate.id}")
+                connectEngineByMode(candidate, token, settings)
+                val ping = results.firstOrNull { it.first == candidate }?.second ?: 0L
+                autoStore.recordWinner(networkKey, candidate, ping)
+                AutoRaceStore.finish(candidate)
+                AppLogRepository.success(
+                    LogSource.SERVICE,
+                    "[AUTO] connected via ${candidate.id}" + if (ping > 0) " (probe ${ping}ms)" else "",
+                )
+                return
+            } catch (cancelled: CancellationException) {
+                AutoRaceStore.reset()
+                throw cancelled
+            } catch (error: Throwable) {
+                lastError = error
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] ${candidate.id} connect failed (${error.message.orEmpty().take(120)})" +
+                        if (index == 0 && candidates.size > 1) "; trying next best" else "",
+                )
+                if (index == 0 && candidates.size > 1) {
+                    runCatching { cleanupRoute() }
+                    ConnectionStateStore.markConnecting()
+                }
+            }
+        }
+        AutoRaceStore.finish(null)
+        throw lastError ?: IllegalStateException("Auto connect failed")
+    }
+
+    /** One engine probe with its budget; null on failure/timeout. Always leaves the core stopped. */
+    private suspend fun probeEngine(
+        engine: EngineMode,
+        settings: AdvancedSettingsData,
+        snapshot: UnderlyingNetworkSnapshot?,
+    ): Long? = coroutineScope {
+        val timeoutMs = when (engine) {
+            EngineMode.GEPH -> 20_000L
+            EngineMode.UAC_POW -> 45_000L
+            EngineMode.UAC_DIRECT -> 45_000L
+            EngineMode.XRAY_CF -> 30_000L
+            EngineMode.TOR_WEBTUNNEL -> 60_000L
+        }
+        val deferred = async {
+            runCatching {
+                when (engine) {
+                    EngineMode.GEPH -> gephCoordinator.probe(timeoutMs)
+                    EngineMode.UAC_POW -> powCoordinator.probe(settings)
+                    EngineMode.UAC_DIRECT -> directCoordinator.probe(settings)
+                    EngineMode.TOR_WEBTUNNEL -> torCoordinator.probe(settings)
+                    EngineMode.XRAY_CF -> probeXray(settings, snapshot)
+                }
+            }.getOrNull()
+        }
+        val ping = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (ping == null && !deferred.isCompleted) {
+            // Timed out: cancel and give blocking native calls a grace window
+            // to unwind, then force the core down so the next probe starts
+            // from a clean slate (several probes share the SOCKS port).
+            deferred.cancel()
+            withTimeoutOrNull(10_000L) { deferred.join() }
+            runCatching {
+                when (engine) {
+                    EngineMode.GEPH -> gephCoordinator.stop()
+                    EngineMode.UAC_POW -> powCoordinator.stop()
+                    EngineMode.UAC_DIRECT -> directCoordinator.stop()
+                    EngineMode.TOR_WEBTUNNEL -> torCoordinator.stop()
+                    EngineMode.XRAY_CF -> Unit
+                }
+            }
+        }
+        ping?.takeIf { it > 0 }
+    }
+
+    /**
+     * Xray probe: a manual profile is measured with the existing temporary-
+     * SOCKS latency tester; the Auto profile reuses the per-network ranking
+     * when fresh, else runs the capped bootstrap screening once.
+     */
+    private suspend fun probeXray(
+        settings: AdvancedSettingsData,
+        snapshot: UnderlyingNetworkSnapshot?,
+    ): Long? {
+        val profile = profileStore.selectedProfile()
+        if (!profile.isAuto) {
+            return runCatching { latencyTester.measure(profile) }.getOrNull()
+        }
+        val snap = snapshot ?: return null
+        autoBootstrapper.healthy(snap).firstOrNull()?.let { return it.delayMs }
+        val systemDns = runCatching {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
+                .filterIsInstance<java.net.Inet4Address>()
+        }.getOrDefault(emptyList())
+        val ranked = runCatching { autoBootstrapper.bootstrap(snap, settings, systemDns) }
+            .getOrDefault(emptyList())
+        AutoBootstrapStore.reset()
+        return ranked.firstOrNull()?.delayMs
     }
 
     private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData) {
@@ -2938,6 +3165,8 @@ class UacVpnService : VpnService() {
         private const val TAG = "UAC-SNI"
         /** Auto failover: cached configs tried before re-bootstrapping. */
         private const val AUTO_FAILOVER_TRIES = 3
+        /** Auto race: a probe at or under this ping wins immediately, no more probing. */
+        private const val AUTO_EARLY_EXIT_PING_MS = 150L
         /** Lets the first page loads finish before the background speed sample starts. */
         private const val AUTO_SPEED_DELAY_MS = 20_000L
         private const val NOTIFICATION_CHANNEL = "uac_mci_vpn"

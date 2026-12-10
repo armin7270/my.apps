@@ -238,6 +238,35 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
         }
     }
 
+    /**
+     * Auto-race probe: start the engine SOCKS-only (no TUN, no Iran split),
+     * measure one real ping through it, then stop it cleanly. Returns the
+     * ping in ms, or null when Geph could not come up within [timeoutMs].
+     * Never registers an account (that takes a minute) and never touches a
+     * live session — the race only runs before any connect.
+     */
+    suspend fun probe(timeoutMs: Long): Long? = withContext(Dispatchers.IO) {
+        if (session != null || !GephEngine.available(app)) return@withContext null
+        val cred = GephAccount.credential(app) ?: return@withContext null
+        opMutex.withLock {
+            if (session != null) return@withLock null
+            val prefs = GephStore.get(app).snapshot()
+            val exit = plan(prefs, GephStore.get(app)).firstOrNull() ?: GephExitChoice.AUTO
+            val enginePort = WgProbe.freePort()
+            try {
+                startEngine(cred, exit, enginePort, prefs.allowDirect)
+                awaitSession(timeoutMs) ?: return@withLock null
+                LivePing.measure("127.0.0.1", enginePort, PROBE_MS)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                stopEngine()
+            }
+        }
+    }
+
     /** One real request through the tunnel's entry port. */
     suspend fun healthy(): Boolean = withContext(Dispatchers.IO) {
         val port = socksPort().takeIf { it > 0 } ?: return@withContext false
