@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+        /* TipsTopNetwork: restore ONLY theme+language prefs before first paint. */
+        try { var _p = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+        document.documentElement.dataset.theme = _p.theme === 'light' ? 'light' : 'dark';
+        var _l = _p.lang === 'en' ? 'en' : 'fa';
+        document.documentElement.lang = _l;
+        document.documentElement.dir = _l === 'fa' ? 'rtl' : 'ltr'; } catch (e) { }
+    </script>
+    <title>TipsTopNetwork Panel v__VERSION__</title>
+    <link id="favicon" rel="icon" type="image/x-icon" href="data:image/x-icon;base64,__ICON__">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --color-bg-main: linear-gradient(90deg, #060B18 0%, #0B1220 48%, #0D2B52 100%);
+            --color-text-primary: #E8EEF7;
+            --color-text-secondary: #8CA3BF;
+            --shadow-header: 0.125rem 0.125rem 0.25rem rgba(0, 3, 40, 0.55);
+            --space-sm: 0.5rem;
+        }
+
+        body,
+        html {
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family:"Vazirmatn","Rubik",system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;
+            color: var(--color-text-secondary);
+            background: var(--color-bg-main);
+            text-align: center;
+            text-align: center;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        h1 {
+            color: var(--color-text-primary);
+            text-shadow: var(--shadow-header);
+            display: flex;
+            justify-content: center;
+            align-items: stretch;
+            gap: var(--space-sm);
+        }
+
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .icon {
+            height: 2.5rem;
+        }
+
+        /* TipsTopNetwork light theme */
+        [data-theme="light"] {
+            --color-bg-main: linear-gradient(90deg, #E7F0FA 0%, #F6F8FB 48%, #D9EAFB 100%);
+            --color-text-primary: #0E1A2B;
+            --color-text-secondary: #5B718C;
+            --shadow-header: 0.125rem 0.125rem 0.25rem rgba(14, 26, 43, 0.12);
+        }
+
+        .brand-peak { flex: none; }
+
+        .panel-version {
+            align-self: flex-start;
+            font-size: large;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="error-container">
+        <div class="header">
+            <svg id="header-logo" class="brand-peak" viewBox="0 0 64 48" width="48" height="48" role="img" aria-label="TipsTopNetwork Logo"><path d="M6 44 L26 10 L42 44 Z" fill="#2196F3" opacity="0.5"/><path d="M22 44 L40 6 L58 44 Z" fill="#2196F3"/></svg>
+            <h1>
+                TipsTopNetwork Panel
+                <span class="panel-version">
+                    v__VERSION__
+                </span>
+            </h1>
+        </div>
+
+        <div>
+            <h2>❌ Something went wrong!</h2>
+            <p>
+                <b>__ERROR_MESSAGE__</b>
+            </p>
+        </div>
+    </div>
+
+</body>
+
+</html>

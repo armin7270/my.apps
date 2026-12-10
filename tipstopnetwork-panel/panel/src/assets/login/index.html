@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+        /* TipsTopNetwork: restore ONLY theme+language prefs before first paint. */
+        try { var _p = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+        document.documentElement.dataset.theme = _p.theme === 'light' ? 'light' : 'dark';
+        var _l = _p.lang === 'en' ? 'en' : 'fa';
+        document.documentElement.lang = _l;
+        document.documentElement.dir = _l === 'fa' ? 'rtl' : 'ltr'; } catch (e) { }
+    </script>
+    <title>TipsTopNetwork Panel v__VERSION__</title>
+    <link id="favicon" rel="icon" type="image/x-icon" href="data:image/x-icon;base64,__ICON__">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+    <style>/* CSS_PLACEHOLDER */</style>
+</head>
+
+<body>
+    <!-- TipsTopNetwork: round circular theme + language popup (same family as the installer wizard) -->
+    <div class="prefs-wrap">
+        <button type="button" class="prefs-fab" id="prefsToggle" aria-haspopup="true" aria-expanded="false" title="Theme and language">
+            <svg class="prefs-fab-main" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>
+            <span class="prefs-fab-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>
+            </span>
+        </button>
+        <div class="prefs-popup ttn-hidden" id="prefsPopup" role="menu">
+            <div class="prefs-group">
+                <span class="prefs-label">Theme</span>
+                <div class="prefs-options">
+                    <button type="button" class="prefs-option" data-theme-option="dark">
+                        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z"/></svg>
+                        <span>Dark</span>
+                    </button>
+                    <button type="button" class="prefs-option" data-theme-option="light">
+                        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                        <span>Light</span>
+                    </button>
+                </div>
+            </div>
+            <div class="prefs-divider" aria-hidden="true"></div>
+            <div class="prefs-group">
+                <span class="prefs-label">Language</span>
+                <div class="prefs-options">
+                    <button type="button" class="prefs-option" data-lang-option="fa"><span>فارسی</span></button>
+                    <button type="button" class="prefs-option" data-lang-option="en"><span>English</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="container">
+        <div class="header">
+            <div class="brand-badge" aria-hidden="true"><svg class="brand-peak" viewBox="0 0 64 48" role="img" aria-label="TipsTopNetwork Logo"><path d="M6 44 L26 10 L42 44 Z" fill="#2196F3" opacity="0.5"/><path d="M22 44 L40 6 L58 44 Z" fill="#2196F3"/></svg></div>
+            <h1>
+                TipsTopNetwork Panel
+                <span class="panel-version">
+                    v__VERSION__
+                </span>
+            </h1>
+            <div class="hero-sub">PANEL · CLOUDFLARE</div><div class="hero-line" aria-hidden="true"></div><span class="eyebrow"><i></i>TipsTopNetwork</span>
+        </div>
+        <div class="form-container">
+            <h2>User Login</h2>
+            <form id="loginForm" class="login-form">
+                <div class="form-control">
+                    <label for="username">Cloudflare Email</label>
+                    <input type="text" id="username" class="input-wrapper" name="username" required>
+                </div>
+                <div class="form-control">
+                    <label for="password">Password</label>
+                    <div class="input-wrapper">
+                        <input type="password" id="password" name="password" required>
+                        <svg class="ttn-icon toggle-password" id="togglePassword" data-icon="visibility_off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+                    </div>
+                </div>
+                <div id="passwordError" class="hint"></div>
+                <button type="submit" class="button">
+                    <svg class="ttn-icon" data-icon="login" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="m10 8 4 4-4 4M14 12H3"/></svg>
+                    Login
+                </button>
+            </form>
+        </div>
+        <footer class="ttn-footer">TipsTopNetwork Panel — based on BPB Panel by <a href="https://github.com/bia-pain-bache/BPB-Worker-Panel" target="_blank" rel="noopener">bia-pain-bache</a> (GPL-3.0)</footer>
+    </div>
+    <script>/* JS_PLACEHOLDER */</script>
+    <script>
+    /* TipsTopNetwork prefs + FA/EN i18n. Persists ONLY theme/lang (ttn-panel-prefs).
+       Dictionary walker: exact trimmed English text -> Persian, original restored on EN.
+       Skips scripts/styles/textareas and inline SVG icons. */
+    (function () {
+        'use strict';
+        var DICT = {
+            "Theme": "تم",
+            "Dark": "تیره",
+            "Light": "روشن",
+            "Language": "زبان",
+            "Theme and language": "تم و زبان",
+            "Admin": "مدیریت",
+            "Last 24h Requests": "درخواست‌های ۲۴ ساعت اخیر",
+            "Total": "مجموع",
+            "Settings": "تنظیمات",
+            "Update Panel": "به‌روزرسانی پنل",
+            "Update": "به‌روزرسانی",
+            "Reset Password": "بازنشانی رمز عبور",
+            "Reset": "بازنشانی",
+            "Delete Panel": "حذف پنل",
+            "Delete": "حذف",
+            "Telegram Bot": "ربات تلگرام",
+            "Telegram Bot Token": "توکن ربات تلگرام",
+            "Telegram User ID": "شناسه کاربری تلگرام",
+            "Setup": "راه‌اندازی",
+            "Remove": "حذف",
+            "Proxy Settings": "تنظیمات پروکسی",
+            "Common": "عمومی",
+            "Local DNS": "DNS محلی",
+            "Anti Sanction DNS": "DNS ضدتحریم",
+            "Fake DNS": "DNS جعلی",
+            "Enabled": "فعال",
+            "Disabled": "غیرفعال",
+            "Allow connections from LAN": "اجازه اتصال از شبکه محلی (LAN)",
+            "Log Level": "سطح لاگ",
+            "Warning": "هشدار",
+            "Error": "خطا",
+            "Info": "اطلاعات",
+            "Debug": "اشکال‌زدایی",
+            "Custom Domain": "دامنه سفارشی",
+            "Underlying DoH": "DoH پایه",
+            "Panel - Subscriptions Path": "مسیر پنل - اشتراک‌ها",
+            "Fallback Domain": "دامنه جایگزین",
+            "Protocols": "پروتکل‌ها",
+            "Trojan Password": "رمز عبور Trojan",
+            "Remote DNS": "DNS راه دور",
+            "Upstream TCP Proxy": "پروکسی TCP بالادستی",
+            "Chain Proxy": "پروکسی زنجیره‌ای",
+            "Clean IPs - Domains": "IPهای تمیز - دامنه‌ها",
+            "TLS Ports": "پورت‌های TLS",
+            "non-TLS Ports": "پورت‌های بدون TLS",
+            "Fingerprint": "فینگرپرینت",
+            "Best Ping Interval": "بازه بهترین پینگ",
+            "Mode": "حالت",
+            "Proxy IPs - Domains": "IPهای پروکسی - دامنه‌ها",
+            "NAT64 Prefixes": "پیشوندهای NAT64",
+            "ECH Server Name": "نام سرور ECH",
+            "Custom CDN": "CDN سفارشی",
+            "Addresses": "آدرس‌ها",
+            "Host": "هاست",
+            "Xray Fragment": "فرگمنت Xray",
+            "Custom": "سفارشی",
+            "Low": "کم",
+            "Medium": "متوسط",
+            "High": "زیاد",
+            "Severe": "شدید",
+            "Packets": "بسته‌ها",
+            "Packet": "بسته",
+            "Length": "طول",
+            "Delay": "تأخیر",
+            "Max Split": "حداکثر تقسیم",
+            "Random": "تصادفی",
+            "String": "رشته",
+            "Array": "آرایه",
+            "Count": "تعداد",
+            "Size": "اندازه",
+            "MahsaNG Noise": "نویز MahsaNG",
+            "Clash - Amnezia Noise": "نویز Clash - Amnezia",
+            "v2ray Noise": "نویز v2ray",
+            "External Raw Configs": "کانفیگ‌های خام خارجی",
+            "Subscriptions": "اشتراک‌ها",
+            "Single Configs": "کانفیگ‌های تکی",
+            "Warp General": "تنظیمات عمومی Warp",
+            "Endpoints": "اندپوینت‌ها",
+            "Reserved Bytes": "بایت‌های رزروشده",
+            "Renew Warp Accounts": "تمدید اکانت‌های Warp",
+            "Renew": "تمدید",
+            "Warp PRO": "Warp حرفه‌ای",
+            "Routing Rules": "قوانین مسیریابی",
+            "Preset Rules": "قوانین آماده",
+            "Bypass rules": "قوانین دور زدن (Bypass)",
+            "Iran": "ایران",
+            "China": "چین",
+            "Russia": "روسیه",
+            "Block rules": "قوانین مسدودسازی",
+            "Ads.": "تبلیغات",
+            "Porn": "محتوای بزرگسال",
+            "Malware": "بدافزار",
+            "Phishing": "فیشینگ",
+            "Cryptominers": "ماینرهای ارز دیجیتال",
+            "Custom Rules": "قوانین سفارشی",
+            "Bypass IPs - Domains": "IPها و دامنه‌های دور زدن",
+            "Block IPs - Domains": "IPها و دامنه‌های مسدود",
+            "Sanction Rules": "قوانین تحریم",
+            "Bypass Domains": "دامنه‌های دور زدن",
+            "Import - Export": "وارد کردن - صادر کردن",
+            "Remote Settings": "تنظیمات راه دور",
+            "Remote URL": "آدرس راه دور (URL)",
+            "Import Remote": "وارد کردن از راه دور",
+            "Import": "وارد کردن",
+            "Share Yours": "اشتراک‌گذاری تنظیمات شما",
+            "Share": "اشتراک‌گذاری",
+            "File Settings": "تنظیمات فایل",
+            "Import File": "وارد کردن فایل",
+            "Export File": "صادر کردن فایل",
+            "Export": "صادر کردن",
+            "Apply": "اعمال",
+            "DNS over HTTPS": "DNS روی HTTPS",
+            "Ok": "تأیید",
+            "Cancel": "لغو",
+            "Cloudflare Email": "ایمیل کلودفلر",
+            "New Password": "رمز عبور جدید",
+            "Confirm Password": "تأیید رمز عبور",
+            "Save": "ذخیره",
+            "User Login": "ورود کاربر",
+            "Password": "رمز عبور",
+            "Login": "ورود",
+            "Set Password": "تنظیم رمز عبور",
+            "Passwords do not match": "رمزهای عبور مطابقت ندارند",
+            "Must contain at least one capital letter, one number, and be at least 8 characters long.": "باید حداقل یک حرف بزرگ و یک عدد داشته باشد و حداقل ۸ کاراکتر باشد.",
+            "⚠️ Wrong Credentials.": "⚠️ اطلاعات ورود اشتباه است.",
+            "My IP": "IP من",
+            "Information": "اطلاعات",
+            "Cloudflare targets": "مقصدهای کلودفلر",
+            "Other targets": "مقصدهای دیگر",
+            "Country": "کشور",
+            "City": "شهر",
+            "Supported Clients": "کلاینت‌های پشتیبانی‌شده",
+            "Client": "کلاینت",
+            "Minimum Requirement": "حداقل نیازمندی",
+            "Get Latest": "دریافت آخرین نسخه",
+            "Help": "راهنما",
+            "Log out": "خروج",
+            "Scanner": "اسکنر",
+            "Reset panel settings to default": "بازنشانی تنظیمات پنل به حالت پیش‌فرض",
+            "Display QR code": "نمایش کد QR",
+            "Copy subscription URL": "کپی آدرس اشتراک",
+            "Download config": "دانلود کانفیگ",
+            "Copied to clipboard": "در کلیپ‌بورد کپی شد",
+            "Export settings": "صادر کردن تنظیمات",
+            "Import settings": "وارد کردن تنظیمات",
+            "Please apply unsaved changes first.": "لطفاً ابتدا تغییرات ذخیره‌نشده را اعمال کنید.",
+            "Settings imported successfully!": "تنظیمات با موفقیت وارد شد!",
+            "Please first REVIEW new settings and then apply, specially ROUTING settings.": "لطفاً ابتدا تنظیمات جدید را بررسی و سپس اعمال کنید، به‌ویژه تنظیمات مسیریابی (ROUTING).",
+            "Failed to get settings from file.": "دریافت تنظیمات از فایل ناموفق بود.",
+            "Failed to get settings from remote.": "دریافت تنظیمات از راه دور ناموفق بود.",
+            "Are you sure?": "مطمئن هستید؟",
+            "Proceed anyway?": "با این حال ادامه می‌دهید؟",
+            "Geo asset files": "فایل‌های داده جغرافیایی",
+            "v2ray users should set Geo Assets to Chocolate4U and download assets, otherwise configs won't connect.": "کاربران v2ray باید Geo Assets را روی Chocolate4U تنظیم و فایل‌ها را دانلود کنند، وگرنه کانفیگ‌ها وصل نمی‌شوند.",
+            "An error occured, Please try again later.": "خطایی رخ داد، لطفاً بعداً دوباره تلاش کنید.",
+            "Warp accounts updated successfully!": "اکانت‌های Warp با موفقیت به‌روز شدند!",
+            "Failed to renew Warp accounts.": "تمدید اکانت‌های Warp ناموفق بود.",
+            "Reset password": "بازنشانی رمز عبور",
+            "Password changed successfully!": "رمز عبور با موفقیت تغییر کرد!",
+            "Update TipsTopNetwork Panel": "به‌روزرسانی پنل TipsTopNetwork",
+            "Update panel": "به‌روزرسانی پنل",
+            "Your panel upgraded successfully!": "پنل شما با موفقیت به‌روز شد!",
+            "Failed to update your TipsTopNetwork Panel, please try again.": "به‌روزرسانی پنل TipsTopNetwork ناموفق بود، لطفاً دوباره تلاش کنید.",
+            "Delete TipsTopNetwork Panel": "حذف پنل TipsTopNetwork",
+            "Delete panel": "حذف پنل",
+            "This will permanently delete your panel from your Cloudflare account": "این کار پنل شما را برای همیشه از اکانت کلودفلر حذف می‌کند",
+            "Your panel deleted successfully!": "پنل شما با موفقیت حذف شد!",
+            "Failed to delete your TipsTopNetwork Panel, please try again.": "حذف پنل TipsTopNetwork ناموفق بود، لطفاً دوباره تلاش کنید.",
+            "Delete UDP noise": "حذف نویز UDP",
+            "Release notes": "یادداشت‌های انتشار"
+};
+        var prefs = { theme: 'dark', lang: 'fa' };
+        try {
+            var saved = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+            if (saved.theme === 'light' || saved.theme === 'dark') prefs.theme = saved.theme;
+            if (saved.lang === 'en' || saved.lang === 'fa') prefs.lang = saved.lang;
+        } catch (e) { }
+        function save() {
+            try { localStorage.setItem('ttn-panel-prefs', JSON.stringify(prefs)); } catch (e) { }
+        }
+        var textRec = new WeakMap();
+        var attrRec = new WeakMap();
+        function translateString(en) {
+            if (prefs.lang !== 'fa') return en;
+            return en.split('\n').map(function (line) {
+                var key = line.trim();
+                return Object.prototype.hasOwnProperty.call(DICT, key)
+                    ? line.replace(key, DICT[key]) : line;
+            }).join('\n');
+        }
+        function skipped(node) {
+            var p = node.parentElement;
+            return !p || !!p.closest('script, style, textarea, .ttn-icon, [data-ttn-noi18n]');
+        }
+        function translateText(node) {
+            if (skipped(node)) return;
+            var cur = node.nodeValue;
+            if (!cur || !cur.trim()) return;
+            var rec = textRec.get(node);
+            if (!rec || cur !== rec.shown) { rec = { en: cur, shown: cur }; textRec.set(node, rec); }
+            var target = translateString(rec.en);
+            if (node.nodeValue !== target) node.nodeValue = target;
+            rec.shown = target;
+        }
+        function translateAttr(el, attr) {
+            var cur = el.getAttribute(attr);
+            if (!cur || !cur.trim()) return;
+            var all = attrRec.get(el) || {};
+            var rec = all[attr];
+            if (!rec || cur !== rec.shown) { rec = { en: cur, shown: cur }; all[attr] = rec; attrRec.set(el, all); }
+            var target = translateString(rec.en);
+            if (cur !== target) el.setAttribute(attr, target);
+            rec.shown = target;
+        }
+        function walk(root) {
+            if (root.nodeType === 3) { translateText(root); return; }
+            if (root.nodeType !== 1) return;
+            var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            var nodes = [];
+            while (walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach(translateText);
+            if (root.hasAttribute && (root.hasAttribute('title') || root.hasAttribute('placeholder'))) {
+                translateAttr(root, 'title'); translateAttr(root, 'placeholder');
+            }
+            root.querySelectorAll('[title], [placeholder]').forEach(function (el) {
+                translateAttr(el, 'title'); translateAttr(el, 'placeholder');
+            });
+        }
+        function apply() {
+            document.documentElement.dataset.theme = prefs.theme;
+            document.documentElement.lang = prefs.lang;
+            document.documentElement.dir = prefs.lang === 'fa' ? 'rtl' : 'ltr';
+            document.querySelectorAll('[data-theme-option]').forEach(function (b) {
+                b.classList.toggle('selected', b.dataset.themeOption === prefs.theme);
+            });
+            document.querySelectorAll('[data-lang-option]').forEach(function (b) {
+                b.classList.toggle('selected', b.dataset.langOption === prefs.lang);
+            });
+            walk(document.body);
+        }
+        var fab = document.getElementById('prefsToggle');
+        var pop = document.getElementById('prefsPopup');
+        function closePop() {
+            if (!pop.classList.contains('ttn-hidden')) {
+                pop.classList.add('ttn-hidden');
+                fab.classList.remove('open');
+                fab.setAttribute('aria-expanded', 'false');
+            }
+        }
+        fab.addEventListener('click', function (event) {
+            event.stopPropagation();
+            var open = pop.classList.toggle('ttn-hidden') === false;
+            fab.classList.toggle('open', open);
+            fab.setAttribute('aria-expanded', String(open));
+        });
+        document.addEventListener('click', function (event) {
+            if (!pop.contains(event.target)) closePop();
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') closePop();
+        });
+        document.querySelectorAll('[data-theme-option]').forEach(function (b) {
+            b.addEventListener('click', function () { prefs.theme = b.dataset.themeOption; save(); apply(); });
+        });
+        document.querySelectorAll('[data-lang-option]').forEach(function (b) {
+            b.addEventListener('click', function () { prefs.lang = b.dataset.langOption; save(); apply(); });
+        });
+        /* Translate dynamically added chrome (notify modal, noise rows, subscription tables). */
+        new MutationObserver(function (mutations) {
+            mutations.forEach(function (m) {
+                if (m.type === 'characterData') translateText(m.target);
+                else if (m.type === 'attributes') translateAttr(m.target, m.attributeName);
+                else m.addedNodes.forEach(walk);
+            });
+        }).observe(document.body, {
+            childList: true, subtree: true, characterData: true,
+            attributes: true, attributeFilter: ['title', 'placeholder']
+        });
+        apply();
+    })();
+    </script>
+</body>
+
+</html>

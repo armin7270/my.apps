@@ -1,0 +1,179 @@
+/* TipsTopNetwork Panel Login v0.3 — brand design system (ExpressVPN-modern site + app).
+   Premium branded card with blue-peak motif, warm-cream light, navy dark. */
+:root{
+  --blue:#2196F3; --blue-d:#1778CE; --blue-soft:rgba(33,150,243,.12);
+  --red:#E5484D; --ease:cubic-bezier(.22,1,.36,1); --spring:cubic-bezier(.34,1.56,.64,1);
+}
+html[data-theme="dark"]{
+  --bg:#060D18; --surface:#0D1C31; --surface-2:#10233C; --text:#EDF3FA;
+  --muted:#94A9C6; --border:#1C3355; --input-bg:#0A1728;
+  --shadow:0 30px 60px -18px rgba(0,0,0,.6);
+  color-scheme:dark;
+}
+html[data-theme="light"]{
+  --bg:#FAF7F0; --surface:#FFFFFF; --surface-2:#FBF8F1; --text:#0B1D31;
+  --muted:#5A6E85; --border:#E6DDC8; --input-bg:#FFFFFF;
+  --shadow:0 30px 60px -24px rgba(90,70,20,.25);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:'Vazirmatn',system-ui,sans-serif;
+  background:var(--bg);color:var(--text);font-size:15px;line-height:1.75;
+  -webkit-font-smoothing:antialiased;display:flex;align-items:center;justify-content:center;
+  padding:28px 16px;transition:background .35s var(--ease),color .35s var(--ease)}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(720px 480px at 85% -10%,rgba(33,150,243,.16),transparent 60%),
+             radial-gradient(560px 420px at 8% 110%,rgba(249,125,0,.08),transparent 60%)}
+.ttn-icon{font-size:21px;line-height:1;vertical-align:middle;user-select:none}
+.ttn-hidden{display:none!important}
+.container{width:100%;max-width:430px}
+.header{text-align:center;margin-bottom:22px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.header h1{margin:0;font-family:'Rubik','Vazirmatn',sans-serif;font-size:24px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;gap:9px;color:var(--text)}
+.panel-version{font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-soft);
+  border:1px solid rgba(33,150,243,.35);border-radius:999px;padding:2px 10px;direction:ltr}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;background:var(--blue-soft);
+  border:1px solid rgba(33,150,243,.35);color:var(--blue);font-size:13px;font-weight:700;
+  padding:5px 15px;border-radius:999px;margin-top:12px}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:#22C55E;
+  box-shadow:0 0 0 4px rgba(34,197,94,.18)}
+.form-container{background:var(--surface);border:1px solid var(--border);border-radius:20px;
+  box-shadow:var(--shadow);padding:28px 26px}
+.form-container h2{margin:0 0 20px;font-size:20px;font-weight:900;letter-spacing:-.3px;text-align:center}
+.login-form{display:flex;flex-direction:column}
+.form-control{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.form-control label{font-size:13.5px;font-weight:700;color:var(--muted)}
+input{width:100%;background:var(--input-bg);border:1.5px solid var(--border);border-radius:12px;
+  padding:12px 14px;font-family:inherit;font-size:15px;color:var(--text);outline:none;
+  transition:border-color .2s,box-shadow .2s}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.input-wrapper{position:relative;display:flex;width:100%}
+.input-wrapper input{padding-inline-end:46px}
+.toggle-password{position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);
+  color:var(--muted);cursor:pointer}
+.toggle-password:hover{color:var(--blue)}
+.hint{color:var(--red);font-size:14px;font-weight:700;min-height:22px;text-align:center}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;
+  border-radius:12px;padding:14px 26px;margin-top:8px;font-family:inherit;font-size:16px;
+  font-weight:800;cursor:pointer;border:1.5px solid transparent;color:#fff;background:var(--blue);
+  box-shadow:0 14px 30px -12px rgba(33,150,243,.6);
+  transition:transform .18s var(--spring),box-shadow .3s var(--ease),background .25s}
+.button:hover{background:var(--blue-d);transform:translateY(-2px)}
+.button:active{transform:scale(.97)}
+
+/* Round circular prefs popup (wizard family) */
+.prefs-wrap{position:fixed;bottom:22px;inset-inline-end:22px;z-index:120}
+.prefs-fab{width:52px;height:52px;border-radius:50%;border:none;cursor:pointer;position:relative;
+  background:linear-gradient(145deg,#42A5F5,#1778CE);color:#fff;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 16px 34px -10px rgba(33,150,243,.7),inset 0 1px 0 rgba(255,255,255,.4);
+  transition:transform .25s var(--spring)}
+.prefs-fab:hover{transform:translateY(-2px) scale(1.04)}
+.prefs-fab.open{transform:rotate(40deg)}
+.prefs-fab-main{width:25px;height:25px}
+.prefs-fab-badge{position:absolute;bottom:-2px;inset-inline-end:-2px;width:20px;height:20px;border-radius:50%;
+  background:var(--surface);color:var(--blue);display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--border)}
+.prefs-fab-badge svg{width:12px;height:12px}
+.prefs-popup{position:absolute;bottom:64px;inset-inline-end:0;width:248px;padding:16px;
+  background:var(--surface);border:1px solid var(--border);border-radius:24px;
+  box-shadow:var(--shadow);animation:pop .3s var(--spring)}
+@keyframes pop{from{opacity:0;transform:scale(.94) translateY(8px)}to{opacity:1;transform:none}}
+.prefs-label{display:block;font-size:12.5px;font-weight:800;color:var(--muted);margin-bottom:8px}
+.prefs-options{display:flex;background:var(--surface-2);border:1px solid var(--border);
+  border-radius:999px;padding:4px;gap:4px}
+.prefs-option{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:none;background:transparent;color:var(--muted);font-family:inherit;font-weight:800;
+  font-size:14px;padding:8px 6px;border-radius:999px;cursor:pointer;transition:all .2s}
+.prefs-option .ic{width:17px;height:17px}
+.prefs-option.selected{background:var(--blue);color:#fff;box-shadow:0 8px 18px -8px rgba(33,150,243,.8)}
+.prefs-divider{height:1px;background:var(--border);margin:14px 0}
+
+.ttn-footer{margin-top:22px;text-align:center;color:var(--muted);font-size:13px}
+.ttn-footer a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.ttn-footer a:hover{color:var(--blue)}
+@media(max-width:480px){.form-container{padding:22px 18px}}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+
+
+/* v0.2.1 mobile tidy-up */
+html,body{overflow-x:clip;max-width:100%}
+.ttn-icon{display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:24px;overflow:hidden;white-space:nowrap;flex-shrink:0}
+.header h1{flex-wrap:wrap}
+.prefs-popup{width:min(248px,calc(100vw - 32px))}
+@media(max-width:480px){
+  body{padding:20px 12px 96px}
+  .header h1{font-size:21px}
+  .prefs-wrap{bottom:16px;inset-inline-end:16px}
+}
+
+/* ===== v0.3 MATURE PREMIUM — restrained brand system ===== */
+html[data-theme="dark"]{
+  --bg:#070F1C; --surface:#0F1F36; --surface-2:#132740; --text:#EAF1F9;
+  --muted:#A9BCD2; --border:#2B4668; --border-strong:#3A5A84; --input-bg:#0B1A2E;
+  --shadow:0 28px 56px -20px rgba(0,0,0,.7);
+  --card-shadow:0 1px 2px rgba(0,0,0,.35),0 22px 48px -22px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.07);
+}
+html[data-theme="light"]{
+  --bg:#E9EEF5; --surface:#FFFFFF; --surface-2:#F4F7FB; --text:#0E1A2B;
+  --muted:#43566C; --border:#B9C9DC; --border-strong:#7C99BC; --input-bg:#FFFFFF;
+  --shadow:0 28px 52px -22px rgba(15,42,80,.32);
+  --card-shadow:0 1px 2px rgba(15,42,80,.10),0 22px 46px -22px rgba(15,42,80,.34),inset 0 1px 0 #FFFFFF;
+  --blue-soft:rgba(33,150,243,.10);
+}
+body{background:var(--bg)}
+body::before{background:radial-gradient(820px 520px at 50% -16%,rgba(33,150,243,.16),transparent 62%)}
+html[data-theme="light"] body::before{background:radial-gradient(820px 520px at 50% -16%,rgba(33,150,243,.10),transparent 62%)}
+.form-container{background:var(--surface);border:1px solid var(--border-strong);border-radius:20px;
+  box-shadow:var(--card-shadow);backdrop-filter:none;-webkit-backdrop-filter:none}
+.eyebrow{background:var(--surface);border:1px solid var(--border-strong);color:var(--blue-d);
+  backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 1px 2px rgba(15,42,80,.08)}
+html[data-theme="dark"] .eyebrow{color:#7CC0F8}
+input{background:var(--input-bg);border:1.5px solid var(--border-strong);box-shadow:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(33,150,243,.20)}
+.button{background:linear-gradient(180deg,#2E9BF5,#1B83DC);
+  box-shadow:0 12px 26px -12px rgba(27,131,220,.65),inset 0 1px 0 rgba(255,255,255,.35)}
+.button:hover{background:linear-gradient(180deg,#2196F3,#1778CE)}
+.prefs-wrap{top:18px;bottom:auto;inset-inline-end:18px}
+.prefs-fab{background:linear-gradient(180deg,#2E9BF5,#1B83DC);
+  border:1px solid rgba(255,255,255,.45);
+  box-shadow:0 16px 34px -12px rgba(27,131,220,.7),inset 0 1px 0 rgba(255,255,255,.45);
+  backdrop-filter:none;-webkit-backdrop-filter:none}
+.prefs-popup{top:64px;bottom:auto;background:var(--surface);border:1px solid var(--border-strong);
+  backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:var(--shadow)}
+.prefs-options{background:var(--surface-2);border:1px solid var(--border)}
+.prefs-option.selected{background:var(--blue)}
+@media(max-width:480px){body{padding:20px 12px 28px}.prefs-wrap{top:14px;inset-inline-end:14px}}
+
+/* ===== v0.4 APP-FAITHFUL login — app dark/light screenshots ===== */
+html[data-theme="dark"]{--bg:#030B16;--surface:rgba(13,28,49,.80);--surface-2:rgba(18,38,64,.74);
+  --text:#F2F7FC;--muted:#9DB4CC;--border:rgba(124,192,248,.26);--border-strong:rgba(124,192,248,.44);
+  --input-bg:rgba(7,20,37,.85)}
+html[data-theme="light"]{--bg:#EDF5F0;--surface:rgba(255,255,255,.88);--surface-2:#F8FBF9;
+  --text:#0B1D31;--muted:#526A80;--border:#C7DCEB;--border-strong:#9FC2DE;--input-bg:#fff;
+  background:linear-gradient(180deg,var(--bg),color-mix(in srgb,var(--bg) 82%,#2196F3 18%))}
+body::before{background:radial-gradient(720px 520px at 50% 6%,rgba(33,150,243,.20),transparent 62%),
+  radial-gradient(560px 420px at 88% 96%,rgba(34,197,94,.10),transparent 62%)}
+.ttn-icon{width:22px;height:22px;flex:0 0 auto}
+.header h1{text-transform:uppercase;letter-spacing:.4px;font-size:26px}
+.hero-sub{margin-top:8px;color:var(--muted);font-family:'Rubik',system-ui,sans-serif;font-size:12.5px;font-weight:700;letter-spacing:3px}
+.hero-line{width:210px;height:3px;margin:12px auto 4px;border-radius:999px;
+  background:linear-gradient(90deg,transparent,#22C55E,#B9F5CF,#22C55E,transparent);box-shadow:0 0 16px rgba(34,197,94,.4)}
+.form-container{background:var(--surface);border:1px solid var(--border-strong);border-radius:26px;
+  backdrop-filter:blur(20px) saturate(155%);-webkit-backdrop-filter:blur(20px) saturate(155%)}
+.button{border-radius:999px}
+.prefs-popup{background:var(--surface);backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%)}
+@media(max-width:480px){.header h1{font-size:21px}}
+
+/* ===== v0.5 login brand header — blue peak badge, no connect button ===== */
+.brand-badge{width:92px;height:92px;margin:0 auto 16px;border-radius:28px;display:flex;
+  align-items:center;justify-content:center;background:var(--surface-2);
+  border:1px solid var(--border-strong);box-shadow:var(--card-shadow);
+  backdrop-filter:blur(18px) saturate(155%);-webkit-backdrop-filter:blur(18px) saturate(155%)}
+.brand-badge .brand-peak{width:56px;height:42px}
+@media(max-width:480px){.brand-badge{width:80px;height:80px;border-radius:24px}.brand-badge .brand-peak{width:48px;height:36px}}

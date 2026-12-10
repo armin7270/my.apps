@@ -1,0 +1,1239 @@
+const TTN_ICON_PATHS = {"add_circle": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "autorenew": "<path d=\"M20 12a8 8 0 1 1-2.3-5.6\"/><path d=\"M20 3v5h-5\"/>", "cancel": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m9 9 6 6M15 9l-6 6\"/>", "check_circle": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"m8.5 12.5 2.5 2.5 5-6\"/>", "clock_loader_40": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>", "close": "<path d=\"M6 6l12 12M18 6 6 18\"/>", "cloud_download": "<path d=\"M7 18a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19 11a3.5 3.5 0 0 1-1 6.9\"/><path d=\"M12 12v7M8.5 16 12 19.5 15.5 16\"/>", "cloud_upload": "<path d=\"M7 18a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19 11a3.5 3.5 0 0 1-1 6.9\"/><path d=\"M12 19v-7M8.5 15.5 12 12l3.5 3.5\"/>", "code_xml": "<path d=\"m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14\"/>", "content_copy": "<rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"8\" height=\"8\" rx=\"2\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"5\" rx=\"2\"/><rect x=\"13\" y=\"10\" width=\"8\" height=\"11\" rx=\"2\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" rx=\"2\"/>", "data_usage": "<path d=\"M4 20V10M10 20V4M16 20v-8M22 20H2\"/>", "delete": "<path d=\"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6\"/>", "dns": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18\"/>", "download": "<path d=\"M12 4v11M7 11l5 5 5-5M4 20h16\"/>", "draft": "<path d=\"M6 3h8l4 4v14H6z\"/><path d=\"M14 3v4h4M9 12h6M9 16h6\"/>", "error": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v5M12 16.5v.1\"/>", "fingerprint": "<path d=\"M5.5 10a7 7 0 0 1 13 0c0 3-.5 5-1.5 7M8.5 10a3.5 3.5 0 0 1 7 0c0 4-.8 6.5-2 9M12 10v5c0 2-.3 3.5-1 5\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9.5 9.5A2.5 2.5 0 1 1 12 14v1M12 18.5v.1\"/>", "info": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v6M12 7.5v.1\"/>", "key_vertical": "<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M12 12v9M12 17h4M12 21h3\"/>", "keyboard_arrow_down": "<path d=\"m6 9 6 6 6-6\"/>", "link": "<path d=\"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7\"/><path d=\"M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7\"/>", "logout": "<path d=\"M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3\"/><path d=\"M10 8l-4 4 4 4M6 12h11\"/>", "open_in_new": "<path d=\"M14 4h6v6M20 4 11 13\"/><path d=\"M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5\"/>", "qr_code": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><path d=\"M14 14h3v3h-3zM21 14v.1M14 21v.1M18 18h3v3h-3z\"/>", "refresh": "<path d=\"M20 12a8 8 0 1 1-2.3-5.6\"/><path d=\"M20 3v5h-5\"/>", "save": "<path d=\"M5 3h11l3 3v15H5z\"/><path d=\"M8 3v5h7V3M8 21v-7h8v7\"/>", "settings": "<circle cx=\"12\" cy=\"12\" r=\"3.2\"/><path d=\"M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1\"/>", "settings_backup_restore": "<path d=\"M4 12a8 8 0 1 1 2.3 5.6\"/><path d=\"M4 21v-5h5\"/><circle cx=\"12\" cy=\"12\" r=\"2.5\"/>", "share": "<circle cx=\"6\" cy=\"12\" r=\"2.5\"/><circle cx=\"18\" cy=\"5\" r=\"2.5\"/><circle cx=\"18\" cy=\"19\" r=\"2.5\"/><path d=\"m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6\"/>", "smart_toy": "<rect x=\"4\" y=\"8\" width=\"16\" height=\"11\" rx=\"3\"/><path d=\"M12 8V4M8 4h8\"/><circle cx=\"9\" cy=\"13\" r=\".6\" fill=\"currentColor\"/><circle cx=\"15\" cy=\"13\" r=\".6\" fill=\"currentColor\"/><path d=\"M9 17h6\"/>", "terminal": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"m7 9 3 3-3 3M13 15h4\"/>", "tune": "<path d=\"M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"10\" cy=\"12\" r=\"2\"/><circle cx=\"18\" cy=\"17\" r=\"2\"/>", "upgrade": "<path d=\"M12 19V5M6 11l6-6 6 6M5 21h14\"/>", "upload": "<path d=\"M12 15V4M7 9l5-5 5 5M4 20h16\"/>", "verified": "<path d=\"M12 3l2.2 2 2.9-.4 1 2.8 2.7 1.2-1.1 2.7 1.1 2.7-2.7 1.2-1 2.8-2.9-.4L12 20l-2.2-2-2.9.4-1-2.8L3.2 14l1.1-2.7L3.2 8.6 5.9 7.4l1-2.8 2.9.4z\"/><path d=\"m9 12 2 2 4-4\"/>", "visibility": "<path d=\"M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "visibility_off": "<path d=\"M4 4l16 16\"/><path d=\"M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1\"/><path d=\"M9.9 9.9a3 3 0 0 0 4.2 4.2\"/>", "login": "<path d=\"M14 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3\"/><path d=\"m10 8 4 4-4 4M14 12H3\"/>", "flash_on": "<path d=\"M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z\"/>"};
+function ttnIconSvg(name) {
+    return '<svg class="ttn-icon" data-icon="' + name + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (TTN_ICON_PATHS[name] || TTN_ICON_PATHS.info) + '</svg>';
+}
+function setTtnIcon(el, name) {
+    if (!el) return;
+    if (el.tagName && el.tagName.toLowerCase() === 'svg') {
+        el.dataset.icon = name;
+        el.innerHTML = TTN_ICON_PATHS[name] || TTN_ICON_PATHS.info;
+    } else {
+        el.innerHTML = ttnIconSvg(name);
+    }
+}
+const defaultHttpsPorts = [443, 8443, 2053, 2083, 2087, 2096];
+const defaultHttpPorts = [80, 8080, 8880, 2052, 2082, 2086, 2095];
+const proxyForm = document.getElementById('configForm');
+const [
+    selectElements,
+    numInputElements,
+    inputElements,
+    textareaElements,
+    checkboxElements
+] = [
+    'select',
+    'input[type=number]',
+    'input:not([type=file])',
+    'textarea',
+    'input[type=checkbox]'
+].map(query => proxyForm.querySelectorAll(query));
+
+getUsage();
+initPanel();
+fetchIPInfo();
+
+async function initPanel(settings, tgSettings, subscriptions, clients) {
+    try {
+        if (!settings) {
+            const nocache = Date.now();
+            const res = await fetch(`./panel/settings?nocache=${nocache}`, { cache: 'no-store' });
+            const { success, status, message, body } = await res.json();
+
+            if (status === 401 && !body.isPassSet) {
+                const closeBtn = document.querySelector('.modal-close');
+                openResetPass();
+                closeBtn.style.visibility = 'hidden';
+            }
+
+            if (!success) {
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            settings = body.proxySettings;
+            tgSettings = body.telegramSettings;
+            subscriptions = body.subscriptions;
+            clients = body.clients;
+            checkVersion(settings.panelVersion);
+        }
+
+        renderPanel(settings, tgSettings, subscriptions, clients);
+    } catch (error) {
+        console.error('Panel initiation error:', error);
+    }
+}
+
+async function getUsage() {
+    try {
+        const nocache = Date.now();
+        const res = await fetch(`./panel/usage?nocache=${nocache}`, { cache: 'no-store' });
+        const { success, status, message, body } = await res.json();
+
+        if (!success) {
+            throw new Error(`status ${status} - ${message}`);
+        }
+
+        const { total, worker } = body;
+        const totalReq = document.getElementById('total-usage');
+        totalReq.textContent = total.toLocaleString('en-US');
+        totalReq.style.fontSize = 'larger';
+        const totalPct = document.getElementById('total-pct');
+        const totalPctVal = Math.ceil(Number(total) / 100000 * 100);
+        totalPct.textContent = totalPctVal;
+        if (totalPctVal > 80) totalPct.style.color = 'var(--red)';
+
+        const panelReq = document.getElementById('panel-usage');
+        panelReq.textContent = worker.toLocaleString('en-US');
+        panelReq.style.fontSize = 'larger';
+        const panelPct = document.getElementById('panel-pct');
+        const panelPctVal = Math.ceil(Number(worker) / 100000 * 100);
+        panelPct.textContent = panelPctVal;
+        if (panelPctVal > 80) panelPct.style.color = 'var(--red)';
+
+        /* v0.5 dashboard hero: same real usage data, no extra request. */
+        const heroUsage = document.getElementById('hero-usage');
+        const heroPct = document.getElementById('hero-usage-pct');
+        const heroBar = document.getElementById('hero-usage-bar');
+        if (heroUsage) heroUsage.textContent = Number(worker).toLocaleString('en-US');
+        if (heroPct) heroPct.textContent = `${panelPctVal}% `;
+        if (heroBar) {
+            heroBar.style.width = `${Math.min(100, Math.max(0, Number(worker) / 100000 * 100))}%`;
+            if (panelPctVal > 80) heroBar.classList.add('usage-high');
+        }
+    } catch (error) {
+        console.error('Failed to get usage from API:', error);
+    }
+}
+
+async function checkVersion(panelVersion) {
+    // TipsTopNetwork: upstream (BPB) version check / auto-update is
+    // disabled. The Update button stays disabled; new panel versions
+    // are installed through the TipsTopNetwork Installer Wizard.
+    return;
+}
+
+function isNewerVersion(latest, current) {
+    const lv = latest.split('.').map(Number);
+    const cv = current.split('.').map(Number);
+
+    for (let i = 0; i < Math.max(lv.length, cv.length); i++) {
+        const l = lv[i] ?? 0;
+        const c = cv[i] ?? 0;
+        if (l > c) return true;
+        if (l < c) return false;
+    }
+
+    return false;
+}
+
+function renderPanel(proxySettings, tgSettings, subscriptions, clients) {
+    const {
+        securePath,
+        ports,
+        xrayUdpNoises,
+        remoteSettings
+    } = proxySettings;
+
+    const path = encodeURIComponent(securePath);
+    const currentPath = window.location.pathname;
+    const isPanelRoute = /\/panel\/?$/.test(currentPath);
+    if (isPanelRoute && path !== currentPath.split('/')[1]) {
+        setTimeout(() => {
+            window.location.href = `../${path}/panel`;
+        }, 1000);
+    }
+
+    const dohUrl = new URL(`./dns-query`, window.location.href);
+    document.getElementById('doh').textContent = dohUrl.href;
+    document.getElementById('fetchSettingsBtn').disabled = !remoteSettings;
+
+    selectElements.forEach(elm => elm.value = proxySettings[elm.id]);
+    checkboxElements.forEach(elm => elm.checked = proxySettings[elm.id]);
+    inputElements.forEach(elm => elm.value = proxySettings[elm.id] || '');
+    textareaElements.forEach(elm => {
+        const key = elm.id;
+        const element = document.getElementById(key);
+        const settingValue = Array.isArray(proxySettings[key]) ? proxySettings[key] : [];
+        const value = settingValue.join('\r\n');
+        const rowsCount = settingValue.length;
+        element.style.height = 'auto';
+        if (rowsCount) element.rows = rowsCount;
+        element.value = value;
+        elm.addEventListener('input', () => {
+            elm.style.height = 'auto';
+            elm.style.height = `${elm.scrollHeight}px`;
+        });
+    });
+
+    renderPorts(ports.map(Number));
+    renderNoises(xrayUdpNoises);
+    renderSubscriptions(subscriptions);
+    renderClients(clients);
+
+    globalThis.initialFormData = new FormData(proxyForm);
+    handleProxyFormChanges();
+    proxyForm.addEventListener('input', handleProxyFormChanges);
+    proxyForm.addEventListener('change', handleProxyFormChanges);
+    handleFragmentMode();
+
+    if (tgSettings) {
+        const tgForm = document.getElementById('telegramForm');
+        handleTgFormChanges(tgSettings);
+        tgForm.addEventListener('input', () => handleTgFormChanges());
+
+        for (const key in tgSettings) {
+            tgForm.elements[key].value = tgSettings[key];
+        }
+    }
+}
+
+function hasFormDataChanged() {
+    const formDataToObject = (formData) => Object.fromEntries(formData.entries());
+    const configForm = document.getElementById('configForm');
+    const currentFormData = new FormData(configForm);
+
+    const initialFormDataObj = formDataToObject(globalThis.initialFormData);
+    const currentFormDataObj = formDataToObject(currentFormData);
+
+    return JSON.stringify(initialFormDataObj) !== JSON.stringify(currentFormDataObj);
+}
+
+function handleProxyFormChanges(force = false) {
+    const applyButton = document.getElementById('applyButton');
+    const isChanged = hasFormDataChanged();
+    applyButton.disabled = force ? false : !isChanged;
+}
+
+function handleTgFormChanges(settings) {
+    const userId = document.getElementById('telegramUserId');
+    const token = document.getElementById('telegramBotToken');
+    const setupBtn = document.getElementById('setup-telegram');
+    const removeBtn = document.getElementById('remove-telegram');
+
+    if (settings) {
+        const { telegramUserId, telegramBotToken } = settings;
+        removeBtn.disabled = !telegramUserId && !telegramBotToken;
+        setupBtn.disabled = true;
+
+        userId.value = telegramUserId;
+        token.value = telegramBotToken;
+
+        return;
+    }
+
+    setupBtn.disabled = !userId.value.trim() || !token.value.trim();
+}
+
+async function getIpDetails(ip) {
+    try {
+        const response = await fetch('./panel/my-ip', { method: 'POST', body: ip });
+        const { success, status, message, body } = await response.json();
+
+        if (!success) {
+            throw new Error(`status ${status} - ${message}`);
+        }
+
+        return body || {};
+    } catch (error) {
+        console.error('Fetching IP error:', error)
+        return {};
+    }
+}
+
+async function fetchIPInfo() {
+    const icons = startWaiting(null, 'refresh-geo-location', '');
+
+    const updateUI = (ip = '-', country = '-', countryCode = '-', city = '-', isp = '-', cfIP) => {
+        const flag = countryCode !== '-' ? String.fromCodePoint(...[...countryCode].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '';
+        const updateContent = (id, content) => document.getElementById(id).textContent = content;
+        updateContent(cfIP ? 'cf-ip' : 'ip', ip);
+        updateContent(cfIP ? 'cf-country' : 'country', `${flag} ${country}`);
+        updateContent(cfIP ? 'cf-city' : 'city', city);
+        updateContent(cfIP ? 'cf-isp' : 'isp', isp);
+    };
+
+    const nocache = Date.now();
+    const othersPromise = fetch(`https://ipv4.geojs.io/v1/ip.json?nocache=${nocache}`, { cache: 'no-store' })
+        .then(async res => {
+            if (!res.ok) throw new Error(`Fetch Other targets IP failed.`);
+            const { ip } = await res.json();
+            const { country, countryCode, city, isp } = await getIpDetails(ip) || {};
+            updateUI(ip, country || '-', countryCode || '-', city || '-', isp || '-');
+        });
+
+    const cfPromise = fetch(`https://ipv4.icanhazip.com/?nocache=${nocache}`, { cache: 'no-store' })
+        .then(async res => {
+            if (!res.ok) throw new Error(`Fetch Cloudflare targets IP failed.`);
+            const ip = await res.text();
+            const { country, countryCode, city, isp } = await getIpDetails(ip.trim()) || {};
+            updateUI(ip.trim(), country || '-', countryCode || '-', city || '-', isp || '-', true);
+        });
+
+    const results = await Promise.allSettled([othersPromise, cfPromise]);
+    results.forEach(result => {
+        if (result.status === 'rejected') console.error(result.reason);
+    });
+
+    stopWaiting(icons);
+}
+
+function generateSubUrl(type, core, tag) {
+    const url = new URL(`./sub/${type}`, window.location.href);
+    url.searchParams.append('app', core);
+    url.hash = `💦 TipsTopNetwork ${tag}`;
+
+    if (core === 'sing-box' && type !== 'raw') {
+        return `sing-box://import-remote-profile?url=${url.href}`;
+    }
+
+    return url.href;
+}
+
+async function generateQRCode(data) {
+    const url = new URL('./qrcode', window.location.href);
+    url.searchParams.set('data', data);
+    url.searchParams.set('nocache', Date.now().toString());
+
+    const res = await fetch(url, { method: 'POST' });
+    if (!res.ok) {
+        throw new Error(`status ${res.status}`);
+    }
+
+    const blob = await res.blob();
+
+    return elm('img', {
+        id: 'qr',
+        className: 'qrcode',
+        src: URL.createObjectURL(blob)
+    });
+}
+
+function showQRCode(subUrl) {
+    const url = new URL(subUrl);
+    const modal = document.getElementById('qrModal');
+    const close = modal.querySelector('.modal-close');
+    const container = document.getElementById('qrcode-container');
+
+    let qrcodeTitle = document.getElementById('qrcodeTitle');
+    qrcodeTitle.textContent = decodeURIComponent(url.hash).replace('#', '');
+
+    const closeQr = () => {
+        modal.hidden = true;
+        container.replaceChildren();
+        window.onclick = null;
+    };
+    close.onclick = closeQr;
+
+    window.onclick = (event) => {
+        if (event.target == modal) closeQr();
+    }
+
+    container.replaceChildren();
+    generateQRCode(subUrl).then(qr => {
+        container.appendChild(qr);
+        modal.hidden = false;
+    }).catch(error => {
+        console.error('QR code error:', error);
+        notify('error', 'QR Code', ['Failed to generate QR code. Please try again.']);
+    });
+}
+
+async function copyToClipboard(url) {
+    const text = String(url);
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.setAttribute('readonly', '');
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            const copied = document.execCommand('copy');
+            textarea.remove();
+            if (!copied) throw new Error('Copy command was rejected.');
+        }
+        notify('info', 'Copied to clipboard', [text]);
+    } catch (error) {
+        console.error('Failed to copy:', error);
+        notify('error', 'Copy to clipboard', ['Failed to copy. Please copy it manually.', text]);
+    }
+}
+
+function copyDoh() {
+    const url = document.getElementById('doh').textContent;
+    copyToClipboard(url);
+}
+
+async function dlUrl(subUrl) {
+    const url = new URL(subUrl);
+    window.location.href = url.protocol === 'sing-box:' ? url.searchParams.get('url') : subUrl;
+}
+
+async function exportFileSettings(event) {
+    if (hasFormDataChanged()) {
+        notify('error', 'Export settings', ['Please apply unsaved changes first.']);
+        return;
+    }
+
+    const icons = startWaiting(event.target, '', 'refresh');
+    const url = new URL('./sub/share-settings', window.location.href);
+    window.location.href = url.href;
+    stopWaiting(icons);
+}
+
+function importFile() {
+    const input = document.getElementById('fileInput');
+    input.value = '';
+    input.click();
+}
+
+async function importFileSettings(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    try {
+        const text = await file.text();
+        const data = atob(text);
+        const newSettings = JSON.parse(data);
+        const currentSettings = validateSettings();
+        const settings = { ...currentSettings, ...newSettings };
+
+        renderPanel(settings);
+        handleProxyFormChanges(true);
+
+        notify('success', 'Import settings', [
+            'Settings imported successfully!',
+            'Please first REVIEW new settings and then apply, specially ROUTING settings.'
+        ]);
+    } catch (error) {
+        console.error('Import settings error:', error);
+        notify('error', 'Import settings', ['Failed to get settings from file.']);
+    }
+}
+
+async function importRemoteSettings(event) {
+    if (hasFormDataChanged()) {
+        notify('error', 'Import settings', ['Please apply unsaved changes first.']);
+        return;
+    }
+
+    const icons = startWaiting(event.target, '', 'refresh');
+    const remote = document.getElementById('remoteSettings').value.trim();
+    const currentSettings = validateSettings();
+
+    try {
+        const newSettings = await fetchSettings(remote);
+        const settings = { ...currentSettings, ...newSettings };
+
+        renderPanel(settings);
+        handleProxyFormChanges(true);
+
+        notify('success', 'Import settings', [
+            'Settings imported successfully!',
+            'Please first REVIEW new settings and then apply, specially ROUTING settings.'
+        ]);
+    } catch (error) {
+        console.error('Import settings error:', error);
+        notify('error', 'Import settings', ['Failed to get settings from remote.']);
+    } finally {
+        stopWaiting(icons);
+    }
+}
+
+function shareSettings() {
+    const url = new URL('./sub/share-settings', window.location.href);
+    copyToClipboard(url);
+}
+
+async function fetchSettings(remoteUrl) {
+    const url = new URL(remoteUrl);
+    const remote = `${url.origin + url.pathname}?nocache=${Date.now()}`;
+
+    const res = await fetch(remote, { cache: 'no-store' });
+    if (!res.ok) {
+        throw new Error(`status ${res.status}`);
+    }
+
+    const data = await res.text();
+    return JSON.parse(atob(data));
+}
+
+async function renewWarpAccounts(btn) {
+    const confirm = await notify('confirm', 'Renew Warp Accounts', ['Are you sure?'])
+    if (!confirm) return;
+    const icons = startWaiting(btn, '', '');
+
+    try {
+        const response = await fetch('./panel/update-warp', { method: 'POST', credentials: 'include' });
+        const { success, status, message } = await response.json();
+
+        if (!success) {
+            notify('error', 'Renew Warp Accounts', ['An error occured, Please try again later.']);
+            throw new Error(`status ${status} - ${message}`);
+        }
+
+        notify('success', 'Renew Warp Accounts', ['Warp accounts updated successfully!']);
+    } catch (error) {
+        console.error('Updating Warp configs error:', error)
+        notify('error', 'Renew Warp Accounts', ['Failed to renew Warp accounts.']);
+    } finally {
+        stopWaiting(icons);
+    }
+}
+
+async function handleRiskyRules(event) {
+    if (event.target.checked) {
+        const proceed = await notify('confirm', 'Geo asset files', [
+            "v2ray users should set Geo Assets to Chocolate4U and download assets, otherwise configs won't connect.",
+            'Proceed anyway?'
+        ]);
+
+        if (!proceed) {
+            event.target.checked = false;
+            return;
+        }
+    }
+}
+
+function handleFragmentMode() {
+    const fragmentMode = document.getElementById('fragmentMode').value;
+    const formDataObj = Object.fromEntries(globalThis.initialFormData.entries());
+    const inputs = [
+        'fragmentLengthMin',
+        'fragmentLengthMax',
+        'fragmentDelayMin',
+        'fragmentDelayMax'
+    ];
+
+    const configs = {
+        low: [100, 200, 1, 1],
+        medium: [50, 100, 1, 5],
+        high: [10, 20, 10, 20],
+        severe: [1, 5, 1, 5],
+        custom: inputs.map(id => formDataObj[id])
+    };
+
+    inputs.forEach((id, index) => {
+        const elm = document.getElementById(id);
+        elm.value = configs[fragmentMode][index];
+        fragmentMode !== 'custom'
+            ? elm.setAttribute('readonly', 'true')
+            : elm.removeAttribute('readonly');
+    });
+}
+
+async function resetSettings(btn) {
+    const confirm = await notify(
+        'confirm',
+        'Reset panel settings',
+        [
+            'This will reset all settings except:',
+            '+ VLESS UUID',
+            '+ Trojan password',
+            '+ Panel - Subscriptions path\n',
+            'Are you sure?'
+        ]
+    );
+
+    if (!confirm) return;
+    const icons = startWaiting(btn, '', '', false);
+
+    try {
+        const res = await fetch('./panel/reset-settings', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' }
+        });
+
+        const { success, status, message, body } = await res.json();
+        if (!success) {
+            throw new Error(`status ${status} - ${message}`);
+        }
+
+        notify(
+            'success',
+            'Reset panel settings',
+            ['Please update your subscriptions.']
+        );
+
+        renderPanel(body);
+    } catch (error) {
+        console.error('Reseting settings error:', error);
+    } finally {
+        stopWaiting(icons);
+    }
+}
+
+function updateSettings(event, data) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const validatedForm = validateSettings();
+    if (!validatedForm) return false;
+    const form = data ?? validatedForm;
+
+    const icons = startWaiting(null, 'applyButton', 'refresh');
+
+    fetch('./panel/update-settings', {
+        method: 'PUT',
+        body: JSON.stringify(form),
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }
+    })
+        .then(res => res.json())
+        .then(({ success, status, message, body: errors }) => {
+            if (status === 401) {
+                notify(
+                    'error',
+                    'Apply settings',
+                    ['Session expired! Please login and try again.']
+                );
+                window.location.href = './login';
+                return;
+            }
+
+            if (!success) {
+                const validationErrors = Array.isArray(errors) ? errors : [];
+                if (!validationErrors.length) {
+                    notify('error', 'Apply settings', [message || 'Failed to apply settings.']);
+                }
+                validationErrors.forEach(error => {
+                    notify('error', error.field, error.message);
+                });
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            notify(
+                'success',
+                'Apply settings',
+                ['Please update your subscriptions.']
+            );
+
+            renderPanel(form);
+        })
+        .catch(error => console.error('Update settings error:', error))
+        .finally(() => stopWaiting(icons));
+}
+
+function setupTelegramBot() {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const formData = new FormData(event.target);
+    const form = Object.fromEntries(formData.entries());
+
+    const setupBtn = document.getElementById('setup-telegram');
+    const icons = startWaiting(setupBtn, '', 'refresh');
+
+    fetch('./telegram/setup', {
+        method: 'PUT',
+        body: JSON.stringify(form),
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }
+    })
+        .then(res => res.json())
+        .then(({ success, status, message, body }) => {
+            if (status === 401) {
+                notify(
+                    'error',
+                    'Setup Telegram bot',
+                    ['Session expired! Please login and try again.']
+                );
+                window.location.href = './login';
+                return;
+            }
+
+            if (!success) {
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            handleTgFormChanges(body || { telegramUserId: '', telegramBotToken: '' });
+            notify(
+                'success',
+                'Setup Telegram bot',
+                ['Telegram bot is ready to use.']
+            );
+        })
+        .catch(error => console.error('Setup Telegram bot error:', error))
+        .finally(() => {
+            stopWaiting(icons);
+            setupBtn.disabled = true;
+        });
+}
+
+function removeTelegramBot(btn) {
+    const icons = startWaiting(btn, '', 'refresh');
+
+    fetch('./telegram/remove', { method: 'POST', credentials: 'include' })
+        .then(res => res.json())
+        .then(({ success, status, message, body }) => {
+            if (status === 401) {
+                notify(
+                    'error',
+                    'Remove Telegram bot',
+                    ['Session expired! Please login and try again.']
+                );
+                window.location.href = './login';
+                return;
+            }
+
+            if (!success) {
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            handleTgFormChanges(body || { telegramUserId: '', telegramBotToken: '' });
+            notify(
+                'success',
+                'Remove Telegram bot',
+                ['Telegram bot removed successfully!']
+            );
+        })
+        .catch(error => console.error('Remove Telegram bot error:', error))
+        .finally(() => stopWaiting(icons));
+}
+
+function validateSettings() {
+    const configForm = document.getElementById('configForm');
+    const formData = new FormData(configForm);
+
+    const fields = [
+        'udpXrayNoiseMode',
+        'udpXrayNoisePacket',
+        'udpXrayNoiseDelayMin',
+        'udpXrayNoiseDelayMax',
+        'udpXrayNoiseCount'
+    ].map(field => formData.getAll(field));
+
+    const form = Object.fromEntries(formData.entries());
+    const [modes, packets, delaysMin, delaysMax, counts] = fields;
+
+    form.xrayUdpNoises = modes.map((mode, index) => ({
+        type: mode,
+        packet: packets[index],
+        delay: `${delaysMin[index]}-${delaysMax[index]}`,
+        count: counts[index]
+    }));
+
+    form.ports = [
+        ...defaultHttpPorts,
+        ...defaultHttpsPorts
+    ].filter(port => formData.has(port.toString()));
+
+    checkboxElements.forEach(elm => {
+        form[elm.id] = formData.has(elm.id);
+    });
+
+    selectElements.forEach(elm => {
+        let value = form[elm.id];
+        if (value === 'true') value = true;
+        if (value === 'false') value = false;
+        form[elm.id] = value;
+    });
+
+    inputElements.forEach(elm => {
+        if (typeof form[elm.id] === 'string') {
+            form[elm.id] = form[elm.id].trim();
+        }
+    });
+
+    numInputElements.forEach(elm => {
+        form[elm.id] = Number(form[elm.id].trim());
+    });
+
+    textareaElements.forEach(elm => {
+        const key = elm.id;
+        const value = form[key];
+        form[key] = value?.split('\n').map(val => val.trim()).filter(Boolean) || [];
+    });
+
+    return form;
+}
+
+function logout(event) {
+    event.preventDefault();
+    fetch('./panel/logout', { method: 'GET', credentials: 'same-origin' })
+        .then(response => response.json())
+        .then(({ success, status, message }) => {
+            if (!success) {
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            window.location.href = './login';
+        })
+        .catch(error => console.error('Logout error:', error));
+}
+
+function openResetPass(event) {
+    const modal = document.getElementById('resetPassModal');
+    const close = modal.querySelector('.modal-close');
+    const showHides = modal.querySelectorAll('.show-hide');
+    const title = modal.querySelector('.modal-title');
+    const form = modal.querySelector('.config-form');
+    const username = document.getElementById('usernameContainer');
+    if (!event) {
+        title.textContent = 'Set Password';
+        username.style.display = 'flex';
+        username.setAttribute('required', 'true');
+    }
+
+    close.onclick = () => modal.hidden = true;
+    form.onsubmit = resetPassword;
+    showHides.forEach(elm => {
+        elm.onclick = () => {
+            const input = elm.previousElementSibling;
+            const isPassword = input.type === 'password';
+            input.type = isPassword ? 'text' : 'password';
+            setTtnIcon(elm, isPassword ? 'visibility' : 'visibility_off');
+        }
+    });
+
+    modal.hidden = false;
+}
+
+function resetPassword(event) {
+    event.preventDefault();
+    const username = document.getElementById('username').value.trim().toLowerCase();
+    const passwordError = document.getElementById('passwordError');
+    const password = document.getElementById('newPassword').value.trim();
+    const confirmPassword = document.getElementById('confirmPassword').value.trim();
+
+    if (password !== confirmPassword) {
+        passwordError.textContent = 'Passwords do not match';
+        return false;
+    }
+
+    const valid = /^(?=.*[A-Z])(?=.*\d).{8,}$/.test(password);
+    if (!valid) {
+        passwordError.textContent = 'Must contain at least one capital letter, one number, and be at least 8 characters long.';
+        return false;
+    }
+
+    fetch('./panel/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            username,
+            password
+        })
+    })
+        .then(response => response.json())
+        .then(({ success, status, message }) => {
+            if (!success) {
+                passwordError.textContent = message;
+                throw new Error(`status ${status} - ${message}`);
+            }
+
+            notify('success', 'Reset password', ['Password changed successfully!']);
+            window.location.href = './login';
+        })
+        .catch(error => console.error('Reset password error:', error));
+}
+
+function genNoisePacket(mode, packet) {
+    switch (mode.value) {
+        case 'base64':
+            packet.value = randBase64(32, 64);
+            break;
+        case 'rand':
+            packet.value = '50-100';
+            break;
+        case 'hex':
+            packet.value = randHex(32, 64);
+            break;
+        case 'array':
+            packet.value = randArray(32, 64);
+            break;
+        case 'str': {
+            const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+            packet.value = randString(charset, 32, 64);
+        }
+    }
+
+    handleProxyFormChanges();
+}
+
+function randUUID() {
+    const uuid = document.getElementById('vlUUID');
+    uuid.value = crypto.randomUUID();
+    handleProxyFormChanges();
+}
+
+function randString(charset, minLen, maxLen) {
+    return [...randBytes(minLen, maxLen)]
+        .map(byte => charset[byte % charset.length])
+        .join('');
+}
+
+function randArray(minLen, maxLen) {
+    const length = Math.floor(Math.random() * (maxLen - minLen + 1)) + minLen;
+    const array = Array.from({ length }, () => Math.floor(Math.random() * 256));
+    const field = array.map(String).join(',');
+
+    return field;
+}
+
+function randBytes(minBytes, maxBytes) {
+    const bytes = Math.floor(Math.random() * (maxBytes - minBytes + 1)) + minBytes;
+    const array = new Uint8Array(bytes);
+    crypto.getRandomValues(array);
+
+    return array;
+}
+
+function randHex(minBytes, maxBytes) {
+    return [...randBytes(minBytes, maxBytes)]
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+}
+
+function randBase64(minBytes, maxBytes) {
+    return btoa(String.fromCharCode(...randBytes(minBytes, maxBytes)));
+}
+
+function randPassword() {
+    const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@$&*_-+;:,.';
+    const trPass = document.getElementById('trPass');
+    trPass.value = randString(charset, 16, 32);
+    handleProxyFormChanges();
+}
+
+function randPath() {
+    const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const securePath = document.getElementById('securePath');
+    securePath.value = randString(charset, 16, 32);
+    handleProxyFormChanges();
+}
+
+async function updatePanel(btn) {
+    const confirm = await notify('confirm', 'Update TipsTopNetwork Panel', [
+        `TipsTopNetwork Panel version ${globalThis.latestVersion} is now available!`,
+        'Panel updates are installed through the TipsTopNetwork Installer Wizard.',
+        'Are you sure?'
+    ]);
+
+    if (!confirm) return;
+    const icons = startWaiting(btn, '', 'refresh');
+
+    fetch('./panel/update-panel', { method: 'POST' })
+        .then(res => res.json())
+        .then(({ success, status, message }) => {
+            if (!success) throw new Error(`status ${status} - ${message}`);
+            notify('success', 'Update panel', ['Your panel upgraded successfully!']);
+            setTimeout(() => {
+                location.reload();
+            }, 3000);
+        })
+        .catch(error => {
+            notify('error', 'Update panel', ['Failed to update your TipsTopNetwork Panel, please try again.']);
+            console.error('Update panel error:', error)
+        })
+        .finally(() => stopWaiting(icons));
+}
+
+async function deletePanel(btn) {
+    const confirm = await notify('confirm', 'Delete TipsTopNetwork Panel', [
+        'This will permanently delete your panel from your Cloudflare account',
+        'Are you sure?'
+    ]);
+
+    if (!confirm) return;
+    const icons = startWaiting(btn, '', 'refresh');
+
+    fetch('./panel/delete-panel', { method: 'POST' })
+        .then(res => res.json())
+        .then(({ success, status, message }) => {
+            if (!success) throw new Error(`status ${status} - ${message}`);
+            notify('success', 'Delete panel', ['Your panel deleted successfully!']);
+        })
+        .catch(error => {
+            notify('error', 'Delete panel', ['Failed to delete your TipsTopNetwork Panel, please try again.']);
+            console.error('Delete panel error:', error)
+        })
+        .finally(() => stopWaiting(icons));
+}
+
+function notify(type, title, text) {
+    return new Promise(resolve => {
+        const fragment = document.getElementById('message-template').content.cloneNode(true);
+        const modal = fragment.querySelector('.modal');
+        modal.hidden = false;
+
+        modal.querySelector('.message-title').textContent = title;
+        modal.querySelector('.message-text').innerHTML = text.join('\n');
+
+        const icon = modal.querySelector('.message-icon');
+        const isOk = type === 'success' || type === 'info';
+        const isConfirm = type === 'confirm';
+
+        setTtnIcon(icon, isOk ? 'check_circle' : isConfirm ? 'help' : 'error');
+        icon.style.color = isOk ? 'var(--green)' : 'var(--red)';
+
+        const okBtn = modal.querySelector('.message-ok-btn');
+        const cancelBtn = modal.querySelector('.message-cancel-btn');
+        const closeBtn = modal.querySelector('.modal-close');
+
+        const handle = (value) => {
+            modal.remove();
+            resolve(value);
+        };
+
+        if (type === 'confirm') {
+            cancelBtn.onclick = () => handle(false);
+        } else {
+            cancelBtn.style.display = 'none';
+        }
+
+        if (type === 'info') {
+            okBtn.style.display = 'none';
+        } else {
+            okBtn.onclick = () => handle(true);
+        }
+
+        closeBtn.onclick = () => handle(false)
+        document.body.appendChild(fragment);
+
+        if (type === 'info') {
+            setTimeout(() => {
+                modal.remove();
+                resolve(null);
+            }, 1000);
+
+            return;
+        }
+    });
+}
+
+function startWaiting(button, id, customIcon, cw = true) {
+    document.body.classList.add('is-loading');
+    const btn = button ?? document.getElementById(id);
+    const icon = btn ? btn.querySelector('.ttn-icon') : null;
+    const initIcon = icon ? icon.dataset.icon : '';
+    if (icon && customIcon) setTtnIcon(icon, customIcon);
+    if (icon) icon.classList.add(`${cw ? 'cw' : 'ccw'}-spinning`);
+    return { icon, initIcon };
+}
+
+function stopWaiting(icons) {
+    document.body.classList.remove('is-loading');
+    const { icon, initIcon } = icons || {};
+    if (!icon) return;
+    icon.classList.remove('cw-spinning');
+    icon.classList.remove('ccw-spinning');
+    if (initIcon && initIcon !== icon.dataset.icon) setTtnIcon(icon, initIcon);
+}
+
+function elm(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    Object.assign(node, props);
+    node.append(...[].concat(children));
+    return node;
+}
+
+const createIcon = (name) => {
+    const wrap = elm('span', { className: 'ttn-icon-wrap' });
+    wrap.innerHTML = ttnIconSvg(name);
+    return wrap.firstElementChild;
+};
+
+function createFormControl(labelText, action) {
+    const label = elm('span', { textContent: labelText }, action ? createIcon('refresh') : []);
+    const control = elm('div', { className: 'form-control' }, [label, elm('div')]);
+
+    return control;
+}
+
+async function deleteNoise(event) {
+    const confirm = await notify('confirm', 'Delete UDP noise', ['Are you sure?']);
+    if (!confirm) return;
+
+    event.target.closest('.inner-container').remove();
+    handleProxyFormChanges();
+}
+
+function addNoise(isManual, noiseIndex, udpNoise) {
+    const index = noiseIndex
+        ? noiseIndex
+        : document.getElementById('noises').childElementCount;
+
+    const noise = udpNoise || {
+        type: 'rand',
+        packet: '50-100',
+        delay: '1-5',
+        count: 5
+    };
+
+    const heading = elm('h4', { textContent: `Noise ${index + 1}` });
+    const headerDiv = elm('div', { className: 'header-container' }, heading);
+
+    if (index !== 0) {
+        const deleteBtn = elm('button', {
+            type: 'button',
+            className: 'delete-noise',
+            onclick: deleteNoise
+        }, createIcon('delete'));
+        headerDiv.appendChild(deleteBtn);
+    }
+
+    const modeOptions = [
+        ['base64', 'Base64'],
+        ['rand', 'Random'],
+        ['str', 'String'],
+        ['hex', 'Hex'],
+        ['array', 'Array']
+    ].map(([value, label]) => elm('option', { value, textContent: label, selected: noise.type === value }));
+
+    const modeSelect = elm('select', { name: 'udpXrayNoiseMode' }, modeOptions);
+    const modeControl = createFormControl('Mode');
+
+    const selectWrapper = modeControl.querySelector('div');
+    selectWrapper.className = 'select-wrapper';
+    selectWrapper.append(modeSelect, createIcon('keyboard_arrow_down'))
+
+    const packetInput = elm('input', { type: 'text', name: 'udpXrayNoisePacket', value: noise.packet });
+    const packetControl = createFormControl('Packet', true);
+    packetControl.querySelector('div').appendChild(packetInput);
+    const generateBtn = packetControl.querySelector('.ttn-icon');
+
+    modeSelect.onchange = generateBtn.onclick = () => genNoisePacket(modeSelect, packetInput);
+
+    const countInput = elm('input', {
+        type: 'number', name: 'udpXrayNoiseCount', value: String(noise.count), min: '1', required: true
+    });
+    const countControl = createFormControl('Count');
+    countControl.querySelector('div').appendChild(countInput);
+
+    const [delayMin, delayMax] = noise.delay.split('-');
+    const delayMinInput = elm('input', { type: 'number', name: 'udpXrayNoiseDelayMin', value: delayMin, min: '1', required: true });
+    const delayMaxInput = elm('input', { type: 'number', name: 'udpXrayNoiseDelayMax', value: delayMax, min: '1', required: true });
+    const minMaxDiv = elm('div', { className: 'min-max' }, [delayMinInput, elm('span', { textContent: ' - ' }), delayMaxInput]);
+    const delayControl = createFormControl('Delay');
+    delayControl.querySelector('div').appendChild(minMaxDiv);
+
+    const section = elm('div', { className: 'section' }, [modeControl, packetControl, countControl, delayControl]);
+    const container = elm('div', { className: 'inner-container' }, [headerDiv, section]);
+
+    document.getElementById('noises').append(container);
+    if (isManual) handleProxyFormChanges(true);
+}
+
+function renderPorts(ports) {
+    let noneTlsPortsBlock = document.createDocumentFragment();
+    let tlsPortsBlock = document.createDocumentFragment();
+
+    const totalPorts = [
+        ...(window.origin.includes('workers.dev') ? defaultHttpPorts : []),
+        ...defaultHttpsPorts
+    ];
+
+    totalPorts.forEach(port => {
+        const isChecked = ports.includes(port);
+        const isHttpsPort = defaultHttpsPorts.includes(port);
+
+        const checkbox = elm('input', {
+            type: 'checkbox',
+            name: String(port),
+            value: 'true',
+            checked: isChecked
+        });
+
+        const label = elm('span', { textContent: String(port) });
+        const wrapper = elm('div', { className: 'checkbox-wrapper' }, [checkbox, label]);
+
+        if (isHttpsPort) {
+            tlsPortsBlock.appendChild(wrapper);
+        } else {
+            noneTlsPortsBlock.appendChild(wrapper);
+        }
+    });
+
+    const tlsContainer = document.getElementById('tls-ports');
+    tlsContainer.innerHTML = '';
+    tlsContainer.appendChild(tlsPortsBlock);
+
+    const nonTlsContainer = document.getElementById('non-tls-ports');
+    if (noneTlsPortsBlock.childElementCount > 0) {
+        nonTlsContainer.innerHTML = '';
+        nonTlsContainer.appendChild(noneTlsPortsBlock);
+        document.getElementById('none-tls').style.display = 'flex';
+    }
+}
+
+function renderNoises(xrayUdpNoises) {
+    document.getElementById('noises').innerHTML = '';
+    xrayUdpNoises.forEach((noise, index) => {
+        addNoise(false, index, noise);
+    });
+}
+
+function renderSubscriptions(subscriptions) {
+    const subscriptionsContainer = document.getElementById('subscriptions');
+    subscriptionsContainer.querySelectorAll(':scope > .accordion-item').forEach(item => item.remove());
+    if (!subscriptions) return;
+    for (const [type, { label, categories }] of Object.entries(subscriptions)) {
+        const help = elm('a', {
+            className: 'help-icon',
+            href: `https://bia-pain-bache.github.io/BPB-Worker-Panel/usage/${type}/`,
+            target: '_blank',
+            title: 'Help'
+        }, createIcon('info'));
+
+        const header = elm('h3', { textContent: label });
+        const summary = elm('summary', {}, header);
+        const section = elm('details', {}, summary);
+        const table = elm('table', {}, categories.map(({ core, clients }) => {
+            const clientSection = elm('td', {}, clients.map(client => {
+                const icon = createIcon('verified');
+                const title = elm('span', { textContent: client });
+                const wrapper = elm('div', {}, [icon, title]);
+                return wrapper;
+            }));
+
+            const url = generateSubUrl(type, core, label);
+            const ctaSection = elm('td');
+
+            const wgCore = ['wireguard', 'amnezia'].includes(core);
+            if (!wgCore) {
+                const qrBtn = elm('button', { title: 'Display QR code', onclick: () => showQRCode(url) }, createIcon('qr_code'));
+                const copyBtn = elm('button', { title: 'Copy subscription URL', onclick: () => copyToClipboard(url) }, createIcon('content_copy'));
+                ctaSection.append(qrBtn, copyBtn);
+            }
+
+            if (type !== 'raw') {
+                const dlBtn = elm('button', { title: 'Download config', onclick: () => dlUrl(url) }, createIcon('download'));
+                ctaSection.appendChild(dlBtn);
+            }
+
+            return elm('tr', {}, [clientSection, ctaSection]);
+        }));
+
+        const container = elm('div', { className: 'table-container' }, table);
+        section.appendChild(container);
+        const item = elm('div', { className: 'accordion-item' }, [section, help]);
+        subscriptionsContainer.appendChild(item);
+    };
+}
+
+function renderClients(clients) {
+    const clientsContainer = document.getElementById('supported-clients');
+    clientsContainer.replaceChildren();
+    if (!clients) return;
+    clients.forEach(client => {
+        const name = elm('td', { scope: 'col', textContent: client.name });
+        const minVer = elm('td', { scope: 'col', textContent: client.minVer });
+
+        const source = elm('span', { textContent: client.source });
+        const dlBtn = elm('a', {
+            href: atob(client.b64Url),
+            target: '_blank',
+            rel: 'noopener noreferrer'
+        }, createIcon('download'));
+        const download = elm('td', {}, [source, dlBtn]);
+
+        const row = elm('tr', {}, [name, minVer, download])
+
+        clientsContainer.appendChild(row);
+    });
+}

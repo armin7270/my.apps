@@ -1,0 +1,147 @@
+:root {
+    --color-brand-primary: #2196F3;
+    --color-bg-main: linear-gradient(90deg, #060B18 0%, #0B1220 48%, #0D2B52 100%);
+    --color-bg-card: rgba(19, 28, 46, 0.5);
+    --color-text-primary: #E8EEF7;
+    --color-text-secondary: #8CA3BF;
+    --color-border: rgba(33, 150, 243, 0.21);
+    --color-table-active: rgba(2, 6, 23, 0.5);
+
+    --shadow-header: 0.125rem 0.125rem 0.25rem rgba(0, 3, 40, 0.55);
+    --shadow-table: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 2px 6px rgba(0, 0, 0, 0.06), 0 12px 30px rgba(0, 0, 0, 0.08);
+    
+    --space-sm: 0.5rem;
+    --space-md: 0.85rem;
+
+    --radius-ui: 0.75rem;
+}
+
+body {
+    font-family: "Twemoji Country Flags", "Rubik", system-ui;
+    text-align: center;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: var(--color-bg-main);
+}
+
+body.is-loading {
+    cursor: wait;
+}
+
+body.is-loading * {
+    /* eslint-disable-next-line css/no-important */
+    cursor: wait !important;
+    pointer-events: none;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+h1 {
+    color: var(--color-text-primary);
+    text-shadow: var(--shadow-header);
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    gap: var(--space-sm);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.icon {
+    height: 2.5rem;
+}
+
+.panel-version {
+    align-self: flex-start;
+    font-size: large;
+}
+
+.table-wrapper {
+    overflow-x: auto;
+    width: 100%;
+    text-align: center;
+    padding: var(--space-md);
+}
+
+table {
+    display: inline-table;
+    border: 1px solid var(--color-border);
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: var(--radius-ui);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--color-bg-card), var(--color-card-tint) 8%);
+    box-shadow: var(--shadow-table);
+}
+
+tbody {
+    color: var(--color-bg-card);
+}
+
+th,
+td {
+    text-align: center;
+    white-space: nowrap;
+    padding: 10px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+}
+
+td:first-child,
+th {
+    background-color: var(--color-table-active);
+    font-weight: bold;
+    color: var(--color-text-primary);
+}
+
+td:first-child {
+    color: var(--color-text-secondary);
+}
+
+td:nth-child(2) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--color-text-primary);
+    justify-content: space-between;
+}
+
+td:nth-child(3),
+td:nth-child(4) {
+    color: var(--color-text-primary);
+    font-weight: 700;
+    color: var(--color-text-primary);
+}
+
+.ttn-icon {
+    color: var(--color-brand-primary);
+    cursor: pointer;
+}
+/* TipsTopNetwork reskin — unified tokens + light theme (follows ttn-panel-prefs). */
+:root { color-scheme: dark; --color-card-tint: #060B18; }
+
+[data-theme="light"] {
+    color-scheme: light;
+    --color-bg-main: linear-gradient(90deg, #E7F0FA 0%, #F6F8FB 48%, #D9EAFB 100%);
+    --color-bg-card: rgba(255, 255, 255, 0.78);
+    --color-text-primary: #0E1A2B;
+    --color-text-secondary: #5B718C;
+    --color-table-active: #EEF3F9;
+    --color-card-tint: #D9EAFB;
+    --shadow-header: 0.125rem 0.125rem 0.25rem rgba(14, 26, 43, 0.12);
+}
+
+.brand-peak { flex: none; }
+.header { gap: var(--space-sm); }
+
+.ttn-icon{width:21px;height:21px;color:var(--color-brand-primary);cursor:pointer;flex:0 0 auto}
+.ttn-icon:hover{transform:scale(1.15)}
+body{font-family:"Vazirmatn","Rubik",system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
