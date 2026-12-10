@@ -95,6 +95,43 @@ def verify_through_socks(socks_port: int, timeout: float = 8.0) -> bool:
         return False
 
 
+def exit_info_through_socks(socks_port: int, timeout: float = 8.0):
+    """Real exit IP + country code through the tunnel (ipwho.is over HTTPS).
+
+    Returns (ip, country_code) or None. Parity with the Android app's
+    verified-exit report (build 2.0.104): the UI shows the *verified* exit,
+    not the merely selected one."""
+    import json as _json
+    try:
+        raw = socks5_connect(socks_port, "ipwho.is", 443, timeout=timeout)
+        ctx = ssl.create_default_context()
+        tls = ctx.wrap_socket(raw, server_hostname="ipwho.is")
+        try:
+            tls.sendall(b"GET / HTTP/1.1\r\nHost: ipwho.is\r\nConnection: close\r\n\r\n")
+            buf = b""
+            while len(buf) < 65536:
+                chunk = tls.recv(8192)
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            tls.close()
+        body = buf.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in buf else b""
+        text = body.decode("utf-8", "replace")
+        try:
+            data = _json.loads(text)
+        except Exception:
+            a, b = text.find("{"), text.rfind("}")
+            if a < 0 or b <= a:
+                return None
+            data = _json.loads(text[a:b + 1])
+        ip = str(data.get("ip", "")).strip()
+        cc = str(data.get("country_code", "")).strip().upper()
+        return (ip, cc) if ip else None
+    except Exception:
+        return None
+
+
 def wait_for_socks(socks_port: int, proc: "CoreProcess | None", timeout: float = 20.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -323,6 +360,17 @@ class SocksEngineCoordinator:
                 self._proxy.enable(socks_port=self.socks_port, http_port=self.http_port)
                 self.connected = True
                 status("connected", "متصل شد", "Connected")
+
+                def _report_exit() -> None:
+                    info = exit_info_through_socks(self.socks_port)
+                    if info:
+                        ip, cc = info
+                        suffix = f" ({cc})" if cc else ""
+                        status("connected",
+                               f"متصل شد · خروجی واقعی: {ip}{suffix}",
+                               f"Connected · verified exit: {ip}{suffix}")
+
+                threading.Thread(target=_report_exit, daemon=True).start()
             except Exception:
                 self._teardown()
                 raise

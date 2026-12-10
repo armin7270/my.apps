@@ -13034,11 +13034,11 @@ QLabel#summaryPill { min-height: 24px; min-width: 92px; padding: 6px 12px; color
 QLabel#summaryPill[level="error"] { color: #ff8fa0; border-color: rgba(255,107,125,0.5); }
 QLabel#summaryPill[level="warning"] { color: #ffd88a; border-color: rgba(242,184,75,0.5); }
 
-QFrame#engineChipsCard { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
-QPushButton#engineChip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 7px 14px; color: #bfc7d4; font-weight: 650; }
-QPushButton#engineChip:hover { border-color: #2196f3; color: #dae2ff; }
-QPushButton#engineChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
-QPushButton#engineChip:focus { border-color: #00daf3; }
+QFrame#engineChipsCard { background: rgba(19,28,46,0.66); border: 1px solid rgba(255,255,255,0.14); border-radius: 24px; }
+QPushButton#engineChip { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 8px 16px; color: #b9c9de; font-weight: 700; }
+QPushButton#engineChip:hover { border-color: #2196f3; color: #e8eef7; background: rgba(33,150,243,0.10); }
+QPushButton#engineChip:checked { background: rgba(33,150,243,0.24); border-color: #2196f3; color: #e8eef7; }
+QPushButton#engineChip:focus { border-color: #2196f3; }
 
 QFrame#locationPanel, QFrame#latencyPanel { background: $card; border: 1px solid $border; border-radius: 28px; }
 QLabel#locationTitle, QLabel#latencyTitle { color: #dae2ff; font-size: 15px; font-weight: 700; }
