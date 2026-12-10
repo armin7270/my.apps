@@ -54,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
@@ -82,6 +84,8 @@ import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -108,6 +112,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -226,9 +231,7 @@ internal fun SettingsScreen(
         ) {
             item(key = SettingsSection.APPEARANCE) {
                 SettingsGroup(homeText("App appearance", "ظاهر برنامه")) {
-                    ThemeModeSettingsRow()
-                    SettingsHairline()
-                    LanguageSettingsRow()
+                    AppearancePopupRow()
                 }
             }
             item(key = SettingsSection.CONNECTION) {
@@ -1432,117 +1435,131 @@ private fun LanShareValueRow(
 }
 
 /**
- * Phase 3: light/dark mode picker (Dark / Light / System), persisted by
- * [AppThemeStore] under the same SharedPreferences as the app theme style.
- * Light mode re-skins the default Classic style; Neon/Solaris stay dark.
+ * Appearance controls as two round popup buttons side by side — language
+ * and theme mode (Armin's request, 2026-12-10): each pretty circle opens a
+ * popup menu to pick, like the wizard's round popup toggles. Wired to the
+ * same [AppThemeStore] / [LanguageStore] the old segmented rows used;
+ * switching applies immediately, no restart.
  */
 @Composable
-private fun ThemeModeSettingsRow() {
+private fun AppearancePopupRow() {
     val context = LocalContext.current
-    val store = remember(context) { AppThemeStore.get(context) }
-    val mode by store.mode.collectAsStateWithLifecycle()
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Text(
-            homeText("Theme mode", "حالت تم"),
-            color = UacColors.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 2.dp, bottom = 8.dp).semantics { heading() },
+    val themeStore = remember(context) { AppThemeStore.get(context) }
+    val mode by themeStore.mode.collectAsStateWithLifecycle()
+    val languageStore = remember(context) { LanguageStore.get(context) }
+    val language by languageStore.language.collectAsStateWithLifecycle()
+    val darkLabel = homeText("Dark", "تیره")
+    val lightLabel = homeText("Light", "روشن")
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(30.dp, Alignment.CenterHorizontally),
+    ) {
+        RoundPopupButton(
+            label = homeText("Language", "زبان"),
+            content = {
+                Text(
+                    if (language == DrawerLanguage.PERSIAN) "فا" else "EN",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = homeLocalizedFont(),
+                )
+            },
+            options = DrawerLanguage.entries.map { item ->
+                (if (item == DrawerLanguage.PERSIAN) "فارسی" else "English") to (language == item)
+            },
+            onPick = { index -> languageStore.set(DrawerLanguage.entries[index]) },
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (item in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
-                val selected = mode == item
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(
-                            if (selected) UacColors.DisconnectedBlue.copy(alpha = 0.85f)
-                            else UacColors.DisconnectedBlue.copy(alpha = 0.10f),
-                        )
-                        .border(
-                            1.dp,
-                            if (selected) UacColors.ConnectingCyan.copy(alpha = 0.6f)
-                            else UacColors.CardBorder,
-                            RoundedCornerShape(percent = 50),
-                        )
-                        .selectable(selected = selected, role = Role.RadioButton) { store.setMode(item) }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        when (item) {
-                            ThemeMode.DARK -> homeText("Dark", "تیره")
-                            ThemeMode.LIGHT -> homeText("Light", "روشن")
-                            ThemeMode.SYSTEM -> homeText("System", "سیستم")
-                        },
-                        color = if (selected) Color.White else UacColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = homeLocalizedFont(),
-                    )
-                }
-            }
-        }
+        RoundPopupButton(
+            label = homeText("Theme mode", "حالت تم"),
+            content = {
+                Icon(
+                    imageVector = if (mode == ThemeMode.LIGHT) {
+                        Icons.Outlined.LightMode
+                    } else {
+                        Icons.Outlined.DarkMode
+                    },
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(27.dp),
+                )
+            },
+            options = listOf(ThemeMode.DARK, ThemeMode.LIGHT).map { item ->
+                (if (item == ThemeMode.DARK) darkLabel else lightLabel) to (mode == item)
+            },
+            onPick = { index ->
+                themeStore.setMode(listOf(ThemeMode.DARK, ThemeMode.LIGHT)[index])
+            },
+        )
     }
 }
 
-/**
- * Phase 3: language picker (Persian / English) in Settings, wired to the
- * existing [LanguageStore] — the same store the drawer's language row and
- * the new drawer-header toggle use. Switching applies immediately via
- * LocalHomePersian recomposition; no activity restart is needed.
- */
+/** One round gradient button that opens a popup menu of options. */
 @Composable
-private fun LanguageSettingsRow() {
-    val context = LocalContext.current
-    val store = remember(context) { LanguageStore.get(context) }
-    val language by store.language.collectAsStateWithLifecycle()
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Text(
-            homeText("Language", "زبان"),
-            color = UacColors.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 2.dp, bottom = 8.dp).semantics { heading() },
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (item in DrawerLanguage.entries) {
-                val selected = language == item
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(
-                            if (selected) UacColors.DisconnectedBlue.copy(alpha = 0.85f)
-                            else UacColors.DisconnectedBlue.copy(alpha = 0.10f),
-                        )
-                        .border(
-                            1.dp,
-                            if (selected) UacColors.ConnectingCyan.copy(alpha = 0.6f)
-                            else UacColors.CardBorder,
-                            RoundedCornerShape(percent = 50),
-                        )
-                        .selectable(selected = selected, role = Role.RadioButton) { store.set(item) }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (item == DrawerLanguage.PERSIAN) "فارسی" else "English",
-                        color = if (selected) Color.White else UacColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = homeLocalizedFont(),
+private fun RoundPopupButton(
+    label: String,
+    content: @Composable () -> Unit,
+    options: List<Pair<String, Boolean>>,
+    onPick: (Int) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .shadow(8.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                UacColors.DisconnectedBlue,
+                                UacColors.DisconnectedBlue.copy(alpha = 0.70f),
+                            ),
+                        ),
+                    )
+                    .border(1.dp, UacColors.ConnectingCyan.copy(alpha = 0.55f), CircleShape)
+                    .clickable { expanded = true },
+                contentAlignment = Alignment.Center,
+            ) { content() }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                options.forEachIndexed { index, (text, selected) ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text,
+                                fontFamily = homeLocalizedFont(),
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                        },
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Outlined.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onPick(index)
+                            expanded = false
+                        },
                     )
                 }
             }
         }
+        Text(
+            label,
+            color = UacColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = homeLocalizedFont(),
+            modifier = Modifier.padding(top = 7.dp),
+        )
     }
 }
 
