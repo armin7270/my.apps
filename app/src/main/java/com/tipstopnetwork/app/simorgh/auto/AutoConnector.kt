@@ -30,5 +30,7 @@ object AutoConnector {
         EngineMode.GEPH -> 180_000L
         EngineMode.UAC_DIRECT -> 60_000L
         EngineMode.XRAY_CF -> 75_000L
+        // Falcon connects through the Xray core with a plain profile, like XRAY_CF.
+        EngineMode.FALCON -> 75_000L
     }
 }

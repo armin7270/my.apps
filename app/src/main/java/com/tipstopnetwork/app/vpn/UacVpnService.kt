@@ -47,6 +47,9 @@ import com.tipstopnetwork.app.engine.foxy.FoxyStatusStore
 import com.tipstopnetwork.app.engine.foxy.FoxyTransport
 import com.tipstopnetwork.app.engine.foxy.MozillaVpnAccount
 import com.tipstopnetwork.app.engine.foxy.MozillaWgPlanner
+import com.tipstopnetwork.app.engine.falcon.FalconEngineStore
+import com.tipstopnetwork.app.engine.falcon.FalconNotConfiguredException
+import com.tipstopnetwork.app.engine.falcon.FalconProfile
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
@@ -603,6 +606,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isPow -> connectPowEngine(token, settings)
                         activeEngine.isDirect -> connectDirectEngine(token, settings)
                         activeEngine.isFoxy -> connectFoxyEngine(token, settings)
+                        activeEngine.isFalcon -> connectFalconEngine(token, settings)
                         activeEngine.isWireGuard -> connectWireGuardEngine(token, settings)
                         activeEngine.isGeph -> connectGephEngine(token, settings)
                         else -> {
@@ -647,6 +651,8 @@ class UacVpnService : VpnService() {
                 // of leaving a blank FAILED state the user reads as "does not work".
                 val toastReason = when {
                     error is TunBackendStartException -> error.message
+                    error is FalconNotConfiguredException ->
+                        error.message.orEmpty().ifBlank { "ابتدا تنظیمات فالکن را کامل کنید" }
                     activeEngine.isFoxy -> FoxyErrors.persian(error)
                     activeEngine.isGeph && error is GephMissingException ->
                         "هسته‌ی Geph داخل این نسخه نیست. نسخه‌ی کامل را نصب کن."
@@ -769,7 +775,12 @@ class UacVpnService : VpnService() {
                     // Do not leave the UI in "Paused" with the old proxy config still loaded.
                     error("Pause: missing active edge/candidate while connected")
                 }
-                val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
+                // Falcon's profile lives in its own store, not in ProfileStore.
+                val profile = (if (activeEngine.isFalcon) {
+                    FalconProfile.buildProfile(FalconEngineStore.get(this).snapshot())
+                } else {
+                    null
+                }) ?: profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
                     proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
                 } else {
@@ -835,7 +846,12 @@ class UacVpnService : VpnService() {
                     AppLogRepository.warning(LogSource.SERVICE, "Whitelist apply: missing edge/candidate")
                     return
                 }
-                val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
+                // Falcon's profile lives in its own store, not in ProfileStore.
+                val profile = (if (activeEngine.isFalcon) {
+                    FalconProfile.buildProfile(FalconEngineStore.get(this).snapshot())
+                } else {
+                    null
+                }) ?: profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
                     proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
                 } else {
@@ -984,7 +1000,7 @@ class UacVpnService : VpnService() {
     }
 
     private fun requestSwitchProfile() {
-        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isFoxy || engineModeStore.snapshot().isWireGuard || engineModeStore.snapshot().isGeph) {
+        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isFoxy || engineModeStore.snapshot().isWireGuard || engineModeStore.snapshot().isGeph || engineModeStore.snapshot().isFalcon) {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch ignored while a dedicated engine is selected")
             return
         }
@@ -1457,7 +1473,7 @@ class UacVpnService : VpnService() {
                         return true
                     }
                     persistWorkingPool(pool, candidate)
-                    if (activeEngine.isXray) publishXrayConnected(profile, candidate, candidateSettings)
+                    if (activeEngine.isXray || activeEngine.isFalcon) publishXrayConnected(profile, candidate, candidateSettings)
                     startAiRouteMaintenance(candidateSettings)
                     if (rescueGeneration != 0L) {
                         ConnectRescueStore.update(rescueGeneration) { current ->
@@ -1598,7 +1614,7 @@ class UacVpnService : VpnService() {
             "Connect edge pool exhausted; searching for clean Cloudflare IPs",
         )
         val rescueGeneration = ConnectRescueStore.begin()
-        if (activeEngine.isXray) {
+        if (activeEngine.isXray || activeEngine.isFalcon) {
             com.tipstopnetwork.app.auto.XrayLiveFlow.branch("همه مسیرها", "هیچ کاندیدی وصل نشد", "نجات با IP تمیز")
             com.tipstopnetwork.app.auto.XrayLiveFlow.start(com.tipstopnetwork.app.auto.XrayFlowStageId.RESCUE, "جستجوی IP تمیز Cloudflare")
         }
@@ -1727,6 +1743,28 @@ class UacVpnService : VpnService() {
         startHealthMonitor(token)
         onSessionUp()
         AppLogRepository.success(LogSource.XRAY, DirectStatusStore.status.value.detail)
+    }
+
+    /**
+     * TIP Falcon: profile-based engine with no coordinator of its own. The profile built
+     * from the Falcon settings is connected through the same Xray path as XRAY_CF
+     * (connectXray -> connectRoutes handles markConnected, the notification and the
+     * monitors), so this entry only mirrors [connectDirectEngine]'s preamble: drop the
+     * other engines' listeners, then delegate. Not configured yet is a hard error with
+     * a Persian message, surfaced to the user by the connect worker's catch.
+     */
+    private suspend fun connectFalconEngine(token: Long, settings: AdvancedSettingsData) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        activeEngine = EngineMode.FALCON
+        // Drop any leftover Tor / PoW / Xray listeners before Falcon starts (as Direct does).
+        runCatching { torCoordinator.stop() }
+        runCatching { powCoordinator.stop() }
+        runCatching { nativeTunEngine.stop() }
+        runCatching { proxyCore.stop() }
+        val profile = FalconProfile.buildProfile(FalconEngineStore.get(this).snapshot())
+            ?: throw FalconNotConfiguredException()
+        connectXray(token, settings, profile)
     }
 
     /**
@@ -2693,6 +2731,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
                         activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
                         activeEngine.isFoxy -> connectFoxyEngine(recoveryToken, settings)
+                        activeEngine.isFalcon -> connectFalconEngine(recoveryToken, settings)
                         activeEngine.isWireGuard -> connectWireGuardEngine(recoveryToken, settings)
                         activeEngine.isGeph -> connectGephEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
@@ -2768,7 +2807,7 @@ class UacVpnService : VpnService() {
         resourcesActive = false
         if (token != generation.get()) return
         ConnectionStateStore.markError()
-        if (activeEngine.isXray) com.tipstopnetwork.app.auto.XrayLiveFlow.failRunning("اتصال ناموفق بود")
+        if (activeEngine.isXray || activeEngine.isFalcon) com.tipstopnetwork.app.auto.XrayLiveFlow.failRunning("اتصال ناموفق بود")
         val held = shouldHoldKillSwitch() && killSwitchFd != null
         if (held) {
             NetworkGuardStore.setBlocking(true)
@@ -3120,6 +3159,7 @@ class UacVpnService : VpnService() {
         val engine = engineModeStore.snapshot()
         return when {
             engine.isFoxy -> "Firefox VPN"
+            engine.isFalcon -> "Falcon"
             engine.isWireGuard -> "WireGuard"
             engine.isGeph -> "Geph"
             engine.isTor -> "Tor"

@@ -54,9 +54,10 @@ object LogExport {
         EngineMode.TOR_WEBTUNNEL -> "Engine 2 - Tor WebTunnel"
         EngineMode.UAC_POW -> "Engine 3 - UAC PoW"
         EngineMode.UAC_DIRECT -> "Engine 4 - UAC Direct"
-        EngineMode.WIREGUARD -> "Engine 6 - WireGuard"
-        EngineMode.FOXY_FIREFOX -> "Engine 5 - Firefox VPN"
-        EngineMode.GEPH -> "Engine 7 - Geph"
+        EngineMode.FALCON -> "Engine 5 - TIP Falcon"
+        EngineMode.FOXY_FIREFOX -> "Engine 6 - Firefox VPN"
+        EngineMode.WIREGUARD -> "Engine 7 - WireGuard"
+        EngineMode.GEPH -> "Engine 8 - Geph"
     }
 
     /** Writes the text to the place the user picked in the system file dialog. */

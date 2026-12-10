@@ -185,6 +185,7 @@ internal fun SettingsScreen(
     onWgSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
     onFoxySettingsClick: () -> Unit = {},
+    onFalconSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -316,6 +317,20 @@ internal fun SettingsScreen(
                         isPersian = isPersian,
                         showDivider = true,
                         onClick = onFoxySettingsClick,
+                    )
+                    // Same for the Falcon entry: always shown, whatever
+                    // engine is selected, so an incomplete Falcon setup can
+                    // be fixed without first switching to the Falcon engine.
+                    SettingsNavRow(
+                        icon = Icons.Outlined.Public,
+                        title = homeText("TIP Falcon settings", "تنظیمات فالکن (Falcon)"),
+                        summary = homeText(
+                            "Cloudflare domain, server and config link",
+                            "دامنه کلودفلر، سرور و لینک کانفیگ",
+                        ),
+                        isPersian = isPersian,
+                        showDivider = true,
+                        onClick = onFalconSettingsClick,
                     )
                     if (engineMode.isXray) {
                         SettingsNavRow(

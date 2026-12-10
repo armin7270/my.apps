@@ -43,15 +43,25 @@ class EngineModeTest {
     }
 
     @Test
-    fun toggledCyclesAllFourEngines() {
+    fun toggledCyclesAllEngines() {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.XRAY_CF.toggled())
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.toggled())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.UAC_DIRECT.toggled())
+        assertEquals(EngineMode.FALCON, EngineMode.UAC_DIRECT.toggled())
+        assertEquals(EngineMode.FOXY_FIREFOX, EngineMode.FALCON.toggled())
+        assertEquals(EngineMode.WIREGUARD, EngineMode.FOXY_FIREFOX.toggled())
+        assertEquals(EngineMode.GEPH, EngineMode.WIREGUARD.toggled())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.GEPH.toggled())
+        assertEquals(8, EngineMode.entries.size)
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("uac_direct"))
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("act_hitch"))
         assertTrue(EngineMode.UAC_DIRECT.isDirect)
         assertFalse(EngineMode.UAC_DIRECT.isXray)
+        assertEquals(EngineMode.FALCON, EngineMode.fromStored("falcon"))
+        assertEquals(EngineMode.FALCON, EngineMode.fromStored("FALCON"))
+        assertTrue(EngineMode.FALCON.isFalcon)
+        assertFalse(EngineMode.FALCON.isDirect)
+        assertFalse(EngineMode.FALCON.isFoxy)
     }
 
     @Test

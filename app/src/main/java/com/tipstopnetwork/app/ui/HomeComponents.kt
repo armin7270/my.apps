@@ -370,6 +370,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isPow -> "UAC PoW"
                     engineMode.isDirect -> "UAC DIRECT"
                     engineMode.isFoxy -> "FIREFOX VPN"
+                    engineMode.isFalcon -> "TIP FALCON"
                     engineMode.isWireGuard -> "WIREGUARD"
                     engineMode.isGeph -> "GEPH"
                     else -> "XRAY ENGINE"

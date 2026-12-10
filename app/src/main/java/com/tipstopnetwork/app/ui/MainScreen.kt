@@ -93,6 +93,8 @@ import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.foxy.FoxyAccount
+import com.tipstopnetwork.app.engine.falcon.FalconEngineStore
+import com.tipstopnetwork.app.engine.falcon.FalconProfile
 import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.pow.PowRegions
@@ -161,6 +163,7 @@ fun MainScreen(
     var wgSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var foxySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var falconSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -278,6 +281,7 @@ fun MainScreen(
                 DrawerDestination.DIRECT_SETTINGS,
                 DrawerDestination.WG_SETTINGS,
                 DrawerDestination.FOXY_SETTINGS,
+                DrawerDestination.FALCON_SETTINGS,
                 DrawerDestination.GEPH_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
@@ -306,6 +310,8 @@ fun MainScreen(
             gephSettingsBack
         } else if (selectedDestination == DrawerDestination.FOXY_SETTINGS) {
             foxySettingsBack
+        } else if (selectedDestination == DrawerDestination.FALCON_SETTINGS) {
+            falconSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -409,6 +415,9 @@ fun MainScreen(
                     if (it == DrawerDestination.FOXY_SETTINGS && selectedDestination != DrawerDestination.FOXY_SETTINGS) {
                         foxySettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.FALCON_SETTINGS && selectedDestination != DrawerDestination.FALCON_SETTINGS) {
+                        falconSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -497,6 +506,10 @@ fun MainScreen(
                         foxySettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.FOXY_SETTINGS
                     },
+                    onFalconSettingsClick = {
+                        falconSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.FALCON_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -520,6 +533,9 @@ fun MainScreen(
                 )
                 DrawerDestination.FOXY_SETTINGS -> FoxySettingsScreen(
                     onBack = { selectedDestination = foxySettingsBack },
+                )
+                DrawerDestination.FALCON_SETTINGS -> FalconSettingsScreen(
+                    onBack = { selectedDestination = falconSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -549,6 +565,12 @@ fun MainScreen(
                             // from Home returns Back to Home.
                             foxySettingsBack = DrawerDestination.HOME
                             selectedDestination = DrawerDestination.FOXY_SETTINGS
+                        },
+                        onFalconSettingsClick = {
+                            // Same pattern as Foxy: opening Falcon settings
+                            // from Home returns Back to Home.
+                            falconSettingsBack = DrawerDestination.HOME
+                            selectedDestination = DrawerDestination.FALCON_SETTINGS
                         },
                         showProfileSelector = !engineMode.isDirect || directOptionsUnlocked,
                         onConfigClick = {
@@ -846,6 +868,7 @@ private fun HomeScreenContent(
     showProfileSelector: Boolean = true,
     onConfigClick: () -> Unit = {},
     onFoxySettingsClick: () -> Unit = {},
+    onFalconSettingsClick: () -> Unit = {},
 ) {
     val stateColors = colorsFor(state)
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -1059,6 +1082,19 @@ private fun HomeScreenContent(
                                     EnginePrimaryButton(
                                         text = homeText("Sign in to Firefox account", "ورود به حساب فایرفاکس"),
                                         onClick = onFoxySettingsClick,
+                                    )
+                                }
+                                if (mode.isFalcon && FalconProfile.buildProfile(FalconEngineStore.get(context).snapshot()) == null) {
+                                    // Falcon cannot connect until a server or
+                                    // a config link is set: surface the setup
+                                    // entry right on Home, mirroring the Foxy
+                                    // sign-in button above. buildProfile is
+                                    // read during composition, the same pattern
+                                    // as foxyAccount.hasStoredSession() above.
+                                    Spacer(Modifier.height(if (tight) 4.dp else if (compact) 7.dp else 11.dp))
+                                    EnginePrimaryButton(
+                                        text = homeText("Complete Falcon setup", "تکمیل تنظیمات فالکن"),
+                                        onClick = onFalconSettingsClick,
                                     )
                                 }
                                 if (showProfileSelector) {
