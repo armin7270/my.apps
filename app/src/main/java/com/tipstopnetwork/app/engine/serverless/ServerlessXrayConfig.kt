@@ -3,7 +3,7 @@ package com.tipstopnetwork.app.engine.serverless
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.mci.IranDirectRules
-import com.tipstopnetwork.app.mci.TunLanBypass
+import com.tipstopnetwork.app.vpn.TunLanBypass
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.DirectDomainWhitelist
 import com.tipstopnetwork.app.vpn.AdaptiveDnsResolvers
