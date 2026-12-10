@@ -10,18 +10,54 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * TIP Serverless settings.
  *
- * Serverless is the TipsTopNetwork equivalent of BPB-VPN's Serverless Packet
- * mode (bia-pain-bache/BPB-VPN, GPL-3.0; behavior/config shape only, original
+ * Serverless is the TipsTopNetwork equivalent of BPB-VPN's Serverless modes
+ * (bia-pain-bache/BPB-VPN, GPL-3.0; behavior/config shape only, original
  * Kotlin here): no server and no account — the bundled Xray core dials the
- * real destination directly, fragmenting the TLS ClientHello and adding UDP
- * noise. It is a DPI bypass only; the exit IP stays the user's own IP.
+ * real destination directly, either fragmenting the TLS ClientHello with
+ * UDP noise (Packet) or resolving through encrypted DNS (DNS, see
+ * [ServerlessDns]). It is a DPI/DNS-poisoning bypass only; the exit IP stays
+ * the user's own IP.
  *
  * These settings are deliberately separate from the Xray BPB starter-package
  * toggles: Serverless must fragment even when the BPB fragment toggle for the
  * Xray engine is off, and its noise switch must not silently change Xray.
  * The value shapes are the existing [BpbSettings]/[BpbRange] ones.
  */
+/**
+ * Serverless sub-mode, mirroring BPB-VPN's two Serverless modes
+ * (bia-pain-bache/BPB-VPN, GPL-3.0; behavior only, original Kotlin here):
+ * [PACKET] fragments TLS + UDP noise; [DNS] leaves packets alone and wins by
+ * resolving names through encrypted DNS (DoH, optionally fake-SNI wrapped)
+ * instead of the poisoned system resolver. Both exit from the user's own IP.
+ */
+enum class ServerlessMode(val stored: String) {
+    PACKET("packet"),
+    DNS("dns");
+
+    companion object {
+        fun fromStored(value: String?): ServerlessMode =
+            values().firstOrNull { it.stored == value } ?: PACKET
+    }
+}
+
 data class ServerlessSettings(
+    val mode: ServerlessMode = ServerlessMode.PACKET,
+    /**
+     * DNS mode: add BPB's fake-SNI DoH servers (Cloudflare/Google/Quad9 over
+     * h2c, TLS-wrapped with a decoy SNI). Default ON here — BPB defaults it
+     * off because its default resolver is the user's own worker DoH; we have
+     * no worker, and plain DoH SNI (dns.google, cloudflare-dns.com) is
+     * filtered in Iran, so the fake-SNI path is what makes DNS mode work.
+     */
+    val dnsFakeSni: Boolean = true,
+    /** DNS mode: [com.tipstopnetwork.app.vpn.AdaptiveDnsResolvers] preset id. */
+    val dnsPresetId: String = "cloudflare",
+    /**
+     * DNS mode: optional custom DoH URL (https://…), e.g. the user's own
+     * panel/worker DoH endpoint — BPB's default-resolver equivalent. When
+     * set it replaces the preset. Never logged in full (host only).
+     */
+    val dnsCustomUrl: String = "",
     /** `tlshello`, `1-1`, `1-2`, `1-3` or `1-5`. */
     val fragmentPackets: String = "tlshello",
     val fragmentLength: BpbRange = BpbRange(100, 200),
@@ -36,7 +72,14 @@ data class ServerlessSettings(
 ) {
     fun validated(): ServerlessSettings {
         val bpb = toBpbSettings().validated()
+        val custom = dnsCustomUrl.trim()
         return copy(
+            // Safety net only; the UI refuses invalid links before saving.
+            dnsCustomUrl = custom.takeIf {
+                it.length <= 512 && it.startsWith("https://") &&
+                    it.none { c -> c.isWhitespace() }
+            }.orEmpty(),
+            dnsPresetId = dnsPresetId.ifBlank { "cloudflare" },
             fragmentPackets = bpb.fragmentPackets,
             fragmentLength = bpb.fragmentLength,
             fragmentDelayMs = bpb.fragmentDelayMs,
@@ -81,6 +124,10 @@ class ServerlessSettingsStore private constructor(context: Context) {
     fun save(value: ServerlessSettings): ServerlessSettings {
         val v = value.validated()
         prefs.edit()
+            .putString("mode", v.mode.stored)
+            .putBoolean("dns_fake_sni", v.dnsFakeSni)
+            .putString("dns_preset", v.dnsPresetId)
+            .putString("dns_custom_url", v.dnsCustomUrl)
             .putString("fragment_packets", v.fragmentPackets)
             .putString("fragment_length", v.fragmentLength.xray)
             .putString("fragment_delay_ms", v.fragmentDelayMs.xray)
@@ -106,6 +153,10 @@ class ServerlessSettingsStore private constructor(context: Context) {
         fun range(key: String, default: BpbRange) =
             BpbRange.parse(s(key, default.xray)) ?: default
         return ServerlessSettings(
+            mode = ServerlessMode.fromStored(prefs.getString("mode", null)),
+            dnsFakeSni = prefs.getBoolean("dns_fake_sni", d.dnsFakeSni),
+            dnsPresetId = s("dns_preset", d.dnsPresetId),
+            dnsCustomUrl = s("dns_custom_url", d.dnsCustomUrl),
             fragmentPackets = s("fragment_packets", d.fragmentPackets),
             fragmentLength = range("fragment_length", d.fragmentLength),
             fragmentDelayMs = range("fragment_delay_ms", d.fragmentDelayMs),

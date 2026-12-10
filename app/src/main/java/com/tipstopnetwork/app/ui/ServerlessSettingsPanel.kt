@@ -7,20 +7,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tipstopnetwork.app.engine.serverless.ServerlessMode
 import com.tipstopnetwork.app.engine.serverless.ServerlessPhase
 import com.tipstopnetwork.app.engine.serverless.ServerlessSettings
 import com.tipstopnetwork.app.engine.serverless.ServerlessSettingsStore
 import com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore
 import com.tipstopnetwork.app.ui.theme.UacColors
+import com.tipstopnetwork.app.vpn.AdaptiveDnsResolvers
 
 private val ServerlessAccent = Color(0xFF42A5F5)
 
@@ -74,11 +86,13 @@ internal fun ServerlessSettingsPanel() {
                 PowHint(
                     homeText(
                         "Serverless dials sites directly from your own IP — no server, no account. " +
-                            "It bypasses DPI/SNI filtering with TLS fragmentation and UDP noise, " +
-                            "but your IP does not change, so IP-blocked services stay blocked. " +
+                            "Packet mode bypasses DPI/SNI filtering with TLS fragmentation and UDP noise; " +
+                            "DNS mode defeats DNS poisoning with encrypted DNS. Either way your IP does " +
+                            "not change, so IP-blocked services stay blocked. " +
                             "Inspired by BPB-VPN (bia-pain-bache). Changes apply on the next connect.",
                         "سرورلس سایت‌ها را مستقیم و با IP خودتان وصل می‌کند؛ بدون سرور و بدون حساب. " +
-                            "با فرگمنت TLS و نویز UDP از فیلترینگ DPI/SNI رد می‌شود، ولی IP شما عوض نمی‌شود " +
+                            "حالت Packet با فرگمنت TLS و نویز UDP از فیلترینگ DPI/SNI رد می‌شود و حالت DNS " +
+                            "با DNS رمزنگاری‌شده مسموم‌سازی DNS را دور می‌زند. در هر دو حالت IP شما عوض نمی‌شود " +
                             "و سرویس‌هایی که ایران را مسدود کرده‌اند باز نمی‌شوند. " +
                             "با الهام از BPB-VPN. تغییرات از اتصال بعدی اعمال می‌شوند.",
                     ),
@@ -94,6 +108,42 @@ internal fun ServerlessSettingsPanel() {
                 }
             }
 
+            PowCard {
+                PowPickerRow(
+                    icon = Icons.AutoMirrored.Outlined.CallSplit,
+                    label = homeText("Serverless mode", "حالت سرورلس"),
+                    sheetTitle = homeText("Packet or DNS", "Packet یا DNS"),
+                    choices = listOf(
+                        PowMenuChoice(
+                            ServerlessMode.PACKET.stored,
+                            homeText("Packet", "حالت Packet"),
+                            homeText(
+                                "TLS fragmentation + UDP noise against DPI/SNI filtering.",
+                                "فرگمنت TLS و نویز UDP در برابر فیلترینگ DPI/SNI.",
+                            ),
+                        ),
+                        PowMenuChoice(
+                            ServerlessMode.DNS.stored,
+                            homeText("DNS", "حالت DNS"),
+                            homeText(
+                                "Encrypted DNS against DNS poisoning; packets untouched, lighter and faster.",
+                                "DNS رمزنگاری‌شده در برابر مسموم‌سازی DNS؛ بدون دست‌کاری بسته‌ها، سبک‌تر و سریع‌تر.",
+                            ),
+                        ),
+                    ),
+                    selectedId = s.mode.stored,
+                    accent = accent,
+                    onSelect = { id ->
+                        save { it.copy(mode = ServerlessMode.fromStored(id)) }
+                    },
+                )
+            }
+
+            if (s.mode == ServerlessMode.DNS) {
+                ServerlessDnsCard(s, accent, ::save)
+            }
+
+            if (s.mode == ServerlessMode.PACKET) {
             PowCard {
                 PowPickerRow(
                     icon = Icons.AutoMirrored.Outlined.CallSplit,
@@ -169,6 +219,133 @@ internal fun ServerlessSettingsPanel() {
                             value = s.udpNoiseDelayMs,
                             modifier = Modifier.fillMaxWidth(),
                         ) { v -> save { it.copy(udpNoiseDelayMs = v) } }
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+/**
+ * DNS-mode card: encrypted resolver preset, BPB fake-SNI DoH trio switch and
+ * an optional custom DoH URL (e.g. the user's own panel/worker DoH, BPB's
+ * default-resolver equivalent). The saved custom URL is shown host-only.
+ */
+@Composable
+private fun ServerlessDnsCard(
+    s: ServerlessSettings,
+    accent: Color,
+    save: ((ServerlessSettings) -> ServerlessSettings) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    val draftValid = text.trim().let {
+        it.startsWith("https://") && it.length in 9..512 && it.none { c -> c.isWhitespace() }
+    }
+    PowCard {
+        PowPickerRow(
+            icon = Icons.Outlined.Public,
+            label = homeText("Encrypted DNS (DoH)", "DNS رمزنگاری‌شده (DoH)"),
+            sheetTitle = homeText("Choose a resolver", "یک حل‌کننده انتخاب کنید"),
+            choices = AdaptiveDnsResolvers.all.map { resolver ->
+                PowMenuChoice(resolver.id, homeLtr(resolver.label), homeLtr(resolver.url))
+            },
+            selectedId = s.dnsPresetId,
+            accent = accent,
+            onSelect = { id -> save { it.copy(dnsPresetId = id, dnsCustomUrl = "") } },
+        )
+        PowSwitchRow(
+            icon = Icons.Outlined.Public,
+            title = homeText("Fake-SNI DNS servers", "سرورهای DNS با SNI جعلی"),
+            subtitle = homeText(
+                "Cloudflare/Google/Quad9 DoH hidden behind a decoy SNI, so DPI cannot spot the DNS lookup.",
+                "DoH کلودفلر/گوگل/Quad9 پشت یک SNI جعلی پنهان می‌شود تا DPI جست‌وجوی DNS را نبیند.",
+            ),
+            checked = s.dnsFakeSni,
+            accent = accent,
+            onCheckedChange = { v -> save { it.copy(dnsFakeSni = v) } },
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = PowPad, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PowHint(
+                homeText(
+                    "Optional: paste your own DoH address (for example your panel's) to use it instead of the preset above.",
+                    "اختیاری: آدرس DoH خودتان (مثلاً پنل‌تان) را بچسبانید تا به‌جای گزینهٔ بالا استفاده شود.",
+                ),
+            )
+            if (!editing && s.dnsCustomUrl.isNotBlank()) {
+                val host = s.dnsCustomUrl.substringAfter("://").substringBefore("/")
+                Text(
+                    homeLtr("DoH · $host"),
+                    color = UacColors.TextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { editing = true; text = "" }) {
+                        Text(homeText("Replace address", "جایگزینی آدرس"), color = accent)
+                    }
+                    TextButton(onClick = { save { it.copy(dnsCustomUrl = "") } }) {
+                        Text(homeText("Clear", "پاک کردن"), color = Color(0xFFFF7A88))
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            homeText("Custom DoH address (https://…)", "آدرس DoH سفارشی (https://…)"),
+                            fontSize = 11.sp,
+                        )
+                    },
+                    singleLine = true,
+                    isError = text.isNotEmpty() && !draftValid,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                        focusedLabelColor = UacColors.TextSecondary,
+                        unfocusedLabelColor = UacColors.TextSecondary,
+                        cursorColor = accent,
+                    ),
+                )
+                if (text.isNotEmpty() && !draftValid) {
+                    PowHint(
+                        homeText(
+                            "This address could not be read. It must start with https://",
+                            "این آدرس خوانده نشد. باید با https:// شروع شود.",
+                        ),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (s.dnsCustomUrl.isNotBlank()) {
+                        TextButton(onClick = { editing = false; text = "" }) {
+                            Text(homeText("Cancel", "لغو"), color = accent)
+                        }
+                    }
+                    TextButton(
+                        enabled = draftValid,
+                        onClick = {
+                            save { it.copy(dnsCustomUrl = text.trim()) }
+                            editing = false
+                            text = ""
+                        },
+                    ) {
+                        Text(homeText("Apply address", "اعمال آدرس"), color = accent)
                     }
                 }
             }

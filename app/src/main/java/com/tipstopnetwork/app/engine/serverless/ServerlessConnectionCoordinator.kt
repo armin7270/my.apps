@@ -68,7 +68,12 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
 
     fun tunStats(): TunStats = runCatching { tunRelay.stats() }.getOrDefault(TunStats.ZERO)
 
-    fun activeLabel(): String = "direct · own IP"
+    fun activeLabel(): String =
+        if (ServerlessSettingsStore.get(app).snapshot().mode == ServerlessMode.DNS) {
+            "dns · own IP"
+        } else {
+            "direct · own IP"
+        }
 
     suspend fun connect(
         settings: AdvancedSettingsData,
@@ -203,7 +208,9 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
         DomesticDirect.ensure(app)
         DomesticDirect.applyEnabled(iranDirect)
         val serverless = ServerlessSettingsStore.get(app).snapshot()
-        if (nativeNoiseBurst && serverless.udpNoiseEnabled) {
+        if (nativeNoiseBurst && serverless.mode == ServerlessMode.PACKET &&
+            serverless.udpNoiseEnabled
+        ) {
             // No server endpoint exists to noise toward; the burst goes to the
             // configured native DNS address on the QUIC port as line noise
             // before the first real flow. The per-flow UDP noise is the
@@ -226,6 +233,15 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
     private fun writeConfig(s: AdvancedSettingsData) {
         BlockLists.refresh(app)
         ChainProxy.refresh(app)
+        val serverless = ServerlessSettingsStore.get(app).snapshot()
+        if (serverless.mode == ServerlessMode.DNS) {
+            // Host-only label for custom DoH; never the full URL.
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[SERVERLESS] mode=dns fakeSni=${serverless.dnsFakeSni} " +
+                    "resolver=${ServerlessDns.plan(serverless, s.ipv4Only).resolverLabel}",
+            )
+        }
         val iranDirect = NetworkGuardStore.get(app).snapshot().iranDirect
         val config = ServerlessXrayConfig.build(
             serverless = ServerlessSettingsStore.get(app).snapshot(),

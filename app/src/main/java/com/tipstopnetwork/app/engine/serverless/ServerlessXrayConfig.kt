@@ -43,7 +43,13 @@ internal object ServerlessXrayConfig {
         val s = advanced.validated()
         val effective = serverless.toBpbSettings()
         val ipStrategy = if (s.ipv4Only) "ForceIPv4" else "ForceIP"
-        val finalMask = BpbXrayConfig.combinedFinalMaskField(effective)
+        // DNS mode (BPB Serverless DNS): plain freedom proxy, no fragment /
+        // noise — resolution through encrypted DNS is the whole trick. Pause
+        // keeps the Packet shape (all-direct rules make the mask moot) so a
+        // paused config is unchanged whichever mode is selected.
+        val dnsMode = serverless.mode == ServerlessMode.DNS && !paused
+        val dnsPlan = if (dnsMode) ServerlessDns.plan(serverless, s.ipv4Only) else null
+        val finalMask = if (dnsMode) "" else BpbXrayConfig.combinedFinalMaskField(effective)
         val proxyStream = buildList {
             if (finalMask.isNotEmpty()) add(finalMask)
             add(
@@ -54,13 +60,14 @@ internal object ServerlessXrayConfig {
         // the chain handshake is fragmented and the exit IP becomes the chain
         // server's (plain Serverless keeps the user's own IP). Pause: direct.
         val chainOutbound = if (paused) null else ChainProxy.snapshot().outboundJson(TAG_PROXY)
-        val outbounds = listOfNotNull(
+        val outbounds = (listOfNotNull(
             """{"tag":"$TAG_PROXY","protocol":"freedom","settings":{},"streamSettings":{$proxyStream}}""",
             chainOutbound,
+        ) + (dnsPlan?.wrapperOutbounds ?: emptyList()) + listOf(
             """{"tag":"$TAG_DIRECT","protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"domainStrategy":"$ipStrategy"}}}""",
             """{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"qType":"1,28","action":"hijack"},{"action":"return","rCode":0}]}}""",
             """{"tag":"block","protocol":"blackhole","settings":{}}""",
-        ).joinToString(",\n")
+        )).joinToString(",\n")
 
         val wlJson = DirectDomainWhitelist.xrayDomainsJson(whitelistHosts)
         val rules = buildList {
@@ -76,6 +83,9 @@ internal object ServerlessXrayConfig {
                 add("""{"type":"field","inboundTag":["dns-query"],"outboundTag":"$TAG_DIRECT"}""")
                 add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_DIRECT"}""")
             } else {
+                // DNS mode fake-SNI: each h2c DoH server tag dials through its
+                // TLS wrapper; must precede the generic dns-query rule.
+                dnsPlan?.let { addAll(it.wrapperRules) }
                 add("""{"type":"field","inboundTag":["dns-query"],"outboundTag":"$TAG_PROXY"}""")
                 if (wlJson.isNotEmpty()) {
                     add("""{"type":"field","inboundTag":["socks-in"],"domain":[$wlJson],"outboundTag":"$TAG_DIRECT"}""")
@@ -139,8 +149,15 @@ internal object ServerlessXrayConfig {
         val sanctionDns = BpbXrayConfig.sanctionDnsServerJson(sanctionSettings)
         // Block-list names fail at the DNS module; after local/sanction servers.
         val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
-        val dns =
+        // DNS mode: encrypted resolvers from the plan (selected DoH +local,
+        // fake-SNI h2c trio) with parallel query, as BPB builds it. Packet
+        // mode keeps the adaptive DoH list dialed through the fragmented
+        // proxy — byte-identical to before.
+        val dns = if (dnsPlan != null) {
+            """"dns":{"hosts":{${dnsPlan.hostsJson}},"servers":[$localDns$sanctionDns$blockDns${dnsPlan.serversJson}],"queryStrategy":"${if (s.ipv4Only) "UseIPv4" else "UseIP"}","disableCache":false,"serveStale":${s.dnsServeStale},"enableParallelQuery":true,"tag":"dns-query"},"""
+        } else {
             """"dns":{"hosts":{$resolverHosts},"servers":[$localDns$sanctionDns$blockDns$resolverServers],"queryStrategy":"${if (s.ipv4Only) "UseIPv4" else "UseIP"}","disableCache":false,"serveStale":${s.dnsServeStale},"tag":"dns-query"},"""
+        }
         val domainStrategy =
             if (iranDirect || wlJson.isNotEmpty() || sanctionSettings.sanctionActive ||
                 BlockLists.snapshot().isActive
