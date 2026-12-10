@@ -293,6 +293,12 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
         val p = ProcessBuilder(binary.absolutePath, "run", "-config", config.absolutePath)
             .directory(app.filesDir)
             .redirectErrorStream(true)
+            .also { pb ->
+                // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
+                // GeoAssets.ensure() extracted the dat files into filesDir.
+                // Without this the core looks next to libxray.so and dies.
+                pb.environment()["XRAY_LOCATION_ASSET"] = app.filesDir.absolutePath
+            }
             .start()
         process = p
         Thread {
