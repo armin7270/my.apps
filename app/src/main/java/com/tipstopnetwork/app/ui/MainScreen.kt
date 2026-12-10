@@ -1275,6 +1275,8 @@ private fun SelectedProfileRow(
     val powSettings by powStore.settings.collectAsStateWithLifecycle()
     val directStore = remember(context) { DirectEngineStore.get(context) }
     val directSettings by directStore.settings.collectAsStateWithLifecycle()
+    val panelStore = remember(context) { com.tipstopnetwork.app.engine.panel.PanelStore.get(context) }
+    val panelState by panelStore.state.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
     // Latency is only recorded for Xray profiles (ProfileLatencyCache);
     // the other engines pick exit countries, for which no per-country
