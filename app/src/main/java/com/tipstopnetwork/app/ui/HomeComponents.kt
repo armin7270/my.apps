@@ -1,8 +1,5 @@
 package com.tipstopnetwork.app.ui
 
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -13,11 +10,16 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,7 +30,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,12 +67,8 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,28 +84,14 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.util.lerp
-import kotlin.math.cos
-import kotlin.math.sin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import com.tipstopnetwork.app.R
-import com.tipstopnetwork.app.ui.theme.NeonTokens
-import com.tipstopnetwork.app.ui.theme.styleTokens
-import com.tipstopnetwork.app.ui.theme.neonDp
-import com.tipstopnetwork.app.ui.theme.neonSp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -138,11 +121,9 @@ import com.tipstopnetwork.app.engine.pow.PowStepState
 import com.tipstopnetwork.app.settings.AdvancedSettingsStore
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.NetworkGuardStore
-import com.tipstopnetwork.app.ui.theme.AppTheme
 import com.tipstopnetwork.app.ui.theme.TipsTopBrandColors
 import com.tipstopnetwork.app.ui.theme.UacColors
 import com.tipstopnetwork.app.ui.theme.UacThemeState
-import com.tipstopnetwork.app.ui.theme.glassSpecularBorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -160,20 +141,9 @@ internal fun HomeHeader(
     val engineStore = remember(context) { EngineModeStore.get(context) }
     val engineMode by engineStore.mode.collectAsStateWithLifecycle()
     var pendingEngine by remember { mutableStateOf<EngineMode?>(null) }
-    val neonMenu = styleTokens()
-    val iconSize = if (neonMenu != null) neonDp(compact, 24f, 22f, neonMenu.menuIcon) else if (compact) 22.dp else 24.dp
-    val buttonSize = if (neonMenu != null) neonDp(compact, 42f, 38f, neonMenu.menuButton) else if (compact) 38.dp else 42.dp
-    val menuTint = neonMenu?.menuColor ?: UacColors.TextPrimary
-    val menuAlpha = neonMenu?.menuAlpha ?: 1f
-    val auroraHeader = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
-    // Aurora: the header buttons sit in round glass discs.
-    val glassCircle = if (auroraHeader) {
-        Modifier
-            .background(UacColors.GlassFill, CircleShape)
-            .border(1.dp, glassSpecularBorder(), CircleShape)
-    } else {
-        Modifier
-    }
+    val iconSize = if (compact) 22.dp else 24.dp
+    val buttonSize = if (compact) 38.dp else 42.dp
+    val menuTint = UacColors.TextPrimary
     val drawerOpen = LocalDrawerOpen.current
     val guideSession = LocalHomeGuideSession.current
 
@@ -214,8 +184,6 @@ internal fun HomeHeader(
                 onClick = onMenuClick,
                 modifier = Modifier
                     .size(buttonSize)
-                    .then(glassCircle)
-                    .then(if (neonMenu != null && menuAlpha != 1f) Modifier.graphicsLayer { alpha = menuAlpha } else Modifier)
                     .focusProperties { canFocus = !drawerOpen }
                     .trackHomeSlot(HomeRemoteSlot.Menu)
                     .openDrawerOnDpadLeft(onMenuClick),
@@ -227,26 +195,12 @@ internal fun HomeHeader(
                     modifier = Modifier.size(iconSize),
                 )
             }
-            if (auroraHeader) {
-                Box(
-                    modifier = Modifier.size(buttonSize).then(glassCircle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = "Connection status",
-                        tint = accent,
-                        modifier = Modifier.size(iconSize),
-                    )
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.VerifiedUser,
-                    contentDescription = "Connection status",
-                    tint = accent,
-                    modifier = Modifier.size(iconSize),
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.VerifiedUser,
+                contentDescription = "Connection status",
+                tint = accent,
+                modifier = Modifier.size(iconSize),
+            )
         }
         return
     }
@@ -261,8 +215,6 @@ internal fun HomeHeader(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .size(buttonSize)
-                .then(glassCircle)
-                .then(if (neonMenu != null && menuAlpha != 1f) Modifier.graphicsLayer { alpha = menuAlpha } else Modifier)
                 .focusProperties { canFocus = !drawerOpen }
                 .trackHomeSlot(HomeRemoteSlot.Menu)
                 .openDrawerOnDpadLeft(onMenuClick),
@@ -311,56 +263,21 @@ internal fun HomeHeader(
 @Composable
 internal fun AppTitle(compact: Boolean, accent: Color) {
     val engineMode = rememberDisplayedEngineMode()
-    val neonTitle = styleTokens()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .padding(horizontal = if (neonTitle != null) neonDp(compact, 64f, 56f, neonTitle.titlePad) else if (compact) 56.dp else 64.dp)
-            .then(if (neonTitle != null && neonTitle.titleAlpha != 1f) Modifier.graphicsLayer { alpha = neonTitle.titleAlpha } else Modifier),
+            .padding(horizontal = if (compact) 56.dp else 64.dp),
     ) {
         Text(
-            // The brand is always the title; the engine name moved to the
-            // small subtitle below (it used to replace the brand entirely,
-            // e.g. "UAC DIRECT", and its white gradient stops washed the
-            // letters out on the light background).
+            // The brand is always the title; the engine name sits in the
+            // small subtitle below. Single design: solid on-surface text,
+            // no gradient, no glow.
             text = "TIPSTOPNETWORK",
-            fontSize = if (neonTitle != null) neonSp(compact, 23f, 20f, neonTitle.titleSize) else if (compact) 20.sp else 23.sp,
-            fontWeight = if (neonTitle != null) FontWeight(neonTitle.titleWeight) else FontWeight.ExtraBold,
+            color = UacColors.TextPrimary,
+            fontSize = if (compact) 20.sp else 23.sp,
+            fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.55.sp,
             textAlign = TextAlign.Center,
-            style = TextStyle(
-                brush = if (neonTitle != null) {
-                    Brush.horizontalGradient(
-                        0f to neonTitle.titleStart,
-                        0.45f to neonTitle.titleMid,
-                        1f to neonTitle.titleEnd,
-                    )
-                } else if (com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
-                    com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
-                ) {
-                    // HIDDIFY: clean blue-family brand gradient only
-                    // (white -> brand blue -> cyan-blue), no violet/pink.
-                    Brush.horizontalGradient(
-                        0f to Color.White,
-                        0.55f to TipsTopBrandColors.Blue,
-                        1f to TipsTopBrandColors.Cyan,
-                    )
-                } else {
-                    // VIVID redesign: youthful multi-color brand gradient
-                    // (indigo -> violet -> pink), saturated enough to stay
-                    // readable on both the light and dark backgrounds.
-                    Brush.horizontalGradient(
-                        0f to Color(0xFF4F46E5),
-                        0.50f to Color(0xFF8B5CF6),
-                        1f to Color(0xFFEC4899),
-                    )
-                },
-                shadow = Shadow(
-                    color = (if (neonTitle != null) neonTitle.titleGlow else accent).copy(alpha = neonTitle?.titleGlowAlpha ?: 0.35f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = neonTitle?.titleGlowBlur ?: 8f,
-                ),
-            ),
         )
         Spacer(Modifier.height(2.dp))
         Text(
@@ -385,18 +302,12 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
         Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
-                .width(if (neonTitle != null) neonDp(compact, 154f, 132f, neonTitle.underlineWidth) else if (compact) 132.dp else 154.dp)
-                .height(if (neonTitle != null) neonTitle.underlineHeight.dp else 2.dp)
+                .width(if (compact) 132.dp else 154.dp)
+                .height(2.dp)
                 .background(
-                    if (neonTitle != null) {
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, neonTitle.underlineStart, neonTitle.underlineMid, neonTitle.underlineStart, Color.Transparent),
-                        )
-                    } else {
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, accent.copy(alpha = 0.95f), Color.White, accent.copy(alpha = 0.95f), Color.Transparent),
-                        )
-                    },
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, accent.copy(alpha = 0.95f), Color.White, accent.copy(alpha = 0.95f), Color.Transparent),
+                    ),
                     RoundedCornerShape(50),
                 ),
         )
@@ -414,87 +325,6 @@ internal fun ConnectButton(
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
     val interactionDisabled = state == ConnectionState.DISCONNECTING
-    val styledTokens = styleTokens()
-    val connectExit = animateFloatAsState(
-        targetValue = if (styledTokens != null && state == ConnectionState.CONNECTING) 1f else 0f,
-        animationSpec = tween(durationMillis = 300),
-        label = "connect-comet-fade",
-    )
-    // Read only the fade boundary in composition, not its value every frame.
-    val cometVisible by remember(connectExit) { derivedStateOf { connectExit.value > 0.001f } }
-    val classicMotion = styledTokens == null && state == ConnectionState.CONNECTING
-    val styledMotion = styledTokens != null && (state == ConnectionState.CONNECTING || cometVisible)
-    val transition = if (classicMotion || styledMotion) rememberInfiniteTransition(label = "connect-glow") else null
-    val stillOne = remember { mutableFloatStateOf(1f) }
-    val stillZero = remember { mutableFloatStateOf(0f) }
-    val animatedGlow = if (classicMotion) transition!!.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 920, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connect-glow-intensity",
-    ) else stillOne
-    val loadingRotation = if (classicMotion) transition!!.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_350, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "connect-loading-rotation",
-    ) else stillZero
-    val loadingSweep = if (classicMotion) transition!!.animateFloat(
-        initialValue = 58f,
-        targetValue = 292f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 880, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connect-loading-sweep",
-    ) else stillZero
-    val orbitMs = styledTokens?.connectOrbitMs?.toInt()?.coerceIn(300, 8_000) ?: 2_000
-    val sweepLo = styledTokens?.connectSweepMin ?: 100f
-    val sweepHi = styledTokens?.connectSweepMax ?: 150f
-    val ringBreath = if (styledMotion) transition!!.animateFloat(
-        initialValue = 0.75f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connect-ring-breath",
-    ) else stillOne
-    val iconBreath = if (styledMotion) transition!!.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connect-icon-breath",
-    ) else stillOne
-    val cometOrbit = if (styledMotion) transition!!.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = orbitMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "connect-comet-orbit",
-    ) else stillZero
-    val cometSweep = if (styledMotion) transition!!.animateFloat(
-        initialValue = minOf(sweepLo, sweepHi),
-        targetValue = maxOf(sweepLo, sweepHi),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connect-comet-sweep",
-    ) else stillZero
-    val ringBrushes = remember { SweepRingBrushes() }
-    val emphasizePersianLabel = isPersian
     val buttonLabel = when (state) {
         ConnectionState.DISCONNECTED -> homeText("CONNECT", "اتصال")
         ConnectionState.CONNECTING -> homeText("CANCEL", "لغو")
@@ -502,295 +332,243 @@ internal fun ConnectButton(
         ConnectionState.DISCONNECTING -> homeText("DISCONNECTING...", "در حال قطع...")
         ConnectionState.ERROR -> homeText("RETRY", "تلاش دوباره")
     }
-
-    val neonTokens = styledTokens
-    val aurora = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
-    val gpuGlow = neonTokens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val density = LocalDensity.current
-    val outerGlow = remember { NeonGlowBuffer() }
-    val innerGlow = remember { NeonGlowBuffer() }
-    val buttonAlpha = neonTokens?.buttonAlpha ?: 1f
-    val neonGlowBox = neonTokens?.let { tuned ->
-        val blurDp = maxOf(tuned.glowBlur, tuned.glowBlurConnected, tuned.connectFarBlur, 0f)
-        val outerReach = tuned.ringWidth / 2f +
-            tuned.hairlineStart +
-            tuned.hairlineGap * (tuned.hairlineCount - 1).coerceAtLeast(0) +
-            tuned.hairlineWidth / 2f
-        diameter + (outerReach * 2f).dp + (blurDp * 2f).dp + 24.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        label = "hero-press-scale",
+    )
+    // State-driven color choreography (all spring/tween eased):
+    // glow + glyph follow the state accent — blue ready, amber
+    // connecting, green connected, red on error.
+    val glowGain by animateFloatAsState(
+        targetValue = when (state) {
+            ConnectionState.CONNECTED -> 1f
+            ConnectionState.CONNECTING -> 0.85f
+            ConnectionState.ERROR -> 0.7f
+            ConnectionState.DISCONNECTING -> 0.6f
+            else -> 0.45f
+        },
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "hero-glow-gain",
+    )
+    val glyphTint by animateColorAsState(
+        targetValue = when (state) {
+            ConnectionState.CONNECTED -> UacColors.ConnectedGreen
+            ConnectionState.CONNECTING, ConnectionState.DISCONNECTING -> UacColors.ConnectingCyan
+            ConnectionState.ERROR -> UacColors.ErrorRed
+            else -> UacColors.DisconnectedBlue
+        },
+        animationSpec = tween(durationMillis = 400),
+        label = "hero-glyph-tint",
+    )
+    val lightMode = UacThemeState.palette.light
+    val coreTarget = when {
+        state == ConnectionState.DISCONNECTED && lightMode -> Color(0xFFF4F7FA)
+        state == ConnectionState.DISCONNECTED -> Color(0xFF1B2438)
+        lightMode -> Color.White
+        else -> Color(0xFF26334F)
     }
+    val rimTarget = when {
+        state == ConnectionState.DISCONNECTED && lightMode -> Color(0xFFC3CFDE)
+        state == ConnectionState.DISCONNECTED -> Color(0xFF35445F)
+        lightMode -> Color(0xFFD9E4F2)
+        else -> Color(0xFF4A5F8A)
+    }
+    val discCore by animateColorAsState(coreTarget, tween(450), label = "hero-disc-core")
+    val discRim by animateColorAsState(rimTarget, tween(450), label = "hero-disc-rim")
+    // Infinite motion: breathing (connected), pulse phase (connected),
+    // arc rotation (connecting), rim orbit sweep (connected), disc scan
+    // (connecting). Rotating elements are state-exclusive by design.
+    val heroTransition = rememberInfiniteTransition(label = "hero-motion")
+    val breathe by heroTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(tween(2_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "hero-breathe",
+    )
+    val pulse by heroTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2_600, easing = LinearEasing), RepeatMode.Restart),
+        label = "hero-pulse",
+    )
+    val arcRotation by heroTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1_350, easing = LinearEasing), RepeatMode.Restart),
+        label = "hero-arc-rotation",
+    )
+    val orbitRotation by heroTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(7_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "hero-orbit",
+    )
+    val scanPhase by heroTransition.animateFloat(
+        initialValue = -1.25f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(tween(1_900, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "hero-scan",
+    )
+    val connected = state == ConnectionState.CONNECTED
+    val connecting = state == ConnectionState.CONNECTING
+    val discScale = (if (connected) breathe else 1f) * pressScale
     Box(
         modifier = Modifier
-            .size(neonGlowBox?.let { maxOf(diameter + halo, it) } ?: (diameter + halo))
-            .then(
-                if (neonTokens != null && buttonAlpha != 1f) {
-                    Modifier.graphicsLayer {
-                        alpha = buttonAlpha
-                        clip = false
-                    }
-                } else {
-                    Modifier
-                },
-            )
+            .size(diameter + halo)
             .trackHomeSlot(HomeRemoteSlot.Connect)
-            .clickable(enabled = !interactionDisabled, role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = !interactionDisabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        val outerAwake = state == ConnectionState.CONNECTED
-        if (gpuGlow && neonTokens != null && outerAwake) {
-            val tuned = neonTokens
-            val outerBlurPx = with(density) { tuned.glowBlurConnected.dp.toPx() }
-            GpuBlurredRing(
-                modifier = Modifier.matchParentSize(),
-                blurPx = outerBlurPx,
-                pulse = null,
-                resting = 1f,
-                glide = connectExit,
-                glideIdle = 0f,
-                glideSettled = 1f,
-                colorAlpha = tuned.glowAlpha,
-            ) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val surfaceRadius = diameter.toPx() / 2f
-                val tube = tuned.ringWidth.dp.toPx()
-                val tubeRadius = surfaceRadius + tube / 2f
-                rotate(tuned.gradientAngle, center) {
-                    drawCircle(
-                        brush = neonSweep(tuned.gradientStart, tuned.gradientEnd, center),
-                        radius = tubeRadius + tuned.glowSpread.dp.toPx(),
-                        center = center,
-                        style = Stroke(width = tube),
-                    )
-                }
-            }
-        }
-        Canvas(
-            modifier = Modifier
-                .matchParentSize()
-                .then(
-                    if (neonTokens != null && cometVisible) {
-                        Modifier.graphicsLayer {
-                            val exit = connectExit.value
-                            alpha = if (exit > 0.001f) lerp(1f, ringBreath.value, exit) else 1f
-                            clip = false
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
-        ) {
+        // --- Ambient glow + connected pulse rings (behind the disc) ---
+        Canvas(modifier = Modifier.matchParentSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val surfaceRadius = diameter.toPx() / 2f
-            val atmosphericRadius = size.minDimension / 2f
-            val haloPx = halo.toPx()
-            val neon = com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon
-            fun ring(alpha: Float): Brush {
-                val tuned = neonTokens
-                if (!neon || tuned == null) return SolidColor(accent.copy(alpha = alpha))
-                return ringBrushes.sweep(alpha, center, tuned.gradientStart, tuned.gradientEnd)
-            }
-
-            if (neon && neonTokens != null) {
-                val tuned = neonTokens
-                val exit = connectExit.value
-                val tube = tuned.ringWidth.dp.toPx()
-                val tubeRadius = surfaceRadius + tube / 2f
-                val idle = tuned.glowDisconnected
-                val settled = if (state == ConnectionState.CONNECTED) 1f else idle
-                val tubeGain = lerp(settled, idle, exit)
-                val hairSettled = if (state == ConnectionState.CONNECTED) settled else idle * 0.18f
-                val hairGain = lerp(hairSettled, idle * 0.18f, exit)
-                rotate(tuned.gradientAngle, center) {
-                if (!gpuGlow && state == ConnectionState.CONNECTED) drawBlurredNeonRing(
-                    center = center,
-                        radius = tubeRadius + tuned.glowSpread.dp.toPx(),
-                    stroke = tube,
-                        blur = tuned.glowBlurConnected.dp.toPx(),
-                        alpha = (tuned.glowAlpha * (1f - exit)).toInt().coerceIn(0, 255),
-                    buffer = outerGlow,
-                        gradientStart = tuned.gradientStart,
-                        gradientEnd = tuned.gradientEnd,
-                )
-                drawCircle(
-                    brush = ring(tubeGain),
-                    radius = tubeRadius,
-                    center = center,
-                    style = Stroke(width = tube),
-                )
-                drawCircle(
-                        color = tuned.ringCore.copy(alpha = tuned.ringCore.alpha * tuned.ringCoreAlpha * tubeGain),
-                    radius = tubeRadius,
-                    center = center,
-                        style = Stroke(width = tuned.ringCoreWidth.dp.toPx()),
-                    )
-                    val hairAlphas = floatArrayOf(
-                        tuned.hairlineAlpha1,
-                        tuned.hairlineAlpha2,
-                        tuned.hairlineAlpha3,
-                        tuned.hairlineAlpha4,
-                    )
-                    repeat(tuned.hairlineCount.coerceIn(0, hairAlphas.size)) { index ->
-                        val gap = (tuned.hairlineStart + tuned.hairlineGap * index).dp.toPx()
-                        drawCircle(
-                            brush = ring(hairAlphas[index] * hairGain),
-                            radius = tubeRadius + gap,
-                            center = center,
-                            style = Stroke(width = tuned.hairlineWidth.dp.toPx()),
-                            blendMode = BlendMode.Plus,
-                        )
-                    }
-                }
-            } else {
-            val glowIntensity = if (state == ConnectionState.CONNECTING) animatedGlow.value else 1f
-            if (aurora) {
-                // Aurora halo: three soft color blobs (blue / violet /
-                // teal) glowing behind the glass core, like light
-                // refracting through it.
-                val blobRadius = atmosphericRadius * 0.85f
-                fun haloBlob(color: Color, dx: Float, dy: Float) {
-                    val c = Offset(center.x + dx, center.y + dy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(color.copy(alpha = 0.32f * glowIntensity), Color.Transparent),
-                            center = c,
-                            radius = blobRadius,
-                        ),
-                        center = c,
-                        radius = blobRadius,
-                    )
-                }
-                haloBlob(TipsTopBrandColors.Blue, -surfaceRadius * 0.55f, -surfaceRadius * 0.40f)
-                haloBlob(UacColors.NeonViolet, surfaceRadius * 0.55f, -surfaceRadius * 0.30f)
-                haloBlob(UacColors.NeonCyan, 0f, surfaceRadius * 0.60f)
-            }
+            val radius = size.minDimension / 2f
+            val discRadius = diameter.toPx() / 2f
+            val breatheGain = if (connected) 0.85f + (breathe - 1f) * 5f else 1f
+            // Soft ambient glow in the state color.
             drawCircle(
                 brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to Color.Transparent,
-                        0.54f to accent.copy(alpha = 0.015f * glowIntensity),
-                        0.67f to accent.copy(alpha = 0.20f * glowIntensity),
-                        0.76f to accent.copy(alpha = 0.34f * glowIntensity),
-                        0.87f to accent.copy(alpha = 0.14f * glowIntensity),
-                        1f to Color.Transparent,
+                    colors = listOf(
+                        accent.copy(alpha = 0.26f * glowGain * breatheGain),
+                        accent.copy(alpha = 0.10f * glowGain * breatheGain),
+                        Color.Transparent,
                     ),
                     center = center,
-                    radius = atmosphericRadius,
+                    radius = radius,
                 ),
                 center = center,
-                radius = atmosphericRadius,
+                radius = radius,
             )
-            drawCircle(
-                brush = ring(0.075f * glowIntensity),
-                radius = surfaceRadius + haloPx * 0.50f,
-                center = center,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-            drawCircle(
-                brush = ring(0.13f * glowIntensity),
-                radius = surfaceRadius + haloPx * 0.33f,
-                center = center,
-                style = Stroke(width = 1.4.dp.toPx()),
-            )
-            drawCircle(
-                brush = ring(0.29f * glowIntensity),
-                radius = surfaceRadius + haloPx * 0.15f,
-                center = center,
-                style = Stroke(width = (7.dp.toPx() * (haloPx / 54.dp.toPx()).coerceIn(0.55f, 1f))),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.10f * glowIntensity),
-                radius = surfaceRadius + haloPx * 0.07f,
-                center = center,
-                style = Stroke(width = 1.2.dp.toPx()),
-            )
-            if (!neon && state == ConnectionState.CONNECTING) {
-                val progressRadius = surfaceRadius + haloPx * 0.15f
-                val progressTopLeft = Offset(center.x - progressRadius, center.y - progressRadius)
-                val progressSize = Size(progressRadius * 2f, progressRadius * 2f)
+            if (connected) {
+                // Blue-green inner halo layers (soft falloff, no flat rings).
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(UacColors.ConnectedGreen.copy(alpha = 0.20f * glowGain), Color.Transparent),
+                        center = center,
+                        radius = radius * 0.86f,
+                    ),
+                    center = center,
+                    radius = radius * 0.86f,
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(UacColors.DisconnectedBlue.copy(alpha = 0.14f * glowGain), Color.Transparent),
+                        center = center,
+                        radius = radius * 0.68f,
+                    ),
+                    center = center,
+                    radius = radius * 0.68f,
+                )
+                // Two expanding pulse rings, phase-offset by half a cycle.
+                listOf(pulse, (pulse + 0.5f) % 1f).forEach { phase ->
+                    val ringRadius = discRadius + phase * halo.toPx() * 0.52f
+                    drawCircle(
+                        color = UacColors.ConnectedGreen.copy(alpha = (1f - phase) * 0.24f),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+                // Orbiting light sweep travelling the rim.
+                val rimRadius = discRadius + 5.dp.toPx()
                 drawArc(
-                    brush = ring(0.09f),
+                    brush = Brush.sweepGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.78f to Color.Transparent,
+                            0.94f to UacColors.ConnectedGreen.copy(alpha = 0.55f),
+                            0.985f to Color.White.copy(alpha = 0.75f),
+                            1f to Color.Transparent,
+                        ),
+                        center = center,
+                    ),
+                    startAngle = orbitRotation,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - rimRadius, center.y - rimRadius),
+                    size = Size(rimRadius * 2f, rimRadius * 2f),
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+        }
+        if (connecting) {
+            // Rotating conic-style gradient arc (brand blue -> cyan)
+            // with a layered glow stroke beneath it, over a faint
+            // amber track (amber = connecting state color).
+            Canvas(modifier = Modifier.size(diameter + 16.dp)) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val arcSize = Size(size.width - 12.dp.toPx(), size.height - 12.dp.toPx())
+                val arcTopLeft = Offset(6.dp.toPx(), 6.dp.toPx())
+                drawArc(
+                    color = UacColors.ConnectingCyan.copy(alpha = 0.16f),
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
-                    topLeft = progressTopLeft,
-                    size = progressSize,
-                    style = Stroke(width = 11.dp.toPx()),
-                )
-                drawArc(
-                    brush = ring(0.18f * glowIntensity),
-                    startAngle = loadingRotation.value,
-                    sweepAngle = loadingSweep.value,
-                    useCenter = false,
-                    topLeft = progressTopLeft,
-                    size = progressSize,
-                    style = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round),
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawArc(
                     brush = Brush.sweepGradient(
-                        colorStops = if (neon) {
-                            arrayOf(
-                                0f to Color(0xFFFF2BD6).copy(alpha = 0.15f),
-                                0.55f to Color(0xFF22D3EE),
-                                0.82f to Color.White,
-                                1f to Color(0xFFFF2BD6).copy(alpha = 0.20f),
-                            )
-                        } else {
-                            arrayOf(
-                                0f to accent.copy(alpha = 0.15f),
-                                0.55f to accent,
-                                0.82f to Color.White,
-                                1f to accent.copy(alpha = 0.20f),
-                            )
-                        },
+                        colorStops = arrayOf(
+                            0f to UacColors.DisconnectedBlue.copy(alpha = 0.55f),
+                            0.45f to UacColors.DisconnectedBlue,
+                            0.75f to TipsTopBrandColors.Cyan,
+                            1f to Color.White.copy(alpha = 0.9f),
+                        ),
                         center = center,
                     ),
-                    startAngle = loadingRotation.value,
-                    sweepAngle = loadingSweep.value,
+                    startAngle = arcRotation,
+                    sweepAngle = 265f,
                     useCenter = false,
-                    topLeft = progressTopLeft,
-                    size = progressSize,
-                    style = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round),
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round),
                 )
                 drawArc(
-                    color = Color.White.copy(alpha = 0.96f),
-                    startAngle = loadingRotation.value + loadingSweep.value - 7f,
-                    sweepAngle = 7f,
+                    brush = Brush.sweepGradient(
+                        colorStops = arrayOf(
+                            0f to UacColors.DisconnectedBlue.copy(alpha = 0.35f),
+                            0.5f to UacColors.DisconnectedBlue,
+                            0.8f to TipsTopBrandColors.Cyan,
+                            1f to Color.White,
+                        ),
+                        center = center,
+                    ),
+                    startAngle = arcRotation,
+                    sweepAngle = 265f,
                     useCenter = false,
-                    topLeft = progressTopLeft,
-                    size = progressSize,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
-            }
         }
-
+        // --- The pearl disc: layered radial fill, rim light, stacked shadow ---
         Box(
             modifier = Modifier
                 .size(diameter)
-                // Liquid Glass (TipsTopNetwork): soft shadow, translucent
-                // blue -> navy gradient fill and a light gradient rim on the
-                // fully rounded connect disc. Custom styled (neon token)
-                // themes keep their own center colors; the glass rim and
-                // shadow apply in both cases.
-                .shadow(elevation = 18.dp, shape = CircleShape)
+                .graphicsLayer {
+                    scaleX = discScale
+                    scaleY = discScale
+                }
+                .shadow(28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.45f))
+                .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.30f))
                 .clip(CircleShape)
                 .background(
                     brush = Brush.radialGradient(
-                        if (neonTokens != null) {
-                            listOf(neonTokens.centerInner, neonTokens.centerOuter)
-                        } else if (aurora) {
-                            // Aurora: translucent glass core (the palette
-                            // glass fill) deepening to the palette edge, so
-                            // the halo blobs show through the disc.
-                            listOf(UacColors.GlassFill, UacColors.ButtonEdge)
-                        } else {
-                            // Liquid Glass fill: semi-transparent brand blue
-                            // in the center fading to deep navy at the edge.
-                            listOf(
-                                TipsTopBrandColors.Blue.copy(alpha = 0.88f),
-                                TipsTopBrandColors.Cyan.copy(alpha = 0.55f),
-                                TipsTopBrandColors.Navy.copy(alpha = 0.96f),
-                            )
-                        },
+                        colors = listOf(discCore, discRim),
+                        center = Offset.Unspecified,
+                        radius = Float.POSITIVE_INFINITY,
                     ),
                     shape = CircleShape,
                 )
@@ -798,9 +576,9 @@ internal fun ConnectButton(
                     width = 1.5.dp,
                     brush = Brush.linearGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.55f),
-                            TipsTopBrandColors.NodeAccent.copy(alpha = 0.35f),
-                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = if (lightMode) 0.95f else 0.55f),
+                            accent.copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.14f),
                         ),
                     ),
                     shape = CircleShape,
@@ -808,230 +586,43 @@ internal fun ConnectButton(
                 .semantics { contentDescription = buttonLabel },
             contentAlignment = Alignment.Center,
         ) {
-            if (gpuGlow && neonTokens != null) {
-                val tuned = neonTokens
-                val innerBlurPx = with(density) { tuned.innerGlowBlur.dp.toPx() }
-                GpuBlurredRing(
-                    modifier = Modifier.matchParentSize(),
-                    blurPx = innerBlurPx,
-                    pulse = null,
-                    resting = tuned.glowDisconnected,
-                    glide = connectExit,
-                    glideBreath = ringBreath,
-                    glideIdle = tuned.glowDisconnected,
-                    glideSettled = if (state == ConnectionState.CONNECTED) 1f else tuned.glowDisconnected,
-                    colorAlpha = tuned.innerGlowAlpha,
-                ) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val outerRadius = size.minDimension / 2f - 2.dp.toPx()
-                    rotate(tuned.gradientAngle, center) {
-                        drawCircle(
-                            brush = neonSweep(tuned.gradientStart, tuned.gradientEnd, center),
-                            radius = outerRadius - tuned.innerGlowInset.dp.toPx(),
-                            center = center,
-                            style = Stroke(width = tuned.ringWidth.dp.toPx()),
-                        )
-                    }
-                }
-            }
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val outerRadius = size.minDimension / 2f - 2.dp.toPx()
-                val neonDisc = com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon
-                if (neonDisc) {
-                    val tuned = neonTokens
-                    if (tuned != null && !gpuGlow) {
-                    val exit = connectExit.value
-                    val breath = if (exit > 0.001f) ringBreath.value else 1f
-                    val idle = tuned.glowDisconnected
-                    val settled = if (state == ConnectionState.CONNECTED) 1f else idle
-                    val inward = lerp(settled, idle * breath, exit)
-                        rotate(tuned.gradientAngle, center) {
-                    drawBlurredNeonRing(
-                        center = center,
-                                radius = outerRadius - tuned.innerGlowInset.dp.toPx(),
-                                stroke = tuned.ringWidth.dp.toPx(),
-                                blur = tuned.innerGlowBlur.dp.toPx(),
-                                alpha = (tuned.innerGlowAlpha * inward).toInt().coerceIn(0, 255),
-                        buffer = innerGlow,
-                                gradientStart = tuned.gradientStart,
-                                gradientEnd = tuned.gradientEnd,
-                    )
-                        }
-                    }
-                    return@Canvas
-                }
-                val glowIntensity = if (!gpuGlow && state == ConnectionState.CONNECTING) animatedGlow.value else 1f
-                fun discRingBrush(alpha: Float): Brush {
-                    if (!neonDisc) return SolidColor(accent.copy(alpha = alpha))
-                    val magenta = Color(0xFFFF2BD6).copy(alpha = alpha)
-                    val cyan = Color(0xFF22D3EE).copy(alpha = alpha)
-                    return Brush.sweepGradient(
-                        colorStops = arrayOf(
-                            0.00f to magenta,
-                            0.22f to magenta,
-                            0.42f to cyan,
-                            0.72f to cyan,
-                            0.90f to magenta,
-                            1.00f to magenta,
+            if (connecting) {
+                // Scanning light sweep travelling across the disc.
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val bandWidth = size.width * 0.45f
+                    val bandCenter = size.width / 2f + scanPhase * size.width * 0.62f
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                UacColors.DisconnectedBlue.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.20f),
+                                Color.Transparent,
+                            ),
+                            startX = bandCenter - bandWidth / 2f,
+                            endX = bandCenter + bandWidth / 2f,
                         ),
-                        center = center,
                     )
                 }
-                val inwardGain = when (state) {
-                    ConnectionState.CONNECTED -> 1.15f
-                    ConnectionState.CONNECTING -> glowIntensity
-                    else -> 0.62f
-                }
-                if (neonDisc) {
-                    listOf(
-                        40.dp to 0.08f,
-                        28.dp to 0.18f,
-                        16.dp to 0.30f,
-                        8.dp to 0.50f,
-                    ).forEach { (width, alpha) ->
-                        drawCircle(
-                            brush = discRingBrush(alpha * inwardGain),
-                            radius = outerRadius,
-                            center = center,
-                            style = Stroke(width = width.toPx()),
-                            blendMode = BlendMode.Plus,
-                        )
-                    }
-                }
-                val discGlow = if (neonDisc) {
-                    discRingBrush(0.34f * glowIntensity)
-                } else {
-                    SolidColor(accent.copy(alpha = 0.34f * glowIntensity))
-                }
-                val discRing = if (aurora && !neonDisc) {
-                    // Aurora gradient sweep ring: brand blue -> violet ->
-                    // teal -> blue, independent of the state accent.
-                    Brush.sweepGradient(
-                        listOf(
-                            TipsTopBrandColors.Blue,
-                            UacColors.NeonViolet,
-                            UacColors.NeonCyan,
-                            TipsTopBrandColors.Blue,
-                        ),
-                        center = center,
-                    )
-                } else if (neonDisc) {
-                    discRingBrush(1f)
-                } else {
-                    Brush.sweepGradient(
-                        listOf(
-                            accent,
-                            Color.White.copy(alpha = 0.90f),
-                            accent,
-                            accent.copy(alpha = 0.76f),
-                            accent,
-                        ),
-                        center = center,
-                    )
-                }
-                drawCircle(
-                    brush = discGlow,
-                    radius = outerRadius,
-                    center = center,
-                    style = Stroke(width = 10.dp.toPx()),
-                )
-                drawCircle(
-                    brush = discRing,
-                    radius = outerRadius,
-                    center = center,
-                    style = Stroke(width = 3.2.dp.toPx()),
-                )
-                val arcBounds = androidx.compose.ui.geometry.Size(
-                    size.width - 4.dp.toPx(),
-                    size.height - 4.dp.toPx(),
-                )
-                val arcTopLeft = Offset(2.dp.toPx(), 2.dp.toPx())
-                if (neonDisc) {
-                    drawArc(
-                        brush = discRingBrush(0.20f * inwardGain),
-                        startAngle = 208f,
-                        sweepAngle = 104f,
-                        useCenter = false,
-                        topLeft = arcTopLeft,
-                        size = arcBounds,
-                        style = Stroke(width = 4.dp.toPx()),
-                        blendMode = BlendMode.Plus,
-                    )
-                }
-                drawArc(
-                    brush = if (neonDisc) discRingBrush(0.70f) else SolidColor(Color.White.copy(alpha = 0.34f)),
-                    startAngle = 208f,
-                    sweepAngle = 104f,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcBounds,
-                    style = Stroke(width = 0.9.dp.toPx()),
-                )
-                if (neonDisc) {
-                    drawCircle(
-                        brush = discRingBrush(0.18f * inwardGain),
-                        radius = outerRadius - 6.dp.toPx(),
-                        center = center,
-                        style = Stroke(width = 4.dp.toPx()),
-                        blendMode = BlendMode.Plus,
-                    )
-                }
-                drawCircle(
-                    brush = if (neonDisc) discRingBrush(0.95f) else SolidColor(UacColors.ButtonInnerRing),
-                    radius = outerRadius - 6.dp.toPx(),
-                    center = center,
-                    style = Stroke(width = 1.1.dp.toPx()),
-                )
-            }
-
-            val neonFace = neonTokens != null
-            val iconTint = when {
-                neonTokens == null -> accent
-                state == ConnectionState.CONNECTED || state == ConnectionState.DISCONNECTING -> neonTokens.iconActive
-                else -> neonTokens.iconIdle
-            }
-            val labelColor = when {
-                neonTokens == null -> accent
-                state == ConnectionState.CONNECTED || state == ConnectionState.DISCONNECTING -> neonTokens.labelActive
-                else -> neonTokens.labelIdle
-            }
-            val labelBase = when {
-                emphasizePersianLabel && diameter < 150.dp -> 14f
-                emphasizePersianLabel -> 18f
-                buttonLabel.length > 11 -> 10.5f
-                else -> 13f
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
                     imageVector = Icons.Rounded.PowerSettingsNew,
                     contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier
-                        .size(diameter * (neonTokens?.iconScale ?: 0.21f))
-                        .then(
-                            if (neonTokens != null && cometVisible) {
-                                Modifier.graphicsLayer {
-                                    val exit = connectExit.value
-                                    alpha = if (exit > 0.001f) lerp(1f, iconBreath.value, exit) else 1f
-                                }
-                            } else {
-                                Modifier
-                            },
-                        ),
+                    tint = glyphTint,
+                    modifier = Modifier.size(diameter * 0.30f),
                 )
                 Spacer(Modifier.height(if (diameter < 150.dp) 4.dp else 8.dp))
                 Text(
                     text = buttonLabel,
-                    color = labelColor,
-                    fontSize = (labelBase * ((neonTokens?.labelSize ?: 13f) / 13f)).sp,
-                    fontWeight = if (neonTokens != null) {
-                        FontWeight(if (emphasizePersianLabel) neonTokens.labelWeightFa else neonTokens.labelWeight)
-                    } else if (emphasizePersianLabel) {
-                        FontWeight.Bold
-                    } else {
-                        FontWeight.SemiBold
+                    color = glyphTint,
+                    fontSize = when {
+                        isPersian && diameter < 150.dp -> 14.sp
+                        isPersian -> 18.sp
+                        buttonLabel.length > 11 -> 10.5.sp
+                        else -> 13.sp
                     },
+                    fontWeight = if (isPersian) FontWeight.Bold else FontWeight.SemiBold,
                     fontFamily = localizedFont,
                     letterSpacing = if (isPersian) 0.sp else 0.55.sp,
                     textAlign = TextAlign.Center,
@@ -1039,26 +630,63 @@ internal fun ConnectButton(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         textDirection = if (isPersian) TextDirection.Rtl else TextDirection.Content,
-                        shadow = when {
-                            neonFace -> Shadow(
-                                color = labelColor.copy(alpha = neonTokens?.labelGlowAlpha ?: 0.55f),
-                                offset = Offset.Zero,
-                                blurRadius = neonTokens?.labelGlowBlur ?: 10f,
-                            )
-                            emphasizePersianLabel -> Shadow(
-                                color = accent.copy(alpha = 0.42f),
-                                offset = Offset.Zero,
-                                blurRadius = 9f,
-                            )
-                            else -> null
-                        },
+                        shadow = Shadow(
+                            color = glyphTint.copy(alpha = 0.35f),
+                            offset = Offset.Zero,
+                            blurRadius = 8f,
+                        ),
                     ),
                 )
             }
         }
+    }
+}
 
-        if (neonTokens != null) {
-            ConnectingComet(neonTokens, diameter, cometOrbit, cometSweep, connectExit)
+/**
+ * 4-bar signal indicator for a latency value. Filled bars:
+ * <=80ms -> 4, <=160 -> 3, <=300 -> 2, >300 -> 1, unknown -> 0.
+ * Filled color follows the live connection state (green when connected,
+ * brand blue otherwise); bar heights and colors spring-animate.
+ */
+@Composable
+internal fun SignalBars(pingMs: Int?, modifier: Modifier = Modifier) {
+    val connState by ConnectionStateStore.state.collectAsStateWithLifecycle()
+    val filled = when {
+        pingMs == null -> 0
+        pingMs <= 80 -> 4
+        pingMs <= 160 -> 3
+        pingMs <= 300 -> 2
+        else -> 1
+    }
+    val filledColor = if (connState == ConnectionState.CONNECTED) {
+        UacColors.ConnectedGreen
+    } else {
+        UacColors.DisconnectedBlue
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        listOf(6, 10, 14, 18).forEachIndexed { index, heightDp ->
+            val isFilled = index < filled
+            val barColor by animateColorAsState(
+                targetValue = if (isFilled) filledColor else UacColors.TextSecondary.copy(alpha = 0.30f),
+                animationSpec = tween(durationMillis = 350),
+                label = "signal-bar-color",
+            )
+            val barHeight by animateDpAsState(
+                targetValue = if (isFilled) heightDp.dp else (heightDp * 0.45f).dp,
+                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+                label = "signal-bar-height",
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(barHeight)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(barColor),
+            )
         }
     }
 }
@@ -1210,65 +838,26 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
         }
     }
 
-    val neonStatus = styleTokens()
-    val auroraStatus = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
-    val statusColor = if (neonStatus != null && !neonStatus.statusUseAccent) neonStatus.statusColor else accent
+    val statusColor = accent
     val showProgressInfo = (state == ConnectionState.CONNECTING || state == ConnectionState.ERROR) &&
         (statusPanel == ConnectPanelMode.CLOSED ||
             ((engineMode.isPow || engineMode.isDirect) && stepsPanel == ConnectPanelMode.CLOSED))
     val reopen = connectPanelText(R.string.connect_panel_reopen)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (auroraStatus) {
-                // Aurora: the status line becomes a frosted-glass pill
-                // with a glowing state dot; the hint stays below it.
-                Row(
-                    modifier = Modifier
-                        .shadow(
-                            elevation = 10.dp,
-                            shape = CircleShape,
-                            ambientColor = accent.copy(alpha = 0.35f),
-                            spotColor = accent.copy(alpha = 0.50f),
-                        )
-                        .clip(CircleShape)
-                        .background(UacColors.GlassFill)
-                        .border(1.dp, glassSpecularBorder(), CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .shadow(
-                                elevation = 6.dp,
-                                shape = CircleShape,
-                                ambientColor = accent,
-                                spotColor = accent,
-                            )
-                            .background(accent, CircleShape),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = status,
-                        color = statusColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = localizedFont,
-                        textAlign = TextAlign.Center,
-                        style = TextStyle(
-                            textDirection = if (isPersian) TextDirection.Rtl else TextDirection.Content,
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
+            AnimatedContent(
+                targetState = status,
+                transitionSpec = {
+                    fadeIn(tween(250, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(180, easing = FastOutSlowInEasing))
+                },
+                label = "status-crossfade",
+            ) { currentStatus ->
             Text(
-                text = status,
+                text = currentStatus,
                 color = statusColor,
-                fontSize = neonStatus?.statusSize?.sp ?: 15.sp,
-                fontWeight = if (neonStatus != null) FontWeight(neonStatus.statusWeight) else FontWeight.Medium,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.SemiBold,
                 fontFamily = localizedFont,
                 textAlign = TextAlign.Center,
                 style = TextStyle(
@@ -1277,8 +866,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 modifier = Modifier
                     .widthIn(max = 320.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp)
-                    .then(if (neonStatus != null) Modifier.graphicsLayer { alpha = neonStatus.statusAlpha } else Modifier),
+                    .padding(horizontal = 48.dp),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -1287,17 +875,15 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             Spacer(Modifier.height(3.dp))
             Text(
                 text = hint,
-                color = neonStatus?.hintColor ?: UacColors.TextSecondary,
-                fontSize = neonStatus?.hintSize?.sp ?: 11.5.sp,
-                fontWeight = if (neonStatus != null) FontWeight(neonStatus.hintWeight) else FontWeight.Normal,
+                color = UacColors.TextSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Normal,
                 fontFamily = localizedFont,
                 textAlign = TextAlign.Center,
                 style = TextStyle(
                     textDirection = if (isPersian) TextDirection.Rtl else TextDirection.Content,
                 ),
-                modifier = Modifier
-                    .padding(horizontal = (neonStatus?.hintPad ?: 28f).dp)
-                    .then(if (neonStatus != null) Modifier.graphicsLayer { alpha = neonStatus.hintAlpha } else Modifier),
+                modifier = Modifier.padding(horizontal = 28.dp),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1330,8 +916,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
 
 @Composable
 private fun ReopenPanelsButton(label: String, onClick: () -> Unit) {
-    val tokens = styleTokens()
-    val accent = tokens?.gradientEnd ?: UacColors.ConnectingCyan
+    val accent = UacColors.ConnectingCyan
     val shape = RoundedCornerShape(8.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1805,13 +1390,10 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
     // glass fill over the palette surface and a light gradient border.
     // Colors come from palette tokens, so Neon/Solaris degrade gracefully.
     val shape = RoundedCornerShape(if (compact) 24.dp else 26.dp)
-    // HIDDIFY: feature icons are one uniform brand blue instead of the
-    // multi-color (violet/pink/cyan) tints used by the other palettes.
-    val hiddify = com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
-    val secureTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFF8B5CF6)
-    val fastTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFFEC4899)
-    val stableTint = if (hiddify) TipsTopBrandColors.Blue else Color(0xFF06B6D4)
+    // Single design: feature icons are one uniform brand blue.
+    val secureTint = TipsTopBrandColors.Blue
+    val fastTint = TipsTopBrandColors.Blue
+    val stableTint = TipsTopBrandColors.Blue
     Row(
         modifier = modifier
             .height(if (compact) 92.dp else 102.dp)
@@ -1828,7 +1410,7 @@ internal fun FeatureCard(accent: Color, compact: Boolean, modifier: Modifier = M
                 Brush.linearGradient(
                     listOf(
                         UacColors.TextPrimary.copy(alpha = 0.32f),
-                        UacColors.NeonCyan.copy(alpha = 0.26f),
+                        UacColors.DisconnectedBlue.copy(alpha = 0.26f),
                         UacColors.CardBorder,
                     ),
                 ),
@@ -1905,783 +1487,6 @@ private fun FeatureItem(
             fontWeight = FontWeight.Normal,
             fontFamily = localizedFont,
         )
-    }
-}
-
-private fun neonSweep(start: Color, end: Color, center: Offset): Brush =
-    Brush.sweepGradient(
-        colorStops = arrayOf(
-            0.00f to end,
-            0.22f to end,
-            0.42f to start,
-            0.78f to start,
-            1.00f to end,
-        ),
-        center = center,
-    )
-
-@Composable
-private fun GpuBlurredRing(
-    modifier: Modifier,
-    blurPx: Float,
-    pulse: State<Float>?,
-    resting: Float,
-    colorAlpha: Float,
-    glide: State<Float>? = null,
-    glideBreath: State<Float>? = null,
-    glideIdle: Float = resting,
-    glideSettled: Float = resting,
-    content: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
-) {
-    val effect = remember(blurPx) {
-        if (blurPx < 1f) {
-            null
-        } else {
-            val sigma = blurPx * 0.57735f + 0.5f
-            BlurEffect(sigma, sigma, TileMode.Decal)
-        }
-    }
-    Box(
-        modifier.graphicsLayer {
-            val gain = if (glide != null) {
-                val exit = glide.value
-                val breath = if (exit > 0.001f && glideBreath != null) glideBreath.value else 1f
-                lerp(glideSettled, glideIdle * breath, exit)
-            } else if (pulse != null) {
-                pulse.value
-            } else {
-                resting
-            }
-            alpha = (colorAlpha * gain / 255f).coerceIn(0f, 1f)
-            scaleX = 1f
-            scaleY = 1f
-            clip = false
-            renderEffect = effect
-        },
-    ) {
-        Canvas(Modifier.matchParentSize(), onDraw = content)
-    }
-}
-
-@Composable
-internal fun BoxScope.ConnectingComet(
-    tokens: NeonTokens,
-    diameter: Dp,
-    orbit: State<Float>,
-    sweep: State<Float>,
-    fade: State<Float>,
-) {
-    val strokes = remember { CometStrokes() }
-    val visible by remember(fade) { derivedStateOf { fade.value > 0.001f } }
-    val revision = remember { mutableIntStateOf(0) }
-    val handler = remember { Handler(Looper.getMainLooper()) }
-    val worker = remember(visible) {
-        if (visible) CometMaskWorker(onReady = { source ->
-            handler.post { if (!source.isClosed) revision.intValue++ }
-        }) else null
-    }
-    DisposableEffect(worker) { onDispose { worker?.close() } }
-    Canvas(Modifier.matchParentSize().graphicsLayer { clip = false }) {
-        revision.intValue // A completed mask also redraws fixed/paused animation samples.
-        val presence = fade.value
-        if (presence <= 0.001f) return@Canvas
-        val diameterPx = diameter.toPx()
-        // All passes of one frame use the same animation sample.
-        val frameOrbit = orbit.value
-        val frameSweep = sweep.value
-        val gpu = strokes.drawGpuGlows(this, tokens, diameterPx, frameOrbit, frameSweep, presence)
-        val displayedSweep = if (!gpu && worker != null) {
-            strokes.drawSoftwareGlowsAsync(this, tokens, diameterPx, frameOrbit, frameSweep, presence, worker)
-        } else frameSweep
-        strokes.drawTrail(this, tokens, diameterPx, frameOrbit, displayedSweep, presence, alphaScale = presence)
-        strokes.drawHead(this, tokens, diameterPx, frameOrbit, presence)
-    }
-}
-
-private class CometStrokes {
-    private val trailPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeCap = android.graphics.Paint.Cap.ROUND
-        strokeJoin = android.graphics.Paint.Join.ROUND
-        isDither = true
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
-    }
-    private val maskPaint = android.graphics.Paint(trailPaint)
-    private val addPaint = android.graphics.Paint().apply {
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
-    }
-    private val recordPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeCap = android.graphics.Paint.Cap.ROUND
-        strokeJoin = android.graphics.Paint.Join.ROUND
-        isDither = true
-    }
-    private val path = android.graphics.Path()
-    private val oval = android.graphics.RectF()
-    private val colors = IntArray(7)
-    private val stops = FloatArray(7)
-    private var sweepShader: android.graphics.SweepGradient? = null
-    private var shaderCx = Float.NaN
-    private var shaderCy = Float.NaN
-    private var shaderSpan = Float.NaN
-    private var shaderStart = 0
-    private var shaderEnd = 0
-    private var farMaskRadius = Float.NaN
-    private var nearMaskRadius = Float.NaN
-    private var farMask: android.graphics.BlurMaskFilter? = null
-    private var nearMask: android.graphics.BlurMaskFilter? = null
-    private var glowGradient: android.graphics.SweepGradient? = null
-    private var glowSource: android.graphics.SweepGradient? = null
-    private val glowMatrix = android.graphics.Matrix()
-    private val glowBoundsRect = android.graphics.RectF()
-    // Each layer owns a small ring of full-resolution alpha masks. A far pass
-    // must never overwrite pixels referenced by the near pass (or vice versa).
-    private val farFrames = Array(3) { MaskFrame() }
-    private val nearFrames = Array(3) { MaskFrame() }
-    private var softwareFrame = 0
-    private var asyncWorker: CometMaskWorker? = null
-    private var asyncRequest: CometMaskRequest? = null
-    private var asyncSlot = 0
-    private var farNode: Any? = null
-    private var nearNode: Any? = null
-    private var farSigma = Float.NaN
-    private var nearSigma = Float.NaN
-    private var gpuFailed = false
-    private var placedTrail: PlacedTrail? = null
-    private var placedTokens: NeonTokens? = null
-    private var placedDiameter = Float.NaN
-    private var placedWidth = Float.NaN
-    private var placedHeight = Float.NaN
-    private var placedDensity = Float.NaN
-    private var placedSpan = Float.NaN
-    private var placedOrbit = Float.NaN
-
-    fun drawGpuGlows(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-        fade: Float,
-    ): Boolean {
-        if (gpuFailed || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        if (fade <= 0.001f) return true
-        return drawGpuGlows31(scope, tokens, diameterPx, orbit, sweep, fade)
-    }
-
-    private fun drawGpuGlows31(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-        fade: Float,
-    ): Boolean {
-        return try {
-            val placed = place(scope, tokens, diameterPx, orbit, sweep) ?: return true
-            val presence = fade
-            scope.drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                glowNode(
-                    native = native,
-                    placed = placed,
-                    far = true,
-                    blurPx = with(scope) { tokens.connectFarBlur.dp.toPx() },
-                    layerAlpha = tokens.connectFarAlpha,
-                    presence = presence,
-                    width = scope.size.width.toInt().coerceAtLeast(1),
-                    height = scope.size.height.toInt().coerceAtLeast(1),
-                )
-                glowNode(
-                    native = native,
-                    placed = placed,
-                    far = false,
-                    blurPx = with(scope) { tokens.connectNearBlur.dp.toPx() },
-                    layerAlpha = tokens.connectNearAlpha,
-                    presence = presence,
-                    width = scope.size.width.toInt().coerceAtLeast(1),
-                    height = scope.size.height.toInt().coerceAtLeast(1),
-                )
-            }
-            true
-        } catch (error: Throwable) {
-            gpuFailed = true
-            false
-        }
-    }
-
-    private fun glowNode(
-        native: android.graphics.Canvas,
-        placed: PlacedTrail,
-        far: Boolean,
-        blurPx: Float,
-        layerAlpha: Float,
-        presence: Float,
-        width: Int,
-        height: Int,
-    ) {
-        if (blurPx < 1f || layerAlpha <= 0.001f || width < 2 || height < 2) return
-        val sigma = blurPx * 0.57735f + 0.5f
-        val node = renderNode(far)
-        node.setPosition(0, 0, width, height)
-        node.setClipToBounds(false)
-        val cached = if (far) farSigma else nearSigma
-        if (cached != sigma) {
-            node.setRenderEffect(
-                android.graphics.RenderEffect.createBlurEffect(
-                    sigma,
-                    sigma,
-                    android.graphics.Shader.TileMode.DECAL,
-                ),
-            )
-            if (far) farSigma = sigma else nearSigma = sigma
-        }
-        recordPaint.shader = placed.shader
-        recordPaint.strokeWidth = placed.stroke
-        recordPaint.alpha = (layerAlpha.coerceIn(0f, 1f) * presence * 255f).toInt().coerceIn(0, 255)
-        val recording = node.beginRecording()
-        recording.save()
-        recording.rotate(placed.spin, placed.cx, placed.cy)
-        recording.drawPath(path, recordPaint)
-        recording.restore()
-        node.endRecording()
-        val checkpoint = native.saveLayer(blurredBounds(placed, blurPx, width, height), addPaint)
-        native.drawRenderNode(node)
-        native.restoreToCount(checkpoint)
-    }
-
-    private fun renderNode(far: Boolean): android.graphics.RenderNode {
-        val current = (if (far) farNode else nearNode) as? android.graphics.RenderNode
-        if (current != null) return current
-        val created = android.graphics.RenderNode(if (far) "uac-comet-far" else "uac-comet-near")
-        created.setClipToBounds(false)
-        if (far) farNode = created else nearNode = created
-        return created
-    }
-
-    fun drawTrail(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-        fade: Float,
-        alphaScale: Float,
-    ) {
-        if (fade <= 0.001f || alphaScale <= 0.001f) return
-        val placed = place(scope, tokens, diameterPx, orbit, sweep) ?: return
-        trailPaint.shader = placed.shader
-        trailPaint.strokeWidth = placed.stroke
-        trailPaint.alpha = (alphaScale.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
-        scope.rotate(placed.spin, Offset(placed.cx, placed.cy)) {
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawPath(path, trailPaint)
-            }
-        }
-    }
-
-    fun drawSoftwareGlowsAsync(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-        fade: Float,
-        worker: CometMaskWorker,
-    ): Float {
-        if (asyncWorker !== worker) {
-            asyncWorker = worker
-            asyncRequest = null
-        }
-        if (worker.hasFailed) {
-            drawSoftwareGlows(scope, tokens, diameterPx, orbit, sweep, fade)
-            return sweep
-        }
-        val stroke = with(scope) { tokens.ringWidth.dp.toPx() }
-        if (stroke < 0.5f || diameterPx < 1f) return sweep
-        val farBlur = with(scope) { tokens.connectFarBlur.dp.toPx() }
-        val nearBlur = with(scope) { tokens.connectNearBlur.dp.toPx() }
-        val request = CometMaskRequest(
-            scope.size.width.toInt().coerceAtLeast(1), scope.size.height.toInt().coerceAtLeast(1),
-            diameterPx, stroke, sweep.coerceIn(8f, 350f), farBlur, nearBlur,
-            tokens.connectFarAlpha > 0.001f && farBlur >= 1f,
-            tokens.connectNearAlpha > 0.001f && nearBlur >= 1f,
-        )
-        if (!request.farVisible && !request.nearVisible) return sweep
-        if (asyncRequest?.sameGeometry(request) == false) asyncRequest = null
-        worker.request(request)
-        worker.takeReady()?.let { pixels ->
-            try {
-                val ready = pixels.request
-                if (ready.sameGeometry(request)) {
-                    val slot = softwareFrame
-                    softwareFrame = (softwareFrame + 1) % farFrames.size
-                    if (ready.farVisible) farFrames[slot].upload(ready.width, ready.height, pixels.far!!)
-                    if (ready.nearVisible) nearFrames[slot].upload(ready.width, ready.height, pixels.near!!)
-                    asyncRequest = ready
-                    asyncSlot = slot
-                }
-            } finally {
-                worker.release(pixels)
-            }
-        }
-        val prepared = asyncRequest ?: return sweep
-        val placed = place(scope, tokens, diameterPx, orbit, prepared.span) ?: return sweep
-        if (glowSource !== placed.shader) {
-            glowSource = placed.shader
-            glowGradient = android.graphics.SweepGradient(placed.cx, placed.cy, colors, stops)
-        }
-        glowMatrix.setRotate(placed.spin, placed.cx, placed.cy)
-        glowGradient!!.setLocalMatrix(glowMatrix)
-        val maxBlur = maxOf(farBlur, nearBlur)
-        if (prepared.farVisible) drawPreparedMask(scope, placed, farFrames[asyncSlot],
-            tokens.connectFarAlpha * fade, prepared, maxBlur)
-        if (prepared.nearVisible) drawPreparedMask(scope, placed, nearFrames[asyncSlot],
-            tokens.connectNearAlpha * fade, prepared, maxBlur)
-        return prepared.span
-    }
-
-    private fun drawPreparedMask(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        placed: PlacedTrail,
-        frame: MaskFrame,
-        alpha: Float,
-        request: CometMaskRequest,
-        maxBlur: Float,
-    ) {
-        val mask = frame.uploadedShader!!
-        mask.setLocalMatrix(glowMatrix)
-        frame.paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).toInt()
-        frame.paint.shader = android.graphics.ComposeShader(
-            glowGradient!!, mask, android.graphics.PorterDuff.Mode.DST_IN,
-        )
-        scope.drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(blurredBounds(placed, maxBlur, request.width, request.height), frame.paint)
-        }
-    }
-
-    fun drawSoftwareGlows(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-        fade: Float,
-    ) {
-        if (fade <= 0.001f) return
-        val placed = place(scope, tokens, diameterPx, orbit, sweep) ?: return
-        val width = scope.size.width.toInt().coerceAtLeast(1)
-        val height = scope.size.height.toInt().coerceAtLeast(1)
-        val farBlur = with(scope) { tokens.connectFarBlur.dp.toPx() }
-        val nearBlur = with(scope) { tokens.connectNearBlur.dp.toPx() }
-        if (glowSource !== placed.shader) {
-            glowSource = placed.shader
-            glowGradient = android.graphics.SweepGradient(placed.cx, placed.cy, colors, stops)
-        }
-        glowMatrix.setRotate(placed.spin, placed.cx, placed.cy)
-        glowGradient!!.setLocalMatrix(glowMatrix)
-        val slot = softwareFrame
-        softwareFrame = (softwareFrame + 1) % farFrames.size
-        val maxBlur = maxOf(farBlur, nearBlur)
-        if (tokens.connectFarAlpha > 0.001f && farBlur >= 1f) {
-            if (farMaskRadius != farBlur) {
-                farMask = android.graphics.BlurMaskFilter(farBlur, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                farMaskRadius = farBlur
-            }
-            drawMask(scope, placed, width, height, farFrames[slot], farMask!!,
-                tokens.connectFarAlpha, fade, maxBlur)
-        }
-        if (tokens.connectNearAlpha > 0.001f && nearBlur >= 1f) {
-            if (nearMaskRadius != nearBlur) {
-                nearMask = android.graphics.BlurMaskFilter(nearBlur, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                nearMaskRadius = nearBlur
-            }
-            drawMask(scope, placed, width, height, nearFrames[slot], nearMask!!,
-                tokens.connectNearAlpha, fade, maxBlur)
-        }
-    }
-
-    private fun drawMask(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        placed: PlacedTrail,
-        width: Int,
-        height: Int,
-        frame: MaskFrame,
-        filter: android.graphics.BlurMaskFilter,
-        layerAlpha: Float,
-        fade: Float,
-        maxBlur: Float,
-    ) {
-        val buffer = frame.prepare(width, height)
-        maskPaint.shader = null
-        maskPaint.color = android.graphics.Color.WHITE
-        maskPaint.strokeWidth = placed.stroke
-        maskPaint.maskFilter = filter
-        maskPaint.xfermode = null
-        maskPaint.alpha = (layerAlpha.coerceIn(0f, 1f) * fade * 255f).toInt().coerceIn(0, 255)
-        frame.canvas!!.drawPath(path, maskPaint)
-        // A fresh shader is created AFTER the pixels are complete. Reusing a
-        // BitmapShader across generation changes can retain a stale native image.
-        val mask = android.graphics.BitmapShader(
-            buffer, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP,
-        )
-        mask.setLocalMatrix(glowMatrix)
-        frame.paint.alpha = 255
-        frame.paint.shader = android.graphics.ComposeShader(
-            glowGradient!!, mask, android.graphics.PorterDuff.Mode.DST_IN,
-        )
-        scope.drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(blurredBounds(placed, maxBlur, width, height), frame.paint)
-        }
-    }
-
-    private class MaskFrame {
-        private var bitmap: android.graphics.Bitmap? = null
-        var canvas: android.graphics.Canvas? = null
-            private set
-        var uploadedShader: android.graphics.BitmapShader? = null
-            private set
-        val paint = android.graphics.Paint().apply {
-            isFilterBitmap = true
-            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
-        }
-
-        fun upload(width: Int, height: Int, pixels: java.nio.ByteBuffer) {
-            val buffer = prepare(width, height)
-            pixels.rewind()
-            buffer.copyPixelsFromBuffer(pixels)
-            uploadedShader = android.graphics.BitmapShader(
-                buffer, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP,
-            )
-        }
-
-        fun prepare(width: Int, height: Int): android.graphics.Bitmap {
-            var current = bitmap
-            if (current == null || current.width != width || current.height != height) {
-                current?.recycle()
-                current = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ALPHA_8)
-                bitmap = current
-                canvas = android.graphics.Canvas(current)
-            }
-            current.eraseColor(android.graphics.Color.TRANSPARENT)
-            return current
-        }
-    }
-
-    private fun blurredBounds(placed: PlacedTrail, blurPx: Float, width: Int, height: Int): android.graphics.RectF {
-        path.computeBounds(glowBoundsRect, true)
-        glowMatrix.setRotate(placed.spin, placed.cx, placed.cy)
-        glowMatrix.mapRect(glowBoundsRect)
-        // Includes stroke caps and the complete Skia blur kernel, without shading
-        // the transparent remainder of the component's rectangular layer.
-        val padding = placed.stroke / 2f + blurPx * 2f + 4f
-        glowBoundsRect.inset(-padding, -padding)
-        glowBoundsRect.intersect(0f, 0f, width.toFloat(), height.toFloat())
-        return glowBoundsRect
-    }
-
-    fun drawHead(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        fade: Float,
-    ) {
-        val presence = fade
-        if (presence <= 0.001f) return
-        val orbitDeg = orbit
-        val stroke = with(scope) { tokens.ringWidth.dp.toPx() }
-        val radius = diameterPx / 2f + stroke / 2f
-        val cx = scope.size.width / 2f
-        val cy = scope.size.height / 2f
-        val theta = Math.toRadians(orbitDeg.toDouble())
-        val hx = cx + radius * cos(theta).toFloat()
-        val hy = cy + radius * sin(theta).toFloat()
-        val haloPx = with(scope) { 11.dp.toPx() }
-        val headPx = with(scope) { tokens.connectHeadRadius.dp.toPx() }
-        val head = Offset(hx, hy)
-        scope.drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0f to tokens.gradientEnd.copy(alpha = 0.55f * presence),
-                    1f to Color.Transparent,
-                ),
-                center = head,
-                radius = haloPx,
-            ),
-            radius = haloPx,
-            center = head,
-            blendMode = BlendMode.Plus,
-        )
-        scope.drawCircle(
-            color = Color(0xFFEBFFFF).copy(alpha = presence),
-            radius = headPx,
-            center = head,
-        )
-    }
-
-    private fun place(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        tokens: NeonTokens,
-        diameterPx: Float,
-        orbit: Float,
-        sweep: Float,
-    ): PlacedTrail? {
-        val stroke = with(scope) { tokens.ringWidth.dp.toPx() }
-        if (stroke < 0.5f || diameterPx < 1f) return null
-        val span = sweep.coerceIn(8f, 350f)
-        val orbitDeg = orbit
-        val cached = placedTrail
-        if (cached != null && placedTokens === tokens && placedDiameter == diameterPx &&
-            placedWidth == scope.size.width && placedHeight == scope.size.height &&
-            placedDensity == scope.density && placedSpan == span && placedOrbit == orbitDeg
-        ) return cached
-        val cx = scope.size.width / 2f
-        val cy = scope.size.height / 2f
-        val radius = diameterPx / 2f + stroke / 2f
-        oval.set(cx - radius, cy - radius, cx + radius, cy + radius)
-        val head = 180f + span / 2f
-        path.rewind()
-        path.addArc(oval, head - span, span)
-        val shader = sweepShader(cx, cy, span, tokens.gradientStart, tokens.gradientEnd)
-        return PlacedTrail(shader, stroke, orbitDeg - head, cx, cy).also {
-            placedTrail = it
-            placedTokens = tokens
-            placedDiameter = diameterPx
-            placedWidth = scope.size.width
-            placedHeight = scope.size.height
-            placedDensity = scope.density
-            placedSpan = span
-            placedOrbit = orbitDeg
-        }
-    }
-
-    private fun sweepShader(
-        cx: Float,
-        cy: Float,
-        span: Float,
-        gradientStart: Color,
-        gradientEnd: Color,
-    ): android.graphics.SweepGradient {
-        val head = 180f + span / 2f
-        val tail = 180f - span / 2f
-        val at60 = head - span * 0.60f
-        val at15 = head - span * 0.15f
-        val after = (head + 1.15f).coerceAtMost(359.3f)
-        stops[0] = 0f
-        stops[1] = tail / 360f
-        stops[2] = at60 / 360f
-        stops[3] = at15 / 360f
-        stops[4] = head / 360f
-        stops[5] = after / 360f
-        stops[6] = 1f
-        for (index in 1 until stops.lastIndex) {
-            if (stops[index] <= stops[index - 1]) {
-                stops[index] = (stops[index - 1] + 0.0008f).coerceAtMost(0.998f)
-            }
-        }
-        val startColor = colorWithAlpha(gradientStart, 0.5f)
-        val endColor = colorWithAlpha(gradientEnd, 1f)
-        colors[0] = 0
-        colors[1] = 0
-        colors[2] = startColor
-        colors[3] = endColor
-        colors[4] = 0xFFEBFFFF.toInt()
-        colors[5] = 0
-        colors[6] = 0
-        val moved = sweepShader == null ||
-            shaderCx != cx ||
-            shaderCy != cy ||
-            shaderStart != startColor ||
-            shaderEnd != endColor ||
-            kotlin.math.abs(shaderSpan - span) > 0.2f
-        if (moved) {
-            sweepShader = android.graphics.SweepGradient(cx, cy, colors, stops)
-            shaderCx = cx
-            shaderCy = cy
-            shaderStart = startColor
-            shaderEnd = endColor
-            shaderSpan = span
-        }
-        return sweepShader!!
-    }
-
-    private class PlacedTrail(
-        val shader: android.graphics.SweepGradient,
-        val stroke: Float,
-        val spin: Float,
-        val cx: Float,
-        val cy: Float,
-    )
-}
-
-private fun colorWithAlpha(color: Color, alpha: Float): Int {
-    val rgb = color.toArgb() and 0x00FFFFFF
-    val channel = (alpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
-    return (channel shl 24) or rgb
-}
-
-private class NeonGlowBuffer {
-    var bitmap: android.graphics.Bitmap? = null
-    val compositePaint = android.graphics.Paint()
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeCap = android.graphics.Paint.Cap.ROUND
-    }
-    private var maskBlur = Float.NaN
-    private var mask: android.graphics.BlurMaskFilter? = null
-    private var shaderCx = Float.NaN
-    private var shaderCy = Float.NaN
-    private var shaderStart = 0
-    private var shaderEnd = 0
-    private var keyWidth = -1
-    private var keyHeight = -1
-    private var keyRadius = Float.NaN
-    private var keyStroke = Float.NaN
-    private var keyBlur = Float.NaN
-    private var keyAlpha = -1
-
-    fun matches(
-        width: Int,
-        height: Int,
-        center: Offset,
-        radius: Float,
-        stroke: Float,
-        blur: Float,
-        alpha: Int,
-        start: Int,
-        end: Int,
-    ): Boolean = bitmap != null &&
-        keyWidth == width &&
-        keyHeight == height &&
-        shaderCx == center.x &&
-        shaderCy == center.y &&
-        keyRadius == radius &&
-        keyStroke == stroke &&
-        keyBlur == blur &&
-        keyAlpha == alpha &&
-        shaderStart == start &&
-        shaderEnd == end
-
-    fun prepare(
-        width: Int,
-        height: Int,
-        center: Offset,
-        radius: Float,
-        stroke: Float,
-        blur: Float,
-        alpha: Int,
-        start: Int,
-        end: Int,
-    ): android.graphics.Bitmap {
-        var current = this.bitmap
-        if (current == null || current.width != width || current.height != height) {
-            current?.recycle()
-            current = android.graphics.Bitmap.createBitmap(
-                width,
-                height,
-                android.graphics.Bitmap.Config.ARGB_8888,
-            )
-            this.bitmap = current
-        }
-        if (shaderCx != center.x || shaderCy != center.y || shaderStart != start || shaderEnd != end) {
-            paint.shader = android.graphics.SweepGradient(
-                center.x,
-                center.y,
-                intArrayOf(end, end, start, start, end),
-                floatArrayOf(0f, 0.22f, 0.42f, 0.78f, 1f),
-            )
-            shaderCx = center.x
-            shaderCy = center.y
-            shaderStart = start
-            shaderEnd = end
-        }
-        if (blur >= 1f) {
-            if (maskBlur != blur) {
-                mask = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                maskBlur = blur
-            }
-            paint.maskFilter = mask
-        } else {
-            paint.maskFilter = null
-            mask = null
-            maskBlur = Float.NaN
-        }
-        paint.strokeWidth = stroke
-        paint.alpha = alpha
-        current.eraseColor(android.graphics.Color.TRANSPARENT)
-        android.graphics.Canvas(current).drawCircle(center.x, center.y, radius, paint)
-        keyWidth = width
-        keyHeight = height
-        keyRadius = radius
-        keyStroke = stroke
-        keyBlur = blur
-        keyAlpha = alpha
-        return current
-    }
-}
-
-private class SweepRingBrushes {
-    private var cx = Float.NaN
-    private var cy = Float.NaN
-    private var start = 0
-    private var end = 0
-    private val brushes = HashMap<Float, Brush>(8)
-
-    fun sweep(alpha: Float, center: Offset, gradientStart: Color, gradientEnd: Color): Brush {
-        val startArgb = gradientStart.toArgb()
-        val endArgb = gradientEnd.toArgb()
-        if (cx != center.x || cy != center.y || start != startArgb || end != endArgb) {
-            brushes.clear()
-            cx = center.x
-            cy = center.y
-            start = startArgb
-            end = endArgb
-        }
-        if (brushes.size > 24) brushes.clear()
-        return brushes.getOrPut(alpha) {
-            val startColor = gradientStart.copy(alpha = gradientStart.alpha * alpha)
-            val endColor = gradientEnd.copy(alpha = gradientEnd.alpha * alpha)
-            Brush.sweepGradient(
-                colorStops = arrayOf(
-                    0.00f to endColor,
-                    0.22f to endColor,
-                    0.42f to startColor,
-                    0.78f to startColor,
-                    1.00f to endColor,
-                ),
-                center = center,
-            )
-        }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBlurredNeonRing(
-    center: Offset,
-    radius: Float,
-    stroke: Float,
-    blur: Float,
-    alpha: Int,
-    buffer: NeonGlowBuffer,
-    gradientStart: Color,
-    gradientEnd: Color,
-) {
-    val width = size.width.toInt().coerceAtLeast(1)
-    val height = size.height.toInt().coerceAtLeast(1)
-    val start = gradientStart.toArgb()
-    val end = gradientEnd.toArgb()
-    val bitmap = if (
-        buffer.matches(width, height, center, radius, stroke, blur, 255, start, end)
-    ) {
-        buffer.bitmap!!
-    } else {
-        buffer.prepare(width, height, center, radius, stroke, blur, 255, start, end)
-    }
-    // Gaussian blur is linear in alpha: reuse the full-opacity pixels and
-    // apply the changing opacity at composition, instead of blurring each frame.
-    buffer.compositePaint.alpha = alpha.coerceIn(0, 255)
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawBitmap(bitmap, 0f, 0f, buffer.compositePaint)
     }
 }
 

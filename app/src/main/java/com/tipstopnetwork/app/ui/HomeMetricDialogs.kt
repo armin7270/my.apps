@@ -103,46 +103,16 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+// Single-design (Hiddify-style) dialog chrome: all surfaces, borders and
+// accents come straight from the UacColors tokens — no per-theme branches.
 private val DialogSurface: Color
-    get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
-        com.tipstopnetwork.app.ui.theme.AppTheme.SOLARIS -> com.tipstopnetwork.app.ui.theme.UacColors.Surface
-        com.tipstopnetwork.app.ui.theme.AppTheme.NEON -> Color(0xFF140820)
-        com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF0A1623)
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF0C1A36)
-        com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFFFFFFFF)
-        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.Surface
-        com.tipstopnetwork.app.ui.theme.AppTheme.ORBITAL -> com.tipstopnetwork.app.ui.theme.UacColors.Surface
-    }
+    get() = UacColors.Surface
 private val DialogInnerSurface: Color
-    get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
-        com.tipstopnetwork.app.ui.theme.AppTheme.SOLARIS -> Color(0xFF161A36)
-        com.tipstopnetwork.app.ui.theme.AppTheme.NEON -> Color(0xFF1A0B2E)
-        com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF0D1C2B)
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF101E42)
-        com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFFF5F3FF)
-        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.SettingsSurface
-        com.tipstopnetwork.app.ui.theme.AppTheme.ORBITAL -> com.tipstopnetwork.app.ui.theme.UacColors.SettingsSurface
-    }
+    get() = UacColors.SettingsSurface
 private val DialogBorder: Color
-    get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
-        com.tipstopnetwork.app.ui.theme.AppTheme.SOLARIS -> com.tipstopnetwork.app.ui.theme.UacColors.CardBorder
-        com.tipstopnetwork.app.ui.theme.AppTheme.NEON -> Color(0x66FF2BD6)
-        com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0x5536516D)
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0x4D42A5F5)
-        com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0x338B5CF6)
-        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.CardBorder
-        com.tipstopnetwork.app.ui.theme.AppTheme.ORBITAL -> com.tipstopnetwork.app.ui.theme.UacColors.CardBorder
-    }
+    get() = UacColors.CardBorder
 private val DialogBlue: Color
-    get() = when (com.tipstopnetwork.app.ui.theme.UacThemeState.theme) {
-        com.tipstopnetwork.app.ui.theme.AppTheme.SOLARIS -> com.tipstopnetwork.app.ui.theme.UacColors.NeonCyan
-        com.tipstopnetwork.app.ui.theme.AppTheme.NEON -> Color(0xFF22E7FF)
-        com.tipstopnetwork.app.ui.theme.AppTheme.CLASSIC -> Color(0xFF45B7FF)
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY -> Color(0xFF2196F3)
-        com.tipstopnetwork.app.ui.theme.AppTheme.VIVID -> Color(0xFF4F46E5)
-        com.tipstopnetwork.app.ui.theme.AppTheme.AURORA -> com.tipstopnetwork.app.ui.theme.UacColors.DisconnectedBlue
-        com.tipstopnetwork.app.ui.theme.AppTheme.ORBITAL -> com.tipstopnetwork.app.ui.theme.UacColors.DisconnectedBlue
-    }
+    get() = UacColors.DisconnectedBlue
 
 @Composable
 internal fun HomeLogsDialog(
@@ -256,7 +226,7 @@ internal fun HomeCountryDialog(
                 )
                 state.errorMessage?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, color = Color(0xFFFF8C98), fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(it, color = UacColors.ErrorRed, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(10.dp))
                 TextButton(onClick = onRefresh) {
@@ -326,7 +296,7 @@ internal fun HomeCountryDialog(
             state.errorMessage?.let {
                 Text(
                     text = if (isPersian) "آخرین بروزرسانی: $it" else "Latest refresh: $it",
-                    color = Color(0xFFFF8C98),
+                    color = UacColors.ErrorRed,
                     fontSize = 9.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -938,7 +908,7 @@ private fun HomePowCountryDialogRow(
                 when {
                     remoteFocused -> UacColors.DisconnectedBlue.copy(alpha = 0.18f)
                     highlighted -> accent.copy(alpha = 0.085f)
-                    else -> Color(0xA90A1623)
+                    else -> UacColors.Surface.copy(alpha = 0.66f)
                 },
                 shape,
             )
@@ -1049,7 +1019,7 @@ private fun HomeTorCountryDialogRow(
                 when {
                     remoteFocused -> UacColors.DisconnectedBlue.copy(alpha = 0.18f)
                     highlighted -> accent.copy(alpha = 0.085f)
-                    else -> Color(0xA90A1623)
+                    else -> UacColors.Surface.copy(alpha = 0.66f)
                 },
                 shape,
             )
@@ -1127,7 +1097,7 @@ private fun HomeTorCountryDialogRow(
 
 @Composable
 private fun HomeTorCountryBadge(country: CountryMetadata?, emphasized: Boolean) {
-    val color = if (country?.isKnown == true) Color(0xFF8D7CFF) else DialogBlue
+    val color = DialogBlue
     Box(
         modifier = Modifier
             .size(38.dp)
@@ -1217,7 +1187,7 @@ private fun HomeConfigDialogRow(
                 when {
                     remoteFocused -> UacColors.DisconnectedBlue.copy(alpha = 0.18f)
                     highlighted -> accent.copy(alpha = 0.085f)
-                    else -> Color(0xA90A1623)
+                    else -> UacColors.Surface.copy(alpha = 0.66f)
                 },
                 shape,
             )
@@ -1521,7 +1491,7 @@ private fun HomeDialogLogRow(entry: AppLogEntry) {
             )
             Text(
                 text = entry.message,
-                color = Color(0xFFD7E1ED),
+                color = UacColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 lineHeight = 14.sp,

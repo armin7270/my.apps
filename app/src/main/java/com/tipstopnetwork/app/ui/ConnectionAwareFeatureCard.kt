@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -63,12 +62,7 @@ import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogLevel
 import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.profiles.ProxyProfile
-import com.tipstopnetwork.app.ui.theme.AppTheme
-import com.tipstopnetwork.app.ui.theme.UacThemeState
-import com.tipstopnetwork.app.ui.theme.styleTokens
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.neonDp
-import com.tipstopnetwork.app.ui.theme.neonSp
 import com.tipstopnetwork.app.vpn.ConnectionMetricsStore
 import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.ExitIpInfoState
@@ -211,29 +205,15 @@ private fun ConnectedInsightsCard(
     onLogClick: () -> Unit,
 ) {
     val isPersian = LocalHomePersian.current
-    val tuned = styleTokens()
-    val solaris = UacThemeState.theme == AppTheme.SOLARIS
-    val shape = RoundedCornerShape(
-        if (tuned != null) neonDp(compact, 17f, 15f, tuned.insightCorner) else if (compact) 15.dp else 17.dp,
-    )
+    val shape = RoundedCornerShape(if (compact) 15.dp else 17.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (tuned != null) neonDp(compact, 94f, 86f, tuned.insightHeight) else if (compact) 86.dp else 94.dp)
-            .then(if (tuned != null) Modifier.graphicsLayer { alpha = tuned.insightAlpha } else Modifier)
-            .background(tuned?.insightFill ?: UacColors.Surface.copy(alpha = 0.82f), shape)
+            .height(if (compact) 86.dp else 94.dp)
+            .background(UacColors.Surface.copy(alpha = 0.82f), shape)
             .border(
-                tuned?.insightBorder?.dp ?: 0.75.dp,
-                if (tuned != null) {
-                    val legacy = if (solaris) UacColors.CardBorder else tuned.insightBorderColor
-                    val untouched = tuned.cardBorderStart == tuned.cardBorderColor &&
-                        tuned.cardBorderEnd == tuned.cardBorderColor
-                    Brush.linearGradient(
-                        if (untouched) listOf(legacy, legacy) else listOf(tuned.cardBorderStart, tuned.cardBorderEnd),
-                    )
-                } else {
-                    Brush.linearGradient(listOf(UacColors.CardBorder, UacColors.CardBorder))
-                },
+                0.75.dp,
+                Brush.linearGradient(listOf(UacColors.CardBorder, UacColors.CardBorder)),
                 shape,
             )
             .padding(horizontal = 5.dp, vertical = if (compact) 7.dp else 9.dp),
@@ -243,14 +223,13 @@ private fun ConnectedInsightsCard(
         InsightItem(
             title = homeText("PING", "پینگ"),
             value = if (measuringLatency) "…" else latencyMs?.let { "$it ms" } ?: "—",
-            valueColor = if (solaris && latencyMs != null) UacColors.ConnectedGreen else pingQuality,
+            valueColor = pingQuality,
             detail = if (measuringLatency) {
                 homeText("Testing route", "در حال تست مسیر")
             } else {
                 latencyQuality(latencyMs, isPersian)
             },
             detailColor = if (measuringLatency) UacColors.DisconnectedBlue else pingQuality,
-            iconTint = if (solaris) UacColors.NeonCyan else null,
             icon = Icons.Outlined.Speed,
             loading = measuringLatency,
             compact = compact,
@@ -262,10 +241,9 @@ private fun ConnectedInsightsCard(
         InsightItem(
             title = homeText("COUNTRY", "کشور"),
             value = country.countryName.takeIf { country.isKnown } ?: homeText("Unknown", "نامشخص"),
-            valueColor = Color.White,
+            valueColor = UacColors.TextPrimary,
             detail = country.countryCode ?: countryFallback,
             detailColor = UacColors.TextSecondary,
-            iconTint = if (solaris) UacColors.ConnectedGreen else null,
             icon = Icons.Outlined.Public,
             leadingValue = if (country.isKnown) ({ CountryFlagIcon(country, size = 14.dp) }) else null,
             compact = compact,
@@ -277,20 +255,13 @@ private fun ConnectedInsightsCard(
         InsightItem(
             title = homeText("LOG", "لاگ"),
             value = logCount.toString(),
-            valueColor = Color.White,
+            valueColor = UacColors.TextPrimary,
             detail = if (errorCount == 0) {
                 homeText("No errors", "بدون خطا")
             } else {
                 if (isPersian) "$errorCount خطا" else "$errorCount errors"
             },
-            detailColor = if (errorCount == 0) {
-                UacColors.ConnectedGreen
-            } else if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) {
-                UacColors.ErrorRed
-            } else {
-                Color(0xFFFF7483)
-            },
-            iconTint = if (solaris) UacColors.ConnectedGreen else null,
+            detailColor = if (errorCount == 0) UacColors.ConnectedGreen else Color(0xFFFF7483),
             icon = Icons.Outlined.Description,
             compact = compact,
             onClick = onLogClick,
@@ -317,7 +288,6 @@ private fun InsightItem(
     leadingValue: (@Composable () -> Unit)? = null,
 ) {
     val localizedFont = homeLocalizedFont()
-    val tuned = styleTokens()
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -339,17 +309,17 @@ private fun InsightItem(
                 Icon(
                     icon,
                     null,
-                    tint = iconTint ?: tuned?.insightIconColor ?: UacColors.DisconnectedBlue,
-                    modifier = Modifier.size(tuned?.insightIcon?.dp ?: 21.dp),
+                    tint = iconTint ?: UacColors.DisconnectedBlue,
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }
         Spacer(Modifier.height(1.dp))
         Text(
             title,
-            color = if (UacThemeState.theme == AppTheme.SOLARIS) UacColors.NeonCyan else Color.White,
-            fontSize = if (tuned != null) neonSp(compact, 9f, 8.5f, tuned.insightLabelSize) else if (compact) 8.5.sp else 9.sp,
-            fontWeight = if (tuned != null) FontWeight(tuned.insightLabelWeight) else FontWeight.SemiBold,
+            color = UacColors.TextPrimary,
+            fontSize = if (compact) 8.5.sp else 9.sp,
+            fontWeight = FontWeight.SemiBold,
             fontFamily = localizedFont,
         )
         Spacer(Modifier.height(2.dp))
@@ -365,8 +335,8 @@ private fun InsightItem(
             Text(
                 value,
                 color = valueColor,
-                fontSize = if (tuned != null) neonSp(compact, 13f, 12f, tuned.insightValueSize) else if (compact) 12.sp else 13.sp,
-                fontWeight = if (tuned != null) FontWeight(tuned.insightValueWeight) else FontWeight.Bold,
+                fontSize = if (compact) 12.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
                 fontFamily = localizedFont,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -384,7 +354,7 @@ private fun InsightItem(
             Text(
                 detail,
                 color = detailColor,
-                fontSize = if (tuned != null) neonSp(compact, 8.5f, 8f, tuned.insightDetailSize) else if (compact) 8.sp else 8.5.sp,
+                fontSize = if (compact) 8.sp else 8.5.sp,
                 fontFamily = localizedFont,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -401,7 +371,7 @@ private enum class HomeMetricDialog {
 
 @Composable
 private fun InsightDivider() {
-    Box(Modifier.fillMaxHeight(0.62f).width(1.dp).background(Color.White.copy(alpha = 0.10f)))
+    Box(Modifier.fillMaxHeight(0.62f).width(1.dp).background(UacColors.Divider))
 }
 
 private fun latencyQuality(latencyMs: Long?, isPersian: Boolean): String = when {
@@ -414,7 +384,7 @@ private fun latencyQuality(latencyMs: Long?, isPersian: Boolean): String = when 
 
 private fun latencyColor(latencyMs: Long?): Color = when {
     latencyMs == null -> UacColors.TextSecondary
-    latencyMs <= 250L -> if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.insightGood else UacColors.ConnectedGreen
-    latencyMs <= 500L -> if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.insightMid else Color(0xFFFFC857)
-    else -> if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.insightBad else Color(0xFFFF7483)
+    latencyMs <= 250L -> UacColors.ConnectedGreen
+    latencyMs <= 500L -> Color(0xFFFFC857)
+    else -> Color(0xFFFF7483)
 }

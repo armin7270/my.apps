@@ -40,7 +40,6 @@ import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.settings.BatteryPreset
 import com.tipstopnetwork.app.settings.BatterySettingsStore
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.styleTokens
 
 @Composable
 internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> Unit) {
@@ -50,7 +49,7 @@ internal fun BatteryManagementScreen(engineMode: EngineMode, onMenuClick: () -> 
     val powStore = remember(context, engineMode) { if (engineMode.isPow) PowEngineStore.get(context) else null }
     val powOptimized = powStore?.settings?.collectAsStateWithLifecycle()?.value?.optimizedMode
     val connectionCheck = if (engineMode.isDirect) settings.lightDirectChecks else powOptimized
-    val accent = styleTokens()?.gradientEnd ?: UacColors.ConnectingCyan
+    val accent = UacColors.ConnectingCyan
 
     PowDirectional {
         ToolPageScaffold(

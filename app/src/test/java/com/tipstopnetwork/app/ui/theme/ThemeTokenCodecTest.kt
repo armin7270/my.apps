@@ -32,7 +32,10 @@ class ThemeTokenCodecTest {
     }
 
     @Test
-    fun savedPageColorsOverrideOnlyTheirPaletteRoles() {
+    fun singleDesignPaletteIgnoresSavedPageColors() {
+        // Single-design collapse: saved Neon page colors still round-trip
+        // through the (dormant) codec, but paletteFor has exactly one
+        // design and never applies them.
         val colors = PageThemeColors(
             pageSurface = Color(0xFF124A63),
             settingsSurface = Color(0x80452165),
@@ -41,11 +44,16 @@ class ThemeTokenCodecTest {
         )
         val custom = SolarisTokens.copy(pageColors = colors)
         val reopened = ThemeTokenCodec.decode(JSONObject(ThemeTokenCodec.encode(custom).toString()), SolarisTokens)
-        val palette = paletteFor(AppTheme.SOLARIS, reopened)
-        assertEquals(colors.pageSurface, palette.surface)
-        assertEquals(colors.settingsSurface, palette.settingsSurface)
-        assertEquals(Color.Transparent, palette.drawerSurface)
-        assertEquals(colors.connectedAccent, palette.connected)
-        assertEquals(paletteFor(AppTheme.SOLARIS, SolarisTokens).textPrimary, palette.textPrimary)
+        assertEquals(colors, reopened.pageColors)
+        UacThemeState.mode = ThemeMode.DARK
+        val palette = paletteFor(AppTheme.HIDDIFY)
+        assertEquals(Color(0xFF0B1220), palette.backgroundTop)
+        assertEquals(Color(0xFF0B1220), palette.backgroundMiddle)
+        assertEquals(Color(0xFF0B1220), palette.backgroundBottom)
+        assertEquals(Color(0xFF131C2E), palette.surface)
+        assertEquals(Color(0xFF2196F3), palette.disconnected)
+        assertEquals(Color(0xFF22C55E), palette.connected)
+        assertEquals(Color(0xFFE8EEF7), palette.textPrimary)
+        assertEquals(Color(0xFF8CA3BF), palette.textSecondary)
     }
 }

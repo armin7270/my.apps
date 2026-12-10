@@ -49,14 +49,14 @@ internal val TelemetryMonoFamily = FontFamily(
 )
 
 /**
- * Aurora type scale (DESIGN.md): Rubik display/headline/title, body in
- * the platform default family (Open Sans approximated by Roboto).
- * Letter-spacing follows the design's em tracking — negative on
- * display, positive on labels. Applied ONLY when the style is AURORA;
+ * App type scale: Rubik display/headline/title, body in the platform
+ * default family (Open Sans approximated by Roboto). Letter-spacing
+ * follows the design's em tracking — negative on display, positive on
+ * labels. Applied unconditionally for the single HIDDIFY design;
  * label tracking must never reach Persian text (it breaks letter
  * joining), which is why body styles carry no tracking and no Rubik.
  */
-private val AuroraTypography = Typography(
+private val AppTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = RubikFontFamily,
         fontWeight = FontWeight.Bold,
@@ -201,381 +201,84 @@ object TipsTopBrandColors {
     val AuroraVioletLight = Color(0xFF7C3AED) // light icon-well violet
 }
 
-private val ClassicPalette = UacPalette(
-    neon = false,
-    backgroundTop = TipsTopBrandColors.Navy,
-    backgroundMiddle = TipsTopBrandColors.NavyMiddle,
-    backgroundBottom = TipsTopBrandColors.NavyBottom,
-    surface = TipsTopBrandColors.NavySurface,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.Cyan,
-    connected = TipsTopBrandColors.Success,
-    disconnecting = Color(0xFFFFB44A),
-    error = Color(0xFFFF3344),
-    textPrimary = TipsTopBrandColors.TextOnDark,
-    textSecondary = TipsTopBrandColors.TextMutedOnDark,
-    cardBorder = Color(0x20FFFFFF),
-    divider = Color(0x24FFFFFF),
-    buttonCenter = Color(0xFF16294D),
-    buttonEdge = TipsTopBrandColors.Navy,
-    buttonInnerRing = Color(0xFF3D6E99),
-    neonMagenta = TipsTopBrandColors.NodeAccent,
-    neonCyan = TipsTopBrandColors.Cyan,
-    neonViolet = TipsTopBrandColors.Blue,
-    settingsSurface = Color(0xE6101E42),
-)
-
 /**
- * HIDDIFY palette: Hiddify/v2rayNG-clean minimal dark style on the brand
- * palette. Near-solid deep navy (#0A1633) page, flat navy card surfaces with
- * subtle blue borders, and a single accent family — brand blue #2196F3 with
- * sky/cyan-blue tints for the other states. No pink, violet or lavender
- * anywhere. Dark variant; light mode uses [HiddifyLightPalette].
+ * HIDDIFY single-design palette — DARK (Hiddify-5-style spec, 2026-12-10).
+ * Flat deep-navy page (#0B1220 top/middle/bottom), flat surface cards
+ * (#131C2E), one accent: brand blue #2196F3. State colors are reserved
+ * for connection state only: connecting amber #F59E0B, connected green
+ * #22C55E. No violet/coral anywhere; the palette's neon slots carry
+ * brand-blue-family values because other code still reads them.
  */
-private val HiddifyPalette = ClassicPalette.copy(
-    backgroundTop = TipsTopBrandColors.Navy,
-    backgroundMiddle = Color(0xFF0B1836),
-    backgroundBottom = TipsTopBrandColors.NavyBottom,
-    surface = TipsTopBrandColors.NavySurface,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.Cyan,
-    connected = TipsTopBrandColors.NodeAccent,
-    disconnecting = Color(0xFF7FB2E5),
-    textPrimary = TipsTopBrandColors.TextOnDark,
-    textSecondary = TipsTopBrandColors.TextMutedOnDark,
-    cardBorder = Color(0x2E42A5F5),
-    divider = Color(0x1F42A5F5),
-    buttonCenter = Color(0xFF14305C),
-    buttonEdge = TipsTopBrandColors.Navy,
-    buttonInnerRing = Color(0xFF3D6E99),
-    neonMagenta = TipsTopBrandColors.NodeAccent,
-    neonCyan = TipsTopBrandColors.Cyan,
-    neonViolet = TipsTopBrandColors.Blue,
-    settingsSurface = Color(0xE6101E42),
+private val HiddifyDarkPalette = UacPalette(
+    neon = false,
+    backgroundTop = Color(0xFF0B1220),
+    backgroundMiddle = Color(0xFF0B1220),
+    backgroundBottom = Color(0xFF0B1220),
+    surface = Color(0xFF131C2E),
+    disconnected = Color(0xFF2196F3),
+    connecting = Color(0xFFF59E0B),
+    connected = Color(0xFF22C55E),
+    disconnecting = Color(0xFFFBBF24),
+    error = Color(0xFFFF3344),
+    textPrimary = Color(0xFFE8EEF7),
+    textSecondary = Color(0xFF8CA3BF),
+    cardBorder = Color(0x1AFFFFFF),
+    divider = Color(0x14FFFFFF),
+    buttonCenter = Color(0xFF131C2E),
+    buttonEdge = Color(0xFF0B1220),
+    buttonInnerRing = Color(0xFF33507A),
+    neonMagenta = Color(0xFF2196F3),
+    neonCyan = Color(0xFF42A5F5),
+    neonViolet = Color(0xFF64B5F6),
+    settingsSurface = Color(0xF2131C2E),
 )
 
 /**
- * HIDDIFY light palette: the light-mode counterpart of [HiddifyPalette].
- * Same clean, flat Hiddify look and single brand-blue accent family
- * (#2196F3), re-skinned on the brand light surfaces (white / light
- * blue-grey) with deep-navy text and brand-blue borders. Selected when the
- * persisted [ThemeMode] resolves to light and the style is HIDDIFY
- * (see [paletteFor]).
+ * HIDDIFY single-design palette — LIGHT. Flat #F6F8FB page, white
+ * surfaces, deep-navy text, the same brand-blue accent and state colors
+ * (connected uses the darker #16A34A green for legibility on white).
+ * Borders are dark-navy at ~8% alpha. Selected when the persisted
+ * [ThemeMode] resolves to light (see [paletteFor]).
  */
 private val HiddifyLightPalette = UacPalette(
     neon = false,
     light = true,
-    backgroundTop = TipsTopBrandColors.LightTop,
-    backgroundMiddle = TipsTopBrandColors.LightMiddle,
-    backgroundBottom = TipsTopBrandColors.LightBottom,
-    surface = TipsTopBrandColors.LightTop,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.Cyan,
-    connected = TipsTopBrandColors.SuccessLight,
-    disconnecting = Color(0xFFFFB44A),
-    error = Color(0xFFFF3344),
-    textPrimary = TipsTopBrandColors.TextOnLight,
-    textSecondary = TipsTopBrandColors.TextMutedOnLight,
-    cardBorder = Color(0x2E2196F3),
-    divider = Color(0x1F2196F3),
-    buttonCenter = Color(0xFFFFFFFF),
-    buttonEdge = TipsTopBrandColors.LightBottom,
-    buttonInnerRing = Color(0xFF7FB2E5),
-    neonMagenta = TipsTopBrandColors.Blue,
-    neonCyan = TipsTopBrandColors.Cyan,
-    neonViolet = TipsTopBrandColors.Blue,
-    settingsSurface = Color(0xF2FFFFFF),
-)
-
-/**
- * Phase 3 light palette: the CLASSIC brand style re-skinned for light mode.
- * Same brand blue/cyan accents on white and light blue-grey surfaces, with
- * deep-navy text. Selected only when the persisted [ThemeMode] resolves to
- * light and the base style is CLASSIC (see [paletteFor]).
- */
-private val LightPalette = UacPalette(
-    neon = false,
-    light = true,
-    backgroundTop = TipsTopBrandColors.LightTop,
-    backgroundMiddle = TipsTopBrandColors.LightMiddle,
-    backgroundBottom = TipsTopBrandColors.LightBottom,
-    surface = TipsTopBrandColors.LightTop,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.Cyan,
-    connected = TipsTopBrandColors.SuccessLight,
-    disconnecting = Color(0xFFFFB44A),
-    error = Color(0xFFFF3344),
-    textPrimary = TipsTopBrandColors.TextOnLight,
-    textSecondary = TipsTopBrandColors.TextMutedOnLight,
-    cardBorder = Color(0x1F0A1633),
-    divider = Color(0x140A1633),
-    buttonCenter = Color(0xFFFFFFFF),
-    buttonEdge = TipsTopBrandColors.LightBottom,
-    buttonInnerRing = Color(0xFF7FB2E5),
-    neonMagenta = TipsTopBrandColors.NodeAccent,
-    neonCyan = TipsTopBrandColors.Cyan,
-    neonViolet = TipsTopBrandColors.Blue,
-    settingsSurface = Color(0xF2FFFFFF),
-)
-
-/**
- * VIVID palette (redesign): colorful, youthful gradient style.
- * A soft lavender -> sky -> pink gradient page over white surfaces, with
- * saturated indigo/violet/cyan accents. It is a light palette (dark text),
- * selected as the default style; it stays light in every mode.
- */
-private val VividPalette = UacPalette(
-    neon = false,
-    light = true,
-    backgroundTop = Color(0xFFF5F3FF),
-    backgroundMiddle = Color(0xFFE0F2FE),
-    backgroundBottom = Color(0xFFFCE7F3),
+    backgroundTop = Color(0xFFF6F8FB),
+    backgroundMiddle = Color(0xFFF6F8FB),
+    backgroundBottom = Color(0xFFF6F8FB),
     surface = Color(0xFFFFFFFF),
-    disconnected = Color(0xFF4F46E5),
-    connecting = Color(0xFF06B6D4),
-    connected = Color(0xFF10B981),
-    disconnecting = Color(0xFFF59E0B),
-    error = Color(0xFFF43F5E),
-    textPrimary = Color(0xFF1E1B4B),
-    textSecondary = Color(0xFF5B5B7A),
-    cardBorder = Color(0x2E8B5CF6),
-    divider = Color(0x1A4F46E5),
+    disconnected = Color(0xFF2196F3),
+    connecting = Color(0xFFF59E0B),
+    connected = Color(0xFF16A34A),
+    disconnecting = Color(0xFFD97706),
+    error = Color(0xFFFF3344),
+    textPrimary = Color(0xFF0E1A2B),
+    textSecondary = Color(0xFF5B718C),
+    cardBorder = Color(0x140E1A2B),
+    divider = Color(0x0F0E1A2B),
     buttonCenter = Color(0xFFFFFFFF),
-    buttonEdge = Color(0xFFEDE9FE),
-    buttonInnerRing = Color(0xFFA78BFA),
-    neonMagenta = Color(0xFFEC4899),
-    neonCyan = Color(0xFF06B6D4),
-    neonViolet = Color(0xFF8B5CF6),
+    buttonEdge = Color(0xFFF6F8FB),
+    buttonInnerRing = Color(0xFF7FB2E5),
+    neonMagenta = Color(0xFF2196F3),
+    neonCyan = Color(0xFF42A5F5),
+    neonViolet = Color(0xFF64B5F6),
     settingsSurface = Color(0xF2FFFFFF),
-)
-
-/**
- * AURORA palette (Stitch design): Liquid-Glass + Material 3 fusion.
- * Deep-navy page with soft aurora blobs behind translucent navy glass
- * panels; brand blue #2196F3 anchor with violet/teal/coral accents.
- * Note: the connected state glows teal (#00DAF3) in this design, not
- * green — scoped to this palette only. Light mode uses
- * [AuroraLightPalette]; both are returned early from [paletteFor] so
- * custom Neon tokens can never override the glass alpha fills.
- */
-private val AuroraPalette = UacPalette(
-    neon = false,
-    backgroundTop = TipsTopBrandColors.AuroraNavy,
-    backgroundMiddle = TipsTopBrandColors.AuroraGlassBase,
-    backgroundBottom = TipsTopBrandColors.AuroraNavyLowest,
-    surface = TipsTopBrandColors.AuroraSurface,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.AuroraTeal,
-    connected = TipsTopBrandColors.AuroraTeal,
-    disconnecting = Color(0xFFFFB44A),
-    error = TipsTopBrandColors.AuroraError,
-    textPrimary = TipsTopBrandColors.AuroraText,
-    textSecondary = TipsTopBrandColors.AuroraTextMuted,
-    cardBorder = Color(0x3DFFFFFF),
-    divider = Color(0xFF404752),
-    buttonCenter = TipsTopBrandColors.AuroraGlassDark,
-    buttonEdge = TipsTopBrandColors.AuroraNavyLowest,
-    buttonInnerRing = Color(0xFF9ECAFF),
-    neonMagenta = TipsTopBrandColors.AuroraCoral,
-    neonCyan = TipsTopBrandColors.AuroraTeal,
-    neonViolet = TipsTopBrandColors.AuroraViolet,
-    settingsSurface = TipsTopBrandColors.AuroraSettingsDark,
-    glassFill = TipsTopBrandColors.AuroraGlassDark,
-)
-
-/**
- * AURORA light palette: white frosted glass over a pale pastel aurora
- * gradient (#F0F7FF -> #F5F3FF -> #ECFEFF). Text is deep navy
- * (on-primary-fixed family); the bright teal is kept for glow only and
- * the connected state uses the darker tertiary-container teal so it
- * stays legible on white.
- */
-private val AuroraLightPalette = UacPalette(
-    neon = false,
-    light = true,
-    backgroundTop = TipsTopBrandColors.AuroraLightTop,
-    backgroundMiddle = TipsTopBrandColors.AuroraLightMiddle,
-    backgroundBottom = TipsTopBrandColors.AuroraLightBottom,
-    surface = Color.White,
-    disconnected = TipsTopBrandColors.Blue,
-    connecting = TipsTopBrandColors.AuroraTeal,
-    connected = TipsTopBrandColors.AuroraTealDeep,
-    disconnecting = Color(0xFFFFB44A),
-    error = TipsTopBrandColors.AuroraErrorLight,
-    textPrimary = TipsTopBrandColors.AuroraTextOnLight,
-    textSecondary = TipsTopBrandColors.AuroraTextMutedOnLight,
-    cardBorder = Color(0xD9FFFFFF),
-    divider = Color(0x1F001D36),
-    buttonCenter = Color(0xBFFFFFFF),
-    buttonEdge = TipsTopBrandColors.AuroraLightBottom,
-    buttonInnerRing = TipsTopBrandColors.Blue,
-    neonMagenta = TipsTopBrandColors.AuroraRose,
-    neonCyan = TipsTopBrandColors.AuroraTeal,
-    neonViolet = TipsTopBrandColors.AuroraVioletLight,
-    settingsSurface = TipsTopBrandColors.AuroraSettingsLight,
-    glassFill = TipsTopBrandColors.AuroraGlassLight,
-)
-
-/**
- * ORBITAL GLASS palettes (Stitch Concept A, chosen 2026-12-09): the Liquid
- * Glass design system tokens verbatim — state colors connected #00E0B4,
- * connecting #FFBA4B, disconnected #9A7B86; glass fills white 8% (dark) /
- * 68% (light); navy containers #0F1A37 / #1B284B.
- */
-private val OrbitalPalette = UacPalette(
-    neon = false,
-    backgroundTop = Color(0xFF06122F),
-    backgroundMiddle = Color(0xFF0F1A37),
-    backgroundBottom = Color(0xFF040C22),
-    surface = Color(0xFF0F1A37),
-    disconnected = Color(0xFF9A7B86),
-    connecting = Color(0xFFFFBA4B),
-    connected = Color(0xFF00E0B4),
-    disconnecting = Color(0xFFFFBA4B),
-    error = Color(0xFFFF897D),
-    textPrimary = Color(0xFFEEF0FF),
-    textSecondary = Color(0xFFBBC5EB),
-    cardBorder = Color(0x47FFFFFF),
-    divider = Color(0xFF3B4665),
-    buttonCenter = Color(0xFF0F1A37),
-    buttonEdge = Color(0xFF040C22),
-    buttonInnerRing = Color(0xFF63B0FF),
-    neonMagenta = Color(0xFFFF7EB3),
-    neonCyan = Color(0xFF00DAF3),
-    neonViolet = Color(0xFFB39CFF),
-    settingsSurface = Color(0xF20F1A37),
-    glassFill = Color(0x14FFFFFF),
-)
-
-private val OrbitalLightPalette = UacPalette(
-    neon = false,
-    light = true,
-    backgroundTop = Color(0xFFEFF5FF),
-    backgroundMiddle = Color(0xFFF5F9FF),
-    backgroundBottom = Color(0xFFDCE6F8),
-    surface = Color.White,
-    disconnected = Color(0xFF9A7B86),
-    connecting = Color(0xFFDD8A00),
-    connected = Color(0xFF009E7E),
-    disconnecting = Color(0xFFDD8A00),
-    error = Color(0xFFBA1A1A),
-    textPrimary = Color(0xFF0F1A37),
-    textSecondary = Color(0xFF3B4665),
-    cardBorder = Color(0xD9FFFFFF),
-    divider = Color(0xFFBBC5EB),
-    buttonCenter = Color(0xBFFFFFFF),
-    buttonEdge = Color(0xFFDCE6F8),
-    buttonInnerRing = Color(0xFF0061A4),
-    neonMagenta = Color(0xFFFF7EB3),
-    neonCyan = Color(0xFF00DAF3),
-    neonViolet = Color(0xFF4F00D0),
-    settingsSurface = Color(0xF2FFFFFF),
-    glassFill = Color(0xADFFFFFF),
-)
-
-private val NeonPalette = UacPalette(
-    neon = true,
-    backgroundTop = Color(0xFF07010F),
-    backgroundMiddle = Color(0xFF0E0420),
-    backgroundBottom = Color(0xFF160628),
-    surface = Color(0xFF1A0B2E),
-    disconnected = Color(0xFF8B7CFF),
-    connecting = Color(0xFF22E7FF),
-    connected = Color(0xFFFF2BD6),
-    disconnecting = Color(0xFFC084FC),
-    error = Color(0xFFFF4D6A),
-    textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFFA894C4),
-    cardBorder = Color(0x8CFF2BD6),
-    divider = Color(0x33FFFFFF),
-    buttonCenter = Color(0xFF12081C),
-    buttonEdge = Color(0xFF07010F),
-    buttonInnerRing = Color(0xFF3A2458),
-    neonMagenta = Color(0xFFFF2BD6),
-    neonCyan = Color(0xFF22E7FF),
-    neonViolet = Color(0xFF9B5CFF),
-    settingsSurface = Color(0xE6140824),
-)
-
-private val SolarisPalette = NeonPalette.copy(
-    backgroundTop = Color(0xF7050217),
-    backgroundMiddle = Color(0xFF070F33),
-    backgroundBottom = Color(0xFF0D0E15),
-    surface = Color(0xFF10142E),
-    disconnected = Color(0xFF90C8F8),
-    connecting = Color(0xFF90C8F8),
-    connected = Color(0xFFF06808),
-    disconnecting = Color(0xFFE86810),
-    textSecondary = Color(0xFFA894C4),
-    cardBorder = Color(0x66F06808),
-    buttonCenter = Color(0xFF12081C),
-    buttonEdge = Color(0xFF070F33),
-    neonMagenta = Color(0xFFF06808),
-    neonCyan = Color(0xFF90C8F8),
-    neonViolet = Color(0xFF90C8F8),
-    settingsSurface = Color(0xE610142E),
 )
 
 internal fun Color.orDefault(default: Color): Color = if (isSpecified) this else default
 
-internal fun paletteFor(theme: AppTheme, tokens: NeonTokens? = styleTokens(theme)): UacPalette {
-    // Phase 3: light mode re-skins the CLASSIC style and the default HIDDIFY
-    // style. Custom tokens never apply to either, so the light palettes are
-    // returned as-is.
-    if (theme == AppTheme.CLASSIC && UacThemeState.isLightEffective()) return LightPalette
-    if (theme == AppTheme.HIDDIFY && UacThemeState.isLightEffective()) return HiddifyLightPalette
-    // AURORA: early return in BOTH modes (before the custom-token block),
-    // so user-saved Neon page colors can never replace the glass fills.
-    if (theme == AppTheme.AURORA && UacThemeState.isLightEffective()) return AuroraLightPalette
-    if (theme == AppTheme.AURORA) return AuroraPalette
-    if (theme == AppTheme.ORBITAL && UacThemeState.isLightEffective()) return OrbitalLightPalette
-    if (theme == AppTheme.ORBITAL) return OrbitalPalette
-    // Aurora Vivid fusion: Vivid's own lavender -> sky -> pink colors,
-    // with the matching Aurora palette's glass fill so every panel gets
-    // the Aurora glass treatment. Early return like AURORA, so custom
-    // Neon tokens can never touch it either.
-    if (theme == AppTheme.VIVID) {
-        val glass = if (UacThemeState.isLightEffective()) AuroraLightPalette.glassFill
-        else AuroraPalette.glassFill
-        return VividPalette.copy(glassFill = glass)
-    }
-    if (theme == AppTheme.HIDDIFY) return HiddifyPalette
-    val base = when (theme) {
-        AppTheme.CLASSIC -> ClassicPalette
-        AppTheme.HIDDIFY -> HiddifyPalette
-        AppTheme.NEON -> NeonPalette
-        AppTheme.SOLARIS -> SolarisPalette
-        AppTheme.VIVID -> VividPalette
-        AppTheme.AURORA -> AuroraPalette
-        AppTheme.ORBITAL -> OrbitalPalette
-    }
-    val custom = tokens?.pageColors ?: return base
-    return base.copy(
-        backgroundTop = custom.pageTop.orDefault(base.backgroundTop),
-        backgroundMiddle = custom.pageMiddle.orDefault(base.backgroundMiddle),
-        backgroundBottom = custom.pageBottom.orDefault(base.backgroundBottom),
-        surface = custom.pageSurface.orDefault(base.surface),
-        surfaceOverride = custom.pageSurface,
-        settingsSurface = custom.settingsSurface.orDefault(base.settingsSurface),
-        drawerSurface = custom.drawerSurface,
-        textPrimary = custom.pageText.orDefault(base.textPrimary),
-        textSecondary = custom.pageMutedText.orDefault(base.textSecondary),
-        cardBorder = custom.pageBorder.orDefault(base.cardBorder),
-        divider = custom.pageDivider.orDefault(base.divider),
-        dividerOverride = custom.pageDivider,
-        disconnected = custom.idleAccent.orDefault(base.disconnected),
-        connecting = custom.connectingAccent.orDefault(base.connecting),
-        connected = custom.connectedAccent.orDefault(base.connected),
-        disconnecting = custom.disconnectingAccent.orDefault(base.disconnecting),
-        error = custom.errorAccent.orDefault(base.error),
-        neonMagenta = custom.pageAccent.orDefault(base.neonMagenta),
-        neonCyan = custom.secondaryAccent.orDefault(base.neonCyan),
-        neonViolet = custom.tertiaryAccent.orDefault(base.neonViolet),
-    )
-}
+/**
+ * The single-design palette: [AppTheme] has exactly one entry (HIDDIFY),
+ * so this only resolves the Dark/Light mode. The [theme] parameter is
+ * kept for source compatibility with existing callers. Custom Neon
+ * tokens no longer exist as an input — the retired saved-theme
+ * machinery is dormant and can never override these palettes.
+ */
+internal fun paletteFor(theme: AppTheme): UacPalette =
+    if (UacThemeState.isLightEffective()) HiddifyLightPalette else HiddifyDarkPalette
 
 internal object UacThemeState {
-    var theme by mutableStateOf(AppTheme.CLASSIC)
+    var theme by mutableStateOf(AppTheme.HIDDIFY)
 
     /** Persisted light/dark mode, mirrored from [AppThemeStore] (Phase 3). */
     var mode by mutableStateOf(ThemeMode.DARK)
@@ -599,9 +302,10 @@ object UacColors {
     val BackgroundBottom: Color get() = UacThemeState.palette.backgroundBottom
     val Surface: Color get() = UacThemeState.palette.surface
     /**
-     * Liquid Glass overlay fill. A palette that specifies its own
-     * [UacPalette.glassFill] (Aurora dark/light) wins; every other palette
-     * keeps the shared constants: white/60 on light, white/10 on dark.
+     * Legacy translucent overlay fill. A palette that specifies its own
+     * [UacPalette.glassFill] wins; the single-design palettes leave it
+     * unspecified and keep the shared constants: white/60 on light,
+     * white/10 on dark.
      */
     val GlassFill: Color
         get() = UacThemeState.palette.glassFill.takeIf { it.isSpecified }
@@ -644,8 +348,8 @@ fun TipsTopNetworkTheme(content: @Composable () -> Unit) {
     // Feed the system dark-mode flag so ThemeMode.SYSTEM can resolve (Phase 3).
     UacThemeState.systemDark = isSystemInDarkTheme()
     val palette = UacThemeState.palette
-    // Aurora-only typography; every other style keeps the M3 default.
-    val typography = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)) AuroraTypography else Typography()
+    // Single design: the Rubik type scale applies unconditionally.
+    val typography = AppTypography
     // Phase 3: light palette -> Material light scheme with the same brand accents.
     if (palette.light) {
         val lightScheme = lightColorScheme(

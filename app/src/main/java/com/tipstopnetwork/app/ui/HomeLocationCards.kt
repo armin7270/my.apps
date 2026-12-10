@@ -2,7 +2,6 @@ package com.tipstopnetwork.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,13 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Public
@@ -42,18 +39,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,25 +59,15 @@ import com.tipstopnetwork.app.engine.pow.PowLiveExit
 import com.tipstopnetwork.app.engine.tor.TorEngineStore
 import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.profiles.ProxyProfile
-import com.tipstopnetwork.app.ui.theme.AppTheme
-import com.tipstopnetwork.app.ui.theme.GlassSurface
 import com.tipstopnetwork.app.ui.theme.TelemetryMonoFamily
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.vpn.ExitIpInfo
 import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.ExitIpInfoState
 import com.tipstopnetwork.app.vpn.LivePing
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.ln
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import kotlin.math.tan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,10 +87,9 @@ import kotlinx.coroutines.withContext
  * stylised Aurora gradient grid, so it never blocks the home screen offline.
  */
 
-/** Orbital Glass renders telemetry (timer, exit IP, ping) in Reddit Mono. */
+/** Telemetry (timer, exit IP, ping) renders in Reddit Mono. */
 @Composable
-private fun telemetryFont(): FontFamily? =
-    if (UacThemeState.theme == AppTheme.ORBITAL) TelemetryMonoFamily else null
+private fun telemetryFont(): FontFamily? = TelemetryMonoFamily
 
 private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isPow -> "TIP PoW"
@@ -164,7 +147,7 @@ internal fun HomeLocationDashboard(
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MyLocationCard(
+        HomeInfoCard(
             state = state,
             info = info,
             loading = exitState.isLoading,
@@ -175,7 +158,6 @@ internal fun HomeLocationDashboard(
                 }
             },
         )
-        LatencyCard(state = state, engineName = engineDisplayName(engineMode))
         SessionGatewayRow(state = state, info = info)
     }
 }
@@ -186,7 +168,7 @@ private fun CardHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(UacColors.GlassFill),
+            .background(UacColors.DisconnectedBlue.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
@@ -207,7 +189,62 @@ private fun StatusPill(text: String, color: Color) {
 }
 
 @Composable
-private fun MyLocationCard(
+private fun FlatPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier = modifier
+            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.30f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(UacColors.Surface, UacColors.BackgroundTop),
+                ),
+                RoundedCornerShape(20.dp),
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        UacColors.TextPrimary.copy(alpha = 0.13f),
+                        UacColors.CardBorder,
+                        UacColors.CardBorder.copy(alpha = 0.60f),
+                    ),
+                ),
+                RoundedCornerShape(20.dp),
+            ),
+    ) {
+        content()
+    }
+}
+
+/** Small uppercase chip used for the engine/protocol identity. */
+@Composable
+private fun EngineChip(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(UacColors.DisconnectedBlue.copy(alpha = 0.14f))
+            .border(1.dp, UacColors.DisconnectedBlue.copy(alpha = 0.40f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text.uppercase(Locale.US),
+            color = UacColors.DisconnectedBlue,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Single-design home info card: ONE flat card holding the location row
+ * (flag chip, location text, exit IP + copy) and the latency section
+ * (signal bars + LivePing stats). All data flows and the
+ * verified-CONNECTED-only visibility of exit details are unchanged.
+ */
+@Composable
+private fun HomeInfoCard(
     state: ConnectionState,
     info: ExitIpInfo?,
     loading: Boolean,
@@ -222,10 +259,64 @@ private fun MyLocationCard(
         info?.let { CountryMetadata.resolve(it.countryCode, it.country) }
     }
     val copiedText = homeText("Exit IP copied", "IP خروجی کپی شد")
-    GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
+
+    // --- latency (LivePing) state, same measurement loop as before ---
+    var samples by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var measuring by remember { mutableStateOf(false) }
+    suspend fun measureOnce() {
+        if (measuring) return
+        measuring = true
+        try {
+            if (!LivePing.shouldDefer(context)) {
+                val ms = withContext(Dispatchers.IO) { LivePing.measure(context) }
+                if (ms != null) samples = (samples + ms).takeLast(24)
+            }
+        } finally {
+            measuring = false
+        }
+    }
+    LaunchedEffect(state) {
+        if (connected) {
+            samples = emptyList()
+            while (true) {
+                measureOnce()
+                delay(LivePing.INTERVAL_MS)
+            }
+        } else {
+            samples = emptyList()
+        }
+    }
+    val last = samples.lastOrNull()
+    val min = samples.minOrNull()
+    val avg = if (samples.isEmpty()) null else samples.average().roundToLong()
+    val jitter = if (samples.size >= 2) {
+        samples.zipWithNext().map { abs(it.second - it.first) }.average().roundToLong()
+    } else {
+        null
+    }
+    val quality = when {
+        last == null -> null
+        last < 150L -> 4
+        last < 300L -> 3
+        else -> 2
+    }
+    val qualityColor = when (quality) {
+        4 -> UacColors.ConnectedGreen
+        3 -> UacColors.ConnectingCyan
+        2 -> UacColors.ErrorRed
+        else -> UacColors.TextSecondary
+    }
+    val qualityText = when (quality) {
+        4 -> homeText("Excellent", "عالی")
+        3 -> homeText("Good", "خوب")
+        2 -> homeText("Poor", "ضعیف")
+        else -> homeText("Offline", "آفلاین")
+    }
+
+    FlatPanel(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CardHeaderIcon(Icons.Outlined.Public, UacColors.NeonCyan)
+                CardHeaderIcon(Icons.Outlined.Public, UacColors.DisconnectedBlue)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     homeText("My Location", "لوکیشن من"),
@@ -234,6 +325,8 @@ private fun MyLocationCard(
                     fontWeight = FontWeight.Bold,
                     fontFamily = font,
                 )
+                Spacer(Modifier.width(8.dp))
+                EngineChip(engineName)
                 Spacer(Modifier.weight(1f))
                 if (connected) {
                     IconButton(
@@ -264,106 +357,6 @@ private fun MyLocationCard(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .clip(RoundedCornerShape(20.dp)),
-            ) {
-                val hasCoords = info != null && (info.latitude != 0.0 || info.longitude != 0.0)
-                if (hasCoords) {
-                    OsmTileMap(
-                        lat = info.latitude,
-                        lon = info.longitude,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // Pin with halo rings, centred on the exit point.
-                    Box(modifier = Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier
-                                .size(54.dp)
-                                .border(1.5.dp, UacColors.NeonCyan.copy(alpha = 0.45f), CircleShape),
-                        )
-                        Box(
-                            Modifier
-                                .size(30.dp)
-                                .border(2.dp, UacColors.ConnectedGreen.copy(alpha = 0.85f), CircleShape),
-                        )
-                        Box(
-                            Modifier
-                                .size(10.dp)
-                                .background(UacColors.ConnectedGreen, CircleShape),
-                        )
-                    }
-                    if (country != null) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(10.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0xFF04091A).copy(alpha = 0.78f))
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CountryFlagIcon(country, size = 16.dp)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                country.countryName,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF04091A).copy(alpha = 0.78f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            homeLtr(
-                                String.format(
-                                    Locale.US,
-                                    "%.4f° , %.4f°",
-                                    info.latitude,
-                                    info.longitude,
-                                ),
-                            ),
-                            color = UacColors.ConnectedGreen,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    FallbackMapCanvas(modifier = Modifier.fillMaxSize())
-                    if (!connected) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(10.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0xFF04091A).copy(alpha = 0.8f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                homeText(
-                                    "Connect to pin your live location",
-                                    "برای دیدن لوکیشن زنده، وصل شو",
-                                ),
-                                color = UacColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontFamily = font,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
             if (info != null && country != null) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,17 +379,33 @@ private fun MyLocationCard(
                             fontFamily = font,
                             maxLines = 1,
                         )
+                        if (info.latitude != 0.0 || info.longitude != 0.0) {
+                            Text(
+                                homeLtr(
+                                    String.format(
+                                        Locale.US,
+                                        "%.4f° , %.4f°",
+                                        info.latitude,
+                                        info.longitude,
+                                    ),
+                                ),
+                                color = UacColors.TextSecondary.copy(alpha = 0.75f),
+                                fontSize = 10.5.sp,
+                                fontFamily = telemetryFont(),
+                                maxLines = 1,
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(UacColors.GlassFill)
+                            .background(UacColors.BackgroundTop)
                             .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             homeLtr(info.ipAddress),
-                            color = UacColors.NeonCyan,
+                            color = UacColors.DisconnectedBlue,
                             fontSize = 12.sp,
                             maxLines = 1,
                             fontFamily = telemetryFont(),
@@ -426,167 +435,27 @@ private fun MyLocationCard(
                     fontSize = 12.sp,
                     fontFamily = font,
                 )
+            } else if (!connected) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    homeText(
+                        "Connect to pin your live location",
+                        "برای دیدن لوکیشن زنده، وصل شو",
+                    ),
+                    color = UacColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = font,
+                    maxLines = 1,
+                )
             }
-        }
-    }
-}
-
-/** Stylised offline map placeholder: Aurora gradient with a soft grid. */
-@Composable
-private fun FallbackMapCanvas(modifier: Modifier = Modifier) {
-    Canvas(
-        modifier = modifier.background(
-            Brush.verticalGradient(
-                listOf(Color(0xFF0A1E46), Color(0xFF06122F)),
-            ),
-        ),
-    ) {
-        val step = 34.dp.toPx()
-        var x = step
-        while (x < size.width) {
-            drawLine(Color.White.copy(alpha = 0.05f), Offset(x, 0f), Offset(x, size.height), 1f)
-            x += step
-        }
-        var y = step
-        while (y < size.height) {
-            drawLine(Color.White.copy(alpha = 0.05f), Offset(0f, y), Offset(size.width, y), 1f)
-            y += step
-        }
-    }
-}
-
-/**
- * Fetches the OpenStreetMap raster tiles around ([lat], [lon]) at [zoom].
- * Plain HTTPS image GETs — no API key and no tile JS library involved.
- * Any failure simply yields fewer tiles; the caller degrades gracefully.
- */
-private fun fetchOsmTiles(lat: Double, lon: Double, zoom: Int): Map<Pair<Int, Int>, ImageBitmap> {
-    val result = mutableMapOf<Pair<Int, Int>, ImageBitmap>()
-    val scale = 256.0 * (1 shl zoom)
-    val xPx = (lon + 180.0) / 360.0 * scale
-    val latRad = Math.toRadians(lat)
-    val yPx = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * scale
-    val cx = floor(xPx / 256).toInt()
-    val cy = floor(yPx / 256).toInt()
-    val maxTile = (1 shl zoom) - 1
-    for (dx in -2..2) {
-        for (dy in -1..1) {
-            val tx = cx + dx
-            val ty = cy + dy
-            if (tx !in 0..maxTile || ty !in 0..maxTile) continue
-            runCatching {
-                val connection =
-                    URL("https://tile.openstreetmap.org/$zoom/$tx/$ty.png").openConnection()
-                        as HttpURLConnection
-                try {
-                    connection.connectTimeout = 4_000
-                    connection.readTimeout = 4_000
-                    connection.setRequestProperty("User-Agent", "TipsTopNetwork/1.0 (Android)")
-                    connection.inputStream.use { input -> BitmapFactory.decodeStream(input) }
-                        ?.let { result[tx to ty] = it.asImageBitmap() }
-                } finally {
-                    connection.disconnect()
-                }
-            }
-        }
-    }
-    return result
-}
-
-@Composable
-private fun OsmTileMap(lat: Double, lon: Double, modifier: Modifier = Modifier) {
-    val zoom = 11
-    var tiles by remember(lat, lon) {
-        mutableStateOf<Map<Pair<Int, Int>, ImageBitmap>>(emptyMap())
-    }
-    LaunchedEffect(lat, lon) {
-        tiles = withContext(Dispatchers.IO) { fetchOsmTiles(lat, lon, zoom) }
-    }
-    if (tiles.isEmpty()) {
-        // Tiles still loading (or offline): show the stylised fallback.
-        FallbackMapCanvas(modifier = modifier)
-        return
-    }
-    Canvas(modifier = modifier.background(Color(0xFF0A1A38))) {
-        val scale = 256.0 * (1 shl zoom)
-        val xPx = (lon + 180.0) / 360.0 * scale
-        val latRad = Math.toRadians(lat)
-        val yPx = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * scale
-        tiles.forEach { (coord, bitmap) ->
-            val left = size.width / 2f + (coord.first * 256.0 - xPx).toFloat()
-            val top = size.height / 2f + (coord.second * 256.0 - yPx).toFloat()
-            drawImage(
-                bitmap,
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize(256, 256),
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(UacColors.CardBorder),
             )
-        }
-    }
-}
-
-@Composable
-private fun LatencyCard(state: ConnectionState, engineName: String) {
-    val context = LocalContext.current.applicationContext
-    val font = homeLocalizedFont()
-    val scope = rememberCoroutineScope()
-    val connected = state == ConnectionState.CONNECTED
-    var samples by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var measuring by remember { mutableStateOf(false) }
-
-    suspend fun measureOnce() {
-        if (measuring) return
-        measuring = true
-        try {
-            if (!LivePing.shouldDefer(context)) {
-                val ms = withContext(Dispatchers.IO) { LivePing.measure(context) }
-                if (ms != null) samples = (samples + ms).takeLast(24)
-            }
-        } finally {
-            measuring = false
-        }
-    }
-
-    LaunchedEffect(state) {
-        if (connected) {
-            samples = emptyList()
-            while (true) {
-                measureOnce()
-                delay(LivePing.INTERVAL_MS)
-            }
-        } else {
-            samples = emptyList()
-        }
-    }
-
-    val last = samples.lastOrNull()
-    val min = samples.minOrNull()
-    val avg = if (samples.isEmpty()) null else samples.average().roundToLong()
-    val jitter = if (samples.size >= 2) {
-        samples.zipWithNext().map { abs(it.second - it.first) }.average().roundToLong()
-    } else {
-        null
-    }
-    val quality = when {
-        last == null -> null
-        last < 150L -> 4
-        last < 300L -> 3
-        else -> 2
-    }
-    val qualityColor = when (quality) {
-        4 -> UacColors.ConnectedGreen
-        3 -> UacColors.ConnectingCyan
-        2 -> Color(0xFFFFA726)
-        else -> UacColors.TextSecondary
-    }
-    val qualityText = when (quality) {
-        4 -> homeText("Excellent", "عالی")
-        3 -> homeText("Good", "خوب")
-        2 -> homeText("Poor", "ضعیف")
-        else -> homeText("Offline", "آفلاین")
-    }
-
-    GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CardHeaderIcon(Icons.Rounded.Speed, UacColors.ConnectedGreen)
                 Spacer(Modifier.width(10.dp))
@@ -610,26 +479,7 @@ private fun LatencyCard(state: ConnectionState, engineName: String) {
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    listOf(6, 9, 12, 15).forEachIndexed { index, heightDp ->
-                        Box(
-                            Modifier
-                                .width(4.dp)
-                                .height(heightDp.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (quality != null && index < quality) {
-                                        qualityColor
-                                    } else {
-                                        Color.White.copy(alpha = 0.15f)
-                                    },
-                                ),
-                        )
-                    }
-                }
+                SignalBars(pingMs = last?.toInt())
                 Spacer(Modifier.width(10.dp))
                 Text(
                     homeLtr(if (last != null) "$last ms" else "— ms"),
@@ -682,7 +532,7 @@ private fun LatencyCard(state: ConnectionState, engineName: String) {
                         val y = size.height - ((value - minV) / range) * (size.height - 6f) - 3f
                         if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
-                    drawPath(path, color = UacColors.NeonCyan, style = Stroke(width = 2f))
+                    drawPath(path, color = UacColors.DisconnectedBlue, style = Stroke(width = 2f))
                 } else {
                     drawLine(
                         UacColors.TextSecondary.copy(alpha = 0.3f),
@@ -701,11 +551,12 @@ private fun StatChip(label: String, valueMs: Long?, modifier: Modifier = Modifie
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(UacColors.GlassFill)
+            .background(UacColors.BackgroundTop)
+            .border(1.dp, UacColors.CardBorder.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         Column {
-            Text(label, color = UacColors.TextSecondary, fontSize = 9.sp, maxLines = 1)
+            Text(label, color = UacColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1)
             Text(
                 homeLtr(if (valueMs != null) "$prefix$valueMs ms" else "—"),
                 color = UacColors.TextPrimary,
@@ -752,13 +603,13 @@ private fun SessionGatewayRow(state: ConnectionState, info: ExitIpInfo?) {
         info?.let { CountryMetadata.resolve(it.countryCode, it.country) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassSurface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp)) {
+        FlatPanel(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Rounded.Schedule,
                         contentDescription = null,
-                        tint = UacColors.NeonCyan,
+                        tint = UacColors.DisconnectedBlue,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(7.dp))
@@ -791,7 +642,7 @@ private fun SessionGatewayRow(state: ConnectionState, info: ExitIpInfo?) {
                 )
             }
         }
-        GlassSurface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp)) {
+        FlatPanel(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -809,6 +660,7 @@ private fun SessionGatewayRow(state: ConnectionState, info: ExitIpInfo?) {
                 Text(
                     homeLtr(info?.ipAddress ?: "—"),
                     color = UacColors.TextPrimary,
+                    fontFamily = telemetryFont(),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,

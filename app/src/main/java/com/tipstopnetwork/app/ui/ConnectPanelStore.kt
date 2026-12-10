@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tipstopnetwork.app.R
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.styleTokens
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,14 +97,8 @@ internal data class ConnectPanelPaint(
 
 @Composable
 internal fun connectPanelPaint(primary: Boolean): ConnectPanelPaint {
-    val tokens = styleTokens()
-    val border = when {
-        tokens != null && primary -> tokens.gradientStart
-        tokens != null -> tokens.gradientEnd
-        primary -> UacColors.DisconnectedBlue
-        else -> UacColors.ConnectingCyan
-    }
-    val background = tokens?.centerInner?.copy(alpha = 0.92f) ?: UacColors.Surface.copy(alpha = 0.94f)
+    val border = if (primary) UacColors.DisconnectedBlue else UacColors.ConnectingCyan
+    val background = UacColors.Surface.copy(alpha = 0.94f)
     return ConnectPanelPaint(border, background)
 }
 

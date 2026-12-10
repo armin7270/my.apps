@@ -86,6 +86,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material3.Icon
@@ -108,15 +112,10 @@ import com.tipstopnetwork.app.profiles.ProfileEndpoint
 import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.settings.AdvancedSettingsStore
 import com.tipstopnetwork.app.settings.BatterySettingsStore
-import com.tipstopnetwork.app.ui.theme.AppTheme
-import com.tipstopnetwork.app.ui.theme.AuroraBackground
-import com.tipstopnetwork.app.ui.theme.UacThemeState
-import com.tipstopnetwork.app.ui.theme.glassSpecularBorder
-import com.tipstopnetwork.app.ui.theme.styleTokens
 import com.tipstopnetwork.app.ui.theme.UacColors
+import com.tipstopnetwork.app.ui.theme.UacThemeState
 import com.tipstopnetwork.app.ui.theme.TipsTopNetworkTheme
 import com.tipstopnetwork.app.ui.theme.colorsFor
-import com.tipstopnetwork.app.ui.theme.neonDp
 import com.tipstopnetwork.app.ui.theme.orDefault
 import com.tipstopnetwork.app.update.AppRelease
 import com.tipstopnetwork.app.update.AppUpdateManager
@@ -154,8 +153,6 @@ fun MainScreen(
     val routeSpeedTestController = remember(context.applicationContext) { RouteSpeedTestController.get(context) }
     val updateManager = remember(context.applicationContext) { AppUpdateManager(context.applicationContext) }
     var selectedDestination by rememberSaveable { mutableStateOf(DrawerDestination.HOME) }
-    var themeEditorEnabled by remember { mutableStateOf(false) }
-    var openThemeEditor by remember { mutableStateOf(false) }
     // Where Back from PoW settings returns: Settings when opened from there, else the dashboard.
     var powSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
@@ -473,11 +470,8 @@ fun MainScreen(
                 DrawerDestination.BATTERY -> BatteryManagementScreen(engineMode, onMenuClick = openDrawer)
                 DrawerDestination.SETTINGS -> SettingsScreen(
                     onMenuClick = openDrawer,
-                    themeEditorEnabled = themeEditorEnabled,
-                    onEditTheme = {
-                        themeEditorEnabled = true
-                        openThemeEditor = true
-                    },
+                    themeEditorEnabled = false,
+                    onEditTheme = {},
                     onAdvancedSettingsClick = {
                         xraySettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.ADVANCED_SETTINGS
@@ -572,6 +566,9 @@ fun MainScreen(
                             falconSettingsBack = DrawerDestination.HOME
                             selectedDestination = DrawerDestination.FALCON_SETTINGS
                         },
+                        onCleanIpClick = { selectedDestination = DrawerDestination.CLEAN_IP },
+                        onRouteSpeedTestClick = { selectedDestination = DrawerDestination.ROUTE_SPEED_TEST },
+                        onQuickSettingsClick = { selectedDestination = DrawerDestination.SETTINGS },
                         showProfileSelector = !engineMode.isDirect || directOptionsUnlocked,
                         onConfigClick = {
                             when {
@@ -734,17 +731,6 @@ fun MainScreen(
                     onDismiss = { updateDialogVisible = false },
                 )
             }
-            if (themeEditorEnabled) {
-                NeonHomeTuner(
-                    onHome = selectedDestination == DrawerDestination.HOME,
-                    openRequested = openThemeEditor,
-                    onRequestHandled = { openThemeEditor = false },
-                    onDisable = {
-                        openThemeEditor = false
-                        themeEditorEnabled = false
-                    },
-                )
-            }
             if (!drawerOpen && selectedDestination.showsBottomNav()) {
                 AuroraBottomNav(
                     selected = selectedDestination.toMainTab(),
@@ -770,6 +756,102 @@ fun MainScreen(
             )
         }
         }
+    }
+}
+
+
+/**
+ * Quick-actions row pinned above the bottom nav on Home (single design):
+ * flat icon + label shortcuts into features that already exist — the
+ * configs dialog, the clean-IP scan, the route speed test and Settings.
+ */
+@Composable
+private fun HomeQuickActionsRow(
+    onConfigsClick: () -> Unit,
+    onCleanIpClick: () -> Unit,
+    onRouteSpeedTestClick: () -> Unit,
+    onQuickSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        HomeQuickAction(
+            icon = Icons.Outlined.Description,
+            label = homeText("Configs", "کانفیگ‌ها"),
+            onClick = onConfigsClick,
+            modifier = Modifier.weight(1f),
+        )
+        HomeQuickAction(
+            icon = Icons.Outlined.Search,
+            label = homeText("Clean IP scan", "اسکن آی‌پی تمیز"),
+            onClick = onCleanIpClick,
+            modifier = Modifier.weight(1f),
+        )
+        HomeQuickAction(
+            icon = Icons.Outlined.Speed,
+            label = homeText("Speed test", "تست سرعت"),
+            onClick = onRouteSpeedTestClick,
+            modifier = Modifier.weight(1f),
+        )
+        HomeQuickAction(
+            icon = Icons.Outlined.Settings,
+            label = homeText("Settings", "تنظیمات سریع"),
+            onClick = onQuickSettingsClick,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun HomeQuickAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .shadow(8.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.20f), spotColor = Color.Black.copy(alpha = 0.28f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(UacColors.Surface, UacColors.BackgroundBottom),
+                ),
+                RoundedCornerShape(16.dp),
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        UacColors.TextPrimary.copy(alpha = 0.14f),
+                        UacColors.CardBorder,
+                    ),
+                ),
+                RoundedCornerShape(16.dp),
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = UacColors.DisconnectedBlue,
+            modifier = Modifier.size(21.dp),
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            color = UacColors.TextPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp,
+            fontFamily = homeLocalizedFont(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -869,6 +951,9 @@ private fun HomeScreenContent(
     onConfigClick: () -> Unit = {},
     onFoxySettingsClick: () -> Unit = {},
     onFalconSettingsClick: () -> Unit = {},
+    onCleanIpClick: () -> Unit = {},
+    onRouteSpeedTestClick: () -> Unit = {},
+    onQuickSettingsClick: () -> Unit = {},
 ) {
     val stateColors = colorsFor(state)
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -908,9 +993,6 @@ private fun HomeScreenContent(
     }
     val showGuide = guideStep != null && guideTarget?.isAttached == true
     val guideSession = guideStep?.takeIf { showGuide }?.let { HomeGuideSession(it, gotItFocus) }
-    val neonHome = styleTokens()
-    val auroraHome = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)
-
     CompositionLocalProvider(
         LocalHomeGuideActive provides showGuide,
         LocalHomeGuideSession provides guideSession,
@@ -918,36 +1000,38 @@ private fun HomeScreenContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            // Aurora paints its own layered background (gradient + blobs)
-            // as the first child below; other themes keep the gradient here.
-            .then(
-                if (auroraHome) {
-                    Modifier
-                } else {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            colors = if (neonHome != null) {
-                                listOf(neonHome.bgTop, neonHome.bgMid, neonHome.bgBottom)
-                            } else {
-                                listOf(
-                                    UacColors.BackgroundTop,
-                                    UacColors.BackgroundMiddle,
-                                    UacColors.BackgroundBottom,
-                                )
-                            },
-                        ),
-                    )
-                },
-            )
+            // Premium ambient background: deep base, a soft accent-tinted
+            // radial glow behind the hero, and a faint edge vignette.
+            // Tasteful in both modes; no theme art, no rainbow glass.
+            .drawWithCache {
+                val heroCenter = Offset(size.width / 2f, size.height * 0.40f)
+                val glowRadius = size.width * 0.85f
+                val glowBrush = Brush.radialGradient(
+                    colors = listOf(
+                        stateColors.accent.copy(alpha = 0.13f),
+                        stateColors.accent.copy(alpha = 0.045f),
+                        Color.Transparent,
+                    ),
+                    center = heroCenter,
+                    radius = glowRadius,
+                )
+                val vignetteBrush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Transparent,
+                        if (UacThemeState.palette.light) Color.Black.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.22f),
+                    ),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = size.maxDimension * 0.78f,
+                )
+                onDrawBehind {
+                    drawRect(UacColors.BackgroundTop)
+                    drawCircle(brush = glowBrush, radius = glowRadius, center = heroCenter)
+                    drawRect(brush = vignetteBrush)
+                }
+            }
             .homeRemoteDpad(onMenuClick),
     ) {
-        if (auroraHome) {
-            AuroraBackground(
-                modifier = Modifier.fillMaxSize(),
-                animate = motionEnabled,
-                vivid = UacThemeState.theme == AppTheme.VIVID,
-            )
-        }
         val innerHeight = maxHeight -
             safeDrawingPadding.calculateTopPadding() -
             safeDrawingPadding.calculateBottomPadding()
@@ -955,39 +1039,12 @@ private fun HomeScreenContent(
         val tight = innerHeight < 620.dp
         val wide = LocalWideShell.current || WideShell.isWide(maxWidth, maxHeight)
         val contentMax = if (wide) WideShell.HomeContentMax else maxWidth
-        val selectorMaxWidth = contentMax * (neonHome?.rowWidth ?: 0.80f)
-        // Aurora design uses a fixed 20dp screen margin.
-        val headerPad = if (auroraHome) 20.dp else if (wide) WideShell.EdgePadding else if (compact) 20.dp else 24.dp
+        val selectorMaxWidth = contentMax * 0.80f
+        val headerPad = if (wide) WideShell.EdgePadding else if (compact) 20.dp else 24.dp
         val topSpacing = (innerHeight * 0.028f).coerceIn(
             if (tight) 6.dp else 10.dp,
             if (compact) 18.dp else 28.dp,
         )
-
-        // Accent wash behind the connect orb. Aurora replaces it with
-        // its own blob layer above, so the wash is skipped there.
-        if (!auroraHome) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val radius = size.width * 0.70f
-                    val wash = if (neonHome == null || neonHome.bgGlowFollowState) stateColors.accent else neonHome.bgGlow
-                    val center = Offset(size.width / 2f, size.height * 0.41f)
-                    val brush = Brush.radialGradient(
-                        colors = listOf(
-                            wash.copy(alpha = neonHome?.bgGlowAlpha ?: 0.040f),
-                            wash.copy(alpha = neonHome?.bgGlowMidAlpha ?: 0.016f),
-                            wash.copy(alpha = 0f),
-                        ),
-                        center = center,
-                        radius = radius,
-                    )
-                    onDrawBehind {
-                        drawCircle(brush = brush, radius = radius, center = center)
-                    }
-                },
-        )
-        }
 
         Column(
             modifier = Modifier
@@ -1051,12 +1108,12 @@ private fun HomeScreenContent(
                                         tight || maxHeight < 280.dp -> 22.dp
                                         compact -> 36.dp
                                         else -> 54.dp
-                                    } + (neonHome?.glowExtra ?: 0f).dp
+                                    }
                                     val diameter = minOf(
                                         maxWidth * 0.54f,
                                         (maxHeight - halo).coerceAtLeast(0.dp),
                                         if (compact) 200.dp else 220.dp,
-                                    ) * (neonHome?.buttonScale ?: 1f)
+                                    )
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         if (diameter > 0.dp) {
                                             ConnectButton(
@@ -1107,25 +1164,19 @@ private fun HomeScreenContent(
                                     )
                                 }
                             }
-                            if (auroraHome) {
-                                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
-                                HomeLocationDashboard(
-                                    state = state,
-                                    profile = profile,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp),
-                                )
-                            }
+                            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                            HomeLocationDashboard(
+                                state = state,
+                                profile = profile,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                            )
                             Spacer(Modifier.height(if (compact) 6.dp else 9.dp))
                             TrafficStatsRow(
                                 accent = stateColors.accent,
                                 compact = compact,
-                                modifier = if (auroraHome) {
-                                    Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                                } else {
-                                    Modifier.fillMaxWidth(neonHome?.trafficWidth ?: 0.86f)
-                                },
+                                modifier = Modifier.fillMaxWidth(0.86f),
                             )
                             Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
                             ConnectionAwareFeatureCard(
@@ -1133,36 +1184,33 @@ private fun HomeScreenContent(
                                 profile = profile,
                                 accent = stateColors.accent,
                                 compact = compact,
-                                modifier = Modifier.fillMaxWidth(neonHome?.insightWidth ?: 0.86f),
+                                modifier = Modifier.fillMaxWidth(0.86f),
                             )
                             Spacer(Modifier.height(if (tight) 2.dp else if (compact) 3.dp else 6.dp))
-                            if (auroraHome) {
-                                // Room for the floating bottom bar.
-                                Spacer(Modifier.height(84.dp))
-                            }
                         }
                     }
                 }
             }
             AnimatedDottedWave(
-                accent = neonHome?.waveStart ?: stateColors.accent,
-                secondary = neonHome?.waveEnd,
-                glowBlurPx = neonHome?.waveGlowBlur ?: 8f,
-                glowAlpha = neonHome?.waveGlowAlpha ?: 0.72f,
+                accent = stateColors.accent,
+                secondary = null,
+                glowBlurPx = 8f,
+                glowAlpha = 0.72f,
                 motionEnabled = motionEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(
-                        if (neonHome == null) {
-                            if (tight) 14.dp else if (compact) 22.dp else 32.dp
-                        } else if (tight) {
-                            neonDp(true, 32f, 14f, neonHome.waveHeight)
-                        } else {
-                            neonDp(compact, 32f, 22f, neonHome.waveHeight)
-                        },
-                    )
-                    .then(if (neonHome != null) Modifier.graphicsLayer { alpha = neonHome.waveAlpha } else Modifier)
+                    .height(if (tight) 14.dp else if (compact) 22.dp else 32.dp)
                     .clip(RectangleShape),
+            )
+            HomeQuickActionsRow(
+                onConfigsClick = onConfigClick,
+                onCleanIpClick = onCleanIpClick,
+                onRouteSpeedTestClick = onRouteSpeedTestClick,
+                onQuickSettingsClick = onQuickSettingsClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 92.dp),
             )
         }
         PowConnectSheet(
@@ -1231,8 +1279,6 @@ private fun SelectedProfileRow(
     val directStore = remember(context) { DirectEngineStore.get(context) }
     val directSettings by directStore.settings.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
-    val neonRow = styleTokens()
-    val auroraRow = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
     // Latency is only recorded for Xray profiles (ProfileLatencyCache);
     // the other engines pick exit countries, for which no per-country
     // latency is stored, so the Aurora latency bar stays hidden there.
@@ -1282,21 +1328,7 @@ private fun SelectedProfileRow(
     Row(
         modifier = modifier
             .widthIn(max = maxWidth)
-            .height(if (auroraRow) 62.dp else neonRow?.rowHeight?.dp ?: 44.dp)
-            .then(if (neonRow != null) Modifier.graphicsLayer { alpha = neonRow.rowAlpha } else Modifier)
-            // Aurora: the selector becomes a frosted-glass server card
-            // (glass fill + specular border, 32dp radius).
-            .then(
-                if (auroraRow) {
-                    Modifier
-                        .shadow(12.dp, RoundedCornerShape(32.dp))
-                        .clip(RoundedCornerShape(32.dp))
-                        .background(UacColors.GlassFill)
-                        .border(1.dp, glassSpecularBorder(), RoundedCornerShape(32.dp))
-                } else {
-                    Modifier
-                },
-            )
+            .height(44.dp)
             .semantics(mergeDescendants = true) { role = Role.Button }
             .then(
                 if (guideSession?.step == HomeGuideStep.Country) {
@@ -1311,35 +1343,22 @@ private fun SelectedProfileRow(
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
-            .padding(horizontal = (neonRow?.rowPadH ?: 12f).dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (auroraRow && engineMode.isXray && profile.country.isKnown) {
-            // Aurora server card: circular flag avatar instead of the dot.
-            Box(Modifier.clip(CircleShape)) {
-                CountryFlagIcon(country = profile.country, size = 28.dp)
-            }
-        } else {
-            Box(
-                Modifier.size(neonRow?.dotSize?.dp ?: 6.5.dp).background(
-                    neonRow?.dotColor ?: UacColors.DisconnectedBlue,
-                    CircleShape,
-                ),
-            )
-        }
+        Box(
+            Modifier.size(6.5.dp).background(
+                UacColors.DisconnectedBlue,
+                CircleShape,
+            ),
+        )
         Spacer(Modifier.size(7.dp))
         Text(
             homeText("Selected", "انتخاب‌شده"),
-            color = neonRow?.selectedLabelColor ?: UacColors.TextSecondary,
-            fontSize = (neonRow?.selectedLabelSize ?: 11f).sp,
+            color = UacColors.TextSecondary,
+            fontSize = 11.sp,
             fontFamily = localizedFont,
-            fontWeight = if (neonRow != null) {
-                FontWeight(if (isPersian) neonRow.selectedLabelWeightFa else neonRow.selectedLabelWeight)
-            } else if (isPersian) {
-                FontWeight.Medium
-            } else {
-                null
-            },
+            fontWeight = if (isPersian) FontWeight.Medium else null,
         )
         Spacer(Modifier.size(9.dp))
         Box(Modifier.size(width = 1.dp, height = 16.dp).background(Color.White.copy(alpha = 0.13f)))
@@ -1360,66 +1379,37 @@ private fun SelectedProfileRow(
             ) { current ->
                 Text(
                     current,
-                    color = neonRow?.selectedValueColor ?: UacColors.DisconnectedBlue,
-                    fontSize = (neonRow?.selectedValueSize ?: 13.5f).sp,
-                    fontWeight = if (neonRow != null) FontWeight(neonRow.selectedValueWeight) else FontWeight.Medium,
+                    color = UacColors.DisconnectedBlue,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                     fontFamily = localizedFont,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (auroraRow && latencyMs != null) {
+            if (latencyMs != null) {
                 Spacer(Modifier.height(3.dp))
-                AuroraLatencyBar(latencyMs = latencyMs, font = localizedFont)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SignalBars(pingMs = latencyMs.toInt())
+                    Spacer(Modifier.size(7.dp))
+                    Text(
+                        text = homeLtr("$latencyMs ms"),
+                        color = UacColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = localizedFont,
+                        maxLines = 1,
+                    )
+                }
             }
         }
         Spacer(Modifier.size(7.dp))
         Icon(
             Icons.Outlined.ChevronRight,
             contentDescription = null,
-            tint = neonRow?.selectedValueColor ?: UacColors.DisconnectedBlue,
+            tint = UacColors.DisconnectedBlue,
             modifier = Modifier
-                .size((neonRow?.selectedChevron ?: 17f).dp)
+                .size(17.dp)
                 .graphicsLayer { translationX = chevronOffset },
-        )
-    }
-}
-
-/**
- * Aurora server-card latency bar: an 80dp track with a teal -> blue
- * gradient fill whose width grows as the ping gets better, plus the
- * numeric value. Only shown when a real measured latency exists.
- */
-@Composable
-private fun AuroraLatencyBar(latencyMs: Long, font: FontFamily?) {
-    val fraction = (1f - (latencyMs.coerceIn(20L, 320L) - 20L).toFloat() / 300f).coerceIn(0.15f, 1f)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .width(80.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(UacColors.TextPrimary.copy(alpha = 0.14f)),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(UacColors.NeonCyan, UacColors.DisconnectedBlue),
-                        ),
-                    ),
-            )
-        }
-        Spacer(Modifier.size(7.dp))
-        Text(
-            text = homeLtr("$latencyMs ms"),
-            color = UacColors.TextSecondary,
-            fontSize = 10.sp,
-            fontFamily = font,
-            maxLines = 1,
         )
     }
 }

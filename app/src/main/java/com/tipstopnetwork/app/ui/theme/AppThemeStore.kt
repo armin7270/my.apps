@@ -8,22 +8,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+/**
+ * App design style. Since the 2026-12-10 single-design overhaul there is
+ * exactly ONE design (Hiddify-5-style); the former CLASSIC / NEON /
+ * SOLARIS / VIVID / AURORA / ORBITAL entries are removed, and any stored
+ * or backed-up legacy value resolves to [HIDDIFY].
+ */
 enum class AppTheme {
-    CLASSIC,
     HIDDIFY,
-    NEON,
-    SOLARIS,
-    VIVID,
-    AURORA,
-    ORBITAL,
 }
 
 /**
- * Light/dark appearance mode (Phase 3). Independent of the [AppTheme] style:
- * LIGHT re-skins the CLASSIC style and the default HIDDIFY style with their
- * light brand palettes; NEON and SOLARIS are artistic dark themes and stay
- * dark in every mode.
- * SYSTEM follows the device dark-mode setting.
+ * Light/dark appearance mode. Independent of the [AppTheme] style (which
+ * is now a single design): LIGHT selects the design's light palette,
+ * DARK its dark palette. SYSTEM is accepted for compatibility but
+ * coerces to DARK, as before.
  */
 enum class ThemeMode {
     DARK,
@@ -52,13 +51,9 @@ class AppThemeStore private constructor(context: Context) {
     internal val selectedId = mutableSelectedId.asStateFlow()
 
     fun set(theme: AppTheme) {
-        // Aurora and the Aurora-Vivid fusion are the only styles; coerce
-        // any legacy caller (e.g. backup restore) to Aurora.
-        val effective = when (theme) {
-            AppTheme.VIVID -> AppTheme.VIVID
-            AppTheme.ORBITAL -> AppTheme.ORBITAL
-            else -> AppTheme.AURORA
-        }
+        // Single design: every caller (including legacy backup restores)
+        // coerces to HIDDIFY.
+        val effective = AppTheme.HIDDIFY
         prefs.edit().putString(KEY, effective.name).remove(SAVED_ID).apply()
         applySelection(effective, null)
     }
@@ -78,11 +73,13 @@ class AppThemeStore private constructor(context: Context) {
     }
 
     internal fun saveTheme(name: String, base: AppTheme, tokens: NeonTokens): Boolean {
+        // Dormant saved-theme machinery (kept compiling for the retired
+        // Neon tuner): the base always coerces to the single design.
         val title = name.trim()
-        if (title.isBlank() || title.length > MAX_NAME_LENGTH || base == AppTheme.CLASSIC ||
+        if (title.isBlank() || title.length > MAX_NAME_LENGTH ||
             mutableSaved.value.any { it.name.equals(title, ignoreCase = true) }
         ) return false
-        val saved = SavedAppTheme(UUID.randomUUID().toString(), title, base, tokens)
+        val saved = SavedAppTheme(UUID.randomUUID().toString(), title, AppTheme.HIDDIFY, tokens)
         saveThemes(mutableSaved.value + saved, saved)
         return true
     }
@@ -106,16 +103,9 @@ class AppThemeStore private constructor(context: Context) {
     }
 
     private fun applySelection(theme: AppTheme, saved: SavedAppTheme?) {
-        val tokens = saved?.tokens
-        when (theme) {
-            AppTheme.NEON -> NeonLive.tokens = tokens ?: NeonTokens()
-            AppTheme.SOLARIS -> SolarisLive.tokens = tokens ?: SolarisTokens
-            AppTheme.CLASSIC -> Unit
-            AppTheme.HIDDIFY -> Unit
-            AppTheme.VIVID -> Unit
-            AppTheme.AURORA -> Unit
-            AppTheme.ORBITAL -> Unit
-        }
+        // Single design: a dormant saved theme's tokens feed NeonLive only;
+        // paletteFor never reads them, so they have no visual effect.
+        if (saved != null) NeonLive.tokens = saved.tokens
         mutable.value = theme
         mutableSelectedId.value = saved?.id
         UacThemeState.theme = theme
@@ -128,27 +118,17 @@ class AppThemeStore private constructor(context: Context) {
             val item = json.optJSONObject(index) ?: return@mapNotNull null
             val id = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val name = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val base = when (item.optString("base")) {
-                AppTheme.NEON.name -> AppTheme.NEON
-                AppTheme.SOLARIS.name -> AppTheme.SOLARIS
-                else -> return@mapNotNull null
-            }
+            // Any legacy base (NEON / SOLARIS / ...) migrates to the
+            // single design; tokens decode against the neutral defaults.
             val tokens = item.optJSONObject("tokens") ?: return@mapNotNull null
-            SavedAppTheme(id, name, base, ThemeTokenCodec.decode(tokens,
-                if (base == AppTheme.SOLARIS) SolarisTokens else NeonTokens()))
+            SavedAppTheme(id, name, AppTheme.HIDDIFY, ThemeTokenCodec.decode(tokens, NeonTokens()))
         }
     }
 
     private fun read(): AppTheme {
-        // Aurora is the default style; VIVID returns fused with Aurora
-        // ("Aurora Vivid" — Armin's own theme, restored 2026-12-08). Any
-        // other stored value (the retired styles) resolves to Aurora.
-        val stored = prefs.getString(KEY, AppTheme.AURORA.name)
-        return when (stored) {
-            AppTheme.VIVID.name -> AppTheme.VIVID
-            AppTheme.ORBITAL.name -> AppTheme.ORBITAL
-            else -> AppTheme.AURORA
-        }
+        // Single design: any stored value (including every retired style
+        // name) resolves to HIDDIFY.
+        return AppTheme.HIDDIFY
     }
 
     private fun readMode(): ThemeMode {

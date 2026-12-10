@@ -48,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -65,13 +64,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.tipstopnetwork.app.ui.theme.AppTheme
 import com.tipstopnetwork.app.ui.theme.RubikFontFamily
-import com.tipstopnetwork.app.ui.theme.TipsTopBrandColors
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.UacThemeState
-import com.tipstopnetwork.app.ui.theme.styleTokens
-import com.tipstopnetwork.app.ui.theme.neonDp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
@@ -91,31 +85,17 @@ internal fun engineSwitchTransition(): ContentTransform =
         .togetherWith(fadeOut(tween(180, easing = FastOutLinearInEasing)))
 
 internal fun EngineMode.identityAccent(): Color {
-    // HIDDIFY: every engine identity color stays inside the brand-blue
-    // family (distinct sky/blue tints per engine, no multicolor accents).
-    if (com.tipstopnetwork.app.ui.theme.UacThemeState.theme ==
-        com.tipstopnetwork.app.ui.theme.AppTheme.HIDDIFY
-    ) {
-        return when (this) {
-            EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
-            EngineMode.TOR_WEBTUNNEL -> Color(0xFF90CAF9)
-            EngineMode.UAC_POW -> Color(0xFF4FC3F7)
-            EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
-            EngineMode.FALCON -> Color(0xFF40C4FF)
-            EngineMode.FOXY_FIREFOX -> Color(0xFF42A5F5)
-            EngineMode.WIREGUARD -> Color(0xFF2196F3)
-            EngineMode.GEPH -> Color(0xFF29B6F6)
-        }
-    }
+    // Single design: every engine identity color stays inside the
+    // brand-blue family (distinct sky/blue tints per engine).
     return when (this) {
         EngineMode.XRAY_CF -> Color(0xFF7EE4FF)
-        EngineMode.TOR_WEBTUNNEL -> Color(0xFFE0C4FF)
-        EngineMode.UAC_POW -> Color(0xFF6FF6D0)
-        EngineMode.UAC_DIRECT -> Color(0xFFFFC46B)
-        EngineMode.FALCON -> Color(0xFFB388FF)
-        EngineMode.FOXY_FIREFOX -> Color(0xFFFF9A5C)
-        EngineMode.WIREGUARD -> Color(0xFFE85D63)
-        EngineMode.GEPH -> Color(0xFF8FD16A)
+        EngineMode.TOR_WEBTUNNEL -> Color(0xFF90CAF9)
+        EngineMode.UAC_POW -> Color(0xFF4FC3F7)
+        EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
+        EngineMode.FALCON -> Color(0xFF40C4FF)
+        EngineMode.FOXY_FIREFOX -> Color(0xFF42A5F5)
+        EngineMode.WIREGUARD -> Color(0xFF2196F3)
+        EngineMode.GEPH -> Color(0xFF29B6F6)
     }
 }
 
@@ -179,99 +159,60 @@ internal fun EngineSwitchRail(
 ) {
     val active = pending ?: selected
     val visibleModes = EngineMode.entries
-    val tuned = styleTokens()
-    // Non-tuned (Classic/Vivid) rail widened from 46dp: at the old width the selected
-    // engine's name — the only place the rail shows a name — was ellipsized
-    // ("WireGua…"), so the engines could not be told apart by name.
-    val width: Dp = if (tuned != null) neonDp(compact, 46f, 42f, tuned.railWidth) else if (compact) 52.dp else 56.dp
-    val small: Dp = if (tuned != null) neonDp(compact, 38f, 34f, tuned.railItem) else if (compact) 34.dp else 38.dp
-    val big: Dp = if (tuned != null) neonDp(compact, 56f, 50f, tuned.railItemOn) else if (compact) 50.dp else 56.dp
-    val gap = tuned?.railGap?.dp ?: 4.dp
-    val pad = tuned?.railPad?.dp ?: 4.dp
+    // Single design: fixed rail geometry (the old token-tuned widths only
+    // existed for the removed Neon/Solaris themes).
+    val width: Dp = if (compact) 52.dp else 56.dp
+    val small: Dp = if (compact) 34.dp else 38.dp
+    val big: Dp = if (compact) 50.dp else 56.dp
+    val gap = 4.dp
+    val pad = 4.dp
     val activeIndex = visibleModes.indexOf(active).coerceAtLeast(0)
     val spring = spring<Dp>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
     val indicatorY by animateDpAsState((small + gap) * activeIndex, spring, label = "engine-indicator-y")
     val accent by animateColorAsState(
-        tuned?.railSelected ?: active.identityAccent(),
+        active.identityAccent(),
         tween(320),
         label = "engine-indicator-color",
     )
-    val railShape = RoundedCornerShape(percent = tuned?.railCorner ?: 50)
-    // Liquid Glass (TipsTopNetwork): the non-tuned (Classic) rail uses
-    // translucent palette surfaces so it follows the light palette too;
-    // tuned Neon/Solaris token fills are unchanged.
-    // Aurora: the rail becomes true glass (palette glass fill) with a
-    // specular top edge instead of the translucent surface fills.
-    val auroraRail = tuned == null && (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)
-    val railTop = tuned?.railFillTop ?: if (auroraRail) UacColors.GlassFill else UacColors.Surface.copy(alpha = 0.88f)
-    val railBottom = tuned?.railFillBottom ?: if (auroraRail) UacColors.GlassFill else UacColors.BackgroundBottom.copy(alpha = 0.92f)
-    val railEdge = tuned?.railBorderColor ?: if (auroraRail) {
-        Color.White.copy(alpha = if (UacThemeState.palette.light) 0.85f else 0.24f)
-    } else {
-        UacColors.TextPrimary.copy(alpha = 0.28f)
-    }
+    val railShape = RoundedCornerShape(percent = 50)
+    // Premium quiet surface: subtle vertical gradient + gradient border +
+    // one soft shadow. No glow, no blur.
+    val railTop = UacColors.Surface
+    val railBottom = UacColors.BackgroundBottom
+    val railEdge = UacColors.TextPrimary.copy(alpha = 0.14f)
     Box(
         modifier = modifier
-            .then(if (tuned != null && tuned.railAlpha != 1f) Modifier.graphicsLayer { alpha = tuned.railAlpha } else Modifier)
-            .shadow(tuned?.railShadow?.dp ?: 16.dp, railShape, ambientColor = accent.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.4f))
+            .shadow(14.dp, railShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
             .clip(railShape)
             .background(Brush.verticalGradient(listOf(railTop, railBottom)))
             .border(
-                tuned?.railBorder?.dp ?: 1.dp,
-                Brush.verticalGradient(listOf(railEdge, accent.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f))),
+                1.dp,
+                Brush.verticalGradient(listOf(railEdge, UacColors.CardBorder, railEdge)),
                 railShape,
             )
             .padding(pad),
     ) {
-        // sliding indicator
+        // Sliding indicator: soft accent-tinted fill with a thin 3dp
+        // accent bar on its leading edge. Quiet — no glow, no blur.
         Box(
             modifier = Modifier
                 .offset(y = indicatorY)
                 .size(width - pad * 2, big)
-                .drawBehind {
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.10f), Color.Transparent),
-                            center = Offset(size.width / 2f, size.height * 0.38f),
-                            radius = size.maxDimension * 0.75f,
-                        ),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.width / 2f),
-                    )
-                }
                 .clip(RoundedCornerShape(percent = 50))
                 .background(
-                    if (auroraRail) {
-                        // Aurora selected chip: brand-blue tinted glass.
-                        Brush.verticalGradient(
-                            listOf(
-                                TipsTopBrandColors.Blue.copy(alpha = 0.32f),
-                                TipsTopBrandColors.Blue.copy(alpha = 0.14f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.12f)))
-                    },
+                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.10f))),
                 )
-                .then(
-                    if (auroraRail) {
-                        // Aurora selected chip: glowing gradient border
-                        // (brand blue -> violet -> teal).
-                        Modifier.border(
-                            1.dp,
-                            Brush.linearGradient(
-                                listOf(
-                                    TipsTopBrandColors.Blue,
-                                    UacColors.NeonViolet,
-                                    UacColors.NeonCyan,
-                                ),
-                            ),
-                            RoundedCornerShape(percent = 50),
-                        )
-                    } else {
-                        Modifier.border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(percent = 50))
-                    },
-                ),
-        )
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(percent = 50)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 5.dp)
+                    .size(width = 3.dp, height = big * 0.44f)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent),
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
             visibleModes.forEach { mode ->
                 EngineSwitchItem(
@@ -301,12 +242,7 @@ private fun EngineSwitchItem(
     val identity = mode.identityAccent()
     val h by animateDpAsState(height, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), label = "engine-item-h")
     val tint by animateColorAsState(
-        when {
-            selected -> Color.White
-            com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon ->
-                styleTokens()!!.railSelected.copy(alpha = styleTokens()!!.railIdleAlpha)
-            else -> identity.copy(alpha = 0.55f)
-        },
+        if (selected) Color.White else identity.copy(alpha = 0.55f),
         tween(260),
         label = "engine-item-tint",
     )
@@ -347,15 +283,7 @@ private fun EngineSwitchItem(
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier
-                    .size(
-                        if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) {
-                            neonDp(!sel, 22f, 20f, styleTokens()!!.railIcon)
-                        } else if (sel) {
-                            22.dp
-                        } else {
-                            20.dp
-                        },
-                    )
+                    .size(if (sel) 22.dp else 20.dp)
                     .then(if (spinDeg != null) Modifier.graphicsLayer { rotationZ = spinDeg.value } else Modifier),
             )
         }
@@ -369,13 +297,9 @@ private fun EngineSwitchItem(
                 color = Color.White,
                 // Engine names are Latin brand names in every locale, so
                 // Rubik is safe here even in Persian UI.
-                fontFamily = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID)) RubikFontFamily else null,
-                fontSize = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) styleTokens()!!.railLabelSize.sp else 9.5.sp,
-                fontWeight = if (com.tipstopnetwork.app.ui.theme.UacThemeState.isNeon) {
-                    FontWeight(styleTokens()!!.railLabelWeight)
-                } else {
-                    FontWeight.SemiBold
-                },
+                fontFamily = RubikFontFamily,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 modifier = Modifier.padding(top = 2.dp),
             )

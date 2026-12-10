@@ -243,7 +243,7 @@ object SettingsBackup {
         val panelModes = ConnectPanelMode.entries.map { it.name }.toSet()
         val routingNow = AppRoutingPreferences.snapshot(app)
 
-        val theme = bag.choice(THEME, themeNow.name, AppTheme.CLASSIC.name, AppTheme.entries.map { it.name }.toSet(), lower = false)
+        val theme = bag.choice(THEME, themeNow.name, AppTheme.HIDDIFY.name, AppTheme.entries.map { it.name }.toSet(), lower = false)
         val themeMode = bag.choice(THEME_MODE, themeModeNow.name, ThemeMode.DARK.name, ThemeMode.entries.map { it.name }.toSet(), lower = false)
         val language = bag.choice(LANGUAGE, languageNow.name, DrawerLanguage.PERSIAN.name, setOf("PERSIAN", "ENGLISH"), lower = false)
         val engine = bag.engine(ENGINE, engineNow)
@@ -318,7 +318,7 @@ object SettingsBackup {
             else -> guardNow.iranDirect
         }
         return Planned(
-            theme = AppTheme.entries.first { it.name == theme },
+            theme = AppTheme.entries.firstOrNull { it.name == theme } ?: AppTheme.HIDDIFY,
             themeMode = ThemeMode.entries.first { it.name == themeMode },
             language = if (language == "ENGLISH") DrawerLanguage.ENGLISH else DrawerLanguage.PERSIAN,
             engine = engine,
@@ -345,7 +345,7 @@ object SettingsBackup {
     private fun defaults(): Planned {
         val sni = SniMakerController
         return Planned(
-            theme = AppTheme.CLASSIC,
+            theme = AppTheme.HIDDIFY,
             themeMode = ThemeMode.DARK,
             language = DrawerLanguage.PERSIAN,
             engine = EngineMode.UAC_DIRECT,

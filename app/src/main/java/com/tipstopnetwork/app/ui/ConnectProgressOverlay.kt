@@ -89,10 +89,7 @@ import com.tipstopnetwork.app.engine.direct.DirectStatus
 import com.tipstopnetwork.app.engine.wireguard.WgStatusStore
 import com.tipstopnetwork.app.engine.tor.TorFlowState
 import com.tipstopnetwork.app.engine.tor.TorLiveFlow
-import com.tipstopnetwork.app.ui.theme.AppTheme
 import com.tipstopnetwork.app.ui.theme.UacColors
-import com.tipstopnetwork.app.ui.theme.UacThemeState
-import com.tipstopnetwork.app.ui.theme.styleTokens
 import kotlinx.coroutines.delay
 
 enum class ConnectOverlayEngine { TOR, POW, DIRECT, FOXY, WIREGUARD, GEPH, GENERIC }
@@ -101,13 +98,8 @@ private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
 @Composable
 private fun directPanelPaint(primary: Boolean): ConnectPanelPaint {
-    val tokens = styleTokens()
-    val accent = when {
-        tokens == null -> DirectAccent
-        primary -> tokens.gradientStart
-        else -> tokens.gradientEnd
-    }
-    return ConnectPanelPaint(accent, UacColors.Surface.copy(alpha = 0.93f))
+    // Single design: the Direct panel always paints with the engine accent.
+    return ConnectPanelPaint(DirectAccent, UacColors.Surface.copy(alpha = 0.93f))
 }
 
 private fun MiniStepState.color(): Color = when (this) {
@@ -581,8 +573,7 @@ private fun DirectConnectDetails(
             val font = homeLocalizedFont()
             val paint = directPanelPaint(primary = true)
             val accent = paint.border
-            val resultAccent = if ((UacThemeState.theme == AppTheme.CLASSIC ||
-                    UacThemeState.theme == AppTheme.HIDDIFY) && status.phase != DirectPhase.FAILED) {
+            val resultAccent = if (status.phase != DirectPhase.FAILED) {
                 UacColors.ConnectedGreen
             } else {
                 accent

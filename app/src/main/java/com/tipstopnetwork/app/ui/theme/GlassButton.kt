@@ -19,50 +19,31 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * Specular glass border from the Aurora design: a 135°-style linear
- * gradient, brightest at the top edge and fading down (white 24% -> 5% ->
- * 2% on dark; a strong white 85% edge on the light palette). Used by
- * [GlassSurface] and by components that draw their own glass chrome.
+ * Flat border brush for the single Hiddify-5-style design: a solid
+ * [UacColors.CardBorder] (no specular glass gradient anymore). Kept as
+ * a [Brush] because existing components draw their own chrome with it.
  */
 @Composable
 internal fun glassSpecularBorder(): Brush =
-    if (UacThemeState.palette.light) {
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.85f),
-                Color.White.copy(alpha = 0.35f),
-                Color.White.copy(alpha = 0.15f),
-            ),
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.05f),
-                Color.White.copy(alpha = 0.02f),
-            ),
-        )
-    }
+    Brush.linearGradient(listOf(UacColors.CardBorder, UacColors.CardBorder))
 
 /**
- * Frosted-glass panel (Aurora): the palette's translucent [UacColors]
- * glass fill over the aurora background, a 1dp specular border and a
- * soft deep shadow. There is deliberately NO backdrop blur — the aurora
- * blobs behind the panel are already soft radial gradients, so the
- * translucent fill reads as glass at zero per-card GPU cost.
- * [innerGlow] optionally tints the top of the panel (active states).
+ * Flat panel (single design): a solid [UacColors.Surface] fill with a
+ * 1dp [UacColors.CardBorder] border and a soft shadow — no glass, no
+ * blur, no gradient glow. [fill] defaults to the surface color;
+ * [innerGlow] is retained in the signature for caller compatibility
+ * and is no longer rendered.
  */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(32.dp),
-    fill: Color = UacColors.GlassFill,
+    fill: Color = UacColors.Surface,
     innerGlow: Color = Color.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -71,42 +52,23 @@ fun GlassSurface(
     Box(
         modifier = modifier
             .shadow(
-                elevation = 16.dp,
+                elevation = 8.dp,
                 shape = shape,
-                ambientColor = shadowColor.copy(alpha = if (light) 0.10f else 0.45f),
-                spotColor = shadowColor.copy(alpha = if (light) 0.16f else 0.65f),
+                ambientColor = shadowColor.copy(alpha = if (light) 0.08f else 0.35f),
+                spotColor = shadowColor.copy(alpha = if (light) 0.12f else 0.50f),
             )
             .clip(shape)
             .background(fill, shape)
-            .then(
-                if (innerGlow.isSpecified) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(innerGlow, Color.Transparent),
-                        ),
-                        shape,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .border(width = 1.dp, brush = glassSpecularBorder(), shape = shape),
+            .border(width = 1.dp, color = UacColors.CardBorder, shape = shape),
         content = content,
     )
 }
 
 /**
- * Liquid Glass design language (TipsTopNetwork, Phase 2):
- * fully rounded, translucent and glossy controls inspired by iOS Liquid Glass.
- * - Pill shape (50% corner radius)
- * - Semi-transparent gradient fill: brand blue -> cyan, with alpha so the
- *   deep-navy background subtly shows through (no backdrop-blur dependency)
- * - Subtle light gradient border (bright at the top, fading down)
- * - Soft shadow/elevation and white content
- *
- * Reusable pill button for primary actions. The circular home connect disc
- * in HomeComponents.kt applies the same glass treatment inline, because it
- * is a custom Canvas disc rather than a pill button.
+ * Flat pill button (single design): fully rounded, solid
+ * [UacColors.Surface] fill with a 1dp [UacColors.CardBorder] border and
+ * a soft shadow. Replaces the former Liquid Glass gradient treatment;
+ * the name and signatures are kept for existing callers.
  */
 @Composable
 fun TipsTopGlassButton(
@@ -116,39 +78,12 @@ fun TipsTopGlassButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(percent = 50)
-    val aurora = (UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)
-    // Liquid Glass: translucent blue -> cyan gradient fill.
-    val fill = Brush.linearGradient(
-        listOf(
-            TipsTopBrandColors.Blue.copy(alpha = 0.82f),
-            TipsTopBrandColors.Cyan.copy(alpha = 0.82f),
-        ),
-    )
-    // Liquid Glass: light gradient border, brightest at the top edge.
-    val borderBrush = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.55f),
-            TipsTopBrandColors.NodeAccent.copy(alpha = 0.35f),
-            Color.White.copy(alpha = 0.10f),
-        ),
-    )
     Box(
         modifier = modifier
-            .shadow(elevation = 12.dp, shape = shape)
+            .shadow(elevation = 6.dp, shape = shape)
             .clip(shape)
-            // Aurora: true glass fill + specular border instead of the
-            // blue -> cyan gradient fill; other themes are unchanged.
-            .then(
-                if (aurora) {
-                    Modifier
-                        .background(color = UacColors.GlassFill, shape = shape)
-                        .border(width = 1.dp, brush = glassSpecularBorder(), shape = shape)
-                } else {
-                    Modifier
-                        .background(brush = fill, shape = shape)
-                        .border(width = 1.dp, brush = borderBrush, shape = shape)
-                },
-            )
+            .background(color = UacColors.Surface, shape = shape)
+            .border(width = 1.dp, color = UacColors.CardBorder, shape = shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 28.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
@@ -172,9 +107,7 @@ fun TipsTopGlassButton(
     TipsTopGlassButton(onClick = onClick, modifier = modifier, enabled = enabled) {
         Text(
             text = text,
-            // Aurora glass is light in light mode: white text would vanish,
-            // so the label follows the palette text color there.
-            color = if ((UacThemeState.theme == AppTheme.AURORA || UacThemeState.theme == AppTheme.VIVID || UacThemeState.theme == AppTheme.ORBITAL)) UacColors.TextPrimary else Color.White,
+            color = UacColors.TextPrimary,
             fontWeight = FontWeight.SemiBold,
         )
     }
