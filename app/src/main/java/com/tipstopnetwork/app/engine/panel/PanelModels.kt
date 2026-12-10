@@ -39,6 +39,9 @@ data class PanelConfig(
     /** Hash of the subscription URL this config came from (never the URL itself in logs). */
     val sourceKey: String = "",
 ) {
+    /** Pasted by hand on the Panel page (not from a subscription). */
+    val isManual: Boolean get() = sourceKey == PanelStore.MANUAL_SOURCE_KEY
+
     val endpointLabel: String
         get() = when {
             serverHost.isBlank() -> protocol.badge

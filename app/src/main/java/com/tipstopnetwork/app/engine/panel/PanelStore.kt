@@ -146,6 +146,10 @@ class PanelStore private constructor(context: Context) {
         private const val KEY_USAGE = "usage_cache"
         const val MAX_STORED_CONFIGS = 2_000
 
+        /** Source key for configs pasted by hand on the Panel page. They are
+         * not tied to any subscription, so refresh never wipes them. */
+        const val MANUAL_SOURCE_KEY = "manual"
+
         @Volatile private var instance: PanelStore? = null
 
         fun get(context: Context): PanelStore = instance ?: synchronized(this) {

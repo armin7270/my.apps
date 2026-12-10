@@ -194,6 +194,33 @@ fun MainScreen(
     var updateDialogVisible by remember { mutableStateOf(false) }
     var backPromptVisible by remember { mutableStateOf(false) }
     var backPromptConnected by remember { mutableStateOf(false) }
+    // Set when Home routes to Panel/SSH setup because connect was tapped
+    // before that engine was configured; the page shows a hint banner.
+    var panelSetupHint by remember { mutableStateOf(false) }
+    var sshSetupHint by remember { mutableStateOf(false) }
+
+    // Unconfigured Panel/SSH: open the setup page with a hint instead of
+    // failing the connect with a raw service error. Auto mode is exempt —
+    // its race already skips unconfigured engines. Service guards stay.
+    val guardedConnect: () -> Unit = {
+        when {
+            !autoEnabled && engineMode.isPanel &&
+                com.tipstopnetwork.app.engine.panel.PanelStore.get(context)
+                    .snapshot().configs.isEmpty() -> {
+                panelSetupHint = true
+                panelSettingsBack = DrawerDestination.HOME
+                selectedDestination = DrawerDestination.PANEL_SETTINGS
+            }
+            !autoEnabled && engineMode.isSsh &&
+                !com.tipstopnetwork.app.engine.ssh.SshSettingsStore.get(context)
+                    .snapshot().isConfigured -> {
+                sshSetupHint = true
+                sshSettingsBack = DrawerDestination.HOME
+                selectedDestination = DrawerDestination.SSH_SETTINGS
+            }
+            else -> onConnect()
+        }
+    }
 
     suspend fun performUpdateCheck() {
         updateState = UpdateUiState.Checking
@@ -536,9 +563,11 @@ fun MainScreen(
                 )
                 DrawerDestination.PANEL_SETTINGS -> PanelSettingsScreen(
                     onBack = { selectedDestination = panelSettingsBack },
+                    showSetupHint = panelSetupHint,
                 )
                 DrawerDestination.SSH_SETTINGS -> SshSettingsScreen(
                     onBack = { selectedDestination = sshSettingsBack },
+                    showSetupHint = sshSetupHint,
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -560,7 +589,7 @@ fun MainScreen(
                             ConnectionState.CONNECTING -> onDisconnect
                             ConnectionState.DISCONNECTING -> ({})
                             ConnectionState.DISCONNECTED,
-                            ConnectionState.ERROR -> onConnect
+                            ConnectionState.ERROR -> guardedConnect
                         },
                         onMenuClick = openDrawer,
                         onCleanIpClick = { selectedDestination = DrawerDestination.CLEAN_IP },
@@ -629,7 +658,7 @@ fun MainScreen(
                         engineMode.isXray -> ({ connectFlowVisible = true })
                         else -> null
                     },
-                    onRetry = onConnect,
+                    onRetry = guardedConnect,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(WindowInsets.safeDrawing.asPaddingValues())

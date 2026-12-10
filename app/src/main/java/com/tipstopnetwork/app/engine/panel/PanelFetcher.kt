@@ -78,6 +78,8 @@ object PanelFetcher {
                 )
             }
         }
+        // Hand-pasted configs are not subscription-owned: refresh keeps them.
+        nextConfigs += before.configs.filter { it.isManual }
         val deduped = nextConfigs.distinctBy { it.id }.take(PanelStore.MAX_STORED_CONFIGS)
         store.update { state ->
             state.copy(
@@ -113,6 +115,60 @@ object PanelFetcher {
             val configs = state.configs.filter { it.sourceKey != key }
             state.copy(
                 subscriptions = state.subscriptions.filter { it.url != url },
+                configs = configs,
+                selectedId = configs.firstOrNull { it.id == state.selectedId }?.id
+                    ?: configs.firstOrNull()?.id.orEmpty(),
+            )
+        }
+    }
+
+    /**
+     * Imports configs pasted by hand (raw URI lines, a Base64 blob, Xray or
+     * sing-box JSON, WireGuard .conf). Stored under the manual source key so
+     * subscription refresh never wipes them. Returns (added, invalid).
+     * The pasted text itself is never logged — counts only.
+     */
+    fun importManual(context: Context, text: String): Pair<Int, Int> {
+        val parsed = PanelSubscriptionParser.parse(text, PanelStore.MANUAL_SOURCE_KEY)
+        if (parsed.configs.isEmpty()) return 0 to parsed.invalidCount
+        val store = PanelStore.get(context)
+        var added = 0
+        store.update { state ->
+            val known = state.configs.mapTo(hashSetOf()) { it.id }
+            val fresh = parsed.configs.filter { it.id !in known }
+            added = fresh.size
+            val configs = (state.configs + fresh).take(PanelStore.MAX_STORED_CONFIGS)
+            state.copy(
+                configs = configs,
+                selectedId = state.selectedId.ifBlank { configs.firstOrNull()?.id.orEmpty() },
+            )
+        }
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[PANEL] manual import: $added added, ${parsed.invalidCount} skipped",
+        )
+        return added to parsed.invalidCount
+    }
+
+    /** Removes one hand-pasted config (subscription configs are untouched). */
+    fun removeManualConfig(context: Context, configId: String) {
+        val store = PanelStore.get(context)
+        store.update { state ->
+            val configs = state.configs.filterNot { it.id == configId && it.isManual }
+            state.copy(
+                configs = configs,
+                selectedId = configs.firstOrNull { it.id == state.selectedId }?.id
+                    ?: configs.firstOrNull()?.id.orEmpty(),
+            )
+        }
+    }
+
+    /** Removes every hand-pasted config. */
+    fun clearManual(context: Context) {
+        val store = PanelStore.get(context)
+        store.update { state ->
+            val configs = state.configs.filterNot { it.isManual }
+            state.copy(
                 configs = configs,
                 selectedId = configs.firstOrNull { it.id == state.selectedId }?.id
                     ?: configs.firstOrNull()?.id.orEmpty(),

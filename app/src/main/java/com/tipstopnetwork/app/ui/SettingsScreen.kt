@@ -304,19 +304,19 @@ internal fun SettingsScreen(
                             onClick = onServerlessSettingsClick,
                         )
                     }
-                    if (engineMode.isPanel) {
-                        SettingsNavRow(
-                            icon = Icons.Outlined.Tune,
-                            title = homeText("TIP Panel", "پنل"),
-                            summary = homeText(
-                                "Panel subscription configs · VLESS, Trojan, WARP",
-                                "کانفیگ‌های اشتراک پنل · VLESS و Trojan و WARP",
-                            ),
-                            isPersian = isPersian,
-                            showDivider = true,
-                            onClick = onPanelSettingsClick,
-                        )
-                    }
+                    // Panel configs page is always reachable (import/export),
+                    // not only while the Panel engine is selected.
+                    SettingsNavRow(
+                        icon = Icons.Outlined.Link,
+                        title = homeText("Panel configs", "کانفیگ‌های پنل"),
+                        summary = homeText(
+                            "TIP Panel · subscription and hand-imported configs",
+                            "موتور پنل · کانفیگ‌های اشتراک و دستی",
+                        ),
+                        isPersian = isPersian,
+                        showDivider = true,
+                        onClick = onPanelSettingsClick,
+                    )
                     if (engineMode.isSsh) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Key,

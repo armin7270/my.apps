@@ -46,7 +46,7 @@ private val SshAccent = Color(0xFF1565C0)
  * connect and shown here with a reset. Changes apply on the next connect.
  */
 @Composable
-internal fun SshSettingsScreen(onBack: () -> Unit) {
+internal fun SshSettingsScreen(onBack: () -> Unit, showSetupHint: Boolean = false) {
     ToolPageScaffold(
         accent = SshAccent,
         verticalSpacing = PowGap,
@@ -63,12 +63,12 @@ internal fun SshSettingsScreen(onBack: () -> Unit) {
             )
         },
     ) {
-        item { SshSettingsPanel() }
+        item { SshSettingsPanel(showSetupHint = showSetupHint) }
     }
 }
 
 @Composable
-internal fun SshSettingsPanel() {
+internal fun SshSettingsPanel(showSetupHint: Boolean = false) {
     val context = LocalContext.current
     val store = remember(context) { SshSettingsStore.get(context) }
     val s by store.state.collectAsStateWithLifecycle()
@@ -92,6 +92,19 @@ internal fun SshSettingsPanel() {
     PowDirectional {
         Column(verticalArrangement = Arrangement.spacedBy(PowGap)) {
             Column(modifier = Modifier.padding(horizontal = PowPad)) {
+                if (showSetupHint && !s.isConfigured) {
+                    PowHint(
+                        homeText(
+                            "SSH needs your server first: fill in host, username " +
+                                "and a password or private key below, save, then " +
+                                "connect from Home.",
+                            "SSH اول به سرور شما نیاز دارد: پایین آدرس سرور، نام " +
+                                "کاربری و گذرواژه یا کلید خصوصی را وارد کنید، ذخیره " +
+                                "کنید و بعد از خانه وصل شوید.",
+                        ),
+                        color = androidx.compose.ui.graphics.Color(0xFFF59E0B),
+                    )
+                }
                 PowHint(
                     homeText(
                         "TIP SSH tunnels through an SSH server you control — you need " +

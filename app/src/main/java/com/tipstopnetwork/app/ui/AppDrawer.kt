@@ -59,6 +59,7 @@ import com.tipstopnetwork.app.engine.EngineModeStore
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.ui.res.painterResource
 import com.tipstopnetwork.app.R
@@ -143,7 +144,9 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
     DrawerDestination.SERVERLESS_SETTINGS -> mode.isServerless
-    DrawerDestination.PANEL_SETTINGS -> mode.isPanel
+    // Panel configs is a first-class page (import/export), reachable from
+    // every engine — Armin could not find it when it only showed in Panel mode.
+    DrawerDestination.PANEL_SETTINGS -> true
     DrawerDestination.SSH_SETTINGS -> mode.isSsh
     DrawerDestination.CONFIGS -> !mode.isDirect && !mode.isGeph && !mode.isServerless && !mode.isPanel && !mode.isSsh
     else -> true
@@ -164,6 +167,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
         add(DrawerItem(DrawerDestination.ROUTE_SPEED_TEST, "Route Speed Test", Icons.Outlined.Speed))
     }
+    add(DrawerItem(DrawerDestination.PANEL_SETTINGS, "Panel configs", Icons.Outlined.Link))
     add(DrawerItem(DrawerDestination.LIVE_LOGS, "Logs", Icons.AutoMirrored.Outlined.ListAlt))
     add(DrawerItem(DrawerDestination.GAME_DNS, "Game DNS", Icons.Outlined.Gamepad))
     add(DrawerItem(DrawerDestination.CLEAN_IP, "Clean IP Scanner", Icons.Outlined.Search))
@@ -176,7 +180,8 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
         mode.isServerless -> add(DrawerItem(DrawerDestination.SERVERLESS_SETTINGS, "Serverless settings", Icons.Outlined.Tune))
-        mode.isPanel -> add(DrawerItem(DrawerDestination.PANEL_SETTINGS, "Panel settings", Icons.Outlined.Tune))
+        // Panel mode: the always-visible Panel configs entry above is its page.
+        mode.isPanel -> Unit
         mode.isSsh -> add(DrawerItem(DrawerDestination.SSH_SETTINGS, "SSH settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
@@ -624,7 +629,7 @@ private fun DrawerNavItem(
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
                         DrawerDestination.SERVERLESS_SETTINGS -> "تنظیمات سرورلس"
-                        DrawerDestination.PANEL_SETTINGS -> "تنظیمات پنل"
+                        DrawerDestination.PANEL_SETTINGS -> "کانفیگ‌های پنل"
                         DrawerDestination.SSH_SETTINGS -> "تنظیمات SSH"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
