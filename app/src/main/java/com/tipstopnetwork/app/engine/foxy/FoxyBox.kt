@@ -161,6 +161,7 @@ internal object FoxyBoxConfig {
         directDomains: List<String>,
         iranRuleSetPath: String? = null,
         antiFilter: AntiFilterMethod = AntiFilterMethod.PLAIN,
+        detourSocksPort: Int? = null,
     ): String {
         require(version in 1..3) { "HTTP version must be 1, 2 or 3" }
         require(proxyPass.isNotBlank() && proxyPass.none { it == '\r' || it == '\n' }) { "Invalid proxy pass" }
@@ -202,6 +203,13 @@ internal object FoxyBoxConfig {
             .put("dynamic_bearer_token", false)
             .put("headers", JSONObject().put("Proxy-Authorization", "Bearer $proxyPass"))
             .put("tls", tls)
+        if (detourSocksPort != null) {
+            // Relay mode ("Foxy over Direct"): the edge connection is dialled
+            // through the already-working Direct Aether session (SOCKS on
+            // 127.0.0.1:detourSocksPort), so an ISP that blocks Fastly IPs
+            // never sees this traffic — it exits via Cloudflare WARP.
+            proxy.put("detour", "detour-out")
+        }
         if (edgeAddress == null) proxy.put("domain_resolver", "local")
         if (version == 2) {
             proxy.put("max_concurrent_streams", 100)
@@ -210,9 +218,18 @@ internal object FoxyBoxConfig {
             proxy.put("idle_timeout", "30s")
             proxy.put("keep_alive_period", "15s")
         }
-        root.put("outbounds", JSONArray()
+        val outbounds = JSONArray()
             .put(proxy)
-            .put(JSONObject().put("type", "direct").put("tag", "direct-out")))
+            .put(JSONObject().put("type", "direct").put("tag", "direct-out"))
+        if (detourSocksPort != null) {
+            outbounds.put(JSONObject()
+                .put("type", "socks")
+                .put("tag", "detour-out")
+                .put("server", "127.0.0.1")
+                .put("server_port", detourSocksPort)
+                .put("version", "5"))
+        }
+        root.put("outbounds", outbounds)
 
         val rules = JSONArray()
         rules.put(JSONObject().put("ip_is_private", true).put("outbound", "direct-out"))

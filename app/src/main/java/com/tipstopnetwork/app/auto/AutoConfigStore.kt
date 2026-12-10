@@ -21,6 +21,15 @@ class AutoConfigStore(context: Context) {
         saveRanking(networkKey, change(ranking(networkKey)))
     }
 
+    /** User-pinned Auto server (chosen from the Auto server list); tried first. */
+    fun pinnedUri(): String? = prefs.getString("pinned:auto", null)?.takeIf { it.isNotBlank() }
+
+    fun setPinnedUri(uri: String?) {
+        prefs.edit().apply {
+            if (uri.isNullOrBlank()) remove("pinned:auto") else putString("pinned:auto", uri)
+        }.apply()
+    }
+
     fun dpi(networkKey: String, now: Long = System.currentTimeMillis()): DpiType? {
         val raw = prefs.getString("dpi:$networkKey", null) ?: return null
         val at = raw.substringAfter('|', "").toLongOrNull() ?: return null

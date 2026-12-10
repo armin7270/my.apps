@@ -47,11 +47,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -529,6 +533,22 @@ internal fun HomeConfigsDialog(
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
     val firstRowFocus = remember { FocusRequester() }
+    // Auto (Patterniha) live server list: the free Xray engine's real
+    // endpoints, so the user can see the servers and pin one (location
+    // choice) instead of staring at a single "Auto" row.
+    val dialogContext = LocalContext.current
+    val autoStore = remember { com.tipstopnetwork.app.auto.AutoConfigStore(dialogContext) }
+    var autoCandidates by remember { mutableStateOf<List<com.tipstopnetwork.app.auto.AutoCandidate>>(emptyList()) }
+    var autoPinned by remember { mutableStateOf<String?>(null) }
+    var autoRefreshing by remember { mutableStateOf(false) }
+    val autoScope = rememberCoroutineScope()
+    LaunchedEffect(visible) {
+        if (visible) {
+            autoPinned = autoStore.pinnedUri()
+            autoCandidates = autoStore.cachedList()
+                ?.let { com.tipstopnetwork.app.auto.PatternihaList.parse(it) }.orEmpty()
+        }
+    }
     AnimatedHomeMetricDialog(
         visible = visible,
         title = homeText("Configurations", "کانفیگ‌ها"),
@@ -561,6 +581,87 @@ internal fun HomeConfigsDialog(
                     onClick = { onSelect(profile) },
                     modifier = if (index == 0) Modifier.focusRequester(firstRowFocus) else Modifier,
                 )
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Public, null, tint = DialogBlue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        homeText("Auto servers", "سرورهای خودکار"),
+                        color = UacColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                        fontFamily = localizedFont,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (autoRefreshing) homeText("Fetching…", "در حال دریافت…") else "${autoCandidates.size}",
+                        color = UacColors.TextSecondary, fontSize = 11.sp, fontFamily = localizedFont,
+                    )
+                    IconButton(
+                        onClick = {
+                            if (!autoRefreshing) {
+                                autoRefreshing = true
+                                autoScope.launch {
+                                    val res = runCatching {
+                                        com.tipstopnetwork.app.auto.PatternihaFetcher(autoStore, null).load()
+                                    }.getOrNull()
+                                    if (res != null) {
+                                        autoCandidates = com.tipstopnetwork.app.auto.PatternihaList.parse(res.text)
+                                    }
+                                    autoRefreshing = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+            if (autoCandidates.isEmpty()) {
+                item {
+                    Text(
+                        homeText(
+                            "The free server list has not been fetched yet — tap refresh.",
+                            "لیست سرورهای رایگان هنوز دریافت نشده — دکمه به‌روزرسانی را بزنید.",
+                        ),
+                        color = UacColors.TextSecondary, fontSize = 11.5.sp, fontFamily = localizedFont,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            items(autoCandidates.take(80), key = { it.uri }) { candidate ->
+                val pinned = candidate.uri == autoPinned
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (pinned) DialogBlue.copy(alpha = 0.14f) else DialogInnerSurface)
+                        .border(1.dp, if (pinned) DialogBlue.copy(alpha = 0.65f) else DialogBorder.copy(alpha = 0.5f), RoundedCornerShape(13.dp))
+                        .clickable {
+                            autoStore.setPinnedUri(if (pinned) null else candidate.uri)
+                            autoPinned = autoStore.pinnedUri()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            com.tipstopnetwork.app.auto.PatternihaList.displayName(candidate.uri),
+                            color = UacColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                            fontFamily = localizedFont, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "${candidate.address} · ${candidate.variant.name}" + if (candidate.cleanIp) " · Clean IP" else "",
+                            color = UacColors.TextSecondary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (pinned) {
+                        Icon(Icons.Outlined.Check, null, tint = DialogBlue, modifier = Modifier.size(19.dp))
+                    }
+                }
             }
         }
         Spacer(Modifier.height(7.dp))

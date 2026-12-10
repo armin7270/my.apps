@@ -261,7 +261,29 @@ internal fun ConnectProgressOverlay(
             }
             ConnectOverlayEngine.GENERIC -> {
                 val auto by AutoBootstrapStore.snapshot.collectAsStateWithLifecycle()
-                if (auto.active) {
+                val flow by com.tipstopnetwork.app.auto.XrayLiveFlow.snapshot.collectAsStateWithLifecycle()
+                if (!auto.active && flow.startedAt > 0L && flow.endedAt == 0L) {
+                    // Xray live path (same presentation as Tor/Direct): the
+                    // running stage, its facts and the overall percent come
+                    // from XrayLiveFlow, which the service feeds in real time.
+                    val elapsed = (System.currentTimeMillis() - flow.startedAt).coerceAtLeast(0L)
+                    val steps = ConnectProgressModel.genericSteps(
+                        connected = mode == OverlayMode.SUCCESS,
+                        elapsedMs = elapsed,
+                    )
+                    val runningStage = flow.stages.values.lastOrNull {
+                        it.state == com.tipstopnetwork.app.auto.XrayFlowState.RUNNING
+                    }
+                    val detail = when {
+                        mode == OverlayMode.FAILED -> flow.stages.values.lastOrNull {
+                            it.state == com.tipstopnetwork.app.auto.XrayFlowState.FAILED
+                        }?.detail.orEmpty()
+                        flow.percent in 1..99 -> homeLtr("${flow.percent}%") + "  " +
+                            flow.phaseText.ifBlank { runningStage?.detail.orEmpty() }
+                        else -> runningStage?.detail.orEmpty()
+                    }
+                    OverlayData(steps, detail, flow.startedAt)
+                } else if (auto.active) {
                     val steps = ConnectProgressModel.autoSteps(auto)
                     val focused = steps.getOrNull(ConnectProgressModel.focusIndex(steps))?.detail.orEmpty()
                     val detail = if (mode == OverlayMode.FAILED && auto.error.isNotBlank()) auto.error else focused
@@ -480,6 +502,18 @@ internal fun ConnectProgressOverlay(
                 fontSize = 11.sp, fontFamily = font, maxLines = if (mode == OverlayMode.FAILED) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (onOpenDetails != null && mode == OverlayMode.CONNECTING) {
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    homeText("Connection details", "جزئیات اتصال"),
+                    color = UacColors.ConnectingCyan, fontSize = 11.5.sp, fontFamily = font,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenDetails() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
             if (mode == OverlayMode.FAILED && onRetry != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(

@@ -2,6 +2,8 @@ package com.tipstopnetwork.app.engine.foxy
 
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import com.tipstopnetwork.app.engine.direct.DirectEngineStore
+import com.tipstopnetwork.app.engine.direct.DirectWireGuard
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
@@ -48,6 +50,8 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
     @Volatile private var scope = newScope()
     @Volatile private var tun: ParcelFileDescriptor? = null
     @Volatile private var session: Session? = null
+    /** "Foxy over Direct" relay carrier, only when this session needed it. */
+    @Volatile private var relayCarrier: DirectWireGuard? = null
 
     private data class Session(
         val candidate: ProxyCandidate,
@@ -59,6 +63,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         val paused: Boolean = false,
         val iranRuleSet: String? = null,
         val antiFilter: AntiFilterMethod = AntiFilterMethod.PLAIN,
+        val detourPort: Int? = null,
     )
 
     private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -146,6 +151,16 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
             runCatching { box.stop() }
             AppLogger.i(TAG, "anti-filter ${step.method.id}: no usable path")
         }
+        if (winner == null) {
+            // Plan B — "Foxy over Direct": every direct path to Fastly is dead
+            // on this network (ISP-level block). Bring up the Direct Aether
+            // carrier, which connects fine, and dial the Mozilla edges
+            // through it; the traffic exits via Cloudflare WARP instead.
+            winner = runCatching {
+                tryRelay(ranked, usable, versions, pass, port, proxyMode, iranRuleSet, netKey, tried)
+            }.onFailure { AppLogger.i(TAG, "relay attempt failed: ${it.message}") }.getOrNull()
+            if (winner != null) winnerMethod = AntiFilterMethod.PLAIN
+        }
         if (winner == null && usable.isEmpty()) {
             throw FoxyUnusableException("No Mozilla edge server answered (TCP, TLS or QUIC) and no clean edge address was found")
         }
@@ -217,6 +232,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         netKey: String,
         tried: MutableList<FoxyPathResult>,
         offset: Int = 0,
+        detourPort: Int? = null,
     ): Session? {
         // Two TLS-reachable edges when there are any; edges whose TLS handshake was reset only
         // get a third slot (FoxyPathPlan).
@@ -240,7 +256,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
                     server = candidate.host,
                     countryCode = candidate.countryCode,
                 )
-                val attempt = Session(candidate, ping.address, version, pass, port, proxyMode, iranRuleSet = iranRuleSet, antiFilter = method)
+                val attempt = Session(candidate, ping.address, version, pass, port, proxyMode, iranRuleSet = iranRuleSet, antiFilter = method, detourPort = detourPort)
                 val result = tryPath(attempt)
                 tried += result
                 FoxyStatusStore.update { it.copy(tried = tried.toList()) }
@@ -252,13 +268,50 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
             }
             val best = perServer.maxByOrNull { it.second.bytesPerSecond ?: 0L }
             if (best != null) {
-                return Session(candidate, ping.address, best.first, pass, port, proxyMode, iranRuleSet = iranRuleSet, antiFilter = method)
+                return Session(candidate, ping.address, best.first, pass, port, proxyMode, iranRuleSet = iranRuleSet, antiFilter = method, detourPort = detourPort)
             }
             if (method == AntiFilterMethod.CLEAN_IP && ping.address != null) {
                 FoxyAntiFilterStore.get(app).update { it.withoutIp(netKey, ping.address) }
             }
         }
         return null
+    }
+
+    /**
+     * Plan B — "Foxy over Direct": start the Direct Aether carrier (which
+     * connects on networks where Fastly is blocked) and retry the plain
+     * Mozilla paths with the box detoured through the carrier's SOCKS port.
+     * The winning session keeps the detour; [relayCarrier] is stopped by
+     * [stopInternal] when the session ends.
+     */
+    private suspend fun tryRelay(
+        ranked: List<Pair<ProxyCandidate, FoxyPingResult>>,
+        usable: List<Pair<ProxyCandidate, FoxyPingResult>>,
+        versions: List<Int>,
+        pass: ProxyPass,
+        port: Int,
+        proxyMode: Boolean,
+        iranRuleSet: String?,
+        netKey: String,
+        tried: MutableList<FoxyPathResult>,
+    ): Session? {
+        publish(FoxyPhase.TESTING, "تلاش از مسیر رله دایرکت")
+        val carrier = DirectWireGuard(service)
+        val directSettings = DirectEngineStore.get(service).snapshot()
+        val carrierPort = runCatching { carrier.start(directSettings, null) }
+            .onFailure { AppLogger.i(TAG, "relay carrier did not start: ${it.message}") }
+            .getOrNull() ?: return null
+        relayCarrier = carrier
+        AppLogger.i(TAG, "relay carrier ready on 127.0.0.1:$carrierPort — retrying Mozilla edges through Direct")
+        val found = tryMethod(
+            AntiFilterMethod.PLAIN, ranked, usable, versions, pass, port,
+            proxyMode, iranRuleSet, netKey, tried, offset = 0, detourPort = carrierPort,
+        )
+        if (found == null) {
+            runCatching { carrier.stop() }
+            if (relayCarrier === carrier) relayCarrier = null
+        }
+        return found
     }
 
     /**
@@ -299,6 +352,7 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
             directDomains = runCatching { DirectDomainWhitelist.snapshotOrEmpty() }.getOrDefault(emptyList()),
             iranRuleSetPath = target.iranRuleSet,
             antiFilter = target.antiFilter,
+            detourSocksPort = target.detourPort,
         )
         activeVersion = 0
         activeTarget = null
@@ -439,6 +493,8 @@ internal class FoxyConnectionCoordinator(private val service: VpnService) {
         tun?.let { runCatching { it.close() } }
         tun = null
         runCatching { box.stop() }
+        relayCarrier?.let { carrier -> runCatching { carrier.stop() } }
+        relayCarrier = null
     }
 
     private fun publish(

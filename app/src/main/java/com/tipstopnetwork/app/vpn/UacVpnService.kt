@@ -1243,7 +1243,16 @@ class UacVpnService : VpnService() {
             return false
         }
 
-        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri).filter { it != failedUri }
+        // A user-pinned Auto server (picked from the server list) goes first;
+        // the rest of the ranking still applies as failover.
+        val pinnedAuto = autoBootstrapper.store.pinnedUri()
+        fun List<String>.pinnedFirst(): List<String> {
+            val p = pinnedAuto ?: return this
+            return if (p in this) listOf(p) + filter { it != p } else this
+        }
+        if (pinnedAuto != null) AppLogRepository.info(LogSource.ADAPTIVE, "AUTO pinned server preferred: ${pinnedAuto.take(60)}")
+
+        val cached = autoBootstrapper.healthy(snapshot).map(AutoRankedEntry::uri).filter { it != failedUri }.pinnedFirst()
         if (cached.isNotEmpty()) {
             AppLogRepository.info(LogSource.ADAPTIVE, "AUTO using ${cached.size} cached configs for this network")
             listOf(AutoStage.OPERATOR, AutoStage.LIST, AutoStage.CLEAN_IP, AutoStage.TEST).forEach {
@@ -1262,6 +1271,7 @@ class UacVpnService : VpnService() {
         val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns)
             .map(AutoRankedEntry::uri)
             .filter { it != failedUri }
+            .pinnedFirst()
         if (ranked.isNotEmpty() && tryEntries(ranked.take(AUTO_FAILOVER_TRIES))) return
         if (AutoBootstrapStore.snapshot.value.error.isBlank()) {
             AutoBootstrapStore.fail("اتصال به کانفیگ‌های تست‌شده ناموفق بود؛ دوباره تلاش کنید یا کانفیگ خودتان را وارد کنید")
