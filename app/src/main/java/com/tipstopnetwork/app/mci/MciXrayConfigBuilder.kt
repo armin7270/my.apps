@@ -2,6 +2,7 @@ package com.tipstopnetwork.app.mci
 
 import com.tipstopnetwork.app.ai.AiRoutePlan
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.profiles.ProfileNetworks
@@ -69,6 +70,14 @@ internal object MciXrayConfigBuilder {
         val cleanHop = aiRoute?.takeIf { aiOutbound != null }
 
         val whitelistHosts = DirectDomainWhitelist.snapshotOrEmpty()
+        // Chain Proxy exit (BPB-VPN): dialed through probe-proxy, the outbound
+        // final user traffic uses; pause stays all-direct. Null when off.
+        val chainPlan = ChainProxy.snapshot()
+        val chainOutbound = if (VpnPauseStore.isPaused()) {
+            null
+        } else {
+            chainPlan.outboundJson("probe-proxy")
+        }
         val outbounds = buildList {
             add(
                 proxyOutbound(
@@ -83,6 +92,7 @@ internal object MciXrayConfigBuilder {
                 ),
             )
             add(proxyOutbound("probe-proxy", identity, edge, s, nativeTun, runtimeOptions, false, bpbSettings))
+            chainOutbound?.let(::add)
             aiOutbound?.let(::add)
             add("""{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"action":"hijack"}]}}""")
             add("""{"tag":"block","protocol":"blackhole","settings":{}}""")
@@ -139,7 +149,12 @@ internal object MciXrayConfigBuilder {
                 add("""{"type":"field","inboundTag":$dnsInbounds,"domain":[$domains],"outboundTag":"ai-out"}""")
             }
             val finalInbounds = if (nativeTun) """["socks-in","tun-in"]""" else acceptedInbounds
-            add("""{"type":"field","inboundTag":$finalInbounds,"network":"tcp,udp","outboundTag":"probe-proxy"}""")
+            val chainRules = BpbXrayConfig.chainFinalRulesJson(chainPlan, finalInbounds, "probe-proxy")
+            if (chainRules.isNotEmpty() && chainOutbound != null) {
+                addAll(chainRules)
+            } else {
+                add("""{"type":"field","inboundTag":$finalInbounds,"network":"tcp,udp","outboundTag":"probe-proxy"}""")
+            }
         }.joinToString(",\n")
 
         val rootExtras = if (nativeTun) {
@@ -178,6 +193,9 @@ internal object MciXrayConfigBuilder {
         val dialDns = dialHostDns(buildList {
             add(edge.address)
             cleanHop?.edge?.address?.let(::add)
+            // The chain server name resolves on the phone too: its dial goes
+            // through the tunnel, but name resolution must not depend on it.
+            if (chainOutbound != null) add(chainPlan.host)
         })
         // Iranian names resolve with the phone's own resolver (Xray is outside the VPN) so they get
         // Iranian CDN answers for the direct route; everything else uses DoH through the tunnel.

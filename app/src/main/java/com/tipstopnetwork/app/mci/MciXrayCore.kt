@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
@@ -46,6 +47,7 @@ class MciXrayCore(
         stopLocked()
         // Before buildConfig: the builder reads the cached block plan.
         BlockLists.refresh(context)
+        ChainProxy.refresh(context)
         startLocked(
             label = "${edge.role} route",
             configName = "xray-mci-${settings.socksPort}.json",
@@ -87,6 +89,7 @@ class MciXrayCore(
         DomesticDirect.ensure(context)
         DomesticDirect.applyEnabled(com.tipstopnetwork.app.settings.NetworkGuardStore.get(context).snapshot().iranDirect)
         BlockLists.refresh(context)
+        ChainProxy.refresh(context)
         val configStarted = SystemClock.elapsedRealtime()
         val config = File(context.filesDir, configName).apply {
             writeText(configText, Charsets.UTF_8)

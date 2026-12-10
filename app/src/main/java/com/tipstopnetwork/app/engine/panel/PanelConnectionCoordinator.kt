@@ -4,6 +4,7 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
 import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
@@ -242,6 +243,7 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
 
     private fun writeConfig(s: AdvancedSettingsData, panelConfig: PanelConfig) {
         BlockLists.refresh(app)
+        ChainProxy.refresh(app)
         val iranDirect = NetworkGuardStore.get(app).snapshot().iranDirect
         val config = PanelXrayConfig.build(
             config = panelConfig,

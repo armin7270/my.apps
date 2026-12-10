@@ -173,6 +173,26 @@ object BpbXrayConfig {
         return """{"tag":"$BLOCK_DNS_TAG","address":"1.1.1.1","domains":[$domains],"timeoutMs":1000,"skipFallback":true,"finalQuery":true},"""
     }
 
+    /**
+     * Final user-traffic rules when a Chain Proxy exit is active: TCP always
+     * leaves via `chain-exit`; UDP too, except HTTP chains (TCP-only), whose
+     * UDP stays on the engine's [mainTag] outbound instead of being dropped.
+     * Empty when the chain is off — callers then emit their usual final rule.
+     * [inboundTagJson] e.g. `["socks-in","tun-in"]`.
+     */
+    fun chainFinalRulesJson(
+        plan: ChainPlan,
+        inboundTagJson: String,
+        mainTag: String,
+    ): List<String> {
+        if (!plan.isActive) return emptyList()
+        val udpTag = if (plan.supportsUdp) ChainPlan.TAG else mainTag
+        return listOf(
+            """{"type":"field","inboundTag":$inboundTagJson,"network":"tcp","outboundTag":"${ChainPlan.TAG}"}""",
+            """{"type":"field","inboundTag":$inboundTagJson,"network":"udp","outboundTag":"$udpTag"}""",
+        )
+    }
+
     private fun q(value: String): String = value
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")

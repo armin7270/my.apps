@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.panel
 
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.mci.IranDirectRules
@@ -38,8 +39,11 @@ internal object PanelXrayConfig {
         val s = advanced.validated()
         val ipStrategy = if (s.ipv4Only) "ForceIPv4" else "ForceIP"
         val proxyOutbound = prepareOutbound(config, bpbSettings)
-        val outbounds = listOf(
+        // Chain Proxy exit: dialed through the panel config; pause stays direct.
+        val chainOutbound = if (paused) null else ChainProxy.snapshot().outboundJson(TAG_PROXY)
+        val outbounds = listOfNotNull(
             proxyOutbound,
+            chainOutbound,
             """{"tag":"$TAG_DIRECT","protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"domainStrategy":"$ipStrategy"}}}""",
             """{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"qType":"1,28","action":"hijack"},{"action":"return","rCode":0}]}}""",
             """{"tag":"block","protocol":"blackhole","settings":{}}""",
@@ -77,7 +81,14 @@ internal object PanelXrayConfig {
                     add("""{"type":"field","inboundTag":["socks-in"],"network":"udp","protocol":["quic"],"outboundTag":"block"}""")
                     add("""{"type":"field","inboundTag":["socks-in"],"network":"udp","port":"443","outboundTag":"block"}""")
                 }
-                add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_PROXY"}""")
+                val chainRules = BpbXrayConfig.chainFinalRulesJson(
+                    ChainProxy.snapshot(), """["socks-in"]""", TAG_PROXY,
+                )
+                if (chainRules.isNotEmpty() && chainOutbound != null) {
+                    addAll(chainRules)
+                } else {
+                    add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_PROXY"}""")
+                }
             }
         }.joinToString(",\n")
 

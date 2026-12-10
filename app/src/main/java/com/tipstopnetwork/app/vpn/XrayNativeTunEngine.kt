@@ -10,6 +10,7 @@ import com.tipstopnetwork.app.mci.GeoAssets
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.ai.AiRoutePlan
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
 import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
 import com.tipstopnetwork.app.mci.MciEdge
@@ -75,6 +76,7 @@ class XrayNativeTunEngine(private val context: VpnService) {
             // inside the generated config. All off by default.
             val bpbSettings = BpbSettingsStore.get(context).snapshot()
             BlockLists.refresh(context)
+        ChainProxy.refresh(context)
             UdpNoiseMaker.sendBurst(bpbSettings, edge.address, edge.port) { socket ->
                 context.protect(socket)
             }
@@ -152,6 +154,7 @@ class XrayNativeTunEngine(private val context: VpnService) {
         val port = socksTunPort
         val bpbSettings = BpbSettingsStore.get(context).snapshot()
         BlockLists.refresh(context)
+        ChainProxy.refresh(context)
         val configJson = MciNativeXrayConfig.build(edge, settings, profile, runtimeOptions, aiRoute, port, bpbSettings)
         val paused = com.tipstopnetwork.app.vpn.VpnPauseStore.isPaused()
         val dnsQueryDirect = configJson.contains("\"inboundTag\":[\"dns-query\"],\"outboundTag\":\"direct\"")

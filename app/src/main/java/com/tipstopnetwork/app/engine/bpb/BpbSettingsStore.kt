@@ -39,6 +39,8 @@ class BpbSettingsStore private constructor(context: Context) {
             .putBoolean("block_ads", v.blockAds)
             .putBoolean("block_malware", v.blockMalware)
             .putBoolean("block_phishing", v.blockPhishing)
+            .putBoolean("chain_enabled", v.chainEnabled)
+            .putString("chain_uri", v.chainUri)
             .apply()
         mutable.value = v
         return v
@@ -79,6 +81,8 @@ class BpbSettingsStore private constructor(context: Context) {
             blockAds = b("block_ads", d.blockAds),
             blockMalware = b("block_malware", d.blockMalware),
             blockPhishing = b("block_phishing", d.blockPhishing),
+            chainEnabled = b("chain_enabled", d.chainEnabled),
+            chainUri = s("chain_uri", d.chainUri),
         ).validated()
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Shield
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbRange
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
@@ -246,6 +248,135 @@ internal fun BpbSettingsPanel() {
                             },
                         )
                     }
+                }
+            }
+
+            PowCard {
+                PowSwitchRow(
+                    icon = Icons.Outlined.Hub,
+                    title = homeText("Chain Proxy exit", "خروجی زنجیره‌ای (Chain Proxy)"),
+                    subtitle = homeText(
+                        "A second proxy dialed through the tunnel; its server becomes your exit.",
+                        "یک پروکسی دوم که از داخل تونل وصل می‌شود و سرورش خروجی شما می‌شود.",
+                    ),
+                    checked = s.chainEnabled,
+                    accent = accent,
+                    onCheckedChange = { v -> save { it.copy(chainEnabled = v) } },
+                )
+                if (s.chainEnabled) {
+                    PowRowDivider()
+                    BpbChainBody(s = s, accent = accent, save = ::save)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Chain Proxy link entry. A saved link is shown masked (protocol + host:port
+ * only — credentials never render); editing replaces it after validation.
+ */
+@Composable
+private fun BpbChainBody(
+    s: BpbSettings,
+    accent: Color,
+    save: ((BpbSettings) -> BpbSettings) -> Unit,
+) {
+    var editing by remember { mutableStateOf(s.chainUri.isBlank()) }
+    var text by remember { mutableStateOf("") }
+    val savedPlan = remember(s.chainUri) {
+        s.chainUri.takeIf { it.isNotBlank() }?.let { ChainProxy.parse(it) }
+    }
+    val draftPlan = remember(text) {
+        text.trim().takeIf { it.isNotEmpty() }?.let { ChainProxy.parse(it) }
+    }
+    Column(
+        modifier = Modifier.padding(horizontal = PowPad, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PowHint(
+            homeText(
+                "Applies on the next connect in the Xray, TIP Panel and TIP Serverless engines (not TIP Direct, TIP PoW, Tor or Geph). Iranian sites, sanction bypass and Block keep priority. With Serverless the exit IP becomes the chain server's instead of your own.",
+                "از اتصال بعدی در موتورهای Xray و TIP Panel و TIP Serverless اعمال می‌شود (نه TIP Direct و TIP PoW و Tor و Geph). سایت‌های ایرانی، دور زدن تحریم و مسدودسازی اولویت دارند. با Serverless آی‌پی خروجی به‌جای آی‌پی خودتان، آی‌پی سرور زنجیره می‌شود.",
+            ),
+        )
+        if (!editing && savedPlan != null) {
+            Text(
+                homeLtr("${savedPlan.protocolLabel} · ${savedPlan.endpointLabel}"),
+                color = UacColors.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { editing = true; text = "" }) {
+                    Text(homeText("Replace link", "جایگزینی لینک"), color = accent)
+                }
+                TextButton(
+                    onClick = { save { it.copy(chainUri = "") }; editing = true },
+                ) {
+                    Text(
+                        homeText("Clear", "پاک کردن"),
+                        color = Color(0xFFFF7A88),
+                    )
+                }
+            }
+        } else {
+            if (!editing && s.chainUri.isNotBlank()) {
+                PowHint(
+                    homeText(
+                        "The saved chain link could not be read — paste a new one.",
+                        "لینک زنجیرهٔ ذخیره‌شده خوانده نشد — یک لینک تازه بچسبانید.",
+                    ),
+                )
+            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                label = {
+                    Text(
+                        homeText(
+                            "Chain link (vless / trojan / vmess / ss / wireguard / socks / http)",
+                            "لینک زنجیره (vless / trojan / vmess / ss / wireguard / socks / http)",
+                        ),
+                        fontSize = 11.sp,
+                    )
+                },
+                singleLine = true,
+                isError = text.isNotEmpty() && draftPlan == null,
+                colors = bpbFieldColors(accent),
+            )
+            if (text.isNotEmpty() && draftPlan == null) {
+                PowHint(
+                    homeText(
+                        "This link could not be read. Check it and try again.",
+                        "این لینک خوانده نشد. بررسی‌اش کنید و دوباره تلاش کنید.",
+                    ),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (savedPlan != null) {
+                    TextButton(onClick = { editing = false; text = "" }) {
+                        Text(homeText("Cancel", "لغو"), color = accent)
+                    }
+                }
+                TextButton(
+                    enabled = draftPlan != null,
+                    onClick = {
+                        save { it.copy(chainUri = text.trim()) }
+                        editing = false
+                        text = ""
+                    },
+                ) {
+                    Text(homeText("Apply chain link", "اعمال لینک زنجیره"), color = accent)
                 }
             }
         }

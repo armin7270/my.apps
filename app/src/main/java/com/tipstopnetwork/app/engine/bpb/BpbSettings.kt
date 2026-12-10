@@ -100,6 +100,12 @@ data class BpbSettings(
     val blockAds: Boolean = false,
     val blockMalware: Boolean = false,
     val blockPhishing: Boolean = false,
+
+    // 5) Chain Proxy exit (BPB-VPN): a second proxy dialed through the main
+    //    outbound; final exit = the chain server. See ChainProxy. The URI
+    //    carries credentials: app-private prefs only, never logged.
+    val chainEnabled: Boolean = false,
+    val chainUri: String = "",
 ) {
     /** True when any block preset is switched on (category may still be missing). */
     val blockEnabled: Boolean get() = blockAds || blockMalware || blockPhishing
@@ -135,6 +141,12 @@ data class BpbSettings(
             .distinct()
             .sorted()
             .take(MAX_CUSTOM_DOMAINS),
+        // One URI, one line; full parse/validation happens in ChainProxy.
+        chainUri = chainUri.trim().take(MAX_CHAIN_URI)
+            .takeIf { uri ->
+                uri.none { it.isWhitespace() } &&
+                    uri.substringBefore("://", "").lowercase() in ChainProxy.SCHEMES
+            } ?: "",
     )
 
     companion object {
@@ -143,6 +155,7 @@ data class BpbSettings(
         const val MAX_NOISE_COUNT = 12
         const val MAX_NOISE_SIZE = 512
         const val MAX_CUSTOM_DOMAINS = 200
+        const val MAX_CHAIN_URI = 4096
         val FRAGMENT_PACKETS = setOf("tlshello", "1-1", "1-2", "1-3", "1-5")
 
         /** IP literal, `tcp://IP`, or an `https://…/dns-query` DoH URL. Nothing else. */

@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.serverless
 
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.mci.IranDirectRules
@@ -49,8 +50,13 @@ internal object ServerlessXrayConfig {
                 """"sockopt":{"domainStrategy":"$ipStrategy","happyEyeballs":{"tryDelayMs":300,"prioritizeIPv6":${!s.ipv4Only},"interleave":4,"maxConcurrentTry":20}}""",
             )
         }.joinToString(",")
-        val outbounds = listOf(
+        // Chain Proxy exit: dialed through the fragmented freedom outbound, so
+        // the chain handshake is fragmented and the exit IP becomes the chain
+        // server's (plain Serverless keeps the user's own IP). Pause: direct.
+        val chainOutbound = if (paused) null else ChainProxy.snapshot().outboundJson(TAG_PROXY)
+        val outbounds = listOfNotNull(
             """{"tag":"$TAG_PROXY","protocol":"freedom","settings":{},"streamSettings":{$proxyStream}}""",
+            chainOutbound,
             """{"tag":"$TAG_DIRECT","protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"domainStrategy":"$ipStrategy"}}}""",
             """{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"qType":"1,28","action":"hijack"},{"action":"return","rCode":0}]}}""",
             """{"tag":"block","protocol":"blackhole","settings":{}}""",
@@ -89,7 +95,14 @@ internal object ServerlessXrayConfig {
                     add("""{"type":"field","inboundTag":["socks-in"],"network":"udp","protocol":["quic"],"outboundTag":"block"}""")
                     add("""{"type":"field","inboundTag":["socks-in"],"network":"udp","port":"443","outboundTag":"block"}""")
                 }
-                add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_PROXY"}""")
+                val chainRules = BpbXrayConfig.chainFinalRulesJson(
+                    ChainProxy.snapshot(), """["socks-in"]""", TAG_PROXY,
+                )
+                if (chainRules.isNotEmpty() && chainOutbound != null) {
+                    addAll(chainRules)
+                } else {
+                    add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_PROXY"}""")
+                }
             }
         }.joinToString(",\n")
 
