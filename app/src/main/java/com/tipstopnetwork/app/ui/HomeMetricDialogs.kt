@@ -810,6 +810,7 @@ internal fun HomeGephCountryDialog(
     val localizedFont = homeLocalizedFont()
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val current = selectedCode.trim().uppercase()
+    var plusTappedCode by remember { mutableStateOf("") }
     val firstRowFocus = remember { FocusRequester() }
     AnimatedHomeMetricDialog(
         visible = visible,
@@ -855,8 +856,29 @@ internal fun HomeGephCountryDialog(
                     selected = country.code == current,
                     connected = connected && country.code == current,
                     plusOnly = !country.usable(level),
-                    onClick = { onSelect(country.code) },
+                    onClick = {
+                        if (country.usable(level)) {
+                            plusTappedCode = ""
+                            onSelect(country.code)
+                        } else {
+                            plusTappedCode = country.code
+                        }
+                    },
                 )
+            }
+            if (plusTappedCode.isNotEmpty()) {
+                item(key = "plus-tapped") {
+                    Text(
+                        homeText(
+                            "$plusTappedCode is a Plus exit — Geph does not let a free account connect to it, so it cannot be selected.",
+                            "$plusTappedCode خروجی Plus است — Geph اجازه نمی‌دهد حساب رایگان به آن وصل شود، برای همین قابل انتخاب نیست.",
+                        ),
+                        color = UacColors.DisconnectingAmber,
+                        fontSize = 11.5.sp,
+                        fontFamily = localizedFont,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
             }
             if (countries.any { !it.usable(level) }) {
                 item(key = "plus-note") {
@@ -969,7 +991,6 @@ private fun HomeGephCountryDialogRow(
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
-                enabled = !plusOnly,
                 onClick = onClick,
             )
             .padding(horizontal = 11.dp, vertical = 10.dp),
