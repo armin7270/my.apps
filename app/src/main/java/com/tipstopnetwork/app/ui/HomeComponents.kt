@@ -287,6 +287,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isPow -> "UAC PoW"
                     engineMode.isDirect -> "UAC DIRECT"
                     engineMode.isGeph -> "GEPH"
+                    engineMode.isSni -> "TIP SNI"
                     else -> "XRAY ENGINE"
                 },
             ),

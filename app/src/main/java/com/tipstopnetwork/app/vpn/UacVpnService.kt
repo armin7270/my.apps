@@ -30,6 +30,7 @@ import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.direct.DirectConnectionCoordinator
+import com.tipstopnetwork.app.engine.sni.SniConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephMissingException
 import com.tipstopnetwork.app.engine.geph.GephPhase
@@ -168,6 +169,7 @@ class UacVpnService : VpnService() {
     private lateinit var powEngineStore: PowEngineStore
     private lateinit var powCoordinator: PowConnectionCoordinator
     private lateinit var directCoordinator: DirectConnectionCoordinator
+    private lateinit var sniCoordinator: SniConnectionCoordinator
     private lateinit var gephCoordinator: GephConnectionCoordinator
     @Volatile private var gephHealthFailures = 0
     private lateinit var networkGuardStore: NetworkGuardStore
@@ -204,6 +206,7 @@ class UacVpnService : VpnService() {
             runCatching { updateNotification(connected) }
         }
         directCoordinator = DirectConnectionCoordinator(this)
+        sniCoordinator = SniConnectionCoordinator(this)
         gephCoordinator = GephConnectionCoordinator(this)
         networkGuardStore = NetworkGuardStore.get(this)
         androidx.core.content.ContextCompat.registerReceiver(
@@ -583,6 +586,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isPow -> connectPowEngine(token, settings)
                         activeEngine.isDirect -> connectDirectEngine(token, settings)
                         activeEngine.isGeph -> connectGephEngine(token, settings)
+                        activeEngine.isSni -> connectSniEngine(token, settings)
                         else -> {
                             val profile = profileStore.selectedProfile()
                             connectXray(token, settings, profile)
@@ -711,6 +715,14 @@ class UacVpnService : VpnService() {
                 AppLogRepository.info(
                     LogSource.SERVICE,
                     "Direct config reloaded pause=$paused (default route plain/direct)",
+                )
+            }
+            activeEngine.isSni -> {
+                val settings = advancedSettingsStore.snapshot()
+                sniCoordinator.reloadForPause(settings, isProxyMode())
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "TIP SNI config reloaded pause=$paused",
                 )
             }
             else -> {
@@ -882,6 +894,7 @@ class UacVpnService : VpnService() {
         if (activeEngine.isPow) runCatching { powCoordinator.forceRelease() }
         // Geph runs an external process holding its SOCKS port and cache DB; never leave it behind.
         runCatching { gephCoordinator.stop() }
+        runCatching { sniCoordinator.stop() }
         connectJob?.cancel()
         connectJob = null
         healthJob?.cancel()
@@ -1676,6 +1689,37 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.XRAY, DirectStatusStore.status.value.detail)
     }
 
+    /** Engine 6: TIP SNI — Xray TLS-fragment / fake-SNI profiles on the bundled Xray core. */
+    private suspend fun connectSniEngine(token: Long, settings: AdvancedSettingsData) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        activeEngine = EngineMode.SNI_SPOOF
+        // Drop any leftover Tor / PoW / Direct / Geph / Xray listeners before TIP SNI starts.
+        runCatching { torCoordinator.stop() }
+        runCatching { powCoordinator.stop() }
+        runCatching { directCoordinator.stop() }
+        runCatching { gephCoordinator.stop() }
+        runCatching { nativeTunEngine.stop() }
+        runCatching { proxyCore.stop() }
+        com.tipstopnetwork.app.auto.XrayLiveFlow.beginManual("TIP SNI")
+        com.tipstopnetwork.app.auto.XrayLiveFlow.start(com.tipstopnetwork.app.auto.XrayFlowStageId.CONNECT, "TIP SNI")
+        sniCoordinator.connect(settings, isProxyMode()) { establishTun(settings) }
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return
+        }
+        runCatching { updateNotification(connected = true) }
+            .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        if (!isProxyMode()) startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(LogSource.XRAY, "TIP SNI active")
+    }
+
     /** Engine 5: Geph (geph5-client) behind its own TUN relay. Ported from Blackdey (AGPL-3.0). */
     private suspend fun connectGephEngine(token: Long, settings: AdvancedSettingsData) {
         coroutineContext.ensureActive()
@@ -1898,6 +1942,7 @@ class UacVpnService : VpnService() {
         runCatching { directCoordinator.stop() }
         runCatching { powCoordinator.stop() }
         runCatching { gephCoordinator.stop() }
+        runCatching { sniCoordinator.stop() }
         nativeTunEngine.stop()
         proxyCore.stop()
         TunPacketFilter.stop()
@@ -1940,6 +1985,7 @@ class UacVpnService : VpnService() {
         activeEngine.isPow -> powCoordinator.isRunning()
         activeEngine.isDirect -> directCoordinator.isRunning()
         activeEngine.isGeph -> gephCoordinator.isRunning()
+        activeEngine.isSni -> sniCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
         else -> nativeTunEngine.isRunning()
     }
@@ -2414,6 +2460,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
                         activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
                         activeEngine.isGeph -> connectGephEngine(recoveryToken, settings)
+                        activeEngine.isSni -> connectSniEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
                     }
                 }
@@ -2838,6 +2885,7 @@ class UacVpnService : VpnService() {
             engine.isTor -> "Tor"
             engine.isPow -> "PoW"
             engine.isDirect -> "Direct"
+            engine.isSni -> "SNI"
             else -> "Xray"
         }
     }

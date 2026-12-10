@@ -66,7 +66,8 @@ internal fun DrawerDestination.toMainTab(): MainTab = when (this) {
     DrawerDestination.POW_SETTINGS,
     DrawerDestination.TOR_SETTINGS,
     DrawerDestination.DIRECT_SETTINGS,
-    DrawerDestination.GEPH_SETTINGS -> MainTab.SETTINGS
+    DrawerDestination.GEPH_SETTINGS,
+    DrawerDestination.SNI_SETTINGS -> MainTab.SETTINGS
     DrawerDestination.CHANGELOG -> MainTab.CHANGELOG
     else -> MainTab.CONNECT
 }

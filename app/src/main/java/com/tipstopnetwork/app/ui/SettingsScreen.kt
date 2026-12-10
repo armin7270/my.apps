@@ -181,6 +181,7 @@ internal fun SettingsScreen(
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
+    onSniSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -282,6 +283,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onGephSettingsClick,
+                        )
+                    }
+                    if (engineMode.isSni) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Public,
+                            title = homeText("SNI settings", "تنظیمات SNI"),
+                            summary = homeText(
+                                "Fake SNI, TLS fragmentation and front IP",
+                                "SNI جعلی، فرگمنت TLS و آی‌پی فرانت",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onSniSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

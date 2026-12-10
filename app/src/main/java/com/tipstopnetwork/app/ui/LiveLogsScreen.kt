@@ -400,6 +400,7 @@ private fun LogRow(entry: AppLogEntry) {
 private fun activityEngineName(mode: EngineMode): String = when {
     mode.isPow -> "TIP PoW"
     mode.isDirect -> "TIP Direct"
+    mode.isSni -> "TIP SNI"
     mode.isXray -> "Xray"
     mode.isGeph -> "Geph"
     mode.isTor -> "Tor + WebTunnel"

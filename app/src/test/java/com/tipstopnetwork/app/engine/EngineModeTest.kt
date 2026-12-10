@@ -18,6 +18,8 @@ class EngineModeTest {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.fromStored("TOR_WEBTUNNEL"))
         assertEquals(EngineMode.UAC_POW, EngineMode.fromStored("uac_pow"))
         assertEquals(EngineMode.UAC_POW, EngineMode.fromStored("UAC_POW"))
+        assertEquals(EngineMode.SNI_SPOOF, EngineMode.fromStored("sni_spoof"))
+        assertEquals(EngineMode.SNI_SPOOF, EngineMode.fromStored("SNI_SPOOF"))
     }
 
     @Test
@@ -31,6 +33,13 @@ class EngineModeTest {
         assertTrue(EngineMode.UAC_POW.isPow)
         assertFalse(EngineMode.UAC_POW.isXray)
         assertFalse(EngineMode.UAC_POW.isTor)
+        assertTrue(EngineMode.SNI_SPOOF.isSni)
+        assertFalse(EngineMode.SNI_SPOOF.isXray)
+        assertFalse(EngineMode.SNI_SPOOF.isTor)
+        assertFalse(EngineMode.SNI_SPOOF.isPow)
+        assertFalse(EngineMode.SNI_SPOOF.isDirect)
+        assertFalse(EngineMode.SNI_SPOOF.isGeph)
+        assertFalse(EngineMode.XRAY_CF.isSni)
     }
 
     @Test
@@ -48,8 +57,9 @@ class EngineModeTest {
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.toggled())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.toggled())
         assertEquals(EngineMode.GEPH, EngineMode.UAC_DIRECT.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.GEPH.toggled())
-        assertEquals(5, EngineMode.entries.size)
+        assertEquals(EngineMode.SNI_SPOOF, EngineMode.GEPH.toggled())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.SNI_SPOOF.toggled())
+        assertEquals(6, EngineMode.entries.size)
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("uac_direct"))
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("act_hitch"))
         assertTrue(EngineMode.UAC_DIRECT.isDirect)

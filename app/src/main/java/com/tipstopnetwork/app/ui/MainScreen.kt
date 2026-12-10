@@ -155,6 +155,7 @@ fun MainScreen(
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var sniSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -270,7 +271,8 @@ fun MainScreen(
                 DrawerDestination.POW_SETTINGS,
                 DrawerDestination.TOR_SETTINGS,
                 DrawerDestination.DIRECT_SETTINGS,
-                DrawerDestination.GEPH_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.GEPH_SETTINGS,
+                DrawerDestination.SNI_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -294,6 +296,8 @@ fun MainScreen(
             directSettingsBack
         } else if (selectedDestination == DrawerDestination.GEPH_SETTINGS) {
             gephSettingsBack
+        } else if (selectedDestination == DrawerDestination.SNI_SETTINGS) {
+            sniSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -391,6 +395,9 @@ fun MainScreen(
                     if (it == DrawerDestination.GEPH_SETTINGS && selectedDestination != DrawerDestination.GEPH_SETTINGS) {
                         gephSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.SNI_SETTINGS && selectedDestination != DrawerDestination.SNI_SETTINGS) {
+                        sniSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -468,6 +475,10 @@ fun MainScreen(
                         gephSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.GEPH_SETTINGS
                     },
+                    onSniSettingsClick = {
+                        sniSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.SNI_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -485,6 +496,9 @@ fun MainScreen(
                 )
                 DrawerDestination.GEPH_SETTINGS -> GephSettingsScreen(
                     onBack = { selectedDestination = gephSettingsBack },
+                )
+                DrawerDestination.SNI_SETTINGS -> SniSettingsScreen(
+                    onBack = { selectedDestination = sniSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
