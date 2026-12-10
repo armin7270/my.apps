@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Public
@@ -188,6 +189,7 @@ internal fun SettingsScreen(
     onGephSettingsClick: () -> Unit = {},
     onServerlessSettingsClick: () -> Unit = {},
     onPanelSettingsClick: () -> Unit = {},
+    onSshSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -313,6 +315,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onPanelSettingsClick,
+                        )
+                    }
+                    if (engineMode.isSsh) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Key,
+                            title = homeText("TIP SSH", "SSH"),
+                            summary = homeText(
+                                "Your own SSH server · password or private key",
+                                "سرور SSH خودتان · گذرواژه یا کلید خصوصی",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onSshSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

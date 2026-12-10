@@ -91,3 +91,18 @@ The manual ClientHello fragmentation presets are adapted from [patterniha/Server
 - Bundled license: `app/src/main/assets/byedpi-LICENSE.txt`
 - Build script: `scripts/vendor-byedpi.ps1`
 - Upstream: https://github.com/hufrea/byedpi
+
+## JSch (mwiede fork)
+
+- Version: `2.28.9` (`com.github.mwiede:jsch`, Maven Central)
+- Purpose: SSH2 client for the TIP SSH engine (Engine 8) — session,
+  direct-tcpip channels behind a local SOCKS5
+- License: Revised BSD (plus BSD JZlib / ISC jBCrypt parts)
+- Upstream: https://github.com/mwiede/jsch
+
+## BPB-VPN SSH mode (method)
+
+The TIP SSH engine's behavior (local SOCKS over SSH, TOFU host-key
+pinning, keepalive/reconnect, password + keyboard-interactive + key auth)
+mirrors BPB-VPN's SSH mode (bia-pain-bache/BPB-VPN, GPL-3.0). The Kotlin
+implementation here is original; no BPB code is copied.

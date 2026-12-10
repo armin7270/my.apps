@@ -384,6 +384,10 @@ dependencies {
     // Firefox VPN sign-in page: lets the WebView reach Mozilla through the anti-filter relay.
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.google.zxing:core:3.5.3")
+    // TIP SSH engine: pure-Java SSH2 client (mwiede JSch fork, Revised BSD,
+    // zero transitive deps, Java 8 bytecode). Optional BouncyCastle use for
+    // Ed25519/curve25519 is satisfied by the bcpkix already bundled above.
+    implementation("com.github.mwiede:jsch:2.28.9")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

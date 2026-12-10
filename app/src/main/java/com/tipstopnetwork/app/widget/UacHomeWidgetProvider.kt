@@ -369,6 +369,9 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
             if (engine.isPanel) {
                 return WidgetCountry(if (persian) "پنل" else "Panel", null)
             }
+            if (engine.isSsh) {
+                return WidgetCountry("SSH", null)
+            }
             if (engine.isGeph) {
                 return WidgetCountry("Geph", null)
             }

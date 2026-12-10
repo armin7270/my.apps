@@ -204,6 +204,31 @@ object ConnectProgressModel {
         }
     }
 
+    private val sshLabels = listOf(
+        Triple("ssh", "SSH login", "ورود SSH"),
+        Triple("verify", "Verify traffic", "تأیید ترافیک"),
+        Triple("tunnel", "SSH tunnel", "تونل SSH"),
+    )
+
+    /** Engine 8 (TIP SSH) steps, from the phases the coordinator publishes. */
+    fun sshSteps(phase: com.tipstopnetwork.app.engine.ssh.SshPhase): List<MiniStep> {
+        val pos = when (phase) {
+            com.tipstopnetwork.app.engine.ssh.SshPhase.CONNECTED -> sshLabels.size
+            com.tipstopnetwork.app.engine.ssh.SshPhase.VERIFYING -> 1
+            else -> 0
+        }
+        val failed = phase == com.tipstopnetwork.app.engine.ssh.SshPhase.FAILED
+        return sshLabels.mapIndexed { i, label ->
+            val st = when {
+                i < pos -> MiniStepState.DONE
+                i == pos && failed -> MiniStepState.FAILED
+                i == pos -> MiniStepState.RUNNING
+                else -> MiniStepState.PENDING
+            }
+            MiniStep(label.first, label.second, label.third, st)
+        }
+    }
+
     private val genericLabels = listOf(
         Triple("identity", "Set up identity", "ساخت هویت"),
         Triple("endpoint", "Find an endpoint", "یافتن نقطه اتصال"),
@@ -265,6 +290,7 @@ object ConnectProgressModel {
             EngineMode.GEPH -> "Geph" to "Geph"
             EngineMode.SERVERLESS -> "TIP Serverless" to "سرورلس"
             EngineMode.PANEL -> "TIP Panel" to "پنل"
+            EngineMode.SSH -> "TIP SSH" to "SSH"
         }
         val state = when (entry.state) {
             AutoProbeState.PENDING -> MiniStepState.PENDING

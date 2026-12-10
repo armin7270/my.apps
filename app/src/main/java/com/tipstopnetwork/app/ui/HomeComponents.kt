@@ -335,6 +335,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         EngineMode.GEPH -> "AUTO · GEPH"
                         EngineMode.SERVERLESS -> "AUTO · TIP SERVERLESS"
                         EngineMode.PANEL -> "AUTO · TIP PANEL"
+                        EngineMode.SSH -> "AUTO · TIP SSH"
                         EngineMode.XRAY_CF -> "AUTO · XRAY"
                         null -> "AUTO ENGINE"
                     }
@@ -344,6 +345,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isGeph -> "GEPH"
                     engineMode.isServerless -> "TIP SERVERLESS"
                     engineMode.isPanel -> "TIP PANEL"
+                    engineMode.isSsh -> "TIP SSH"
                     else -> "XRAY ENGINE"
                 },
             ),
@@ -763,6 +765,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
     val serverlessStatus by com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.status.collectAsStateWithLifecycle()
     val panelStatus by com.tipstopnetwork.app.engine.panel.PanelStatusStore.status.collectAsStateWithLifecycle()
+    val sshStatus by com.tipstopnetwork.app.engine.ssh.SshStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
     val killSwitchBlocking by NetworkGuardStore.blocking.collectAsStateWithLifecycle()
     var showRouteProgress by remember(state) { mutableStateOf(false) }
@@ -838,6 +841,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             "Connecting to panel config",
             "در حال اتصال به کانفیگ پنل",
         )
+        engineMode.isSsh -> homeText(
+            "Connecting to your SSH server",
+            "در حال اتصال به سرور SSH شما",
+        )
         engineMode.isGeph -> homeText(
             "Connecting to Geph",
             "در حال اتصال به Geph",
@@ -892,6 +899,14 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                     "VPN دستگاه از پنل می‌گذره",
                 )
             }
+            engineMode.isSsh -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
+                homeText("Local SSH SOCKS only · no device VPN", "فقط SOCKS محلی SSH · بدون VPN دستگاه")
+            } else {
+                homeText(
+                    "Device VPN is routing through TIP SSH · TCP only",
+                    "VPN دستگاه از SSH می‌گذره · فقط TCP",
+                )
+            }
             engineMode.isGeph -> homeText(
                 "Device VPN is routing through Geph",
                 "VPN دستگاه از Geph می‌گذره",
@@ -931,6 +946,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             engineMode.isPanel && panelStatus.detail.isNotBlank() -> homeText(
                 panelStatus.detail,
                 panelStatus.detail,
+            )
+            engineMode.isSsh && sshStatus.detail.isNotBlank() -> homeText(
+                sshStatus.detail,
+                sshStatus.detail,
             )
             else -> homeText("Tap retry to try again", "دوباره امتحان کن")
         }

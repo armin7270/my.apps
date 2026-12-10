@@ -95,6 +95,7 @@ internal fun EngineMode.identityAccent(): Color {
         EngineMode.GEPH -> Color(0xFF29B6F6)
         EngineMode.SERVERLESS -> Color(0xFF42A5F5)
         EngineMode.PANEL -> Color(0xFF1E88E5)
+        EngineMode.SSH -> Color(0xFF1565C0)
     }
 }
 
@@ -106,6 +107,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.GEPH -> HomeRemoteSlot.Other
     EngineMode.SERVERLESS -> HomeRemoteSlot.Other
     EngineMode.PANEL -> HomeRemoteSlot.Other
+    EngineMode.SSH -> HomeRemoteSlot.Other
 }
 
 @Composable
@@ -117,6 +119,7 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
     EngineMode.SERVERLESS -> homeText("TIP Serverless engine", "موتور سرورلس")
     EngineMode.PANEL -> homeText("TIP Panel engine", "موتور پنل")
+    EngineMode.SSH -> homeText("TIP SSH engine", "موتور SSH")
 }
 
 private fun EngineMode.identityIcon(): ImageVector = when (this) {
@@ -127,6 +130,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.GEPH -> GephGlobeIcon
     EngineMode.SERVERLESS -> ServerlessSplitIcon
     EngineMode.PANEL -> PanelGridIcon
+    EngineMode.SSH -> SshKeyIcon
 }
 
 private fun EngineMode.shortName(): String = when (this) {
@@ -139,6 +143,7 @@ private fun EngineMode.shortName(): String = when (this) {
     // label must fit the 48dp item at 9.5sp.
     EngineMode.SERVERLESS -> "Srvless"
     EngineMode.PANEL -> "Panel"
+    EngineMode.SSH -> "SSH"
 }
 
 /**
@@ -448,5 +453,23 @@ private val PanelGridIcon: ImageVector by lazy {
         moveTo(4f, 12f); lineTo(20f, 12f)
     }, {
         moveTo(12f, 4f); lineTo(12f, 20f)
+    })
+}
+
+/** SSH mark: a key ring with teeth (TIP SSH). */
+private val SshKeyIcon: ImageVector by lazy {
+    strokeIcon("Engine.SshKey", {
+        moveTo(19.5f, 9f)
+        curveTo(19.5f, 6.5f, 17.5f, 4.5f, 15f, 4.5f)
+        curveTo(12.5f, 4.5f, 10.5f, 6.5f, 10.5f, 9f)
+        curveTo(10.5f, 11.5f, 12.5f, 13.5f, 15f, 13.5f)
+        curveTo(17.5f, 13.5f, 19.5f, 11.5f, 19.5f, 9f)
+        close()
+    }, {
+        moveTo(11.8f, 12.2f); lineTo(4.5f, 19.5f)
+    }, {
+        moveTo(8f, 16f); lineTo(10.5f, 18.5f)
+    }, {
+        moveTo(4.5f, 19.5f); lineTo(7f, 22f)
     })
 }

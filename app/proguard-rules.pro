@@ -53,3 +53,8 @@
     java.lang.Object writeReplace();
     java.lang.Object readResolve();
 }
+
+# JSch (TIP SSH) loads cipher/kex/hash implementations by class name
+# (JSch config table + Class.forName); keep the whole package.
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**

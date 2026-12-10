@@ -13,7 +13,9 @@ enum class EngineMode(val id: String) {
     /** Engine 6: TIP Serverless — no server/account; Xray freedom outbound with TLS fragment + UDP noise (BPB-VPN Packet mode equivalent). Exit IP stays the user's own. */
     SERVERLESS("serverless"),
     /** Engine 7: TIP Panel — configs from a BPB-style panel subscription (VLESS/Trojan/WARP). */
-    PANEL("panel");
+    PANEL("panel"),
+    /** Engine 8: TIP SSH — the user's own SSH server as exit (BPB SSH mode). TCP only. */
+    SSH("ssh");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
     val isXray: Boolean get() = this == XRAY_CF
@@ -22,6 +24,7 @@ enum class EngineMode(val id: String) {
     val isGeph: Boolean get() = this == GEPH
     val isServerless: Boolean get() = this == SERVERLESS
     val isPanel: Boolean get() = this == PANEL
+    val isSsh: Boolean get() = this == SSH
 
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
@@ -30,7 +33,8 @@ enum class EngineMode(val id: String) {
         UAC_DIRECT -> GEPH
         GEPH -> SERVERLESS
         SERVERLESS -> PANEL
-        PANEL -> XRAY_CF
+        PANEL -> SSH
+        SSH -> XRAY_CF
     }
 
     fun toggled(): EngineMode = next()

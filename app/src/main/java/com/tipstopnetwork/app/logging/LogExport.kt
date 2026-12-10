@@ -57,6 +57,7 @@ object LogExport {
         EngineMode.GEPH -> "Engine 5 - Geph"
         EngineMode.SERVERLESS -> "Engine 6 - TIP Serverless"
         EngineMode.PANEL -> "Engine 7 - TIP Panel"
+        EngineMode.SSH -> "Engine 8 - TIP SSH"
     }
 
     /** Writes the text to the place the user picked in the system file dialog. */

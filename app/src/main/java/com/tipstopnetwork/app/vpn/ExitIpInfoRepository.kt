@@ -85,6 +85,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
                 serverlessEngine = engine.isServerless,
                 panelEngine = engine.isPanel,
+                sshEngine = engine.isSsh,
             )
             val now = System.currentTimeMillis()
             val memoryInfo = mutableState.value
@@ -127,6 +128,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 engine.isPow -> "TIP PoW SOCKS"
                 engine.isServerless -> "TIP Serverless SOCKS"
                 engine.isPanel -> "TIP Panel SOCKS"
+                engine.isSsh -> "TIP SSH SOCKS"
                 else -> "Xray SOCKS"
             }
             try {
@@ -419,6 +421,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
             directModeKey: String? = null,
             serverlessEngine: Boolean = false,
             panelEngine: Boolean = false,
+            sshEngine: Boolean = false,
         ): String = when {
             torEngine -> {
                 val country = exitCountryCode.trim().lowercase().ifBlank { "auto" }
@@ -432,6 +435,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
             directModeKey != null -> "engine:uac_direct:$directModeKey"
             serverlessEngine -> "engine:serverless"
             panelEngine -> "engine:panel"
+            sshEngine -> "engine:ssh"
             else -> profileId
         }
 

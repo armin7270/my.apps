@@ -98,6 +98,7 @@ private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isGeph -> "Geph"
     mode.isServerless -> "TIP Serverless"
     mode.isPanel -> "TIP Panel"
+    mode.isSsh -> "TIP SSH"
     mode.isTor -> "Tor + WebTunnel"
     else -> "Auto"
 }
@@ -132,6 +133,7 @@ internal fun HomeLocationDashboard(
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
         serverlessEngine = engineMode.isServerless,
         panelEngine = engineMode.isPanel,
+        sshEngine = engineMode.isSsh,
     )
     val exitState = if (rawExitState.profileId == lookupId) {
         rawExitState

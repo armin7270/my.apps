@@ -27,6 +27,9 @@ internal object GpsSpoofTarget {
             // Panel exit country is only known after the verified exit-IP
             // lookup; never spoof to the Xray profile country.
             engine.isPanel -> null
+            // SSH exit country is only known after the verified exit-IP
+            // lookup; never spoof to the Xray profile country.
+            engine.isSsh -> null
             else -> twoLetter(profileCountry)
         }
         return selected ?: twoLetter(exitIpCountry)

@@ -103,6 +103,7 @@ internal fun ConnectionAwareFeatureCard(
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
         serverlessEngine = engineMode.isServerless,
         panelEngine = engineMode.isPanel,
+        sshEngine = engineMode.isSsh,
     )
     val exitInfoState = if (rawExitInfoState.profileId == lookupId) {
         rawExitInfoState
