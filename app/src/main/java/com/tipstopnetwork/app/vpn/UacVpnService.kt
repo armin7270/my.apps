@@ -1856,9 +1856,9 @@ class UacVpnService : VpnService() {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.UAC_POW
-        powCoordinator.connect(settings, sessionTunBackend) { address, mtu ->
+        powCoordinator.connect(settings, sessionTunBackend, { address, mtu ->
             establishPowTun(address, mtu)
-        }
+        })
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         resourcesActive = true
