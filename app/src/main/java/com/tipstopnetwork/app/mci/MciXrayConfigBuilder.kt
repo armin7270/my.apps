@@ -1,6 +1,8 @@
 package com.tipstopnetwork.app.mci
 
 import com.tipstopnetwork.app.ai.AiRoutePlan
+import com.tipstopnetwork.app.engine.bpb.BpbSettings
+import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.profiles.ProfileNetworks
 import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.profiles.ProxyProtocol
@@ -47,6 +49,9 @@ internal object MciXrayConfigBuilder {
         runtimeOptions: MciXrayRuntimeOptions = MciXrayRuntimeOptions.DEFAULT,
         aiRoute: AiRoutePlan? = null,
         socksTunPort: Int? = null,
+        // BPB-VPN starter package (ranged fragment / sanction bypass). Default is
+        // all-off, which keeps the generated config byte-identical to before.
+        bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): String {
         val s = settings.validated()
         val identity = runtimeOptions.identityOverride ?: profile.runtimeIdentity(s)
@@ -73,9 +78,10 @@ internal object MciXrayConfigBuilder {
                     nativeTun,
                     runtimeOptions,
                     runtimeOptions.muxEnabledOverride ?: s.muxEnabled,
+                    bpbSettings,
                 ),
             )
-            add(proxyOutbound("probe-proxy", identity, edge, s, nativeTun, runtimeOptions, false))
+            add(proxyOutbound("probe-proxy", identity, edge, s, nativeTun, runtimeOptions, false, bpbSettings))
             aiOutbound?.let(::add)
             add("""{"tag":"dns-out","protocol":"dns","settings":{"rewriteNetwork":"tcp","rules":[{"action":"hijack"}]}}""")
             add("""{"tag":"block","protocol":"blackhole","settings":{}}""")
@@ -90,6 +96,10 @@ internal object MciXrayConfigBuilder {
         val routingRules = buildList {
             add("""{"type":"field","inboundTag":$dnsInbounds,"ip":[${TunLanBypass.privateIpsJson()}],"outboundTag":"direct"}""")
             add("""{"type":"field","inboundTag":$dnsInbounds,"network":"tcp,udp","port":"53","outboundTag":"dns-out"}""")
+            // Anti-sanction DNS queries go direct (the resolver must see an Iranian
+            // address); before the dns-query → proxy rule below. Empty when off.
+            BpbXrayConfig.sanctionDnsRoutingRuleJson(bpbSettings)
+                .takeIf { it.isNotEmpty() }?.let(::add)
             if (VpnPauseStore.isPaused()) {
                 // Pause: force EVERYTHING off the proxy (user TCP/UDP + Xray DNS module).
                 // dns-query must not stay on proxy or DoH still tunnels while "Paused".
@@ -102,6 +112,11 @@ internal object MciXrayConfigBuilder {
                     // Manual whitelist: always direct, even when Iran-direct is off.
                     add("""{"type":"field","inboundTag":$dnsInbounds,"domain":[$wlJson],"outboundTag":"direct"}""")
                 }
+                // Sanction bypass (BPB-VPN style): sanctioned foreign services route
+                // direct and resolve via the anti-sanction DNS below. Separate from
+                // Iran-direct, which is about Iranian sites leaving the tunnel.
+                BpbXrayConfig.sanctionRoutingRuleJson(bpbSettings, dnsInbounds)
+                    .takeIf { it.isNotEmpty() }?.let(::add)
                 if (s.iranDirect) {
                     // Domains first (SNI / sniffed name), then Iranian + private IPs.
                     add("""{"type":"field","inboundTag":$dnsInbounds,"domain":[${IranDirectRules.domainsJson()}],"outboundTag":"direct"}""")
@@ -170,7 +185,9 @@ internal object MciXrayConfigBuilder {
                 """{"address":"localhost","domains":[$wlDns],"skipFallback":true},"""
             else -> ""
         }
-        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":false,"tag":"dns-query"},"""
+        // Anti-sanction DNS for sanction domains only; empty (byte-identical) when off.
+        val sanctionDns = BpbXrayConfig.sanctionDnsServerJson(bpbSettings)
+        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$sanctionDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":false,"tag":"dns-query"},"""
 
         val verbose = !runtimeOptions.quietLogging && (runtimeOptions.verboseLogging || debugLogging)
         val logLevel = if (verbose) "debug" else "warning"
@@ -182,7 +199,7 @@ internal object MciXrayConfigBuilder {
               $dns
               "inbounds":[$inbounds],
               "outbounds":[$outbounds],
-              "routing":{"domainStrategy":"${q(if (s.iranDirect || DirectDomainWhitelist.snapshotOrEmpty().isNotEmpty()) "IPIfNonMatch" else s.routingDomainStrategy)}","rules":[$routingRules]}
+              "routing":{"domainStrategy":"${q(if (s.iranDirect || bpbSettings.sanctionActive || DirectDomainWhitelist.snapshotOrEmpty().isNotEmpty()) "IPIfNonMatch" else s.routingDomainStrategy)}","rules":[$routingRules]}
             }
         """.trimIndent()
     }
@@ -256,6 +273,7 @@ internal object MciXrayConfigBuilder {
         nativeTun: Boolean,
         runtimeOptions: MciXrayRuntimeOptions,
         muxEnabled: Boolean,
+        bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): String {
         val protocolSettings = when (identity.protocol) {
             ProxyProtocol.TROJAN ->
@@ -282,6 +300,7 @@ internal object MciXrayConfigBuilder {
             edge.finalmaskMaxSplit,
             nativeTun,
             runtimeOptions,
+            bpbSettings,
         )
         // Mux is incompatible with xhttp, and ECH configs are run without it (as on desktop).
         val enableMux = muxEnabled && !ProfileNetworks.isXhttp(identity.network) && !identity.usesEch &&
@@ -301,6 +320,7 @@ internal object MciXrayConfigBuilder {
         maxSplit: Int,
         nativeTun: Boolean,
         runtimeOptions: MciXrayRuntimeOptions,
+        bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): String {
         val alpn = TlsAlpnResolver.resolveForXray(
             network = identity.network,
@@ -394,6 +414,10 @@ internal object MciXrayConfigBuilder {
         val finalmask = when {
             // A link that ships its own finalmask (`fm`) knows its path best.
             identity.finalmask.isNotBlank() -> "\"finalmask\":${identity.finalmask}"
+            // BPB-VPN ranged fragment (user-enabled) beats the built-in splits, but
+            // still respects a runtime fragment-off candidate from adaptive probing.
+            bpbSettings.fragmentEnabled && runtimeOptions.finalmaskEnabled && identity.usesTls ->
+                BpbXrayConfig.fragmentFinalMaskField(bpbSettings, maxSplit)
             iranHelloSplit && runtimeOptions.finalmaskEnabled -> MciConfig.IRAN_HELLO_FINALMASK
             runtimeOptions.finalmaskEnabled && identity.usesTls ->
                 """"finalmask":{"tcp":[{"type":"fragment","settings":{"packets":"${q(settings.finalmaskPacket)}","length":"${settings.finalmaskLength}","delay":"${settings.finalmaskDelayMs}"$compatibilityArrays,"maxSplit":"$maxSplit"}}]}"""

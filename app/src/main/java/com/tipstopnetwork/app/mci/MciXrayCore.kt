@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.settings.NetworkGuardStore
@@ -39,12 +40,13 @@ class MciXrayCore(
         settings: AdvancedSettingsData = AdvancedSettingsData.DEFAULT,
         profile: ProxyProfile = ProxyProfile.ADVANCED_SETTINGS_TEMPLATE,
         runtimeOptions: MciXrayRuntimeOptions = MciXrayRuntimeOptions.DEFAULT,
+        bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): XrayStartupTiming = lifecycleMutex.withLock {
         stopLocked()
         startLocked(
             label = "${edge.role} route",
             configName = "xray-mci-${settings.socksPort}.json",
-            configText = buildConfig(edge, settings, profile, runtimeOptions),
+            configText = buildConfig(edge, settings, profile, runtimeOptions, bpbSettings),
             listeners = listOf(settings.socksAddress to settings.socksPort),
         )
     }
@@ -209,12 +211,14 @@ class MciXrayCore(
             settings: AdvancedSettingsData = AdvancedSettingsData.DEFAULT,
             profile: ProxyProfile = ProxyProfile.ADVANCED_SETTINGS_TEMPLATE,
             runtimeOptions: MciXrayRuntimeOptions = MciXrayRuntimeOptions.DEFAULT,
+            bpbSettings: BpbSettings = BpbSettings.DEFAULT,
         ): String = MciXrayConfigBuilder.build(
             edge,
             settings,
             profile,
             nativeTun = false,
             runtimeOptions = runtimeOptions,
+            bpbSettings = bpbSettings,
         )
     }
 }

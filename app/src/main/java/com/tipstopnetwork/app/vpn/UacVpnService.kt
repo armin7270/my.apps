@@ -31,6 +31,8 @@ import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
+import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
+import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
 import com.tipstopnetwork.app.engine.direct.DirectConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephMissingException
@@ -729,7 +731,10 @@ class UacVpnService : VpnService() {
                 }
                 val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
-                    proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
+                    proxyCore.start(
+                        edge, candidate.settings, profile, candidate.runtimeOptions,
+                        BpbSettingsStore.get(this).snapshot(),
+                    )
                 } else {
                     nativeTunEngine.reloadKeepingTun(
                         edge,
@@ -793,7 +798,10 @@ class UacVpnService : VpnService() {
                 }
                 val profile = profileStore.activeProfile() ?: profileStore.selectedProfile()
                 if (isProxyMode()) {
-                    proxyCore.start(edge, candidate.settings, profile, candidate.runtimeOptions)
+                    proxyCore.start(
+                        edge, candidate.settings, profile, candidate.runtimeOptions,
+                        BpbSettingsStore.get(this).snapshot(),
+                    )
                 } else {
                     nativeTunEngine.reloadKeepingTun(
                         edge,
@@ -1370,7 +1378,11 @@ class UacVpnService : VpnService() {
                     )
                     activeConnectionMode = candidateSettings.connectionMode
                     if (isProxyMode()) {
-                        val timing = proxyCore.start(edge, candidateSettings, profile, candidate.runtimeOptions)
+                        val bpbSettings = BpbSettingsStore.get(this).snapshot()
+                        UdpNoiseMaker.sendBurst(bpbSettings, edge.address, edge.port) { protect(it) }
+                        val timing = proxyCore.start(
+                            edge, candidateSettings, profile, candidate.runtimeOptions, bpbSettings,
+                        )
                         AppLogRepository.info(
                             LogSource.PROXY,
                             "Local SOCKS5 ready ${candidateSettings.socksAddress}:${candidateSettings.socksPort} " +

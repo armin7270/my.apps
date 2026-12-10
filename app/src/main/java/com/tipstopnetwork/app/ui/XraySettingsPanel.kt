@@ -245,6 +245,9 @@ PowSwitchRow(
                 }
             }
 
+            // BPB-VPN starter package: ranged fragment, UDP noise, sanction bypass.
+            BpbSettingsPanel()
+
             XraySection(
                 icon = Icons.Outlined.BugReport,
                 title = homeText("Troubleshooting", "عیب‌یابی"),

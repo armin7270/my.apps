@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.mci
 
 import com.tipstopnetwork.app.ai.AiRoutePlan
+import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 
@@ -13,6 +14,7 @@ internal object MciNativeXrayConfig {
         runtimeOptions: MciXrayRuntimeOptions = MciXrayRuntimeOptions.DEFAULT,
         aiRoute: AiRoutePlan? = null,
         socksTunPort: Int? = null,
+        bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): String = MciXrayConfigBuilder.build(
         edge,
         settings,
@@ -21,5 +23,6 @@ internal object MciNativeXrayConfig {
         runtimeOptions = runtimeOptions,
         aiRoute = aiRoute,
         socksTunPort = socksTunPort,
+        bpbSettings = bpbSettings,
     )
 }

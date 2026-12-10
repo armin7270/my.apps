@@ -9,6 +9,8 @@ import com.tipstopnetwork.app.mci.DomesticDirect
 import com.tipstopnetwork.app.mci.GeoAssets
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.ai.AiRoutePlan
+import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
+import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
 import com.tipstopnetwork.app.mci.MciEdge
 import com.tipstopnetwork.app.mci.MciNativeXrayConfig
 import com.tipstopnetwork.app.mci.MciXrayRuntimeOptions
@@ -67,8 +69,15 @@ class XrayNativeTunEngine(private val context: VpnService) {
                 ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
             } else null
             socksTunPort = port
+            // BPB-VPN starter package: optional UDP noise burst just before the core
+            // dials (bounded, failure-proof), then ranged fragment / sanction rules
+            // inside the generated config. All off by default.
+            val bpbSettings = BpbSettingsStore.get(context).snapshot()
+            UdpNoiseMaker.sendBurst(bpbSettings, edge.address, edge.port) { socket ->
+                context.protect(socket)
+            }
             core.startLoop(
-                MciNativeXrayConfig.build(edge, settings, profile, runtimeOptions, aiRoute, port),
+                MciNativeXrayConfig.build(edge, settings, profile, runtimeOptions, aiRoute, port, bpbSettings),
                 if (port == null) tun.fd else 0,
             )
             check(core.isRunning) { "Native Xray core did not enter running state" }
@@ -139,7 +148,8 @@ class XrayNativeTunEngine(private val context: VpnService) {
         })
         controller = core
         val port = socksTunPort
-        val configJson = MciNativeXrayConfig.build(edge, settings, profile, runtimeOptions, aiRoute, port)
+        val bpbSettings = BpbSettingsStore.get(context).snapshot()
+        val configJson = MciNativeXrayConfig.build(edge, settings, profile, runtimeOptions, aiRoute, port, bpbSettings)
         val paused = com.tipstopnetwork.app.vpn.VpnPauseStore.isPaused()
         val dnsQueryDirect = configJson.contains("\"inboundTag\":[\"dns-query\"],\"outboundTag\":\"direct\"")
         val allDirect = configJson.contains("\"outboundTag\":\"direct\"")
