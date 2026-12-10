@@ -98,12 +98,12 @@ class GpsSpoofTargetTest {
         assertEquals("Germany", GpsSpoofTarget.displayName("de", persian = false))
     }
     @Test
-    fun serverlessNeverUsesProfileCountry() {
-        // Own-IP engine: only a verified exit-IP country may apply.
+    fun panelNeverUsesProfileCountry() {
+        // Panel exit is only known after verification; never the profile country.
         assertEquals(
             "IR",
             GpsSpoofTarget.countryCode(
-                engine = EngineMode.SERVERLESS,
+                engine = EngineMode.PANEL,
                 profileCountry = "FI",
                 torExit = "de",
                 powExit = "us",
@@ -112,7 +112,7 @@ class GpsSpoofTargetTest {
         )
         assertNull(
             GpsSpoofTarget.countryCode(
-                engine = EngineMode.SERVERLESS,
+                engine = EngineMode.PANEL,
                 profileCountry = "FI",
                 torExit = "de",
                 powExit = "us",

@@ -6,15 +6,13 @@ enum class EngineMode(val id: String) {
     XRAY_CF("xray_cf"),
     TOR_WEBTUNNEL("tor_webtunnel"),
     UAC_POW("uac_pow"),
-    /** Engine 4: UAC Direct, serverless direct DPI bypass on the bundled Xray core. */
+    /** Engine 4: UAC Direct, direct DPI bypass on the bundled Xray core. */
     UAC_DIRECT("uac_direct"),
     /** Engine 5: Geph (geph5-client), free anonymous account made in the app, or the user's own. Ported from Blackdey (AGPL-3.0). */
     GEPH("geph"),
-    /** Engine 6: TIP Serverless — no server/account; Xray freedom outbound with TLS fragment + UDP noise (BPB-VPN Packet mode equivalent). Exit IP stays the user's own. */
-    SERVERLESS("serverless"),
-    /** Engine 7: TIP Panel — configs from a BPB-style panel subscription (VLESS/Trojan/WARP). */
+    /** Engine 6: TIP Panel — configs from a BPB-style panel subscription (VLESS/Trojan/WARP). */
     PANEL("panel"),
-    /** Engine 8: TIP SSH — the user's own SSH server as exit (BPB SSH mode). TCP only. */
+    /** Engine 7: TIP SSH — the user's own SSH server as exit (BPB SSH mode). TCP only. */
     SSH("ssh");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
@@ -22,7 +20,6 @@ enum class EngineMode(val id: String) {
     val isPow: Boolean get() = this == UAC_POW
     val isDirect: Boolean get() = this == UAC_DIRECT
     val isGeph: Boolean get() = this == GEPH
-    val isServerless: Boolean get() = this == SERVERLESS
     val isPanel: Boolean get() = this == PANEL
     val isSsh: Boolean get() = this == SSH
 
@@ -31,8 +28,7 @@ enum class EngineMode(val id: String) {
         TOR_WEBTUNNEL -> UAC_POW
         UAC_POW -> UAC_DIRECT
         UAC_DIRECT -> GEPH
-        GEPH -> SERVERLESS
-        SERVERLESS -> PANEL
+        GEPH -> PANEL
         PANEL -> SSH
         SSH -> XRAY_CF
     }

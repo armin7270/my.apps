@@ -41,16 +41,13 @@ class DrawerDestinationVisibilityTest {
         assertFalse(DrawerDestination.TOR_SETTINGS.visibleFor(EngineMode.UAC_POW))
     }
     @Test
-    fun serverlessShowsOnlyItsSettings() {
-        assertFalse(DrawerDestination.SNI_MAKER.visibleFor(EngineMode.SERVERLESS))
-        assertFalse(DrawerDestination.ROUTE_SPEED_TEST.visibleFor(EngineMode.SERVERLESS))
-        assertFalse(DrawerDestination.CONFIGS.visibleFor(EngineMode.SERVERLESS))
-        assertFalse(DrawerDestination.ADVANCED_SETTINGS.visibleFor(EngineMode.SERVERLESS))
-        assertTrue(DrawerDestination.SERVERLESS_SETTINGS.visibleFor(EngineMode.SERVERLESS))
-        assertTrue(DrawerDestination.HOME.visibleFor(EngineMode.SERVERLESS))
-        assertTrue(DrawerDestination.SETTINGS.visibleFor(EngineMode.SERVERLESS))
-        assertTrue(DrawerDestination.APP_BYPASS.visibleFor(EngineMode.SERVERLESS))
-        assertFalse(DrawerDestination.SERVERLESS_SETTINGS.visibleFor(EngineMode.XRAY_CF))
-        assertFalse(DrawerDestination.SERVERLESS_SETTINGS.visibleFor(EngineMode.GEPH))
+    fun panelAndSshSetupPagesAlwaysVisible() {
+        assertFalse(DrawerDestination.CONFIGS.visibleFor(EngineMode.PANEL))
+        assertTrue(DrawerDestination.PANEL_SETTINGS.visibleFor(EngineMode.PANEL))
+        assertTrue(DrawerDestination.PANEL_SETTINGS.visibleFor(EngineMode.XRAY_CF))
+        assertTrue(DrawerDestination.HOME.visibleFor(EngineMode.PANEL))
+        assertFalse(DrawerDestination.CONFIGS.visibleFor(EngineMode.SSH))
+        assertTrue(DrawerDestination.SSH_SETTINGS.visibleFor(EngineMode.SSH))
+        assertTrue(DrawerDestination.SSH_SETTINGS.visibleFor(EngineMode.XRAY_CF))
     }
 }

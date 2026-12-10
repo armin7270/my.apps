@@ -14,6 +14,16 @@ object VpnController {
 
     /** Starts the service with whatever engine is selected right now. */
     fun startEngine(context: Context) {
+        // Unconfigured Panel/SSH never reaches the service: route to its
+        // setup page instead of failing with a raw error (and feeding the
+        // auto-reconnect backoff). Covers every caller that forgot to check.
+        EngineSetupGuard.unconfiguredEngine(context)?.let { unconfigured ->
+            if (ConnectionStateStore.state.value == ConnectionState.CONNECTING) {
+                ConnectionStateStore.markDisconnected()
+            }
+            EngineSetupGuard.openSetupPage(context, unconfigured)
+            return
+        }
         // One VPN at a time: the tunnel replaces Game DNS mode.
         if (com.tipstopnetwork.app.engine.gamedns.GameDnsVpnService.running.value != null) {
             com.tipstopnetwork.app.engine.gamedns.GameDnsVpnService.stop(context)

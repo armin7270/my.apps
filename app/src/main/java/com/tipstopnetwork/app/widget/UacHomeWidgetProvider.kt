@@ -363,9 +363,6 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
             if (engine.isDirect) {
                 return WidgetCountry(if (persian) "مستقیم" else "Direct", null)
             }
-            if (engine.isServerless) {
-                return WidgetCountry(if (persian) "سرورلس" else "Serverless", null)
-            }
             if (engine.isPanel) {
                 return WidgetCountry(if (persian) "پنل" else "Panel", null)
             }
@@ -440,6 +437,13 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
 
         private fun connect(context: Context) {
             val app = context.applicationContext
+            // Unconfigured Panel/SSH: open the app on its setup page instead
+            // of a raw service error on the widget.
+            com.tipstopnetwork.app.core.EngineSetupGuard.unconfiguredEngine(app)
+                ?.let { unconfigured ->
+                    com.tipstopnetwork.app.core.EngineSetupGuard.openSetupPage(app, unconfigured)
+                    return
+                }
             if (needsPermission(app)) {
                 openPermissionFlow(context)
                 return
@@ -462,6 +466,26 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
                 try {
                     val store = EngineModeStore.get(context)
                     if (store.snapshot() == mode) return@launch
+                    // Switching to an unconfigured Panel/SSH opens its setup
+                    // page; a live session on the current engine stays up.
+                    com.tipstopnetwork.app.core.EngineSetupGuard
+                        .unconfiguredEngine(context, mode, respectAuto = false)
+                        ?.let { unconfigured ->
+                            // Idle: switch the selection too, so the widget
+                            // connect works right after configuring. Live:
+                            // keep the current session untouched.
+                            val idleState = ConnectionStateStore.state.value
+                            if (idleState == ConnectionState.DISCONNECTED ||
+                                idleState == ConnectionState.ERROR
+                            ) {
+                                com.tipstopnetwork.app.engine.auto.AutoModeStore
+                                    .get(context).setEnabled(false)
+                                store.setMode(mode)
+                            }
+                            com.tipstopnetwork.app.core.EngineSetupGuard
+                                .openSetupPage(context, unconfigured)
+                            return@launch
+                        }
                     val live = ConnectionStateStore.state.value == ConnectionState.CONNECTED ||
                         ConnectionStateStore.state.value == ConnectionState.CONNECTING
                     if (live) {

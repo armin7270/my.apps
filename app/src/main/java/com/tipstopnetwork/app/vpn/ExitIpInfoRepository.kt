@@ -83,7 +83,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 powEngine = engine.isPow,
                 powWarpOnly = powWarpOnly,
                 directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
-                serverlessEngine = engine.isServerless,
                 panelEngine = engine.isPanel,
                 sshEngine = engine.isSsh,
             )
@@ -126,7 +125,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 engine.isTor -> "Tor SOCKS"
                 powWarpOnly -> "TIP PoW WARP SOCKS"
                 engine.isPow -> "TIP PoW SOCKS"
-                engine.isServerless -> "TIP Serverless SOCKS"
                 engine.isPanel -> "TIP Panel SOCKS"
                 engine.isSsh -> "TIP SSH SOCKS"
                 else -> "Xray SOCKS"
@@ -419,7 +417,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
             powEngine: Boolean = false,
             powWarpOnly: Boolean = false,
             directModeKey: String? = null,
-            serverlessEngine: Boolean = false,
             panelEngine: Boolean = false,
             sshEngine: Boolean = false,
         ): String = when {
@@ -433,7 +430,6 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 "$POW_LOOKUP_ID:$country"
             }
             directModeKey != null -> "engine:uac_direct:$directModeKey"
-            serverlessEngine -> "engine:serverless"
             panelEngine -> "engine:panel"
             sshEngine -> "engine:ssh"
             else -> profileId

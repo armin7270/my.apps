@@ -73,6 +73,14 @@ class UacQuickSettingsTileService : TileService() {
     }
 
     private fun connect() {
+        // Unconfigured Panel/SSH: open the app on its setup page instead of
+        // a raw service error behind the tile.
+        com.tipstopnetwork.app.core.EngineSetupGuard.unconfiguredEngine(this)
+            ?.let { unconfigured ->
+                com.tipstopnetwork.app.core.EngineSetupGuard.requestSetup(unconfigured)
+                openSetupFlow(unconfigured)
+                return
+            }
         val proxyMode = AdvancedSettingsStore(this).snapshot().connectionMode == CONNECTION_MODE_PROXY
         val needsVpnPermission = !proxyMode && VpnService.prepare(this) != null
         val needsNotificationPermission =
@@ -95,10 +103,24 @@ class UacQuickSettingsTileService : TileService() {
             .onFailure { ConnectionStateStore.markDisconnected() }
     }
 
+    private fun openSetupFlow(mode: com.tipstopnetwork.app.engine.EngineMode) {
+        val intent = Intent(this, MainActivity::class.java)
+            .putExtra(
+                com.tipstopnetwork.app.core.EngineSetupGuard.EXTRA_OPEN_SETUP_ENGINE,
+                mode.id,
+            )
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        collapseTo(intent)
+    }
+
     private fun openPermissionFlow() {
         val intent = Intent(this, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_CONNECT_FROM_QUICK_TILE, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        collapseTo(intent)
+    }
+
+    private fun collapseTo(intent: Intent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pendingIntent = PendingIntent.getActivity(
                 this,

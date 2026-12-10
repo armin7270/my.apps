@@ -48,13 +48,14 @@ class EngineModeTest {
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.toggled())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.toggled())
         assertEquals(EngineMode.GEPH, EngineMode.UAC_DIRECT.toggled())
-        assertEquals(EngineMode.SERVERLESS, EngineMode.GEPH.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.SERVERLESS.toggled())
-        assertEquals(6, EngineMode.entries.size)
-        assertEquals(EngineMode.SERVERLESS, EngineMode.fromStored("serverless"))
-        assertTrue(EngineMode.SERVERLESS.isServerless)
-        assertFalse(EngineMode.SERVERLESS.isXray)
-        assertFalse(EngineMode.GEPH.isServerless)
+        assertEquals(EngineMode.PANEL, EngineMode.GEPH.toggled())
+        assertEquals(EngineMode.SSH, EngineMode.PANEL.toggled())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.SSH.toggled())
+        assertEquals(7, EngineMode.entries.size)
+        assertTrue(EngineMode.PANEL.isPanel)
+        assertFalse(EngineMode.PANEL.isXray)
+        assertFalse(EngineMode.GEPH.isPanel)
+        assertTrue(EngineMode.SSH.isSsh)
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("uac_direct"))
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("act_hitch"))
         assertTrue(EngineMode.UAC_DIRECT.isDirect)
@@ -64,6 +65,7 @@ class EngineModeTest {
         assertEquals(EngineMode.XRAY_CF, EngineMode.fromStored("foxy_firefox"))
         assertEquals(EngineMode.XRAY_CF, EngineMode.fromStored("wireguard"))
         assertEquals(EngineMode.XRAY_CF, EngineMode.fromStored("sni_spoof"))
+        assertEquals(EngineMode.XRAY_CF, EngineMode.fromStored("serverless"))
     }
 
     @Test
@@ -78,8 +80,8 @@ class EngineModeTest {
         )
         assertEquals("builtin:mci", ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false))
         assertEquals(
-            "engine:serverless",
-            ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false, serverlessEngine = true),
+            "engine:panel",
+            ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false, panelEngine = true),
         )
         assertEquals(
             "${ExitIpInfoRepository.POW_LOOKUP_ID}:auto",

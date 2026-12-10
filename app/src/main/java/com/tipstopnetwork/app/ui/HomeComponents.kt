@@ -158,6 +158,28 @@ internal fun HomeHeader(
             pendingEngine = null
             return@LaunchedEffect
         }
+        // Unconfigured Panel/SSH: open its setup page instead of tearing
+        // down the live session and failing the reconnect with a raw error
+        // (Armin's 2026-12-11 log: rail tap while connected, then the
+        // auto-reconnect backoff retried the unconfigured engine).
+        com.tipstopnetwork.app.core.EngineSetupGuard
+            .unconfiguredEngine(context, target, respectAuto = false)
+            ?.let { unconfigured ->
+                // Idle: still switch the selection, so after configuring,
+                // the Home disc connects this engine. Live: keep the
+                // current session untouched.
+                val idleState = ConnectionStateStore.state.value
+                if (idleState == ConnectionState.DISCONNECTED ||
+                    idleState == ConnectionState.ERROR
+                ) {
+                    autoStore.setEnabled(false)
+                    AutoRaceStore.reset()
+                    engineStore.setMode(target)
+                }
+                com.tipstopnetwork.app.core.EngineSetupGuard.requestSetup(unconfigured)
+                pendingEngine = null
+                return@LaunchedEffect
+            }
         val state = ConnectionStateStore.state.value
         val reconnect = state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING
         if (reconnect) {
@@ -333,7 +355,6 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         EngineMode.UAC_POW -> "AUTO · TIP PoW"
                         EngineMode.UAC_DIRECT -> "AUTO · TIP DIRECT"
                         EngineMode.GEPH -> "AUTO · GEPH"
-                        EngineMode.SERVERLESS -> "AUTO · TIP SERVERLESS"
                         EngineMode.PANEL -> "AUTO · TIP PANEL"
                         EngineMode.SSH -> "AUTO · TIP SSH"
                         EngineMode.XRAY_CF -> "AUTO · XRAY"
@@ -343,7 +364,6 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isPow -> "TIP PoW"
                     engineMode.isDirect -> "TIP DIRECT"
                     engineMode.isGeph -> "GEPH"
-                    engineMode.isServerless -> "TIP SERVERLESS"
                     engineMode.isPanel -> "TIP PANEL"
                     engineMode.isSsh -> "TIP SSH"
                     else -> "XRAY ENGINE"
@@ -763,7 +783,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val torStatus by TorStatusStore.status.collectAsStateWithLifecycle()
     val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
     val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
-    val serverlessStatus by com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.status.collectAsStateWithLifecycle()
     val panelStatus by com.tipstopnetwork.app.engine.panel.PanelStatusStore.status.collectAsStateWithLifecycle()
     val sshStatus by com.tipstopnetwork.app.engine.ssh.SshStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
@@ -833,10 +852,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             "Starting Direct ${directStatus.progressPercent}%",
             "در حال راه‌اندازی Direct ${directStatus.progressPercent}٪",
         )
-        engineMode.isServerless -> homeText(
-            "Starting Serverless — direct, no server",
-            "در حال راه‌اندازی سرورلس — مستقیم، بدون سرور",
-        )
         engineMode.isPanel -> homeText(
             "Connecting to panel config",
             "در حال اتصال به کانفیگ پنل",
@@ -880,17 +895,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 "Connected · TIP Direct",
                 "اتصال برقرار است · TIP Direct",
             )
-            engineMode.isServerless -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
-                homeText(
-                    "Local Serverless SOCKS only · your own IP",
-                    "فقط SOCKS محلی سرورلس · با IP خودتان",
-                )
-            } else {
-                homeText(
-                    "Direct, no server · your own IP · IP-blocked sites stay unreachable",
-                    "مستقیم و بدون سرور · با IP خودتان · سایت‌های مسدودشده با IP باز نمی‌شن",
-                )
-            }
             engineMode.isPanel -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
                 homeText("Local Panel SOCKS only · no device VPN", "فقط SOCKS محلی پنل · بدون VPN دستگاه")
             } else {
@@ -938,10 +942,6 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             engineMode.isDirect && directStatus.detail.isNotBlank() -> homeText(
                 directStatus.detail,
                 "اتصال مستقیم راه نیفتاد: ${directStatus.detail}",
-            )
-            engineMode.isServerless && serverlessStatus.detail.isNotBlank() -> homeText(
-                serverlessStatus.detail,
-                serverlessStatus.detail,
             )
             engineMode.isPanel && panelStatus.detail.isNotBlank() -> homeText(
                 panelStatus.detail,

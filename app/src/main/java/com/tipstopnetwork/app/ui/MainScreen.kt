@@ -164,7 +164,6 @@ fun MainScreen(
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
-    var serverlessSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var panelSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var sshSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
@@ -202,23 +201,35 @@ fun MainScreen(
     // Unconfigured Panel/SSH: open the setup page with a hint instead of
     // failing the connect with a raw service error. Auto mode is exempt —
     // its race already skips unconfigured engines. Service guards stay.
-    val guardedConnect: () -> Unit = {
+    // The same check (EngineSetupGuard) covers the rail-switch reconnect,
+    // widget, QS tile, auto-connect and auto-reconnect paths; those post a
+    // setup request that the effect below turns into navigation.
+    val openSetup: (EngineMode) -> Unit = { mode ->
         when {
-            !autoEnabled && engineMode.isPanel &&
-                com.tipstopnetwork.app.engine.panel.PanelStore.get(context)
-                    .snapshot().configs.isEmpty() -> {
+            mode.isPanel -> {
                 panelSetupHint = true
                 panelSettingsBack = DrawerDestination.HOME
                 selectedDestination = DrawerDestination.PANEL_SETTINGS
             }
-            !autoEnabled && engineMode.isSsh &&
-                !com.tipstopnetwork.app.engine.ssh.SshSettingsStore.get(context)
-                    .snapshot().isConfigured -> {
+            mode.isSsh -> {
                 sshSetupHint = true
                 sshSettingsBack = DrawerDestination.HOME
                 selectedDestination = DrawerDestination.SSH_SETTINGS
             }
-            else -> onConnect()
+            else -> Unit
+        }
+    }
+    val guardedConnect: () -> Unit = {
+        val unconfigured = com.tipstopnetwork.app.core.EngineSetupGuard
+            .unconfiguredEngine(context, engineMode)
+        if (unconfigured != null) openSetup(unconfigured) else onConnect()
+    }
+    LaunchedEffect(Unit) {
+        com.tipstopnetwork.app.core.EngineSetupGuard.setupRequest.collect { mode ->
+            if (mode != null) {
+                openSetup(mode)
+                com.tipstopnetwork.app.core.EngineSetupGuard.consumeSetupRequest()
+            }
         }
     }
 
@@ -311,7 +322,6 @@ fun MainScreen(
                 DrawerDestination.TOR_SETTINGS,
                 DrawerDestination.DIRECT_SETTINGS,
                 DrawerDestination.GEPH_SETTINGS,
-                DrawerDestination.SERVERLESS_SETTINGS,
                 DrawerDestination.PANEL_SETTINGS,
                 DrawerDestination.SSH_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
@@ -338,8 +348,6 @@ fun MainScreen(
             directSettingsBack
         } else if (selectedDestination == DrawerDestination.GEPH_SETTINGS) {
             gephSettingsBack
-        } else if (selectedDestination == DrawerDestination.SERVERLESS_SETTINGS) {
-            serverlessSettingsBack
         } else if (selectedDestination == DrawerDestination.PANEL_SETTINGS) {
             panelSettingsBack
         } else if (selectedDestination == DrawerDestination.SSH_SETTINGS) {
@@ -442,9 +450,6 @@ fun MainScreen(
                     if (it == DrawerDestination.GEPH_SETTINGS && selectedDestination != DrawerDestination.GEPH_SETTINGS) {
                         gephSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
-                    if (it == DrawerDestination.SERVERLESS_SETTINGS && selectedDestination != DrawerDestination.SERVERLESS_SETTINGS) {
-                        serverlessSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
-                    }
                     if (it == DrawerDestination.PANEL_SETTINGS && selectedDestination != DrawerDestination.PANEL_SETTINGS) {
                         panelSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
@@ -528,10 +533,6 @@ fun MainScreen(
                         gephSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.GEPH_SETTINGS
                     },
-                    onServerlessSettingsClick = {
-                        serverlessSettingsBack = DrawerDestination.SETTINGS
-                        selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
-                    },
                     onPanelSettingsClick = {
                         panelSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.PANEL_SETTINGS
@@ -557,9 +558,6 @@ fun MainScreen(
                 )
                 DrawerDestination.GEPH_SETTINGS -> GephSettingsScreen(
                     onBack = { selectedDestination = gephSettingsBack },
-                )
-                DrawerDestination.SERVERLESS_SETTINGS -> ServerlessSettingsScreen(
-                    onBack = { selectedDestination = serverlessSettingsBack },
                 )
                 DrawerDestination.PANEL_SETTINGS -> PanelSettingsScreen(
                     onBack = { selectedDestination = panelSettingsBack },
@@ -604,10 +602,6 @@ fun MainScreen(
                                 engineMode.isDirect -> {
                                     if (directOptionsUnlocked) homePowCountriesVisible = true
                                 }
-                                engineMode.isServerless -> {
-                                    serverlessSettingsBack = DrawerDestination.HOME
-                                    selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
-                                }
                                 engineMode.isPanel -> {
                                     panelSettingsBack = DrawerDestination.HOME
                                     selectedDestination = DrawerDestination.PANEL_SETTINGS
@@ -639,7 +633,6 @@ fun MainScreen(
                         autoEnabled && autoRace.winner == EngineMode.UAC_POW -> ConnectOverlayEngine.POW
                         autoEnabled && autoRace.winner == EngineMode.UAC_DIRECT -> ConnectOverlayEngine.DIRECT
                         autoEnabled && autoRace.winner == EngineMode.GEPH -> ConnectOverlayEngine.GEPH
-                        autoEnabled && autoRace.winner == EngineMode.SERVERLESS -> ConnectOverlayEngine.SERVERLESS
                         autoEnabled && autoRace.winner == EngineMode.PANEL -> ConnectOverlayEngine.PANEL
                         autoEnabled && autoRace.winner == EngineMode.SSH -> ConnectOverlayEngine.SSH
                         autoEnabled && autoRace.winner == EngineMode.XRAY_CF -> ConnectOverlayEngine.GENERIC
@@ -647,7 +640,6 @@ fun MainScreen(
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT
                         engineMode.isGeph -> ConnectOverlayEngine.GEPH
-                        engineMode.isServerless -> ConnectOverlayEngine.SERVERLESS
                         engineMode.isPanel -> ConnectOverlayEngine.PANEL
                         engineMode.isSsh -> ConnectOverlayEngine.SSH
                         else -> ConnectOverlayEngine.GENERIC
@@ -1356,7 +1348,6 @@ private fun SelectedProfileRow(
             directSettings.exitCountryCode.isEmpty() -> homeText("Automatic", "خودکار")
             else -> PowRegions.name(directSettings.exitCountryCode, nameLocale)
         }
-        engineMode.isServerless -> homeText("Serverless · no server", "سرورلس · بدون سرور")
         engineMode.isPanel -> panelState.selectedConfig?.let { cfg ->
             "${cfg.protocol.badge} · ${cfg.name}"
         } ?: homeText("Panel · no config", "پنل · بدون کانفیگ")
@@ -1372,7 +1363,6 @@ private fun SelectedProfileRow(
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
         engineMode.isDirect -> "direct:${directSettings.wireGuardOverDirect}:${directSettings.exitCountryCode}"
-        engineMode.isServerless -> "serverless"
         engineMode.isPanel -> "panel:${panelState.selectedId.orEmpty()}"
         engineMode.isSsh -> "ssh:${sshSettings.serverLabel}"
         engineMode.isGeph -> "geph"

@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets
  * it into the chain would make resolving the chain's own hostname circular).
  *
  * Applies to the Xray-based engines whose final route is a single outbound:
- * Xray (XRAY_CF), TIP Panel, TIP Serverless. TIP Direct splits traffic over
+ * Xray (XRAY_CF) and TIP Panel. TIP Direct splits traffic over
  * several freedom outbounds + a balancer (dialerProxy takes one outbound),
  * and TIP PoW / Tor / Geph are not Xray — the chain does not apply there.
  *

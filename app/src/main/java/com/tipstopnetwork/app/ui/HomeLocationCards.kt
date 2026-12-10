@@ -96,7 +96,6 @@ private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isDirect -> "TIP Direct"
     mode.isXray -> "Xray"
     mode.isGeph -> "Geph"
-    mode.isServerless -> "TIP Serverless"
     mode.isPanel -> "TIP Panel"
     mode.isSsh -> "TIP SSH"
     mode.isTor -> "Tor + WebTunnel"
@@ -131,7 +130,6 @@ internal fun HomeLocationDashboard(
         powEngine = engineMode.isPow,
         powWarpOnly = engineMode.isPow && powWarpOnly,
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
-        serverlessEngine = engineMode.isServerless,
         panelEngine = engineMode.isPanel,
         sshEngine = engineMode.isSsh,
     )

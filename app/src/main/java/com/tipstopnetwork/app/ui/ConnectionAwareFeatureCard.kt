@@ -101,7 +101,6 @@ internal fun ConnectionAwareFeatureCard(
         powEngine = engineMode.isPow,
         powWarpOnly = engineMode.isPow && powWarpOnly,
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
-        serverlessEngine = engineMode.isServerless,
         panelEngine = engineMode.isPanel,
         sshEngine = engineMode.isSsh,
     )

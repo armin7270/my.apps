@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import com.tipstopnetwork.app.BuildConfig
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.core.EngineSetupGuard
 import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.location.GpsSpoofRuntime
 import com.tipstopnetwork.app.settings.AdvancedSettingsStore
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) {
             handleQuickTileIntent(intent)
+            handleSetupIntent(intent)
         }
         if (savedInstanceState == null) {
             window.decorView.post { AutoConnectCoordinator.tryStart(this, AutoConnectOrigin.APP_START) }
@@ -150,6 +152,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleQuickTileIntent(intent)
+        handleSetupIntent(intent)
+    }
+
+    /** Widget / QS tile / VpnController routed an unconfigured engine here. */
+    private fun handleSetupIntent(source: Intent?) {
+        val id = source?.getStringExtra(EngineSetupGuard.EXTRA_OPEN_SETUP_ENGINE) ?: return
+        source.removeExtra(EngineSetupGuard.EXTRA_OPEN_SETUP_ENGINE)
+        val mode = com.tipstopnetwork.app.engine.EngineMode.entries
+            .firstOrNull { it.id == id } ?: return
+        window.decorView.post { EngineSetupGuard.requestSetup(mode) }
     }
 
     private suspend fun runForegroundPingLoop() = coroutineScope {
@@ -186,6 +198,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginConnect() {
+        // Unconfigured Panel/SSH: setup page with hint, never a raw service
+        // error. Covers the QS-tile intent path too (MainScreen's disc is
+        // already guarded; this is the second line).
+        EngineSetupGuard.unconfiguredEngine(this)?.let { unconfigured ->
+            EngineSetupGuard.requestSetup(unconfigured)
+            return
+        }
         if (!ConnectionStateStore.tryBeginConnect()) return
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

@@ -28,7 +28,6 @@ object AutoConnector {
         EngineMode.GEPH -> 180_000L
         EngineMode.UAC_DIRECT -> 60_000L
         EngineMode.XRAY_CF -> 75_000L
-        EngineMode.SERVERLESS -> 30_000L
         EngineMode.PANEL -> 45_000L
         EngineMode.SSH -> 45_000L
     }

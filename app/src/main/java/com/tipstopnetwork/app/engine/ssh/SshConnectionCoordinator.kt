@@ -43,7 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * TIP SSH coordinator (Engine 8): an SSH session to the user's own server
+ * TIP SSH coordinator (Engine 7): an SSH session to the user's own server
  * exposed as a loopback SOCKS5 ([SshSocksServer] over JSch direct-tcpip
  * channels), fronted by the Iran split ([DomesticSocksSplit], Tor/Geph
  * pattern) and the TUN relay. Mirrors BPB-VPN's SSH mode

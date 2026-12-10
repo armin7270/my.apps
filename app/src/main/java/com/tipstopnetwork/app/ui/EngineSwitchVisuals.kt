@@ -93,7 +93,6 @@ internal fun EngineMode.identityAccent(): Color {
         EngineMode.UAC_POW -> Color(0xFF4FC3F7)
         EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
         EngineMode.GEPH -> Color(0xFF29B6F6)
-        EngineMode.SERVERLESS -> Color(0xFF42A5F5)
         EngineMode.PANEL -> Color(0xFF1E88E5)
         EngineMode.SSH -> Color(0xFF1565C0)
     }
@@ -105,7 +104,6 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.UAC_POW -> HomeRemoteSlot.EnginePow
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
     EngineMode.GEPH -> HomeRemoteSlot.Other
-    EngineMode.SERVERLESS -> HomeRemoteSlot.Other
     EngineMode.PANEL -> HomeRemoteSlot.Other
     EngineMode.SSH -> HomeRemoteSlot.Other
 }
@@ -117,7 +115,6 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.UAC_POW -> homeText("PoW engine", "موتور PoW")
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
     EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
-    EngineMode.SERVERLESS -> homeText("TIP Serverless engine", "موتور سرورلس")
     EngineMode.PANEL -> homeText("TIP Panel engine", "موتور پنل")
     EngineMode.SSH -> homeText("TIP SSH engine", "موتور SSH")
 }
@@ -128,7 +125,6 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.UAC_POW -> PowHexIcon
     EngineMode.UAC_DIRECT -> DirectArrowIcon
     EngineMode.GEPH -> GephGlobeIcon
-    EngineMode.SERVERLESS -> ServerlessSplitIcon
     EngineMode.PANEL -> PanelGridIcon
     EngineMode.SSH -> SshKeyIcon
 }
@@ -139,9 +135,6 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.UAC_POW -> "PoW"
     EngineMode.UAC_DIRECT -> "Direct"
     EngineMode.GEPH -> "Geph"
-    // Full name "TIP Serverless" lives in the subtitle/settings; the rail
-    // label must fit the 48dp item at 9.5sp.
-    EngineMode.SERVERLESS -> "Srvless"
     EngineMode.PANEL -> "Panel"
     EngineMode.SSH -> "SSH"
 }
@@ -425,23 +418,6 @@ private val DirectArrowIcon: ImageVector by lazy {
         moveTo(7f, 8.5f); lineTo(9.5f, 8.5f)
     }, {
         moveTo(7f, 15.5f); lineTo(9.5f, 15.5f)
-    })
-}
-
-/** Split-packet mark: one packet breaking into fragments (Serverless). */
-private val ServerlessSplitIcon: ImageVector by lazy {
-    strokeIcon("Engine.ServerlessSplit", {
-        moveTo(3.5f, 12f); lineTo(8.5f, 12f)
-    }, {
-        moveTo(11f, 6.5f); lineTo(15.5f, 6.5f)
-    }, {
-        moveTo(11f, 12f); lineTo(20.5f, 12f)
-    }, {
-        moveTo(11f, 17.5f); lineTo(15.5f, 17.5f)
-    }, {
-        moveTo(8.5f, 12f); lineTo(11f, 6.5f)
-    }, {
-        moveTo(8.5f, 12f); lineTo(11f, 17.5f)
     })
 }
 

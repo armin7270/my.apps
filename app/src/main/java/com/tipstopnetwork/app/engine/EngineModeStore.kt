@@ -25,7 +25,6 @@ class EngineModeStore private constructor(context: Context) {
             if (!resolved.isTor) TorStatusStore.reset()
             if (!resolved.isPow) com.tipstopnetwork.app.engine.pow.PowStatusStore.reset()
             if (!resolved.isDirect) com.tipstopnetwork.app.engine.direct.DirectStatusStore.reset()
-            if (!resolved.isServerless) com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.reset()
             if (!resolved.isPanel) com.tipstopnetwork.app.engine.panel.PanelStatusStore.reset()
             if (!resolved.isSsh) com.tipstopnetwork.app.engine.ssh.SshStatusStore.reset()
         }
@@ -45,7 +44,6 @@ class EngineModeStore private constructor(context: Context) {
         if (!mode.isTor) TorStatusStore.reset()
         if (!mode.isPow) com.tipstopnetwork.app.engine.pow.PowStatusStore.reset()
         if (!mode.isDirect) com.tipstopnetwork.app.engine.direct.DirectStatusStore.reset()
-        if (!mode.isServerless) com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.reset()
         if (!mode.isPanel) com.tipstopnetwork.app.engine.panel.PanelStatusStore.reset()
         if (!mode.isSsh) com.tipstopnetwork.app.engine.ssh.SshStatusStore.reset()
         return EngineModeChangeResult.APPLIED

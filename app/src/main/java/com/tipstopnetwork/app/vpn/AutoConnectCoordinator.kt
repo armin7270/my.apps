@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.core.EngineSetupGuard
 import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
@@ -67,6 +68,15 @@ object AutoConnectCoordinator {
                 hasConsent = vpnPrepared,
             )
         ) {
+            return false
+        }
+        // Unconfigured Panel/SSH: stay off quietly (no setup page pop-up on
+        // boot/network change, no raw service error, no retry loop).
+        EngineSetupGuard.unconfiguredEngine(app)?.let { unconfigured ->
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "Auto-connect skipped: ${unconfigured.id} engine is not configured yet",
+            )
             return false
         }
         if (!ConnectionStateStore.tryBeginConnect()) return false

@@ -187,7 +187,6 @@ internal fun SettingsScreen(
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
-    onServerlessSettingsClick: () -> Unit = {},
     onPanelSettingsClick: () -> Unit = {},
     onSshSettingsClick: () -> Unit = {},
 ) {
@@ -270,8 +269,8 @@ internal fun SettingsScreen(
                             icon = Icons.Outlined.Tune,
                             title = homeText("Direct settings", "تنظیمات Direct"),
                             summary = homeText(
-                                "DNS and connection options for serverless mode",
-                                "تنظیمات DNS و اتصال در حالت بدون سرور",
+                                "DNS and connection options for direct mode",
+                                "تنظیمات DNS و اتصال در حالت مستقیم",
                             ),
                             isPersian = isPersian,
                             showDivider = true,
@@ -289,19 +288,6 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onGephSettingsClick,
-                        )
-                    }
-                    if (engineMode.isServerless) {
-                        SettingsNavRow(
-                            icon = Icons.Outlined.Tune,
-                            title = homeText("TIP Serverless", "سرورلس"),
-                            summary = homeText(
-                                "Fragment and UDP noise · no server, your own IP",
-                                "فرگمنت و نویز UDP · بدون سرور، با IP خودتان",
-                            ),
-                            isPersian = isPersian,
-                            showDivider = true,
-                            onClick = onServerlessSettingsClick,
                         )
                     }
                     // Panel configs page is always reachable (import/export),

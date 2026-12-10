@@ -44,7 +44,13 @@ class GameDnsVpnService : VpnService() {
             // Always-on VPN / boot start resolved to this service (both declare the VpnService
             // filter): the device tunnel is what always-on means, so hand over to it.
             startForegroundCompat("")
-            runCatching { com.tipstopnetwork.app.core.VpnController.startEngine(applicationContext) }
+            // Boot/always-on handover: an unconfigured Panel/SSH selection
+            // must not pop the setup page at boot — just stay off.
+            if (com.tipstopnetwork.app.core.EngineSetupGuard
+                    .unconfiguredEngine(applicationContext) == null
+            ) {
+                runCatching { com.tipstopnetwork.app.core.VpnController.startEngine(applicationContext) }
+            }
             shutdown()
             return START_NOT_STICKY
         }

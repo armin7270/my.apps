@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * TIP SSH settings (non-secret part only).
  *
- * Engine 8 mirrors BPB-VPN's SSH mode (bia-pain-bache/BPB-VPN, GPL-3.0;
+ * Engine 7 mirrors BPB-VPN's SSH mode (bia-pain-bache/BPB-VPN, GPL-3.0;
  * behavior only, original Kotlin here): an SSH session to the user's own
  * server exposed as a local SOCKS5, TUN -> relay -> SOCKS like Panel/Geph.
  * Auth is private key and/or password (+ keyboard-interactive answering the

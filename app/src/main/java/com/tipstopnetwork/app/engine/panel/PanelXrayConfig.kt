@@ -14,7 +14,7 @@ import org.json.JSONObject
 /**
  * Xray config for TIP Panel: the selected panel config as the `proxy`
  * outbound behind a loopback SOCKS inbound (TUN relay / proxy mode), with
- * the same routing/DNS layout TIP Serverless proved on the bundled core —
+ * the routing/DNS layout proven on the bundled core —
  * Iran-direct, manual whitelist, private LAN and pause go `direct`; BPB
  * sanction bypass is honored when enabled; everything else goes `proxy`.
  *

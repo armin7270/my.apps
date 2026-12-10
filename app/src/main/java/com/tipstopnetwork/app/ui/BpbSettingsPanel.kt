@@ -296,8 +296,8 @@ private fun BpbChainBody(
     ) {
         PowHint(
             homeText(
-                "Applies on the next connect in the Xray, TIP Panel and TIP Serverless engines (not TIP Direct, TIP PoW, Tor or Geph). Iranian sites, sanction bypass and Block keep priority. With Serverless the exit IP becomes the chain server's instead of your own.",
-                "از اتصال بعدی در موتورهای Xray و TIP Panel و TIP Serverless اعمال می‌شود (نه TIP Direct و TIP PoW و Tor و Geph). سایت‌های ایرانی، دور زدن تحریم و مسدودسازی اولویت دارند. با Serverless آی‌پی خروجی به‌جای آی‌پی خودتان، آی‌پی سرور زنجیره می‌شود.",
+                "Applies on the next connect in the Xray and TIP Panel engines (not TIP Direct, TIP PoW, Tor or Geph). Iranian sites, sanction bypass and Block keep priority. The exit IP becomes the chain server's.",
+                "از اتصال بعدی در موتورهای Xray و TIP Panel اعمال می‌شود (نه TIP Direct و TIP PoW و Tor و Geph). سایت‌های ایرانی، دور زدن تحریم و مسدودسازی اولویت دارند. آی‌پی خروجی، آی‌پی سرور زنجیره می‌شود.",
             ),
         )
         if (!editing && savedPlan != null) {

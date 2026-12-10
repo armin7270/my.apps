@@ -70,8 +70,9 @@ class PowEngineIsolationTest {
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.next())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.next())
         assertEquals(EngineMode.GEPH, EngineMode.UAC_DIRECT.next())
-        assertEquals(EngineMode.SERVERLESS, EngineMode.GEPH.next())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.SERVERLESS.next())
+        assertEquals(EngineMode.PANEL, EngineMode.GEPH.next())
+        assertEquals(EngineMode.SSH, EngineMode.PANEL.next())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.SSH.next())
     }
 
     @Test

@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 /**
  * TIP Panel coordinator: the bundled Xray core as a loopback SOCKS5 with the
  * selected panel config (VLESS/Trojan/VMess/SS/WireGuard-WARP) as outbound,
- * TUN -> relay -> SOCKS like Geph/Serverless. Configs come from a BPB-style
+ * TUN -> relay -> SOCKS like Geph. Configs come from a BPB-style
  * panel subscription (see [PanelSubscriptionParser]); inspired by BPB-VPN
  * (bia-pain-bache/BPB-VPN, GPL-3.0; original Kotlin here).
  *
