@@ -68,6 +68,8 @@ _SCAN_OPTIONS = (
     ("turbo", "توربو", "Turbo"),
     ("balanced", "متعادل", "Balanced"),
     ("thorough", "عمیق", "Thorough"),
+    ("stealth", "مخفیانه", "Stealth"),
+    ("ironclad", "حداکثری", "Ironclad"),
 )
 _FIREWALL_OPTIONS = (
     ("auto", "خودکار (سخت‌گیرانه)", "Auto (strict)"),

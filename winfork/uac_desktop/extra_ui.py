@@ -1,6 +1,6 @@
-"""Extra Engines page — Tor + WebTunnel, WireGuard, Geph, Firefox VPN.
+"""Extra Engines page — Tor + WebTunnel, Geph.
 
-The four engines merged from the Blackdey feature set, presented as cards
+The two engines merged from the Blackdey feature set, presented as cards
 in the fork's own design language. Each card owns one coordinator (see
 ``uac_desktop/extra/``); connections run on worker threads and report
 through a Qt signal. Only one extra engine may hold the Windows system
@@ -17,13 +17,11 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
-from .extra import ENGINE_FOXY, ENGINE_GEPH, ENGINE_TOR, ENGINE_WIREGUARD
+from .extra import ENGINE_GEPH, ENGINE_TOR
 from .extra.common import EngineError
-from .extra.foxy import FoxyCoordinator
 from .extra.geph import GephCoordinator, create_free_account, fetch_exit_countries
 from .extra.store import STORE
 from .extra.torengine import TorCoordinator
-from .extra.wireguard import WireGuardCoordinator, parse_conf, register_warp
 
 
 class _Card:
@@ -48,9 +46,7 @@ class ExtraEnginesPage(QWidget):
         self._active: str | None = None
         self._coordinators = {
             ENGINE_TOR: TorCoordinator(on_log=self._log),
-            ENGINE_WIREGUARD: WireGuardCoordinator(on_log=self._log),
             ENGINE_GEPH: GephCoordinator(on_log=self._log),
-            ENGINE_FOXY: FoxyCoordinator(on_log=self._log),
         }
         self._cards: dict[str, _Card] = {}
         self._build()
@@ -89,15 +85,13 @@ class ExtraEnginesPage(QWidget):
         title.setObjectName("pageTitle")
         root.addWidget(title)
         intro = QLabel(self.tr(
-            "موتورهای Tor + WebTunnel، WireGuard، Geph و Firefox VPN. در هر لحظه فقط یکی از این موتورها می‌تواند وصل باشد.",
-            "Tor + WebTunnel, WireGuard, Geph and Firefox VPN engines. Only one of them can be connected at a time."))
+            "موتورهای Tor + WebTunnel و Geph. در هر لحظه فقط یکی از این موتورها می‌تواند وصل باشد.",
+            "Tor + WebTunnel and Geph engines. Only one of them can be connected at a time."))
         intro.setWordWrap(True)
         root.addWidget(intro)
 
         root.addWidget(self._tor_card())
-        root.addWidget(self._wireguard_card())
         root.addWidget(self._geph_card())
-        root.addWidget(self._foxy_card())
         root.addStretch()
 
     def _card_shell(self, engine: str, title_fa: str, title_en: str,
@@ -145,111 +139,6 @@ class ExtraEnginesPage(QWidget):
         layout.addWidget(self.tor_builtin)
         return frame
 
-    # -- WireGuard --------------------------------------------------------------
-    def _wireguard_card(self) -> QFrame:
-        frame, layout, _card = self._card_shell(
-            ENGINE_WIREGUARD, "WireGuard", "WireGuard",
-            "تونل WireGuard از طریق موتور Xray. فایل ‎.conf‎ وارد کنید یا با یک کلیک تونل رایگان WARP بسازید.",
-            "WireGuard tunnels through the Xray core. Import a .conf file or create a free WARP tunnel in one click.")
-        self.wg_list = QListWidget()
-        self.wg_list.setMaximumHeight(110)
-        self.wg_list.currentTextChanged.connect(self._wg_selected)
-        layout.addWidget(self.wg_list)
-        row = QHBoxLayout()
-        import_btn = QPushButton(self.tr("وارد کردن فایل ‎.conf‎", "Import .conf file"))
-        import_btn.clicked.connect(self._wg_import_file)
-        row.addWidget(import_btn)
-        paste_btn = QPushButton(self.tr("وارد کردن از کلیپ‌بورد", "Import from clipboard"))
-        paste_btn.clicked.connect(self._wg_import_clipboard)
-        row.addWidget(paste_btn)
-        warp_btn = QPushButton(self.tr("ساخت تونل WARP رایگان", "Create free WARP tunnel"))
-        warp_btn.clicked.connect(self._wg_create_warp)
-        row.addWidget(warp_btn)
-        delete_btn = QPushButton(self.tr("حذف", "Delete"))
-        delete_btn.clicked.connect(self._wg_delete)
-        row.addWidget(delete_btn)
-        layout.addLayout(row)
-        self._wg_refresh_list()
-        return frame
-
-    def _wg_refresh_list(self) -> None:
-        settings = STORE.section(ENGINE_WIREGUARD)
-        self.wg_list.clear()
-        for tunnel in settings.get("tunnels") or []:
-            self.wg_list.addItem(str(tunnel.get("name", "WireGuard")))
-        selected = settings.get("selected", "")
-        for i in range(self.wg_list.count()):
-            if self.wg_list.item(i).text() == selected:
-                self.wg_list.setCurrentRow(i)
-                break
-
-    def _wg_selected(self, name: str) -> None:
-        if name:
-            STORE.section(ENGINE_WIREGUARD)["selected"] = name
-            STORE.save()
-
-    def _wg_add_tunnel(self, name: str, conf: str, source: str) -> None:
-        try:
-            parse_conf(conf)
-        except EngineError as exc:
-            self._cards[ENGINE_WIREGUARD].status.setText(str(exc))
-            return
-        settings = STORE.section(ENGINE_WIREGUARD)
-        tunnels = [t for t in (settings.get("tunnels") or []) if t.get("name") != name]
-        tunnels.append({"name": name, "conf": conf, "source": source})
-        settings["tunnels"] = tunnels
-        settings["selected"] = name
-        STORE.save()
-        self._wg_refresh_list()
-
-    def _wg_import_file(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(
-            self, self.tr("انتخاب فایل WireGuard", "Choose a WireGuard config"),
-            "", "WireGuard (*.conf);;All files (*)")
-        if not filename:
-            return
-        try:
-            text = open(filename, encoding="utf-8").read()
-        except OSError as exc:
-            self._cards[ENGINE_WIREGUARD].status.setText(str(exc))
-            return
-        from pathlib import Path
-        self._wg_add_tunnel(Path(filename).stem, text, "import")
-
-    def _wg_import_clipboard(self) -> None:
-        text = QApplication.clipboard().text()
-        if "[Interface]" not in text:
-            self._cards[ENGINE_WIREGUARD].status.setText(
-                self.tr("کلیپ‌بورد کانفیگ WireGuard ندارد.", "The clipboard does not hold a WireGuard config."))
-            return
-        self._wg_add_tunnel("Imported tunnel", text, "import")
-
-    def _wg_create_warp(self) -> None:
-        card = self._cards[ENGINE_WIREGUARD]
-        card.status.setText(self.tr("در حال ساخت حساب WARP…", "Creating a WARP account…"))
-
-        def work() -> None:
-            try:
-                tunnel = register_warp()
-                self._action_signal.emit("wg_warp", tunnel)
-            except Exception as exc:  # noqa: BLE001
-                self._action_signal.emit("wg_error", str(exc))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _wg_delete(self) -> None:
-        current = self.wg_list.currentItem()
-        if current is None:
-            return
-        settings = STORE.section(ENGINE_WIREGUARD)
-        settings["tunnels"] = [t for t in (settings.get("tunnels") or [])
-                               if t.get("name") != current.text()]
-        if settings.get("selected") == current.text():
-            settings["selected"] = ""
-        STORE.save()
-        self._wg_refresh_list()
-
-    # -- Geph -------------------------------------------------------------------
     def _geph_card(self) -> QFrame:
         frame, layout, _card = self._card_shell(
             ENGINE_GEPH, "Geph", "Geph",
@@ -306,29 +195,6 @@ class ExtraEnginesPage(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
-    # -- Foxy -------------------------------------------------------------------
-    def _foxy_card(self) -> QFrame:
-        frame, layout, _card = self._card_shell(
-            ENGINE_FOXY, "Firefox VPN (Foxy)", "Firefox VPN (Foxy)",
-            "سرویس IP Protection فایرفاکس (تونل MASQUE). توکن حساب موزیلا (Refresh Token) را بچسبانید.",
-            "Firefox IP Protection (MASQUE tunnel). Paste your Mozilla account token (refresh token).")
-        settings = STORE.section(ENGINE_FOXY)
-        self.foxy_token = QLineEdit(str(settings.get("refresh_token", "")))
-        self.foxy_token.setEchoMode(QLineEdit.Password)
-        self.foxy_token.setPlaceholderText(self.tr("توکن موزیلا", "Mozilla token"))
-        layout.addWidget(self.foxy_token)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(self.tr("کشور خروجی:", "Exit country:")))
-        self.foxy_country = QComboBox()
-        self.foxy_country.setEditable(True)
-        self.foxy_country.addItems(["", "REC", "DE", "NL", "US", "GB", "FR", "CH", "SE", "CA"])
-        saved = str(settings.get("country", ""))
-        if saved:
-            self.foxy_country.setCurrentText(saved)
-        row.addWidget(self.foxy_country, 1)
-        layout.addLayout(row)
-        return frame
-
     # -- connect / disconnect ---------------------------------------------------
     def _save_card_settings(self, engine: str) -> None:
         if engine == ENGINE_TOR:
@@ -342,10 +208,6 @@ class ExtraEnginesPage(QWidget):
                                       self.geph_country.currentText()).strip()
             if settings["country"] in ("Auto", "خودکار"):
                 settings["country"] = ""
-        elif engine == ENGINE_FOXY:
-            settings = STORE.section(ENGINE_FOXY)
-            settings["refresh_token"] = self.foxy_token.text().strip()
-            settings["country"] = self.foxy_country.currentText().strip()
         STORE.save()
 
     def _toggle(self, engine: str) -> None:

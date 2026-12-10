@@ -13,8 +13,7 @@ from .theme import APP_ROUTING_PALETTES, ENGINE_BRAND_PALETTES, IP_DETAILS_PALET
 
 
 _NAMES = {"xray": "Xray", "pow": "TIP PoW", "direct": "TIP Direct",
-          "tor": "Tor + WebTunnel", "wireguard": "WireGuard",
-          "geph": "Geph", "foxy": "Firefox VPN"}
+          "tor": "Tor + WebTunnel", "geph": "Geph"}
 _STATES = {
     "connected": ("اتصال فعال", "Connected"),
     "connecting": ("در حال اتصال", "Connecting"),

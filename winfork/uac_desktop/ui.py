@@ -3406,7 +3406,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCheckable(True); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key)
             chip.clicked.connect(lambda _checked=False, k=key: self._engine_option_clicked(k))
             self.engine_chips[key] = chip; chips_layout.addWidget(chip)
-        for key, label in (("wireguard", "WireGuard"), ("tor", "Tor + WebTunnel"), ("geph", "Geph"), ("foxy", "Foxy")):
+        for key, label in (("tor", "Tor + WebTunnel"), ("geph", "Geph")):
             chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key); chip.setProperty("chipRole", "shortcut")
             chip.setToolTip(self.tr("باز کردن صفحهٔ موتورهای بیشتر", "Open the More Engines page"))
             chip.clicked.connect(lambda _checked=False: self._show_extra_engines_page())
@@ -11417,8 +11417,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 card = page._cards[page._active]
                 if getattr(coord, "connected", False) and card.phase == "connected":
                     info = fetch_details(getattr(coord, "http_port", None))
-                    names = {"tor": "Tor + WebTunnel", "wireguard": "WireGuard",
-                             "geph": "Geph", "foxy": "Foxy"}
+                    names = {"tor": "Tor + WebTunnel", "geph": "Geph"}
                     return {"connected": True, "info": info,
                             "engine": names.get(page._active, page._active)}
             mode = getattr(self, "engine_mode", ENGINE_XRAY)

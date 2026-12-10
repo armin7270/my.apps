@@ -42,7 +42,11 @@ DISCOVERY_FRESH = "fresh"
 SCAN_TURBO = "turbo"
 SCAN_BALANCED = "balanced"
 SCAN_THOROUGH = "thorough"
-SCAN_MODES = (SCAN_TURBO, SCAN_BALANCED, SCAN_THOROUGH)
+# Oblivion (Bepass, MIT) scan modes, ported 2026-12-10 for parity with
+# Android build 2.0.106.
+SCAN_STEALTH = "stealth"
+SCAN_IRONCLAD = "ironclad"
+SCAN_MODES = (SCAN_TURBO, SCAN_BALANCED, SCAN_THOROUGH, SCAN_STEALTH, SCAN_IRONCLAD)
 
 #: MASQUE first: MCI advanced filtering drops UDP before the handshake.
 OUTER_LADDER = ["masque", "gool", "wireguard"]
@@ -432,6 +436,10 @@ def normalize_scan_mode(raw: str | None) -> str:
         return SCAN_THOROUGH
     if value == SCAN_BALANCED:
         return SCAN_BALANCED
+    if value == SCAN_STEALTH:
+        return SCAN_STEALTH
+    if value == SCAN_IRONCLAD:
+        return SCAN_IRONCLAD
     return SCAN_BALANCED
 
 
@@ -525,6 +533,10 @@ def outer_budget_ms(protocol: str, retune: bool = False, scan_mode: str = SCAN_B
         masque, wireguard, gool = 90_000, 24_000, 34_000
     elif scan == SCAN_THOROUGH:
         masque, wireguard, gool = 180_000, 55_000, 70_000
+    elif scan == SCAN_STEALTH:
+        masque, wireguard, gool = 150_000, 45_000, 60_000
+    elif scan == SCAN_IRONCLAD:
+        masque, wireguard, gool = 240_000, 70_000, 95_000
     else:
         masque, wireguard, gool = 120_000, 36_000, 48_000
     return {"masque": masque, "wireguard": wireguard}.get(protocol, gool)
@@ -917,6 +929,8 @@ SCAN_CHOICES = (
     Choice(SCAN_TURBO, "سریع", "Fast"),
     Choice(SCAN_BALANCED, "بالانس", "Balanced"),
     Choice(SCAN_THOROUGH, "عمیق", "Deep"),
+    Choice(SCAN_STEALTH, "مخفیانه", "Stealth"),
+    Choice(SCAN_IRONCLAD, "حداکثری", "Ironclad"),
 )
 EXIT_CHOICES = (
     Choice("chain", "وارپ، بعد سایفون", "WARP, then Psiphon"),

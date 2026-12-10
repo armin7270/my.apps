@@ -116,41 +116,41 @@ AURORA_LIGHT = {
 # design Android ships as AppTheme.ORBITAL). Same keys as AURORA_*; these are
 # now the default skin for both theme modes (see aurora_palette()).
 ORBITAL_DARK = {
-    "background": "#06122F", "bgsoft": "#0F1A37",
-    "surface": "#0F1A37", "surface2": "#1B284B",
-    "border": "rgba(255,255,255,0.22)", "borderstrong": "rgba(99,176,255,0.55)",
-    "accent": "#2196F3", "accent2": "#00DAF3",
-    "accent_violet": "#B39CFF", "accent_cyan": "#00DAF3", "purple": "#B39CFF",
-    "success": "#00E0B4", "warning": "#FFBA4B", "danger": "#FF897D",
-    "muted": "#8590B3", "text": "#EEF0FF", "secondary": "#BBC5EB",
-    "sidebar": "rgba(15,26,55,0.72)", "card": "rgba(255,255,255,0.08)",
-    "card_raised": "rgba(27,40,75,0.70)", "well": "rgba(27,40,75,0.75)",
+    "background": "#0B1220", "bgsoft": "#101A2E",
+    "surface": "#131C2E", "surface2": "#1A2740",
+    "border": "rgba(255,255,255,0.14)", "borderstrong": "rgba(99,176,255,0.55)",
+    "accent": "#2196F3", "accent2": "#42A5F5",
+    "accent_violet": "#7C6CF0", "accent_cyan": "#42A5F5", "purple": "#7C6CF0",
+    "success": "#22C55E", "warning": "#F59E0B", "danger": "#FF3344",
+    "muted": "#8CA3BF", "text": "#E8EEF7", "secondary": "#B9C9DE",
+    "sidebar": "rgba(19,28,46,0.72)", "card": "rgba(19,28,46,0.62)",
+    "card_raised": "rgba(24,36,58,0.70)", "well": "rgba(24,36,58,0.75)",
     "chip": "rgba(255,255,255,0.08)", "selected": "rgba(33,150,243,0.18)",
-    "on_accent": "#FFFFFF", "hairline": "#3B4665",
+    "on_accent": "#FFFFFF", "hairline": "#2A3A55",
     "aurora_image": "aurora-dark.png",
 }
 
 ORBITAL_LIGHT = {
-    "background": "#EFF5FF", "bgsoft": "#F5F9FF",
-    "surface": "#FFFFFF", "surface2": "#F5F9FF",
-    "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(0,97,164,0.55)",
-    "accent": "#0061A4", "accent2": "#006875",
-    "accent_violet": "#4F00D0", "accent_cyan": "#00A1B4", "purple": "#4F00D0",
-    "success": "#009E7E", "warning": "#DD8A00", "danger": "#BA1A1A",
-    "muted": "#6B7698", "text": "#0F1A37", "secondary": "#3B4665",
-    "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.68)",
-    "card_raised": "rgba(255,255,255,0.85)", "well": "rgba(245,249,255,0.90)",
-    "chip": "rgba(15,26,55,0.06)", "selected": "rgba(0,97,164,0.14)",
-    "on_accent": "#FFFFFF", "hairline": "#BBC5EB",
+    "background": "#F6F8FB", "bgsoft": "#FFFFFF",
+    "surface": "#FFFFFF", "surface2": "#EFF3F8",
+    "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(33,150,243,0.55)",
+    "accent": "#2196F3", "accent2": "#42A5F5",
+    "accent_violet": "#5B6FE0", "accent_cyan": "#42A5F5", "purple": "#5B6FE0",
+    "success": "#16A34A", "warning": "#D97706", "danger": "#E11D48",
+    "muted": "#5B718C", "text": "#0E1A2B", "secondary": "#3D5875",
+    "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.62)",
+    "card_raised": "rgba(255,255,255,0.85)", "well": "rgba(255,255,255,0.45)",
+    "chip": "rgba(15,23,42,0.05)", "selected": "rgba(33,150,243,0.14)",
+    "on_accent": "#FFFFFF", "hairline": "#C9D4E2",
     "aurora_image": "aurora-light.png",
 }
 
 #: Orbital connection-state colours (design system verbatim).
 ORBITAL_STATE_COLORS = {
-    "dark": {"connected": "#00E0B4", "connecting": "#FFBA4B",
-             "disconnected": "#9A7B86", "error": "#FF897D"},
-    "light": {"connected": "#009E7E", "connecting": "#DD8A00",
-              "disconnected": "#9A7B86", "error": "#BA1A1A"},
+    "dark": {"connected": "#22C55E", "connecting": "#F59E0B",
+             "disconnected": "#8CA3BF", "error": "#FF3344"},
+    "light": {"connected": "#16A34A", "connecting": "#D97706",
+              "disconnected": "#5B718C", "error": "#E11D48"},
 }
 
 

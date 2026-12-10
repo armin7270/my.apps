@@ -15,9 +15,7 @@ STORE_FILE = DATA_DIR / "extra-engines.json"
 
 _DEFAULTS: dict = {
     "tor": {"bridges": "", "use_builtin_bridges": True},
-    "wireguard": {"tunnels": [], "selected": ""},
     "geph": {"secret": "", "country": ""},
-    "foxy": {"refresh_token": "", "access_token": "", "country": ""},
 }
 
 
