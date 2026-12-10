@@ -900,6 +900,7 @@ class UacVpnService : VpnService() {
             // Idempotent: a second tap (or notification + app) must not start a second teardown.
             AppLogRepository.info(LogSource.SERVICE, "Disconnect already in progress")
             if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+            if (activeEngine.isServerless) runCatching { serverlessCoordinator.signalStop() }
             return
         }
         activeRouteProbeId?.let {
@@ -911,6 +912,9 @@ class UacVpnService : VpnService() {
         // Tell the PoW engine right away so a blocking native step (key race, certificate
         // renewal, address scan, MASQUE dial) aborts before we start joining jobs.
         if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+        // Same for Serverless: its verify ping blocks in socket reads that
+        // cancellation cannot interrupt; killing Xray unblocks it at once.
+        if (activeEngine.isServerless) runCatching { serverlessCoordinator.signalStop() }
         val pendingConnect = connectJob
         val pendingHealth = healthJob
         val pendingStats = statsJob

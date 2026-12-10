@@ -43,11 +43,14 @@ enum class ServerlessMode(val stored: String) {
 data class ServerlessSettings(
     val mode: ServerlessMode = ServerlessMode.PACKET,
     /**
-     * DNS mode: add BPB's fake-SNI DoH servers (Cloudflare/Google/Quad9 over
-     * h2c, TLS-wrapped with a decoy SNI). Default ON here — BPB defaults it
-     * off because its default resolver is the user's own worker DoH; we have
-     * no worker, and plain DoH SNI (dns.google, cloudflare-dns.com) is
-     * filtered in Iran, so the fake-SNI path is what makes DNS mode work.
+     * Both modes: add BPB's fake-SNI DoH servers (Cloudflare/Google/Quad9
+     * over h2c, TLS-wrapped with a decoy SNI). Default ON here — BPB defaults
+     * it off in DNS mode because its default resolver is the user's own
+     * worker DoH (its Packet mode always uses fake-SNI h2c); we have no
+     * worker, and plain DoH SNI (dns.google, cloudflare-dns.com) is filtered
+     * in Iran — dialed through Packet's fragment outbound every query died
+     * (device log 2026-12-11), so the fake-SNI path is what makes Serverless
+     * resolution work at all.
      */
     val dnsFakeSni: Boolean = true,
     /** DNS mode: [com.tipstopnetwork.app.vpn.AdaptiveDnsResolvers] preset id. */

@@ -23,8 +23,12 @@ import com.tipstopnetwork.app.vpn.AdaptiveDnsResolvers
  *    Iran-direct and private LAN (all bypass fragment/noise);
  *  - DNS hijack into the Xray DNS module: Iranian/whitelisted names via the
  *    phone resolver (`localhost`, the Xray process sits outside the VPN),
- *    everything else via the user's DoH resolvers dialed through `proxy`
- *    (fragmented, from the user's own IP — Serverless never changes the IP);
+ *    everything else via the encrypted-DNS plan ([ServerlessDns]: selected
+ *    DoH dialed `+local` plus the fake-SNI h2c trio) in BOTH modes — plain
+ *    DoH hostnames dialed through the fragmented freedom outbound are
+ *    RST/killed by DPI (device log 2026-12-11: cloudflare-dns.com closed
+ *    pipe, dns.google timeout, nothing resolved). BPB's shared assemble()
+ *    likewise puts fake-SNI h2c servers in Packet mode too;
  *  - optional BPB sanction bypass (anti-sanction DNS + direct) when enabled
  *    in the BPB settings, exactly as on the Xray engine.
  */
@@ -48,7 +52,13 @@ internal object ServerlessXrayConfig {
         // keeps the Packet shape (all-direct rules make the mask moot) so a
         // paused config is unchanged whichever mode is selected.
         val dnsMode = serverless.mode == ServerlessMode.DNS && !paused
-        val dnsPlan = if (dnsMode) ServerlessDns.plan(serverless, s.ipv4Only) else null
+        // The encrypted-DNS plan serves BOTH modes: Packet mode previously
+        // dialed plain DoH (cloudflare-dns.com / dns.google SNI) through the
+        // fragmented freedom outbound and DPI killed every query, so no name
+        // resolved (device log 2026-12-11). Fake-SNI wrappers hide that SNI;
+        // fragment + noise still shape user traffic in Packet mode. Paused
+        // keeps the old adaptive list dialed direct (byte-identical).
+        val dnsPlan = if (!paused) ServerlessDns.plan(serverless, s.ipv4Only) else null
         val finalMask = if (dnsMode) "" else BpbXrayConfig.combinedFinalMaskField(effective)
         val proxyStream = buildList {
             if (finalMask.isNotEmpty()) add(finalMask)
@@ -83,8 +93,8 @@ internal object ServerlessXrayConfig {
                 add("""{"type":"field","inboundTag":["dns-query"],"outboundTag":"$TAG_DIRECT"}""")
                 add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","outboundTag":"$TAG_DIRECT"}""")
             } else {
-                // DNS mode fake-SNI: each h2c DoH server tag dials through its
-                // TLS wrapper; must precede the generic dns-query rule.
+                // Fake-SNI (both modes): each h2c DoH server tag dials through
+                // its TLS wrapper; must precede the generic dns-query rule.
                 dnsPlan?.let { addAll(it.wrapperRules) }
                 add("""{"type":"field","inboundTag":["dns-query"],"outboundTag":"$TAG_PROXY"}""")
                 if (wlJson.isNotEmpty()) {
@@ -149,10 +159,9 @@ internal object ServerlessXrayConfig {
         val sanctionDns = BpbXrayConfig.sanctionDnsServerJson(sanctionSettings)
         // Block-list names fail at the DNS module; after local/sanction servers.
         val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
-        // DNS mode: encrypted resolvers from the plan (selected DoH +local,
-        // fake-SNI h2c trio) with parallel query, as BPB builds it. Packet
-        // mode keeps the adaptive DoH list dialed through the fragmented
-        // proxy — byte-identical to before.
+        // Both modes: encrypted resolvers from the plan (selected DoH +local,
+        // fake-SNI h2c trio) with parallel query, as BPB builds it. Only the
+        // paused config keeps the adaptive DoH list (dialed direct).
         val dns = if (dnsPlan != null) {
             """"dns":{"hosts":{${dnsPlan.hostsJson}},"servers":[$localDns$sanctionDns$blockDns${dnsPlan.serversJson}],"queryStrategy":"${if (s.ipv4Only) "UseIPv4" else "UseIP"}","disableCache":false,"serveStale":${s.dnsServeStale},"enableParallelQuery":true,"tag":"dns-query"},"""
         } else {

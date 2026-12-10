@@ -112,6 +112,9 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
                 throw cancelled
             } catch (error: Throwable) {
                 stopLocked()
+                // signalStop() during disconnect unblocks the verify ping as
+                // a plain failure; don't flash FAILED over a user disconnect.
+                coroutineContext.ensureActive()
                 publish(
                     ServerlessPhase.FAILED,
                     error.message.orEmpty().ifBlank { "Serverless connect failed" }.take(160),
@@ -195,6 +198,27 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
         stopLocked()
     }
 
+    /**
+     * Non-blocking stop signal for the service disconnect path (PoW's
+     * signalStop pattern): kill the Xray process right away so a connect
+     * worker blocked in LivePing's socket reads (up to 2×4 targets × 10s,
+     * not cancellable) unblocks with EOF/refused instead of holding the
+     * disconnect join past its 5s hard timeout. Full teardown still runs
+     * through [stop]/stopLocked on the worker.
+     */
+    fun signalStop() {
+        val p = process ?: return
+        process = null
+        runCatching { p.destroy() }
+        Thread {
+            waitFor(p, 1_500L)
+            if (isAlive(p)) {
+                if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { p.destroyForcibly() }
+                else runCatching { p.destroy() }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
     // ── internals ────────────────────────────────────────────────────────────
 
     /** Starts Xray SOCKS-only and proves real traffic; returns the ping in ms. */
@@ -234,14 +258,15 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
         BlockLists.refresh(app)
         ChainProxy.refresh(app)
         val serverless = ServerlessSettingsStore.get(app).snapshot()
-        if (serverless.mode == ServerlessMode.DNS) {
-            // Host-only label for custom DoH; never the full URL.
-            AppLogRepository.info(
-                LogSource.SERVICE,
-                "[SERVERLESS] mode=dns fakeSni=${serverless.dnsFakeSni} " +
-                    "resolver=${ServerlessDns.plan(serverless, s.ipv4Only).resolverLabel}",
-            )
-        }
+        // Both modes resolve via the encrypted-DNS plan; Packet previously
+        // dialed plain DoH through the fragment outbound and DPI killed it.
+        // Host-only label for custom DoH; never the full URL.
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[SERVERLESS] mode=${serverless.mode.stored} " +
+                "dns=${if (serverless.dnsFakeSni) "fake-sni" else "plain-doh"} " +
+                "resolver=${ServerlessDns.plan(serverless, s.ipv4Only).resolverLabel}",
+        )
         val iranDirect = NetworkGuardStore.get(app).snapshot().iranDirect
         val config = ServerlessXrayConfig.build(
             serverless = ServerlessSettingsStore.get(app).snapshot(),

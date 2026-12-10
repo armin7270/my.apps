@@ -139,9 +139,10 @@ internal fun ServerlessSettingsPanel() {
                 )
             }
 
-            if (s.mode == ServerlessMode.DNS) {
-                ServerlessDnsCard(s, accent, ::save)
-            }
+            // Encrypted DNS serves both modes: Packet mode dialing plain DoH
+            // through the fragment outbound gets killed by DPI, so the
+            // fake-SNI plan is Packet's resolver too.
+            ServerlessDnsCard(s, accent, ::save)
 
             if (s.mode == ServerlessMode.PACKET) {
             PowCard {
@@ -228,9 +229,10 @@ internal fun ServerlessSettingsPanel() {
 }
 
 /**
- * DNS-mode card: encrypted resolver preset, BPB fake-SNI DoH trio switch and
- * an optional custom DoH URL (e.g. the user's own panel/worker DoH, BPB's
- * default-resolver equivalent). The saved custom URL is shown host-only.
+ * Encrypted-DNS card (both modes): resolver preset, BPB fake-SNI DoH trio
+ * switch and an optional custom DoH URL (e.g. the user's own panel/worker
+ * DoH, BPB's default-resolver equivalent). The saved custom URL is shown
+ * host-only.
  */
 @Composable
 private fun ServerlessDnsCard(
