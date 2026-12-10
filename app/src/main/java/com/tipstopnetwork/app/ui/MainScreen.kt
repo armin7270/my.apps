@@ -165,6 +165,7 @@ fun MainScreen(
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var serverlessSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var panelSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -282,7 +283,8 @@ fun MainScreen(
                 DrawerDestination.TOR_SETTINGS,
                 DrawerDestination.DIRECT_SETTINGS,
                 DrawerDestination.GEPH_SETTINGS,
-                DrawerDestination.SERVERLESS_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.SERVERLESS_SETTINGS,
+                DrawerDestination.PANEL_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -309,6 +311,8 @@ fun MainScreen(
             gephSettingsBack
         } else if (selectedDestination == DrawerDestination.SERVERLESS_SETTINGS) {
             serverlessSettingsBack
+        } else if (selectedDestination == DrawerDestination.PANEL_SETTINGS) {
+            panelSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -410,6 +414,9 @@ fun MainScreen(
                     if (it == DrawerDestination.SERVERLESS_SETTINGS && selectedDestination != DrawerDestination.SERVERLESS_SETTINGS) {
                         serverlessSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.PANEL_SETTINGS && selectedDestination != DrawerDestination.PANEL_SETTINGS) {
+                        panelSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -491,6 +498,10 @@ fun MainScreen(
                         serverlessSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
                     },
+                    onPanelSettingsClick = {
+                        panelSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.PANEL_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -511,6 +522,9 @@ fun MainScreen(
                 )
                 DrawerDestination.SERVERLESS_SETTINGS -> ServerlessSettingsScreen(
                     onBack = { selectedDestination = serverlessSettingsBack },
+                )
+                DrawerDestination.PANEL_SETTINGS -> PanelSettingsScreen(
+                    onBack = { selectedDestination = panelSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -551,6 +565,10 @@ fun MainScreen(
                                     serverlessSettingsBack = DrawerDestination.HOME
                                     selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
                                 }
+                                engineMode.isPanel -> {
+                                    panelSettingsBack = DrawerDestination.HOME
+                                    selectedDestination = DrawerDestination.PANEL_SETTINGS
+                                }
                                 else -> {
                                     val latestLibrary = profileStore.snapshot()
                                     homeConfigsLibrary = latestLibrary
@@ -575,12 +593,14 @@ fun MainScreen(
                         autoEnabled && autoRace.winner == EngineMode.UAC_DIRECT -> ConnectOverlayEngine.DIRECT
                         autoEnabled && autoRace.winner == EngineMode.GEPH -> ConnectOverlayEngine.GEPH
                         autoEnabled && autoRace.winner == EngineMode.SERVERLESS -> ConnectOverlayEngine.SERVERLESS
+                        autoEnabled && autoRace.winner == EngineMode.PANEL -> ConnectOverlayEngine.PANEL
                         autoEnabled && autoRace.winner == EngineMode.XRAY_CF -> ConnectOverlayEngine.GENERIC
                         engineMode.isTor -> ConnectOverlayEngine.TOR
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT
                         engineMode.isGeph -> ConnectOverlayEngine.GEPH
                         engineMode.isServerless -> ConnectOverlayEngine.SERVERLESS
+                        engineMode.isPanel -> ConnectOverlayEngine.PANEL
                         else -> ConnectOverlayEngine.GENERIC
                     },
                     onOpenDetails = when {
@@ -678,6 +698,8 @@ fun MainScreen(
             )
             val directStore = remember(context) { DirectEngineStore.get(context) }
             val directSettings by directStore.settings.collectAsStateWithLifecycle()
+    val panelStore = remember(context) { com.tipstopnetwork.app.engine.panel.PanelStore.get(context) }
+    val panelState by panelStore.state.collectAsStateWithLifecycle()
             val directStatus by com.tipstopnetwork.app.engine.direct.DirectStatusStore.status.collectAsStateWithLifecycle()
             val directExitActive = directStatus.usingWireGuard &&
                 directStatus.exitCountryCode.equals(directSettings.exitCountryCode, ignoreCase = true)
@@ -1282,6 +1304,9 @@ private fun SelectedProfileRow(
             else -> PowRegions.name(directSettings.exitCountryCode, nameLocale)
         }
         engineMode.isServerless -> homeText("Serverless · no server", "سرورلس · بدون سرور")
+        engineMode.isPanel -> panelState.selectedConfig?.let { cfg ->
+            "${cfg.protocol.badge} · ${cfg.name}"
+        } ?: homeText("Panel · no config", "پنل · بدون کانفیگ")
         engineMode.isGeph -> homeText("Geph", "Geph")
         else -> profile.name
     }
@@ -1290,6 +1315,7 @@ private fun SelectedProfileRow(
         engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
         engineMode.isDirect -> "direct:${directSettings.wireGuardOverDirect}:${directSettings.exitCountryCode}"
         engineMode.isServerless -> "serverless"
+        engineMode.isPanel -> "panel:${panelState.selectedId.orEmpty()}"
         engineMode.isGeph -> "geph"
         else -> profile.id
     }

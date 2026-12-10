@@ -41,6 +41,9 @@ import com.tipstopnetwork.app.engine.geph.GephStatusStore
 import com.tipstopnetwork.app.engine.serverless.ServerlessConnectionCoordinator
 import com.tipstopnetwork.app.engine.serverless.ServerlessPhase
 import com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore
+import com.tipstopnetwork.app.engine.panel.PanelConnectionCoordinator
+import com.tipstopnetwork.app.engine.panel.PanelPhase
+import com.tipstopnetwork.app.engine.panel.PanelStatusStore
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
@@ -181,6 +184,8 @@ class UacVpnService : VpnService() {
     private lateinit var gephCoordinator: GephConnectionCoordinator
     private lateinit var serverlessCoordinator: ServerlessConnectionCoordinator
     @Volatile private var serverlessHealthFailures = 0
+    private lateinit var panelCoordinator: PanelConnectionCoordinator
+    @Volatile private var panelHealthFailures = 0
     @Volatile private var gephHealthFailures = 0
     private lateinit var networkGuardStore: NetworkGuardStore
 
@@ -218,6 +223,7 @@ class UacVpnService : VpnService() {
         directCoordinator = DirectConnectionCoordinator(this)
         gephCoordinator = GephConnectionCoordinator(this)
         serverlessCoordinator = ServerlessConnectionCoordinator(this)
+        panelCoordinator = PanelConnectionCoordinator(this)
         networkGuardStore = NetworkGuardStore.get(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this,
@@ -628,6 +634,9 @@ class UacVpnService : VpnService() {
                 if (activeEngine.isServerless && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
                     ServerlessStatusStore.reset()
                 }
+                if (activeEngine.isPanel && ConnectionStateStore.state.value != ConnectionState.CONNECTING) {
+                    PanelStatusStore.reset()
+                }
             } catch (error: Throwable) {
                 if (activeEngine.isDirect && token != generation.get()) return@launch
                 ConnectRescueStore.hide()
@@ -671,6 +680,12 @@ class UacVpnService : VpnService() {
                     val detail = error.message.orEmpty().ifBlank { "TIP Serverless connect failed" }
                     ServerlessStatusStore.update {
                         it.copy(phase = ServerlessPhase.FAILED, detail = detail.take(160))
+                    }
+                }
+                if (activeEngine.isPanel) {
+                    val detail = error.message.orEmpty().ifBlank { "TIP Panel connect failed" }
+                    PanelStatusStore.update {
+                        it.copy(phase = PanelPhase.FAILED, detail = detail.take(160))
                     }
                 }
                 Log.e(TAG, "connection worker failed", error)
@@ -745,6 +760,13 @@ class UacVpnService : VpnService() {
                     "[SERVERLESS] config reloaded pause=$paused (default route plain/direct)",
                 )
             }
+            activeEngine.isPanel -> {
+                panelCoordinator.reload(advancedSettingsStore.snapshot())
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "[PANEL] config reloaded pause=$paused (default route plain/direct)",
+                )
+            }
             else -> {
                 val edge = activeEdge
                 val candidate = activeCandidate
@@ -814,6 +836,9 @@ class UacVpnService : VpnService() {
             }
             activeEngine.isServerless -> {
                 serverlessCoordinator.reload(advancedSettingsStore.snapshot())
+            }
+            activeEngine.isPanel -> {
+                panelCoordinator.reload(advancedSettingsStore.snapshot())
             }
             else -> {
                 val edge = activeEdge
@@ -924,6 +949,7 @@ class UacVpnService : VpnService() {
         // Geph runs an external process holding its SOCKS port and cache DB; never leave it behind.
         runCatching { gephCoordinator.stop() }
         runCatching { serverlessCoordinator.stop() }
+        runCatching { panelCoordinator.stop() }
         connectJob?.cancel()
         connectJob = null
         healthJob?.cancel()
@@ -973,7 +999,7 @@ class UacVpnService : VpnService() {
     }
 
     private fun requestSwitchProfile() {
-        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isGeph || engineModeStore.snapshot().isServerless) {
+        if (engineModeStore.snapshot().isTor || engineModeStore.snapshot().isPow || engineModeStore.snapshot().isGeph || engineModeStore.snapshot().isServerless || engineModeStore.snapshot().isPanel) {
             AppLogRepository.info(LogSource.SERVICE, "Profile switch ignored while a dedicated engine is selected")
             return
         }
@@ -1659,6 +1685,7 @@ class UacVpnService : VpnService() {
             mode.isDirect -> connectDirectEngine(token, settings)
             mode.isGeph -> connectGephEngine(token, settings)
             mode.isServerless -> connectServerlessEngine(token, settings)
+            mode.isPanel -> connectPanelEngine(token, settings)
             else -> {
                 profileStore.clearActive()
                 connectXray(token, settings, profileStore.selectedProfile())
@@ -1719,12 +1746,16 @@ class UacVpnService : VpnService() {
         // Direct) get first chance, then the cheap no-server DPI bypass,
         // then the expensive PoW/Tor bootstraps. Caveat: Serverless ping is
         // a direct ping from the user's own IP, so it often wins on raw
-        // ping even though it does not change the exit IP.
+        // ping even though it does not change the exit IP. TIP Panel sits
+        // after Serverless: its selected config is a real foreign exit but
+        // depends on the panel server, so the cheap local engines go first;
+        // with no imported config its probe fails fast and is skipped.
         val order = listOf(
             EngineMode.XRAY_CF,
             EngineMode.GEPH,
             EngineMode.UAC_DIRECT,
             EngineMode.SERVERLESS,
+            EngineMode.PANEL,
             EngineMode.UAC_POW,
             EngineMode.TOR_WEBTUNNEL,
         )
@@ -1819,6 +1850,7 @@ class UacVpnService : VpnService() {
             EngineMode.XRAY_CF -> 30_000L
             EngineMode.TOR_WEBTUNNEL -> 60_000L
             EngineMode.SERVERLESS -> 15_000L
+            EngineMode.PANEL -> 25_000L
         }
         val deferred = async {
             runCatching {
@@ -1829,6 +1861,7 @@ class UacVpnService : VpnService() {
                     EngineMode.TOR_WEBTUNNEL -> torCoordinator.probe(settings)
                     EngineMode.XRAY_CF -> probeXray(settings, snapshot)
                     EngineMode.SERVERLESS -> serverlessCoordinator.probe(settings, timeoutMs)
+                    EngineMode.PANEL -> panelCoordinator.probe(settings, timeoutMs)
                 }
             }.getOrNull()
         }
@@ -1847,6 +1880,7 @@ class UacVpnService : VpnService() {
                     EngineMode.TOR_WEBTUNNEL -> torCoordinator.stop()
                     EngineMode.XRAY_CF -> Unit
                     EngineMode.SERVERLESS -> serverlessCoordinator.stop()
+                    EngineMode.PANEL -> panelCoordinator.stop()
                 }
             }
         }
@@ -2005,6 +2039,7 @@ class UacVpnService : VpnService() {
             }
         } catch (error: Throwable) {
             runCatching { serverlessCoordinator.stop() }
+        runCatching { panelCoordinator.stop() }
             throw error
         }
         coroutineContext.ensureActive()
@@ -2023,6 +2058,47 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(
             LogSource.SERVICE,
             "[SERVERLESS] TIP Serverless active ${serverlessCoordinator.activeLabel()}",
+        )
+    }
+
+    /** Engine 7: TIP Panel — selected BPB panel subscription config behind its TUN relay. */
+    private suspend fun connectPanelEngine(token: Long, settings: AdvancedSettingsData) {
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        activeEngine = EngineMode.PANEL
+        panelHealthFailures = 0
+        PanelStatusStore.reset()
+        runCatching { torCoordinator.stop() }
+        runCatching { powCoordinator.stop() }
+        runCatching { directCoordinator.stop() }
+        runCatching { gephCoordinator.stop() }
+        runCatching { serverlessCoordinator.stop() }
+        runCatching { nativeTunEngine.stop() }
+        runCatching { proxyCore.stop() }
+        try {
+            panelCoordinator.connect(settings, sessionTunBackend) { candidateSettings ->
+                establishTun(candidateSettings)
+            }
+        } catch (error: Throwable) {
+            runCatching { panelCoordinator.stop() }
+            throw error
+        }
+        coroutineContext.ensureActive()
+        if (token != generation.get()) throw CancellationException("stale connect generation")
+        resourcesActive = true
+        if (!ConnectionStateStore.markConnected()) {
+            cleanupRoute()
+            resourcesActive = false
+            return
+        }
+        runCatching { updateNotification(connected = true) }
+            .onFailure { Log.w(TAG, "connected notification update failed", it) }
+        if (!isProxyMode()) startStatsMonitor(token)
+        startHealthMonitor(token)
+        onSessionUp()
+        AppLogRepository.success(
+            LogSource.SERVICE,
+            "[PANEL] TIP Panel active ${panelCoordinator.activeLabel()}",
         )
     }
 
@@ -2106,7 +2182,7 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
     ): android.os.ParcelFileDescriptor? {
         val routing = AppRoutingPreferences.snapshot(this)
-        val torRelay = activeEngine.isTor || activeEngine.isGeph || activeEngine.isServerless
+        val torRelay = activeEngine.isTor || activeEngine.isGeph || activeEngine.isServerless || activeEngine.isPanel
         val dns = if (torRelay) TorTunRelayConfig.MAP_DNS else settings.nativeDns
         AppLogRepository.debug(
             LogSource.TUN,
@@ -2215,6 +2291,7 @@ class UacVpnService : VpnService() {
         runCatching { powCoordinator.stop() }
         runCatching { gephCoordinator.stop() }
         runCatching { serverlessCoordinator.stop() }
+        runCatching { panelCoordinator.stop() }
         nativeTunEngine.stop()
         proxyCore.stop()
         TunPacketFilter.stop()
@@ -2239,6 +2316,7 @@ class UacVpnService : VpnService() {
         activeEngine.isDirect -> directCoordinator.tunStats()
         activeEngine.isGeph -> gephCoordinator.tunStats()
         activeEngine.isServerless -> serverlessCoordinator.tunStats()
+        activeEngine.isPanel -> panelCoordinator.tunStats()
         else -> nativeTunEngine.stats()
     }
 
@@ -2249,6 +2327,7 @@ class UacVpnService : VpnService() {
         activeEngine.isDirect -> TunStats.ZERO
         activeEngine.isGeph -> TunStats.ZERO
         activeEngine.isServerless -> TunStats.ZERO
+        activeEngine.isPanel -> TunStats.ZERO
         else -> nativeTunEngine.probeStats()
     }
 
@@ -2260,6 +2339,7 @@ class UacVpnService : VpnService() {
         activeEngine.isDirect -> directCoordinator.isRunning()
         activeEngine.isGeph -> gephCoordinator.isRunning()
         activeEngine.isServerless -> serverlessCoordinator.isRunning()
+        activeEngine.isPanel -> panelCoordinator.isRunning()
         isProxyMode() -> proxyCore.isRunning()
         else -> nativeTunEngine.isRunning()
     }
@@ -2491,7 +2571,7 @@ class UacVpnService : VpnService() {
 
     private fun maybePrewarm(reason: String) {
         if (!resourcesActive || ConnectionStateStore.state.value != ConnectionState.CONNECTED) return
-        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect || activeEngine.isGeph || activeEngine.isServerless) return
+        if (activeEngine.isTor || activeEngine.isPow || activeEngine.isDirect || activeEngine.isGeph || activeEngine.isServerless || activeEngine.isPanel) return
         if (!advancedSettingsStore.snapshot().prewarm) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastPrewarmAt < PREWARM_MIN_GAP_MS) return
@@ -2569,6 +2649,25 @@ class UacVpnService : VpnService() {
                     if (serverlessHealthFailures >= 3) {
                         AppLogRepository.warning(LogSource.SERVICE, "[SERVERLESS] 3 failed checks; reconnecting")
                         scheduleRuntimeRecovery(token, "Serverless watchdog failed", penalizeCandidate = false)
+                        return@launch
+                    }
+                    if (!ok) nextDelayMs = 15_000L
+                    continue
+                }
+                if (activeEngine.isPanel) {
+                    if (!activeCoreRunning()) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[PANEL] core or relay exited; recovering")
+                        scheduleRuntimeRecovery(token, "Panel exited", penalizeCandidate = false)
+                        return@launch
+                    }
+                    nextDelayMs = GEPH_WATCHDOG_INTERVAL_MS
+                    if (VpnPauseStore.isPaused() || !isScreenInteractive()) continue
+                    val ok = runCatching { panelCoordinator.healthy() }.getOrDefault(false)
+                    if (token != generation.get() || !resourcesActive) return@launch
+                    panelHealthFailures = if (ok) 0 else panelHealthFailures + 1
+                    if (panelHealthFailures >= 3) {
+                        AppLogRepository.warning(LogSource.SERVICE, "[PANEL] 3 failed checks; reconnecting")
+                        scheduleRuntimeRecovery(token, "Panel watchdog failed", penalizeCandidate = false)
                         return@launch
                     }
                     if (!ok) nextDelayMs = 15_000L
@@ -2754,6 +2853,7 @@ class UacVpnService : VpnService() {
                         activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
                         activeEngine.isGeph -> connectGephEngine(recoveryToken, settings)
                         activeEngine.isServerless -> connectServerlessEngine(recoveryToken, settings)
+                        activeEngine.isPanel -> connectPanelEngine(recoveryToken, settings)
                         else -> connectXray(recoveryToken, settings, profile, recovering = true)
                     }
                 }
@@ -2770,6 +2870,14 @@ class UacVpnService : VpnService() {
                         ServerlessStatusStore.update {
                             it.copy(
                                 phase = ServerlessPhase.FAILED,
+                                detail = error.message.orEmpty().take(160),
+                            )
+                        }
+                    }
+                    if (recoveryToken == generation.get() && activeEngine.isPanel) {
+                        PanelStatusStore.update {
+                            it.copy(
+                                phase = PanelPhase.FAILED,
                                 detail = error.message.orEmpty().take(160),
                             )
                         }
@@ -2885,6 +2993,7 @@ class UacVpnService : VpnService() {
         activeEngine.isDirect -> directCoordinator.socksPort()
         activeEngine.isGeph -> gephCoordinator.socksPort().takeIf { it > 0 } ?: advancedSettingsStore.snapshot().socksPort
         activeEngine.isServerless -> serverlessCoordinator.socksPort().takeIf { it > 0 } ?: advancedSettingsStore.snapshot().socksPort
+        activeEngine.isPanel -> panelCoordinator.socksPort().takeIf { it > 0 } ?: advancedSettingsStore.snapshot().socksPort
         activeEngine.isTor -> torCoordinator.publicSocksPort().takeIf { it > 0 }
             ?: torEngineStore.snapshot().socksPort
         else -> advancedSettingsStore.snapshot().socksPort
@@ -3185,6 +3294,7 @@ class UacVpnService : VpnService() {
         return when {
             engine.isGeph -> "Geph"
             engine.isServerless -> "TIP Serverless"
+            engine.isPanel -> "TIP Panel"
             engine.isTor -> "Tor"
             engine.isPow -> "PoW"
             engine.isDirect -> "Direct"
@@ -3225,6 +3335,7 @@ class UacVpnService : VpnService() {
             // Serverless: own IP only; a verified exit country above may show,
             // never the Xray profile country.
             engine.isServerless -> ""
+            engine.isPanel -> PanelStatusStore.status.value.countryCode
             engine.isGeph -> ""
             else -> profileStore.selectedProfile().country.countryCode
         }
@@ -3248,6 +3359,7 @@ class UacVpnService : VpnService() {
             powWarpOnly = powWarpOnly,
             directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
             serverlessEngine = engine.isServerless,
+            panelEngine = engine.isPanel,
         )
     }
 

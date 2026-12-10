@@ -56,6 +56,7 @@ object LogExport {
         EngineMode.UAC_DIRECT -> "Engine 4 - TIP Direct"
         EngineMode.GEPH -> "Engine 5 - Geph"
         EngineMode.SERVERLESS -> "Engine 6 - TIP Serverless"
+        EngineMode.PANEL -> "Engine 7 - TIP Panel"
     }
 
     /** Writes the text to the place the user picked in the system file dialog. */

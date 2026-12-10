@@ -102,6 +102,7 @@ internal fun ConnectionAwareFeatureCard(
         powWarpOnly = engineMode.isPow && powWarpOnly,
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
         serverlessEngine = engineMode.isServerless,
+        panelEngine = engineMode.isPanel,
     )
     val exitInfoState = if (rawExitInfoState.profileId == lookupId) {
         rawExitInfoState

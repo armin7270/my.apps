@@ -109,6 +109,7 @@ internal enum class DrawerDestination {
     DIRECT_SETTINGS,
     GEPH_SETTINGS,
     SERVERLESS_SETTINGS,
+    PANEL_SETTINGS,
     SUPPORT,
     CHANGELOG,
 }
@@ -141,7 +142,8 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
     DrawerDestination.SERVERLESS_SETTINGS -> mode.isServerless
-    DrawerDestination.CONFIGS -> !mode.isDirect && !mode.isGeph && !mode.isServerless
+    DrawerDestination.PANEL_SETTINGS -> mode.isPanel
+    DrawerDestination.CONFIGS -> !mode.isDirect && !mode.isGeph && !mode.isServerless && !mode.isPanel
     else -> true
 }
 
@@ -149,10 +151,11 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
     if (mode.isTor || mode.isPow) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
-    } else if (mode.isDirect || mode.isGeph || mode.isServerless) {
+    } else if (mode.isDirect || mode.isGeph || mode.isServerless || mode.isPanel) {
         // Engine 4 has no configs or countries: it dials sites directly.
         // Engine 5 (Geph) keeps its account and exits on its own settings page instead.
         // Engine 6 (Serverless) has no server/configs; its knobs are on its settings page.
+        // Engine 7 (Panel) configs live on the Panel settings page (subscription list).
     } else {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
@@ -170,6 +173,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
         mode.isServerless -> add(DrawerItem(DrawerDestination.SERVERLESS_SETTINGS, "Serverless settings", Icons.Outlined.Tune))
+        mode.isPanel -> add(DrawerItem(DrawerDestination.PANEL_SETTINGS, "Panel settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -616,6 +620,7 @@ private fun DrawerNavItem(
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
                         DrawerDestination.SERVERLESS_SETTINGS -> "تنظیمات سرورلس"
+                        DrawerDestination.PANEL_SETTINGS -> "تنظیمات پنل"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },

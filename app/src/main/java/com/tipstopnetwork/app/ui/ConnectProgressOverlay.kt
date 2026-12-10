@@ -92,7 +92,7 @@ import com.tipstopnetwork.app.engine.tor.TorLiveFlow
 import com.tipstopnetwork.app.ui.theme.UacColors
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, SERVERLESS, GENERIC, AUTO_RACE }
+enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, SERVERLESS, PANEL, GENERIC, AUTO_RACE }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
@@ -243,6 +243,14 @@ internal fun ConnectProgressOverlay(
                     status.startedAt,
                 )
             }
+            ConnectOverlayEngine.PANEL -> {
+                val status by com.tipstopnetwork.app.engine.panel.PanelStatusStore.status.collectAsStateWithLifecycle()
+                OverlayData(
+                    ConnectProgressModel.panelSteps(status.phase),
+                    status.detail,
+                    status.startedAt,
+                )
+            }
             ConnectOverlayEngine.AUTO_RACE -> {
                 // Auto engine race: one visible step per engine with its
                 // live probe state and measured ping.
@@ -355,6 +363,7 @@ internal fun ConnectProgressOverlay(
             ConnectOverlayEngine.DIRECT -> "TIP Direct"
             ConnectOverlayEngine.GEPH -> "Geph"
             ConnectOverlayEngine.SERVERLESS -> "TIP Serverless"
+            ConnectOverlayEngine.PANEL -> "TIP Panel"
             ConnectOverlayEngine.AUTO_RACE -> homeText("Auto", "خودکار")
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }

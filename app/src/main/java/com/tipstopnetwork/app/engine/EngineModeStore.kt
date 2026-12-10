@@ -26,6 +26,7 @@ class EngineModeStore private constructor(context: Context) {
             if (!resolved.isPow) com.tipstopnetwork.app.engine.pow.PowStatusStore.reset()
             if (!resolved.isDirect) com.tipstopnetwork.app.engine.direct.DirectStatusStore.reset()
             if (!resolved.isServerless) com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.reset()
+            if (!resolved.isPanel) com.tipstopnetwork.app.engine.panel.PanelStatusStore.reset()
         }
         return resolved
     }
@@ -44,6 +45,7 @@ class EngineModeStore private constructor(context: Context) {
         if (!mode.isPow) com.tipstopnetwork.app.engine.pow.PowStatusStore.reset()
         if (!mode.isDirect) com.tipstopnetwork.app.engine.direct.DirectStatusStore.reset()
         if (!mode.isServerless) com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.reset()
+        if (!mode.isPanel) com.tipstopnetwork.app.engine.panel.PanelStatusStore.reset()
         return EngineModeChangeResult.APPLIED
     }
 

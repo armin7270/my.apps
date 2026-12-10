@@ -11,7 +11,9 @@ enum class EngineMode(val id: String) {
     /** Engine 5: Geph (geph5-client), free anonymous account made in the app, or the user's own. Ported from Blackdey (AGPL-3.0). */
     GEPH("geph"),
     /** Engine 6: TIP Serverless — no server/account; Xray freedom outbound with TLS fragment + UDP noise (BPB-VPN Packet mode equivalent). Exit IP stays the user's own. */
-    SERVERLESS("serverless");
+    SERVERLESS("serverless"),
+    /** Engine 7: TIP Panel — configs from a BPB-style panel subscription (VLESS/Trojan/WARP). */
+    PANEL("panel");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
     val isXray: Boolean get() = this == XRAY_CF
@@ -19,6 +21,7 @@ enum class EngineMode(val id: String) {
     val isDirect: Boolean get() = this == UAC_DIRECT
     val isGeph: Boolean get() = this == GEPH
     val isServerless: Boolean get() = this == SERVERLESS
+    val isPanel: Boolean get() = this == PANEL
 
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
@@ -26,7 +29,8 @@ enum class EngineMode(val id: String) {
         UAC_POW -> UAC_DIRECT
         UAC_DIRECT -> GEPH
         GEPH -> SERVERLESS
-        SERVERLESS -> XRAY_CF
+        SERVERLESS -> PANEL
+        PANEL -> XRAY_CF
     }
 
     fun toggled(): EngineMode = next()

@@ -334,6 +334,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         EngineMode.UAC_DIRECT -> "AUTO · TIP DIRECT"
                         EngineMode.GEPH -> "AUTO · GEPH"
                         EngineMode.SERVERLESS -> "AUTO · TIP SERVERLESS"
+                        EngineMode.PANEL -> "AUTO · TIP PANEL"
                         EngineMode.XRAY_CF -> "AUTO · XRAY"
                         null -> "AUTO ENGINE"
                     }
@@ -342,6 +343,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isDirect -> "TIP DIRECT"
                     engineMode.isGeph -> "GEPH"
                     engineMode.isServerless -> "TIP SERVERLESS"
+                    engineMode.isPanel -> "TIP PANEL"
                     else -> "XRAY ENGINE"
                 },
             ),
@@ -760,6 +762,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
     val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
     val serverlessStatus by com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.status.collectAsStateWithLifecycle()
+    val panelStatus by com.tipstopnetwork.app.engine.panel.PanelStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
     val killSwitchBlocking by NetworkGuardStore.blocking.collectAsStateWithLifecycle()
     var showRouteProgress by remember(state) { mutableStateOf(false) }
@@ -831,6 +834,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             "Starting Serverless — direct, no server",
             "در حال راه‌اندازی سرورلس — مستقیم، بدون سرور",
         )
+        engineMode.isPanel -> homeText(
+            "Connecting to panel config",
+            "در حال اتصال به کانفیگ پنل",
+        )
         engineMode.isGeph -> homeText(
             "Connecting to Geph",
             "در حال اتصال به Geph",
@@ -877,6 +884,14 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                     "مستقیم و بدون سرور · با IP خودتان · سایت‌های مسدودشده با IP باز نمی‌شن",
                 )
             }
+            engineMode.isPanel -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
+                homeText("Local Panel SOCKS only · no device VPN", "فقط SOCKS محلی پنل · بدون VPN دستگاه")
+            } else {
+                homeText(
+                    "Device VPN is routing through TIP Panel",
+                    "VPN دستگاه از پنل می‌گذره",
+                )
+            }
             engineMode.isGeph -> homeText(
                 "Device VPN is routing through Geph",
                 "VPN دستگاه از Geph می‌گذره",
@@ -912,6 +927,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             engineMode.isServerless && serverlessStatus.detail.isNotBlank() -> homeText(
                 serverlessStatus.detail,
                 serverlessStatus.detail,
+            )
+            engineMode.isPanel && panelStatus.detail.isNotBlank() -> homeText(
+                panelStatus.detail,
+                panelStatus.detail,
             )
             else -> homeText("Tap retry to try again", "دوباره امتحان کن")
         }

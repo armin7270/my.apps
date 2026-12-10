@@ -366,6 +366,9 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
             if (engine.isServerless) {
                 return WidgetCountry(if (persian) "سرورلس" else "Serverless", null)
             }
+            if (engine.isPanel) {
+                return WidgetCountry(if (persian) "پنل" else "Panel", null)
+            }
             if (engine.isGeph) {
                 return WidgetCountry("Geph", null)
             }

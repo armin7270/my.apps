@@ -179,6 +179,31 @@ object ConnectProgressModel {
         }
     }
 
+    private val panelLabels = listOf(
+        Triple("core", "Start core", "شروع هسته"),
+        Triple("verify", "Verify traffic", "تأیید ترافیک"),
+        Triple("tunnel", "Panel tunnel", "تونل پنل"),
+    )
+
+    /** Engine 7 (TIP Panel) steps, from the phases the coordinator publishes. */
+    fun panelSteps(phase: com.tipstopnetwork.app.engine.panel.PanelPhase): List<MiniStep> {
+        val pos = when (phase) {
+            com.tipstopnetwork.app.engine.panel.PanelPhase.CONNECTED -> panelLabels.size
+            com.tipstopnetwork.app.engine.panel.PanelPhase.VERIFYING -> 1
+            else -> 0
+        }
+        val failed = phase == com.tipstopnetwork.app.engine.panel.PanelPhase.FAILED
+        return panelLabels.mapIndexed { i, label ->
+            val st = when {
+                i < pos -> MiniStepState.DONE
+                i == pos && failed -> MiniStepState.FAILED
+                i == pos -> MiniStepState.RUNNING
+                else -> MiniStepState.PENDING
+            }
+            MiniStep(label.first, label.second, label.third, st)
+        }
+    }
+
     private val genericLabels = listOf(
         Triple("identity", "Set up identity", "ساخت هویت"),
         Triple("endpoint", "Find an endpoint", "یافتن نقطه اتصال"),
@@ -239,6 +264,7 @@ object ConnectProgressModel {
             EngineMode.UAC_DIRECT -> "TIP Direct" to "TIP Direct"
             EngineMode.GEPH -> "Geph" to "Geph"
             EngineMode.SERVERLESS -> "TIP Serverless" to "سرورلس"
+            EngineMode.PANEL -> "TIP Panel" to "پنل"
         }
         val state = when (entry.state) {
             AutoProbeState.PENDING -> MiniStepState.PENDING

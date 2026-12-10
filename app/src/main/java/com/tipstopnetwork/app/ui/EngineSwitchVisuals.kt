@@ -94,6 +94,7 @@ internal fun EngineMode.identityAccent(): Color {
         EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
         EngineMode.GEPH -> Color(0xFF29B6F6)
         EngineMode.SERVERLESS -> Color(0xFF42A5F5)
+        EngineMode.PANEL -> Color(0xFF1E88E5)
     }
 }
 
@@ -104,6 +105,7 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
     EngineMode.GEPH -> HomeRemoteSlot.Other
     EngineMode.SERVERLESS -> HomeRemoteSlot.Other
+    EngineMode.PANEL -> HomeRemoteSlot.Other
 }
 
 @Composable
@@ -114,6 +116,7 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
     EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
     EngineMode.SERVERLESS -> homeText("TIP Serverless engine", "موتور سرورلس")
+    EngineMode.PANEL -> homeText("TIP Panel engine", "موتور پنل")
 }
 
 private fun EngineMode.identityIcon(): ImageVector = when (this) {
@@ -123,6 +126,7 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.UAC_DIRECT -> DirectArrowIcon
     EngineMode.GEPH -> GephGlobeIcon
     EngineMode.SERVERLESS -> ServerlessSplitIcon
+    EngineMode.PANEL -> PanelGridIcon
 }
 
 private fun EngineMode.shortName(): String = when (this) {
@@ -134,6 +138,7 @@ private fun EngineMode.shortName(): String = when (this) {
     // Full name "TIP Serverless" lives in the subtitle/settings; the rail
     // label must fit the 48dp item at 9.5sp.
     EngineMode.SERVERLESS -> "Srvless"
+    EngineMode.PANEL -> "Panel"
 }
 
 /**
@@ -432,5 +437,16 @@ private val ServerlessSplitIcon: ImageVector by lazy {
         moveTo(8.5f, 12f); lineTo(11f, 6.5f)
     }, {
         moveTo(8.5f, 12f); lineTo(11f, 17.5f)
+    })
+}
+
+/** Panel mark: a dashboard grid of config tiles (TIP Panel). */
+private val PanelGridIcon: ImageVector by lazy {
+    strokeIcon("Engine.PanelGrid", {
+        moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 20f); lineTo(4f, 20f); close()
+    }, {
+        moveTo(4f, 12f); lineTo(20f, 12f)
+    }, {
+        moveTo(12f, 4f); lineTo(12f, 20f)
     })
 }

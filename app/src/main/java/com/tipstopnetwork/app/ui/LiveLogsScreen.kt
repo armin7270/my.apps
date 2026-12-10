@@ -403,6 +403,7 @@ private fun activityEngineName(mode: EngineMode): String = when {
     mode.isXray -> "Xray"
     mode.isGeph -> "Geph"
     mode.isServerless -> "TIP Serverless"
+    mode.isPanel -> "TIP Panel"
     mode.isTor -> "Tor + WebTunnel"
     else -> mode.id
 }

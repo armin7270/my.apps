@@ -29,5 +29,6 @@ object AutoConnector {
         EngineMode.UAC_DIRECT -> 60_000L
         EngineMode.XRAY_CF -> 75_000L
         EngineMode.SERVERLESS -> 30_000L
+        EngineMode.PANEL -> 45_000L
     }
 }

@@ -187,6 +187,7 @@ internal fun SettingsScreen(
     onDirectSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
     onServerlessSettingsClick: () -> Unit = {},
+    onPanelSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -299,6 +300,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onServerlessSettingsClick,
+                        )
+                    }
+                    if (engineMode.isPanel) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Tune,
+                            title = homeText("TIP Panel", "پنل"),
+                            summary = homeText(
+                                "Panel subscription configs · VLESS, Trojan, WARP",
+                                "کانفیگ‌های اشتراک پنل · VLESS و Trojan و WARP",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onPanelSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {
