@@ -28,6 +28,5 @@ object AutoConnector {
         EngineMode.GEPH -> 180_000L
         EngineMode.UAC_DIRECT -> 60_000L
         EngineMode.XRAY_CF -> 75_000L
-        EngineMode.SNI_SPOOF -> 75_000L
     }
 }

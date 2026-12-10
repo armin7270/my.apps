@@ -9,24 +9,20 @@ enum class EngineMode(val id: String) {
     /** Engine 4: UAC Direct, serverless direct DPI bypass on the bundled Xray core. */
     UAC_DIRECT("uac_direct"),
     /** Engine 5: Geph (geph5-client), free anonymous account made in the app, or the user's own. Ported from Blackdey (AGPL-3.0). */
-    GEPH("geph"),
-    /** Engine 6: TIP SNI (no-root SNI desync via Xray finalmask fragment) */
-    SNI_SPOOF("sni_spoof");
+    GEPH("geph");
 
     val isTor: Boolean get() = this == TOR_WEBTUNNEL
     val isXray: Boolean get() = this == XRAY_CF
     val isPow: Boolean get() = this == UAC_POW
     val isDirect: Boolean get() = this == UAC_DIRECT
     val isGeph: Boolean get() = this == GEPH
-    val isSni: Boolean get() = this == SNI_SPOOF
 
     fun next(): EngineMode = when (this) {
         XRAY_CF -> TOR_WEBTUNNEL
         TOR_WEBTUNNEL -> UAC_POW
         UAC_POW -> UAC_DIRECT
         UAC_DIRECT -> GEPH
-        GEPH -> SNI_SPOOF
-        SNI_SPOOF -> XRAY_CF
+        GEPH -> XRAY_CF
     }
 
     fun toggled(): EngineMode = next()
