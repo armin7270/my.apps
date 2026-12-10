@@ -625,6 +625,7 @@ private fun DrawerNavItem(
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
                         DrawerDestination.SERVERLESS_SETTINGS -> "تنظیمات سرورلس"
                         DrawerDestination.PANEL_SETTINGS -> "تنظیمات پنل"
+                        DrawerDestination.SSH_SETTINGS -> "تنظیمات SSH"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },
