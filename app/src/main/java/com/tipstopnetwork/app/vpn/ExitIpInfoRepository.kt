@@ -156,6 +156,10 @@ class ExitIpInfoRepository private constructor(context: Context) {
         }
     }
 
+    /** One-off exit lookup through an arbitrary loopback SOCKS port (Geph verification). */
+    fun lookupViaBlocking(socksPort: Int): ExitIpInfo? =
+        runCatching { lookupThroughSocks("127.0.0.1", socksPort, 4_000) }.getOrNull()
+
     private fun lookupThroughSocks(socksAddress: String, socksPort: Int, timeoutMs: Int): ExitIpInfo {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksAddress, socksPort))
         // Full-geo providers first: one request returns everything when they work.

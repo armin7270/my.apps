@@ -51,11 +51,12 @@ object GephExits {
     }
 
     /**
-     * Grouped by country, only what [level] may use: a free account never sees a Plus-only
-     * country it could not connect to.
+     * Grouped by country. With a [level], only what that level may use (a free account never
+     * sees a Plus-only country); with null, every country the network lists — the picker uses
+     * this so Plus-only countries are VISIBLE (badged) instead of silently missing.
      */
-    fun countries(exits: List<GephExit>, level: GephLevel): List<Country> =
-        exits.filter { it.allows(level) }
+    fun countries(exits: List<GephExit>, level: GephLevel?): List<Country> =
+        exits.filter { level == null || it.allows(level) }
             .groupBy { it.country }
             .map { (code, list) -> Country(code, list.sortedBy { it.load }) }
             .sortedWith(compareBy<Country> { it.lightestLoad }.thenBy { it.code })

@@ -13,6 +13,7 @@ import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.TunBackend
+import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.SocksTunRelay
 import com.tipstopnetwork.app.vpn.TunStats
@@ -124,6 +125,31 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                         LogSource.SERVICE,
                         "[GEPH] connected exit=$country ${latency}ms in ${SystemClock.elapsedRealtime() - started}ms split=${s.split}",
                     )
+                    // Ground-truth check: look up the real exit IP through the tunnel and compare
+                    // it with the country the user picked. Third-party IP sites have mis-geolocated
+                    // Geph's Google-hosted exits before (an NL exit shown as "Iran"), so the app
+                    // verifies for itself and shows the verified country if they disagree.
+                    val selectedCountry = exit.country?.uppercase()
+                    kotlin.concurrent.thread(isDaemon = true, name = "geph-exit-verify") {
+                        val verified = ExitIpInfoRepository.get(app).lookupViaBlocking(front) ?: return@thread
+                        val vc = verified.countryCode.trim().uppercase()
+                        AppLogRepository.info(
+                            LogSource.SERVICE,
+                            "[GEPH] verified exit ip=${verified.ipAddress} country=$vc provider=${verified.provider} selected=${selectedCountry ?: "auto"}",
+                        )
+                        if (vc.isNotEmpty() && session === s) {
+                            if (selectedCountry != null && vc != selectedCountry) {
+                                GephStatusStore.update {
+                                    it.copy(
+                                        countryCode = vc,
+                                        detail = "وصل شد · Geph · خروجی واقعی: $vc (انتخاب شما: $selectedCountry)",
+                                    )
+                                }
+                            } else {
+                                GephStatusStore.update { it.copy(countryCode = vc) }
+                            }
+                        }
+                    }
                     return@withLock
                 }
                 lastError = result.exceptionOrNull()

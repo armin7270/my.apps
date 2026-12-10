@@ -801,6 +801,7 @@ internal fun HomeGephCountryDialog(
     countries: List<GephExits.Country>,
     selectedCode: String,
     connected: Boolean,
+    level: com.tipstopnetwork.app.engine.geph.GephLevel,
     onSelect: (String) -> Unit,
     onManage: () -> Unit,
     onDismissRequest: () -> Unit,
@@ -853,8 +854,23 @@ internal fun HomeGephCountryDialog(
                     nameLocale = nameLocale,
                     selected = country.code == current,
                     connected = connected && country.code == current,
+                    plusOnly = !country.usable(level),
                     onClick = { onSelect(country.code) },
                 )
+            }
+            if (countries.any { !it.usable(level) }) {
+                item(key = "plus-note") {
+                    Text(
+                        homeText(
+                            "Plus countries are shown for transparency — Geph itself does not let a free account connect to them.",
+                            "کشورهای Plus برای شفافیت نمایش داده می‌شوند — خودِ Geph اجازه اتصال حساب رایگان به آن‌ها را نمی‌دهد.",
+                        ),
+                        color = UacColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = localizedFont,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
             }
             if (countries.isEmpty()) {
                 item(key = "empty") {
@@ -900,6 +916,7 @@ private fun HomeGephCountryDialogRow(
     connected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    plusOnly: Boolean = false,
 ) {
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
@@ -916,6 +933,7 @@ private fun HomeGephCountryDialogRow(
             add("GEPH EXIT • ${code.uppercase(Locale.US)}")
             if (cities.isNotBlank()) add(cities)
             if (loadPercent != null) add("$loadPercent% " + homeText("load", "بار سرور"))
+            if (plusOnly) add("PLUS")
         }
         parts.joinToString(" • ")
     }
@@ -951,12 +969,13 @@ private fun HomeGephCountryDialogRow(
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
+                enabled = !plusOnly,
                 onClick = onClick,
             )
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeTorCountryBadge(country, highlighted)
+        HomeTorCountryBadge(country, highlighted && !plusOnly)
         Spacer(Modifier.size(10.dp))
         Column(Modifier.weight(1f)) {
             Text(

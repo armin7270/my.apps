@@ -676,12 +676,13 @@ fun MainScreen(
             val gephSettings by gephStore.settings.collectAsStateWithLifecycle()
             val gephExits by gephStore.exits.collectAsStateWithLifecycle()
             val gephLevel = remember(context) { GephAccount.level(context) }
-            val gephCountries = remember(gephExits, gephLevel) { GephExits.countries(gephExits, gephLevel) }
+            val gephCountries = remember(gephExits) { GephExits.countries(gephExits, null) }
             HomeGephCountryDialog(
                 visible = homeGephCountriesVisible && engineMode.isGeph,
                 countries = gephCountries,
                 selectedCode = gephSettings.countryCode,
                 connected = state == ConnectionState.CONNECTED,
+                level = gephLevel,
                 onSelect = { code ->
                     gephStore.update { it.copy(countryCode = code, city = "") }
                     homeGephCountriesVisible = false
