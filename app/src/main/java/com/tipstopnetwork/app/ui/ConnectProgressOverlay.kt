@@ -92,7 +92,7 @@ import com.tipstopnetwork.app.engine.tor.TorLiveFlow
 import com.tipstopnetwork.app.ui.theme.UacColors
 import kotlinx.coroutines.delay
 
-enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, GENERIC, AUTO_RACE }
+enum class ConnectOverlayEngine { TOR, POW, DIRECT, GEPH, SERVERLESS, GENERIC, AUTO_RACE }
 
 private enum class OverlayMode { HIDDEN, CONNECTING, SUCCESS, FAILED }
 
@@ -235,6 +235,14 @@ internal fun ConnectProgressOverlay(
                     0L,
                 )
             }
+            ConnectOverlayEngine.SERVERLESS -> {
+                val status by com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.status.collectAsStateWithLifecycle()
+                OverlayData(
+                    ConnectProgressModel.serverlessSteps(status.phase),
+                    status.detail,
+                    status.startedAt,
+                )
+            }
             ConnectOverlayEngine.AUTO_RACE -> {
                 // Auto engine race: one visible step per engine with its
                 // live probe state and measured ping.
@@ -346,10 +354,13 @@ internal fun ConnectProgressOverlay(
             ConnectOverlayEngine.POW -> "TIP PoW"
             ConnectOverlayEngine.DIRECT -> "TIP Direct"
             ConnectOverlayEngine.GEPH -> "Geph"
+            ConnectOverlayEngine.SERVERLESS -> "TIP Serverless"
             ConnectOverlayEngine.AUTO_RACE -> homeText("Auto", "خودکار")
             ConnectOverlayEngine.GENERIC -> if (data.bootstrapping) "Auto" else ""
         }
         val detail = when {
+            mode == OverlayMode.SUCCESS && engine == ConnectOverlayEngine.SERVERLESS ->
+                homeText("Direct route ready · your own IP", "مسیر مستقیم آماده است · با IP خودتان")
             mode == OverlayMode.SUCCESS -> homeText("Tunnel is ready", "تونل آماده است")
             mode == OverlayMode.FAILED && data.detail.isBlank() -> homeText("Tap to dismiss", "برای بستن بزنید")
             data.detail.isNotBlank() -> data.detail

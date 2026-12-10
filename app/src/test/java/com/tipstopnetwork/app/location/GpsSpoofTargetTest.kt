@@ -97,4 +97,27 @@ class GpsSpoofTargetTest {
         assertTrue(amsterdam.longitude in 3.0..8.0)
         assertEquals("Germany", GpsSpoofTarget.displayName("de", persian = false))
     }
+    @Test
+    fun serverlessNeverUsesProfileCountry() {
+        // Own-IP engine: only a verified exit-IP country may apply.
+        assertEquals(
+            "IR",
+            GpsSpoofTarget.countryCode(
+                engine = EngineMode.SERVERLESS,
+                profileCountry = "FI",
+                torExit = "de",
+                powExit = "us",
+                exitIpCountry = "ir",
+            ),
+        )
+        assertNull(
+            GpsSpoofTarget.countryCode(
+                engine = EngineMode.SERVERLESS,
+                profileCountry = "FI",
+                torExit = "de",
+                powExit = "us",
+                exitIpCountry = "",
+            ),
+        )
+    }
 }

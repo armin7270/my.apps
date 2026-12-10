@@ -96,6 +96,7 @@ private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isDirect -> "TIP Direct"
     mode.isXray -> "Xray"
     mode.isGeph -> "Geph"
+    mode.isServerless -> "TIP Serverless"
     mode.isTor -> "Tor + WebTunnel"
     else -> "Auto"
 }
@@ -128,6 +129,7 @@ internal fun HomeLocationDashboard(
         powEngine = engineMode.isPow,
         powWarpOnly = engineMode.isPow && powWarpOnly,
         directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
+        serverlessEngine = engineMode.isServerless,
     )
     val exitState = if (rawExitState.profileId == lookupId) {
         rawExitState

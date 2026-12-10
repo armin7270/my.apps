@@ -44,6 +44,44 @@ object BpbXrayConfig {
         return """"finalmask":{"udp":[{"type":"noise","settings":{"reset":"${s.udpNoiseResetSeconds.xray}","noise":[$packets]}}]}"""
     }
 
+    /**
+     * One combined `"finalmask"` field carrying BOTH the TCP fragment mask and
+     * the UDP noise mask, for a freedom/direct outbound (TIP Serverless, the
+     * equivalent of BPB-VPN's Serverless Packet mode). The two single-mask
+     * helpers above cannot be spliced into one streamSettings object because
+     * both use the key `"finalmask"`.
+     *
+     * Fragment is emitted only when [BpbSettings.fragmentEnabled] is on and
+     * noise only when [BpbSettings.udpNoiseEnabled] is on; empty when both are
+     * off. A zero maxSplit omits `maxSplit` entirely (BPB-VPN's default shape)
+     * instead of inventing an edge cap — Serverless has no edge.
+     */
+    fun combinedFinalMaskField(settings: BpbSettings): String {
+        val s = settings.validated()
+        val masks = buildList {
+            if (s.fragmentEnabled) {
+                val maxSplit = if (s.fragmentMaxSplit.max > 0) {
+                    ""","maxSplit":"${s.fragmentMaxSplit.xray}""""
+                } else {
+                    ""
+                }
+                add(
+                    """"tcp":[{"type":"fragment","settings":{"packets":"${q(s.fragmentPackets)}","lengths":["${s.fragmentLength.xray}"],"delays":["${s.fragmentDelayMs.xray}"]$maxSplit}}]""",
+                )
+            }
+            if (s.udpNoiseEnabled) {
+                val packet =
+                    """{"rand":"${s.udpNoiseSize.xray}","randRange":"0-255","delay":"${s.udpNoiseDelayMs.xray}"}"""
+                val packets = List(s.udpNoiseCount) { packet }.joinToString(",")
+                add(
+                    """"udp":[{"type":"noise","settings":{"reset":"${s.udpNoiseResetSeconds.xray}","noise":[$packets]}}]""",
+                )
+            }
+        }
+        if (masks.isEmpty()) return ""
+        return """"finalmask":{${masks.joinToString(",")}}"""
+    }
+
     /** `"geosite:openai","domain:example.com",…` or empty when inactive. */
     fun sanctionDomainsJson(settings: BpbSettings): String =
         settings.validated().sanctionDomainEntries()

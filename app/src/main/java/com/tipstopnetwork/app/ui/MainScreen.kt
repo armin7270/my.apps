@@ -164,6 +164,7 @@ fun MainScreen(
     var torSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var directSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var gephSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var serverlessSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
@@ -280,7 +281,8 @@ fun MainScreen(
                 DrawerDestination.POW_SETTINGS,
                 DrawerDestination.TOR_SETTINGS,
                 DrawerDestination.DIRECT_SETTINGS,
-                DrawerDestination.GEPH_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.GEPH_SETTINGS,
+                DrawerDestination.SERVERLESS_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -305,6 +307,8 @@ fun MainScreen(
             directSettingsBack
         } else if (selectedDestination == DrawerDestination.GEPH_SETTINGS) {
             gephSettingsBack
+        } else if (selectedDestination == DrawerDestination.SERVERLESS_SETTINGS) {
+            serverlessSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -403,6 +407,9 @@ fun MainScreen(
                     if (it == DrawerDestination.GEPH_SETTINGS && selectedDestination != DrawerDestination.GEPH_SETTINGS) {
                         gephSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.SERVERLESS_SETTINGS && selectedDestination != DrawerDestination.SERVERLESS_SETTINGS) {
+                        serverlessSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -480,6 +487,10 @@ fun MainScreen(
                         gephSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.GEPH_SETTINGS
                     },
+                    onServerlessSettingsClick = {
+                        serverlessSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -497,6 +508,9 @@ fun MainScreen(
                 )
                 DrawerDestination.GEPH_SETTINGS -> GephSettingsScreen(
                     onBack = { selectedDestination = gephSettingsBack },
+                )
+                DrawerDestination.SERVERLESS_SETTINGS -> ServerlessSettingsScreen(
+                    onBack = { selectedDestination = serverlessSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -533,6 +547,10 @@ fun MainScreen(
                                 engineMode.isDirect -> {
                                     if (directOptionsUnlocked) homePowCountriesVisible = true
                                 }
+                                engineMode.isServerless -> {
+                                    serverlessSettingsBack = DrawerDestination.HOME
+                                    selectedDestination = DrawerDestination.SERVERLESS_SETTINGS
+                                }
                                 else -> {
                                     val latestLibrary = profileStore.snapshot()
                                     homeConfigsLibrary = latestLibrary
@@ -556,11 +574,13 @@ fun MainScreen(
                         autoEnabled && autoRace.winner == EngineMode.UAC_POW -> ConnectOverlayEngine.POW
                         autoEnabled && autoRace.winner == EngineMode.UAC_DIRECT -> ConnectOverlayEngine.DIRECT
                         autoEnabled && autoRace.winner == EngineMode.GEPH -> ConnectOverlayEngine.GEPH
+                        autoEnabled && autoRace.winner == EngineMode.SERVERLESS -> ConnectOverlayEngine.SERVERLESS
                         autoEnabled && autoRace.winner == EngineMode.XRAY_CF -> ConnectOverlayEngine.GENERIC
                         engineMode.isTor -> ConnectOverlayEngine.TOR
                         engineMode.isPow -> ConnectOverlayEngine.POW
                         engineMode.isDirect -> ConnectOverlayEngine.DIRECT
                         engineMode.isGeph -> ConnectOverlayEngine.GEPH
+                        engineMode.isServerless -> ConnectOverlayEngine.SERVERLESS
                         else -> ConnectOverlayEngine.GENERIC
                     },
                     onOpenDetails = when {
@@ -1261,12 +1281,16 @@ private fun SelectedProfileRow(
             directSettings.exitCountryCode.isEmpty() -> homeText("Automatic", "خودکار")
             else -> PowRegions.name(directSettings.exitCountryCode, nameLocale)
         }
+        engineMode.isServerless -> homeText("Serverless · no server", "سرورلس · بدون سرور")
+        engineMode.isGeph -> homeText("Geph", "Geph")
         else -> profile.name
     }
     val selectionKey = when {
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
         engineMode.isDirect -> "direct:${directSettings.wireGuardOverDirect}:${directSettings.exitCountryCode}"
+        engineMode.isServerless -> "serverless"
+        engineMode.isGeph -> "geph"
         else -> profile.id
     }
     val interactionSource = remember { MutableInteractionSource() }

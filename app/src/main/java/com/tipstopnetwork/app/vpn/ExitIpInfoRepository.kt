@@ -83,6 +83,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 powEngine = engine.isPow,
                 powWarpOnly = powWarpOnly,
                 directModeKey = DirectStatusStore.status.value.exitLookupKey.takeIf { engine.isDirect },
+                serverlessEngine = engine.isServerless,
             )
             val now = System.currentTimeMillis()
             val memoryInfo = mutableState.value
@@ -121,8 +122,9 @@ class ExitIpInfoRepository private constructor(context: Context) {
             val timeoutMs = if (engine.isTor || engine.isPow) TOR_LOOKUP_TIMEOUT_MS else LOOKUP_TIMEOUT_MS
             val via = when {
                 engine.isTor -> "Tor SOCKS"
-                powWarpOnly -> "UAC PoW WARP SOCKS"
-                engine.isPow -> "UAC PoW SOCKS"
+                powWarpOnly -> "TIP PoW WARP SOCKS"
+                engine.isPow -> "TIP PoW SOCKS"
+                engine.isServerless -> "TIP Serverless SOCKS"
                 else -> "Xray SOCKS"
             }
             try {
@@ -413,6 +415,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
             powEngine: Boolean = false,
             powWarpOnly: Boolean = false,
             directModeKey: String? = null,
+            serverlessEngine: Boolean = false,
         ): String = when {
             torEngine -> {
                 val country = exitCountryCode.trim().lowercase().ifBlank { "auto" }
@@ -424,6 +427,7 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 "$POW_LOOKUP_ID:$country"
             }
             directModeKey != null -> "engine:uac_direct:$directModeKey"
+            serverlessEngine -> "engine:serverless"
             else -> profileId
         }
 

@@ -186,6 +186,7 @@ internal fun SettingsScreen(
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
+    onServerlessSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -241,7 +242,7 @@ internal fun SettingsScreen(
                     if (engineMode.isPow) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Hub,
-                            title = homeText("UAC PoW", "UAC PoW"),
+                            title = homeText("TIP PoW", "TIP PoW"),
                             summary = homeText("Connection path and MASQUE", "مسیر اتصال و تنظیمات MASQUE"),
                             isPersian = isPersian,
                             showDivider = true,
@@ -285,6 +286,19 @@ internal fun SettingsScreen(
                             isPersian = isPersian,
                             showDivider = true,
                             onClick = onGephSettingsClick,
+                        )
+                    }
+                    if (engineMode.isServerless) {
+                        SettingsNavRow(
+                            icon = Icons.Outlined.Tune,
+                            title = homeText("TIP Serverless", "سرورلس"),
+                            summary = homeText(
+                                "Fragment and UDP noise · no server, your own IP",
+                                "فرگمنت و نویز UDP · بدون سرور، با IP خودتان",
+                            ),
+                            isPersian = isPersian,
+                            showDivider = true,
+                            onClick = onServerlessSettingsClick,
                         )
                     }
                     if (engineMode.isXray) {

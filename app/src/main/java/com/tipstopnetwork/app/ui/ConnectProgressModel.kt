@@ -154,6 +154,31 @@ object ConnectProgressModel {
         }
     }
 
+    private val serverlessLabels = listOf(
+        Triple("core", "Start core", "شروع هسته"),
+        Triple("verify", "Verify traffic", "تأیید ترافیک"),
+        Triple("direct", "Direct route", "مسیر مستقیم"),
+    )
+
+    /** Engine 6 (TIP Serverless) steps, from the phases the coordinator publishes. */
+    fun serverlessSteps(phase: com.tipstopnetwork.app.engine.serverless.ServerlessPhase): List<MiniStep> {
+        val pos = when (phase) {
+            com.tipstopnetwork.app.engine.serverless.ServerlessPhase.CONNECTED -> serverlessLabels.size
+            com.tipstopnetwork.app.engine.serverless.ServerlessPhase.VERIFYING -> 1
+            else -> 0
+        }
+        val failed = phase == com.tipstopnetwork.app.engine.serverless.ServerlessPhase.FAILED
+        return serverlessLabels.mapIndexed { i, label ->
+            val st = when {
+                i < pos -> MiniStepState.DONE
+                i == pos && failed -> MiniStepState.FAILED
+                i == pos -> MiniStepState.RUNNING
+                else -> MiniStepState.PENDING
+            }
+            MiniStep(label.first, label.second, label.third, st)
+        }
+    }
+
     private val genericLabels = listOf(
         Triple("identity", "Set up identity", "ساخت هویت"),
         Triple("endpoint", "Find an endpoint", "یافتن نقطه اتصال"),
@@ -213,6 +238,7 @@ object ConnectProgressModel {
             EngineMode.UAC_POW -> "TIP PoW" to "TIP PoW"
             EngineMode.UAC_DIRECT -> "TIP Direct" to "TIP Direct"
             EngineMode.GEPH -> "Geph" to "Geph"
+            EngineMode.SERVERLESS -> "TIP Serverless" to "سرورلس"
         }
         val state = when (entry.state) {
             AutoProbeState.PENDING -> MiniStepState.PENDING

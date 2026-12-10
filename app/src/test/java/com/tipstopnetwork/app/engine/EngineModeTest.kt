@@ -48,8 +48,13 @@ class EngineModeTest {
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.toggled())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.toggled())
         assertEquals(EngineMode.GEPH, EngineMode.UAC_DIRECT.toggled())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.GEPH.toggled())
-        assertEquals(5, EngineMode.entries.size)
+        assertEquals(EngineMode.SERVERLESS, EngineMode.GEPH.toggled())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.SERVERLESS.toggled())
+        assertEquals(6, EngineMode.entries.size)
+        assertEquals(EngineMode.SERVERLESS, EngineMode.fromStored("serverless"))
+        assertTrue(EngineMode.SERVERLESS.isServerless)
+        assertFalse(EngineMode.SERVERLESS.isXray)
+        assertFalse(EngineMode.GEPH.isServerless)
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("uac_direct"))
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.fromStored("act_hitch"))
         assertTrue(EngineMode.UAC_DIRECT.isDirect)
@@ -72,6 +77,10 @@ class EngineModeTest {
             ExitIpInfoRepository.lookupId("builtin:mci", torEngine = true, "DE"),
         )
         assertEquals("builtin:mci", ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false))
+        assertEquals(
+            "engine:serverless",
+            ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false, serverlessEngine = true),
+        )
         assertEquals(
             "${ExitIpInfoRepository.POW_LOOKUP_ID}:auto",
             ExitIpInfoRepository.lookupId("builtin:mci", torEngine = false, powEngine = true),

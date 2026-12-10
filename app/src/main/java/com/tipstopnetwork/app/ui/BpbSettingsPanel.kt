@@ -305,7 +305,7 @@ private fun sanctionCategoryLabel(key: String): String = when (key) {
 
 /** Range field (`100-200`); saves only when the text parses as a range. */
 @Composable
-private fun BpbRangeField(
+internal fun BpbRangeField(
     label: String,
     value: BpbRange,
     modifier: Modifier = Modifier,
@@ -329,7 +329,7 @@ private fun BpbRangeField(
 }
 
 @Composable
-private fun BpbIntField(
+internal fun BpbIntField(
     label: String,
     value: Int,
     range: IntRange,

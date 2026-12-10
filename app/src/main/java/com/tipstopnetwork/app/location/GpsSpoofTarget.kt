@@ -21,6 +21,9 @@ internal object GpsSpoofTarget {
         val selected = when {
             engine.isTor -> twoLetter(torExit)
             engine.isPow -> twoLetter(powExit)
+            // Serverless exits from the user's own IP; never spoof to the
+            // Xray profile country. Only a verified exit-IP country may apply.
+            engine.isServerless -> null
             else -> twoLetter(profileCountry)
         }
         return selected ?: twoLetter(exitIpCountry)

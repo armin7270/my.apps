@@ -333,6 +333,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                         EngineMode.UAC_POW -> "AUTO · TIP PoW"
                         EngineMode.UAC_DIRECT -> "AUTO · TIP DIRECT"
                         EngineMode.GEPH -> "AUTO · GEPH"
+                        EngineMode.SERVERLESS -> "AUTO · TIP SERVERLESS"
                         EngineMode.XRAY_CF -> "AUTO · XRAY"
                         null -> "AUTO ENGINE"
                     }
@@ -340,6 +341,7 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
                     engineMode.isPow -> "TIP PoW"
                     engineMode.isDirect -> "TIP DIRECT"
                     engineMode.isGeph -> "GEPH"
+                    engineMode.isServerless -> "TIP SERVERLESS"
                     else -> "XRAY ENGINE"
                 },
             ),
@@ -757,6 +759,7 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val torStatus by TorStatusStore.status.collectAsStateWithLifecycle()
     val powStatus by PowStatusStore.status.collectAsStateWithLifecycle()
     val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
+    val serverlessStatus by com.tipstopnetwork.app.engine.serverless.ServerlessStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
     val killSwitchBlocking by NetworkGuardStore.blocking.collectAsStateWithLifecycle()
     var showRouteProgress by remember(state) { mutableStateOf(false) }
@@ -824,6 +827,14 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             "Starting Direct ${directStatus.progressPercent}%",
             "در حال راه‌اندازی Direct ${directStatus.progressPercent}٪",
         )
+        engineMode.isServerless -> homeText(
+            "Starting Serverless — direct, no server",
+            "در حال راه‌اندازی سرورلس — مستقیم، بدون سرور",
+        )
+        engineMode.isGeph -> homeText(
+            "Connecting to Geph",
+            "در حال اتصال به Geph",
+        )
         else -> when {
             showRouteProgress && routeProgress.isActive -> homeText(
                 "Connecting with route ${routeProgress.current}/${routeProgress.total}",
@@ -847,13 +858,28 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
                 homeText("Device VPN is routing through Tor", "VPN دستگاه از Tor می‌گذره")
             }
             engineMode.isPow -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
-                homeText("Local UAC PoW SOCKS only · no device VPN", "فقط SOCKS محلی UAC PoW · بدون VPN دستگاه")
+                homeText("Local TIP PoW SOCKS only · no device VPN", "فقط SOCKS محلی TIP PoW · بدون VPN دستگاه")
             } else {
-                homeText("Device VPN is routing through UAC PoW", "VPN دستگاه از UAC PoW می‌گذره")
+                homeText("Device VPN is routing through TIP PoW", "VPN دستگاه از TIP PoW می‌گذره")
             }
             engineMode.isDirect && directStatus.usingWireGuard -> homeText(
-                "Connected · UAC Direct",
-                "اتصال برقرار است · UAC Direct",
+                "Connected · TIP Direct",
+                "اتصال برقرار است · TIP Direct",
+            )
+            engineMode.isServerless -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
+                homeText(
+                    "Local Serverless SOCKS only · your own IP",
+                    "فقط SOCKS محلی سرورلس · با IP خودتان",
+                )
+            } else {
+                homeText(
+                    "Direct, no server · your own IP · IP-blocked sites stay unreachable",
+                    "مستقیم و بدون سرور · با IP خودتان · سایت‌های مسدودشده با IP باز نمی‌شن",
+                )
+            }
+            engineMode.isGeph -> homeText(
+                "Device VPN is routing through Geph",
+                "VPN دستگاه از Geph می‌گذره",
             )
             engineMode.isDirect -> if (advanced.connectionMode == CONNECTION_MODE_PROXY) {
                 homeText("Local SOCKS only · no device VPN", "فقط SOCKS محلی · بدون VPN دستگاه")
@@ -882,6 +908,10 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
             engineMode.isDirect && directStatus.detail.isNotBlank() -> homeText(
                 directStatus.detail,
                 "اتصال مستقیم راه نیفتاد: ${directStatus.detail}",
+            )
+            engineMode.isServerless && serverlessStatus.detail.isNotBlank() -> homeText(
+                serverlessStatus.detail,
+                serverlessStatus.detail,
             )
             else -> homeText("Tap retry to try again", "دوباره امتحان کن")
         }

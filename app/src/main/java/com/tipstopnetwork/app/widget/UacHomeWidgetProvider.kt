@@ -363,6 +363,12 @@ class UacHomeWidgetProvider : AppWidgetProvider() {
             if (engine.isDirect) {
                 return WidgetCountry(if (persian) "مستقیم" else "Direct", null)
             }
+            if (engine.isServerless) {
+                return WidgetCountry(if (persian) "سرورلس" else "Serverless", null)
+            }
+            if (engine.isGeph) {
+                return WidgetCountry("Geph", null)
+            }
             if (engine.isTor) {
                 val code = TorEngineStore.get(context).snapshot().exitCountryCode
                 if (code.isBlank()) return WidgetCountry(if (persian) "خودکار" else "Automatic", null)

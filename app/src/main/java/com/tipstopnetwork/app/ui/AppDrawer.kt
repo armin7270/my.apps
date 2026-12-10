@@ -108,6 +108,7 @@ internal enum class DrawerDestination {
     TOR_SETTINGS,
     DIRECT_SETTINGS,
     GEPH_SETTINGS,
+    SERVERLESS_SETTINGS,
     SUPPORT,
     CHANGELOG,
 }
@@ -139,6 +140,8 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.TOR_SETTINGS -> mode.isTor
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
+    DrawerDestination.SERVERLESS_SETTINGS -> mode.isServerless
+    DrawerDestination.CONFIGS -> !mode.isDirect && !mode.isGeph && !mode.isServerless
     else -> true
 }
 
@@ -146,9 +149,10 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
     if (mode.isTor || mode.isPow) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
-    } else if (mode.isDirect || mode.isGeph) {
+    } else if (mode.isDirect || mode.isGeph || mode.isServerless) {
         // Engine 4 has no configs or countries: it dials sites directly.
         // Engine 5 (Geph) keeps its account and exits on its own settings page instead.
+        // Engine 6 (Serverless) has no server/configs; its knobs are on its settings page.
     } else {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
@@ -165,6 +169,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
+        mode.isServerless -> add(DrawerItem(DrawerDestination.SERVERLESS_SETTINGS, "Serverless settings", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -610,6 +615,7 @@ private fun DrawerNavItem(
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
+                        DrawerDestination.SERVERLESS_SETTINGS -> "تنظیمات سرورلس"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },
