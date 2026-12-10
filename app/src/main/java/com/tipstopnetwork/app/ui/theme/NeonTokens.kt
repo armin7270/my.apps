@@ -592,15 +592,14 @@ object SolarisLive {
     }
 }
 
-internal fun styleTokens(theme: AppTheme = UacThemeState.theme): NeonTokens? = when (theme) {
-    AppTheme.SOLARIS -> SolarisLive.tokens
-    AppTheme.NEON -> NeonLive.tokens
-    AppTheme.CLASSIC -> null
-    AppTheme.HIDDIFY -> null
-    AppTheme.VIVID -> null
-    AppTheme.AURORA -> null
-    AppTheme.ORBITAL -> null
-}
+/**
+ * Retired with the 2026-12-10 single-design collapse: the only design
+ * (HIDDIFY) never had custom tokens, so this always returns null and
+ * every caller's non-Neon fallback path is taken. The token types,
+ * [NeonLive]/[SolarisLive] and [ThemeTokenCodec] stay dormant so the
+ * saved-theme machinery and the retired Neon tuner keep compiling.
+ */
+internal fun styleTokens(theme: AppTheme = UacThemeState.theme): NeonTokens? = null
 
 internal fun neonSize(compact: Boolean, regular: Float, compactValue: Float, tuned: Float): Float {
     if (regular == 0f) return tuned

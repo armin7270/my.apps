@@ -36,7 +36,7 @@ import com.tipstopnetwork.app.ui.theme.styleTokens
 class ThemeBenchmarkActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val theme = AppTheme.valueOf(intent.getStringExtra("theme") ?: "NEON")
+        val theme = AppTheme.valueOf(intent.getStringExtra("theme") ?: "HIDDIFY")
         val initialState = ConnectionState.valueOf(intent.getStringExtra("state") ?: "DISCONNECTED")
         val frozen = intent.getBooleanExtra("freeze", false)
         val effect = intent.getStringExtra("effect") ?: "full"
@@ -57,7 +57,7 @@ class ThemeBenchmarkActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         if (stress) {
                             repeat(8) {
-                                AppThemeStore.get(this@ThemeBenchmarkActivity).set(if (it % 2 == 0) AppTheme.NEON else AppTheme.SOLARIS)
+                                AppThemeStore.get(this@ThemeBenchmarkActivity).set(AppTheme.HIDDIFY)
                                 state = ConnectionState.CONNECTING
                                 delay(450)
                                 state = ConnectionState.CONNECTED
@@ -78,32 +78,9 @@ class ThemeBenchmarkActivity : ComponentActivity() {
                         tokens?.bgBottom ?: UacColors.BackgroundBottom,
                     )))) {
                         Box(Modifier.align(Alignment.Center)) {
-                            if (effect == "full" || tokens == null) {
-                                ConnectButton(state, accent, 220.dp, {}, halo = 54.dp)
-                            } else {
-                                val transition = rememberInfiniteTransition(label = "fixture")
-                                val orbit = if (fixedOrbit >= 0f) remember { mutableFloatStateOf(fixedOrbit) }
-                                    else transition.animateFloat(0f, 360f, infiniteRepeatable(tween(tokens.connectOrbitMs.toInt(), easing = LinearEasing)), label = "orbit")
-                                val sweep = if (fixedOrbit >= 0f) remember { mutableFloatStateOf(fixedSweep) }
-                                    else transition.animateFloat(tokens.connectSweepMin, tokens.connectSweepMax, infiniteRepeatable(tween(1000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "sweep")
-                                val fade = remember { mutableFloatStateOf(fixedFade) }
-                                Box(Modifier.size(328.dp)) {
-                                    if (effect == "comet") {
-                                        ConnectingComet(tokens, 220.dp, orbit, sweep, fade)
-                                    } else {
-                                        val strokes = remember { ReferenceCometStrokes() }
-                                        Canvas(Modifier.matchParentSize()) {
-                                            val diameter = 220.dp.toPx()
-                                            if (effect != "sharp") {
-                                                strokes.drawTrailMasked(this, tokens, diameter, orbit, sweep, fade, tokens.connectFarBlur.dp.toPx(), tokens.connectFarAlpha)
-                                                strokes.drawTrailMasked(this, tokens, diameter, orbit, sweep, fade, tokens.connectNearBlur.dp.toPx(), tokens.connectNearAlpha)
-                                            }
-                                            strokes.drawTrail(this, tokens, diameter, orbit, sweep, fade, fade.value)
-                                            strokes.drawHead(this, tokens, diameter, orbit, fade)
-                                        }
-                                    }
-                                }
-                            }
+                            // Single-design collapse: styleTokens() is always null now,
+                            // so the fixture always renders the real ConnectButton.
+                            ConnectButton(state, accent, 220.dp, {}, halo = 54.dp)
                         }
                         if (!noWave) AnimatedDottedWave(
                             accent = tokens?.waveStart ?: accent,
