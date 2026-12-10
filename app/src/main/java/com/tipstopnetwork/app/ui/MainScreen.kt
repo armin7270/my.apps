@@ -96,6 +96,9 @@ import androidx.compose.material3.Icon
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.VpnController
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.geph.GephAccount
+import com.tipstopnetwork.app.engine.geph.GephExits
+import com.tipstopnetwork.app.engine.geph.GephStore
 import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.pow.PowRegions
@@ -173,6 +176,7 @@ fun MainScreen(
     var homeConfigsVisible by remember { mutableStateOf(false) }
     var homeTorCountriesVisible by remember { mutableStateOf(false) }
     var homePowCountriesVisible by remember { mutableStateOf(false) }
+    var homeGephCountriesVisible by remember { mutableStateOf(false) }
     // Direct's location/profile options used to sit behind an unlock gate that
     // was effectively invisible; they are simply available now.
     var directOptionsUnlocked by rememberSaveable { mutableStateOf(true) }
@@ -276,6 +280,7 @@ fun MainScreen(
                 else -> DrawerDestination.HOME
             }
         }
+        if (!engineMode.isGeph) homeGephCountriesVisible = false
         if (engineMode.isXray) {
             homeTorCountriesVisible = false
             homePowCountriesVisible = false
@@ -310,6 +315,7 @@ fun MainScreen(
             !homeConfigsVisible &&
             !homeTorCountriesVisible &&
             !homePowCountriesVisible &&
+            !homeGephCountriesVisible &&
             !updateDialogVisible,
     ) {
         val connected = state == ConnectionState.CONNECTED
@@ -530,6 +536,7 @@ fun MainScreen(
                         onConfigClick = {
                             when {
                                 engineMode.isTor -> homeTorCountriesVisible = true
+                                engineMode.isGeph -> homeGephCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
                                 engineMode.isDirect -> {
                                     if (directOptionsUnlocked) homePowCountriesVisible = true
@@ -678,6 +685,27 @@ fun MainScreen(
                 },
                 onDismissRequest = { homePowCountriesVisible = false },
                 direct = engineMode.isDirect,
+            )
+            val gephStore = remember(context) { GephStore.get(context) }
+            val gephSettings by gephStore.settings.collectAsStateWithLifecycle()
+            val gephExits by gephStore.exits.collectAsStateWithLifecycle()
+            val gephLevel = remember(context) { GephAccount.level(context) }
+            val gephCountries = remember(gephExits, gephLevel) { GephExits.countries(gephExits, gephLevel) }
+            HomeGephCountryDialog(
+                visible = homeGephCountriesVisible && engineMode.isGeph,
+                countries = gephCountries,
+                selectedCode = gephSettings.countryCode,
+                connected = state == ConnectionState.CONNECTED,
+                onSelect = { code ->
+                    gephStore.update { it.copy(countryCode = code, city = "") }
+                    homeGephCountriesVisible = false
+                },
+                onManage = {
+                    homeGephCountriesVisible = false
+                    gephSettingsBack = DrawerDestination.HOME
+                    selectedDestination = DrawerDestination.GEPH_SETTINGS
+                },
+                onDismissRequest = { homeGephCountriesVisible = false },
             )
             if (updateDialogVisible) {
                 AppUpdateDialog(

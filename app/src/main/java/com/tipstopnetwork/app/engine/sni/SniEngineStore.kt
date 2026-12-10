@@ -6,9 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Fragment intensity for TIP SNI. Each level carries the Xray finalmask fragment
- * parameters used for the first (tlshello) stage; [SniIntensity.STRONG] also enables
- * a second-stage fragment (see [SniEngineSettings] / SniXrayConfig).
+ * Fragment intensity for TIP SNI. The values are Patterniha's proven MMDF fragA
+ * profiles (MITM-DomainFronting v27): the ClientHello is chopped into tiny exact
+ * pieces (lengths cycle per fragment) so the SNI never appears whole in one packet
+ * for DPI to read. Large range-based chunks (the first shipped attempt) left the
+ * SNI intact inside a single fragment and the ISP reset those connections.
+ * Stage 1 fragments the tlshello; stage 2 (MEDIUM/STRONG) fragments the first
+ * packet further. Delays are milliseconds.
  */
 enum class SniIntensity(
     val lengths: String,
@@ -20,31 +24,31 @@ enum class SniIntensity(
     val secondMaxSplit: Int,
 ) {
     LIGHT(
-        lengths = "100-200",
-        delays = "10-20",
-        maxSplit = 4,
+        lengths = "6,32,1",
+        delays = "0",
+        maxSplit = 0,
         secondStageEnabled = false,
-        secondLengths = "10-30",
-        secondDelays = "1-5",
-        secondMaxSplit = 8,
+        secondLengths = "48,1",
+        secondDelays = "1",
+        secondMaxSplit = 11,
     ),
     MEDIUM(
-        lengths = "50-100",
-        delays = "5-10",
-        maxSplit = 6,
-        secondStageEnabled = false,
-        secondLengths = "10-30",
-        secondDelays = "1-5",
-        secondMaxSplit = 8,
+        lengths = "6,32,1",
+        delays = "0",
+        maxSplit = 0,
+        secondStageEnabled = true,
+        secondLengths = "48,1",
+        secondDelays = "1",
+        secondMaxSplit = 11,
     ),
     STRONG(
-        lengths = "10-30",
-        delays = "1-5",
-        maxSplit = 8,
+        lengths = "6,99,1",
+        delays = "0",
+        maxSplit = 0,
         secondStageEnabled = true,
-        secondLengths = "10-30",
-        secondDelays = "1-5",
-        secondMaxSplit = 8,
+        secondLengths = "115,1",
+        secondDelays = "1",
+        secondMaxSplit = 11,
     );
 
     companion object {

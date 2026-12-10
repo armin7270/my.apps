@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tipstopnetwork.app.engine.pow.PowRegions
+import com.tipstopnetwork.app.engine.geph.GephExits
 import com.tipstopnetwork.app.engine.tor.TorExitCountry
 import com.tipstopnetwork.app.logging.AppLogEntry
 import com.tipstopnetwork.app.logging.LogLevel
@@ -790,6 +791,218 @@ internal fun HomeTorCountryDialog(
                 fontSize = 11.sp,
                 fontFamily = localizedFont,
             )
+        }
+    }
+}
+
+@Composable
+internal fun HomeGephCountryDialog(
+    visible: Boolean,
+    countries: List<GephExits.Country>,
+    selectedCode: String,
+    connected: Boolean,
+    onSelect: (String) -> Unit,
+    onManage: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val isPersian = LocalHomePersian.current
+    val localizedFont = homeLocalizedFont()
+    val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
+    val current = selectedCode.trim().uppercase()
+    val firstRowFocus = remember { FocusRequester() }
+    AnimatedHomeMetricDialog(
+        visible = visible,
+        title = homeText("Select country", "انتخاب کشور"),
+        subtitle = if (isPersian) {
+            "${countries.size + 1} کشور • برای انتخاب ضربه بزن • از اتصال بعدی اعمال می‌شود"
+        } else {
+            "${countries.size + 1} available • tap to select • applies on next connection"
+        },
+        icon = Icons.Outlined.Public,
+        onDismissRequest = onDismissRequest,
+        expanded = true,
+        panelModifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
+        initialFocus = firstRowFocus,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(DialogInnerSurface, RoundedCornerShape(16.dp))
+                .border(1.dp, DialogBorder.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item(key = "auto") {
+                HomeGephCountryDialogRow(
+                    code = "",
+                    cities = "",
+                    loadPercent = null,
+                    nameLocale = nameLocale,
+                    selected = current.isEmpty(),
+                    connected = connected && current.isEmpty(),
+                    onClick = { onSelect("") },
+                    modifier = Modifier.focusRequester(firstRowFocus),
+                )
+            }
+            itemsIndexed(countries, key = { _, country -> country.code }) { _, country ->
+                HomeGephCountryDialogRow(
+                    code = country.code,
+                    cities = country.cities.joinToString(),
+                    loadPercent = (country.lightestLoad * 100).toInt(),
+                    nameLocale = nameLocale,
+                    selected = country.code == current,
+                    connected = connected && country.code == current,
+                    onClick = { onSelect(country.code) },
+                )
+            }
+            if (countries.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        homeText(
+                            "No exit list yet — open Geph settings and tap Refresh.",
+                            "هنوز فهرست خروجی نیست — تنظیمات Geph را باز کنید و «به‌روزرسانی» را بزنید.",
+                        ),
+                        color = UacColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = localizedFont,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        TextButton(
+            onClick = onManage,
+            modifier = Modifier
+                .align(Alignment.End)
+                .keyboardFocusRing(),
+        ) {
+            Icon(Icons.Outlined.Tune, null, tint = DialogBlue, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(
+                homeText("Geph settings", "تنظیمات Geph"),
+                color = DialogBlue,
+                fontSize = 11.sp,
+                fontFamily = localizedFont,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeGephCountryDialogRow(
+    code: String,
+    cities: String,
+    loadPercent: Int?,
+    nameLocale: Locale,
+    selected: Boolean,
+    connected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isPersian = LocalHomePersian.current
+    val localizedFont = homeLocalizedFont()
+    val automatic = code.isEmpty()
+    val title = if (automatic) {
+        homeText("Automatic", "خودکار")
+    } else {
+        TorExitCountry.displayName(code, nameLocale)
+    }
+    val subtitle = if (automatic) {
+        homeText("Geph picks the fastest exit", "سریع‌ترین خروجی را Geph انتخاب می‌کند")
+    } else {
+        val parts = buildList {
+            add("GEPH EXIT • ${code.uppercase(Locale.US)}")
+            if (cities.isNotBlank()) add(cities)
+            if (loadPercent != null) add("$loadPercent% " + homeText("load", "بار سرور"))
+        }
+        parts.joinToString(" • ")
+    }
+    val accent = if (connected) UacColors.ConnectedGreen else DialogBlue
+    val highlighted = selected || connected
+    val shape = RoundedCornerShape(14.dp)
+    val country = if (automatic) null else CountryMetadata.resolve(code, null)
+    val (interaction, remoteFocused) = rememberRemoteRowFocus()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                when {
+                    remoteFocused -> UacColors.DisconnectedBlue.copy(alpha = 0.18f)
+                    highlighted -> accent.copy(alpha = 0.085f)
+                    else -> UacColors.Surface.copy(alpha = 0.66f)
+                },
+                shape,
+            )
+            .border(
+                width = if (remoteFocused) 2.dp else 1.dp,
+                color = when {
+                    remoteFocused -> UacColors.DisconnectedBlue
+                    highlighted -> accent.copy(alpha = 0.36f)
+                    else -> DialogBorder.copy(alpha = 0.38f)
+                },
+                shape,
+            )
+            .semantics {
+                this.selected = selected
+                role = Role.RadioButton
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+            .padding(horizontal = 11.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HomeTorCountryBadge(country, highlighted)
+        Spacer(Modifier.size(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = UacColors.TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = localizedFont,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                subtitle,
+                color = UacColors.TextSecondary,
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (selected) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    when {
+                        connected -> if (isPersian) "وصل است" else "Connected"
+                        else -> if (isPersian) "برای اتصال بعدی انتخاب شده" else "Selected for next connection"
+                    },
+                    color = accent,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = localizedFont,
+                )
+            }
+        }
+        if (selected) {
+            Spacer(Modifier.size(8.dp))
+            Box(
+                modifier = Modifier.size(27.dp).background(accent.copy(alpha = 0.13f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Check,
+                    homeText("Selected", "انتخاب‌شده"),
+                    tint = accent,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
         }
     }
 }

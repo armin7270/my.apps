@@ -59,6 +59,7 @@ internal object SniXrayConfig {
             add("""{"type":"field","inboundTag":$inboundTags,"port":"53","outboundTag":"dns-out"}""")
             add("""{"type":"field","inboundTag":["dns-unfiltered"],"outboundTag":"$tlsTag"}""")
             add("""{"type":"field","inboundTag":["dns-cloudflare"],"outboundTag":"$tlsTag"}""")
+            add("""{"type":"field","inboundTag":["dns-mozilla"],"outboundTag":"$tlsTag"}""")
             add("""{"type":"field","inboundTag":["dns-google"],"outboundTag":"$tlsTag"}""")
             add("""{"type":"field","inboundTag":["dns-domestic","dns-fallback"],"outboundTag":"$TAG_PLAIN"}""")
             if (paused) {
@@ -96,7 +97,7 @@ internal object SniXrayConfig {
         val dnsServers = (domestic + listOf(
             """{"tag":"dns-cloudflare","address":"https://cloudflare-dns.com/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-google","address":"https://dns.google/dns-query","timeoutMs":1800}""",
-            """{"tag":"dns-cloudflare","address":"https://mozilla.cloudflare-dns.com/dns-query","timeoutMs":1800}""",
+            """{"tag":"dns-mozilla","address":"https://mozilla.cloudflare-dns.com/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-unfiltered","address":"https+local://1.1.1.1/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-fallback","address":"${q(DEFAULT_DOMESTIC_DNS)}","timeoutMs":1200,"unexpectedIPs":["10.10.34.0/24"]}""",
         )).joinToString(",")
