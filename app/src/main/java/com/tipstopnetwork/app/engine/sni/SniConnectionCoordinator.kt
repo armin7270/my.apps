@@ -182,7 +182,7 @@ class SniConnectionCoordinator(private val context: VpnService) {
         )
     }
 
-    suspend fun stop() {
+    fun stop() {
         synchronized(this) {
             stopLocked()
         }
