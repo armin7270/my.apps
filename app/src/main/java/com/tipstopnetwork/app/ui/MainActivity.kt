@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null && !com.tipstopnetwork.app.engine.foxy.MozillaBrowserLogin.handle(this, intent)) {
+        if (savedInstanceState == null) {
             handleQuickTileIntent(intent)
         }
         if (savedInstanceState == null) {
@@ -149,7 +149,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (com.tipstopnetwork.app.engine.foxy.MozillaBrowserLogin.handle(this, intent)) return
         handleQuickTileIntent(intent)
     }
 

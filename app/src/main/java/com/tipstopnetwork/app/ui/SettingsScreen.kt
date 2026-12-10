@@ -180,10 +180,7 @@ internal fun SettingsScreen(
     onPowSettingsClick: () -> Unit,
     onTorSettingsClick: () -> Unit,
     onDirectSettingsClick: () -> Unit = {},
-    onWgSettingsClick: () -> Unit = {},
     onGephSettingsClick: () -> Unit = {},
-    onFoxySettingsClick: () -> Unit = {},
-    onFalconSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -274,19 +271,6 @@ internal fun SettingsScreen(
                             onClick = onDirectSettingsClick,
                         )
                     }
-                    if (engineMode.isWireGuard) {
-                        SettingsNavRow(
-                            icon = Icons.Outlined.VpnKey,
-                            title = homeText("WireGuard settings", "تنظیمات WireGuard"),
-                            summary = homeText(
-                                "Tunnels, Proton VPN and Windscribe accounts",
-                                "تونل‌ها، حساب Proton VPN و Windscribe",
-                            ),
-                            isPersian = isPersian,
-                            showDivider = true,
-                            onClick = onWgSettingsClick,
-                        )
-                    }
                     if (engineMode.isGeph) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Public,
@@ -300,34 +284,6 @@ internal fun SettingsScreen(
                             onClick = onGephSettingsClick,
                         )
                     }
-                    // The Firefox/Foxy account entry is always shown, whatever
-                    // engine is selected: sign-in state must be reachable (and
-                    // fixable) without first switching to the Foxy engine.
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Public,
-                        title = homeText("Firefox VPN settings", "تنظیمات فاکس (فایرفاکس)"),
-                        summary = homeText(
-                            "Firefox account, sign-in and exit country",
-                            "حساب فایرفاکس، ورود و کشور خروجی",
-                        ),
-                        isPersian = isPersian,
-                        showDivider = true,
-                        onClick = onFoxySettingsClick,
-                    )
-                    // Same for the Falcon entry: always shown, whatever
-                    // engine is selected, so an incomplete Falcon setup can
-                    // be fixed without first switching to the Falcon engine.
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Public,
-                        title = homeText("TIP Falcon settings", "تنظیمات فالکن (Falcon)"),
-                        summary = homeText(
-                            "Cloudflare domain, server and config link",
-                            "دامنه کلودفلر، سرور و لینک کانفیگ",
-                        ),
-                        isPersian = isPersian,
-                        showDivider = true,
-                        onClick = onFalconSettingsClick,
-                    )
                     if (engineMode.isXray) {
                         SettingsNavRow(
                             icon = Icons.Outlined.Tune,

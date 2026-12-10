@@ -94,11 +94,8 @@ private fun telemetryFont(): FontFamily? = TelemetryMonoFamily
 private fun engineDisplayName(mode: EngineMode): String = when {
     mode.isPow -> "TIP PoW"
     mode.isDirect -> "TIP Direct"
-    mode.isFalcon -> "TIP Falcon"
     mode.isXray -> "Xray"
-    mode.isWireGuard -> "WireGuard"
     mode.isGeph -> "Geph"
-    mode.isFoxy -> "Foxy"
     mode.isTor -> "Tor + WebTunnel"
     else -> "Auto"
 }

@@ -4,11 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.pow.PowNetworkScoreboard
-import com.tipstopnetwork.app.engine.wireguard.WgProbe
-import com.tipstopnetwork.app.engine.wireguard.WgResult
-import com.tipstopnetwork.app.engine.wireguard.WgSource
-import com.tipstopnetwork.app.engine.wireguard.WgTunnel
-import com.tipstopnetwork.app.engine.wireguard.WgTunnelStore
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.profiles.DirectCompatProfileParser
@@ -32,7 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 object FluxPicker {
     /** Engines whose routes Flux chooses. */
-    fun supports(mode: EngineMode): Boolean = mode == EngineMode.XRAY_CF || mode == EngineMode.WIREGUARD
+    fun supports(mode: EngineMode): Boolean = mode == EngineMode.XRAY_CF
 
     fun networkKey(context: Context): String = runCatching { PowNetworkScoreboard.networkKey(context) }.getOrDefault("unknown")
 
@@ -65,7 +60,6 @@ object FluxPicker {
 
     fun routesFor(context: Context, mode: EngineMode): List<FluxRoute> = when (mode) {
         EngineMode.XRAY_CF -> xrayRoutes(context)
-        EngineMode.WIREGUARD -> WgTunnelStore.get(context).snapshot().tunnels.map(::wgRoute)
         else -> emptyList()
     }
 
@@ -88,20 +82,10 @@ object FluxPicker {
         }
     }
 
-    fun wgRoute(t: WgTunnel) = FluxRoute(
-        id = t.id,
-        engine = EngineMode.WIREGUARD.id,
-        host = t.primary.endpointHost,
-        provenCountry = t.countryCode,
-        label = t.name,
-        source = if (t.source == WgSource.OWN) "own" else "provider",
-    )
-
     /** Make [route] the one its engine connects with next. */
     fun apply(context: Context, route: FluxRoute) {
         when (route.engine) {
             EngineMode.XRAY_CF.id -> runCatching { ProfileStore(context).select(route.id) }
-            // The WireGuard engine reads its plan itself; nothing to select.
         }
     }
 
@@ -125,28 +109,6 @@ object FluxPicker {
             val next = FluxMemory.recordFailure(s, net, route.key, System.currentTimeMillis(), reason)
             FluxMemory.setBest(next, net, prefs.country, prefs.ipMode, FluxMemory.best(next, net, prefs.country, prefs.ipMode) - route.key)
         }
-    }
-
-    /**
-     * Measures the head of the WireGuard plan in parallel (real request through each tunnel) and
-     * returns it reordered: answered fastest first, then the rest in plan order. Failures of a
-     * pre-connect probe only reorder; the breaker opens on real connect failures.
-     */
-    suspend fun raceWireGuard(context: Context, planned: List<FluxRoute>, size: Int): List<FluxRoute> {
-        if (size <= 0 || planned.size <= 1) return planned
-        val store = WgTunnelStore.get(context)
-        val byId = store.snapshot().tunnels.associateBy { it.id }
-        val head = planned.take(size).mapNotNull { byId[it.id] }
-        val outcomes = WgProbe.measureAll(context, head, parallel = 3) { o ->
-            runCatching { store.recordResult(o.tunnelId, WgResult(o.latencyMs != null, o.latencyMs, System.currentTimeMillis(), o.error)) }
-        }
-        val ok = outcomes.filter { it.latencyMs != null }.sortedBy { it.latencyMs }
-        val okIds = ok.map { it.tunnelId }
-        ok.forEach { o -> planned.firstOrNull { it.id == o.tunnelId }?.let { r ->
-            FluxStore.get(context).update { s -> FluxMemory.recordSuccess(s, networkKey(context), r.key, System.currentTimeMillis(), o.latencyMs) }
-        } }
-        val first = okIds.mapNotNull { id -> planned.firstOrNull { it.id == id } }
-        return first + planned.filterNot { it.id in okIds }
     }
 
     /**

@@ -107,10 +107,7 @@ internal enum class DrawerDestination {
     POW_SETTINGS,
     TOR_SETTINGS,
     DIRECT_SETTINGS,
-    WG_SETTINGS,
     GEPH_SETTINGS,
-    FOXY_SETTINGS,
-    FALCON_SETTINGS,
     SUPPORT,
     CHANGELOG,
 }
@@ -141,18 +138,7 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     DrawerDestination.POW_SETTINGS -> mode.isPow
     DrawerDestination.TOR_SETTINGS -> mode.isTor
     DrawerDestination.DIRECT_SETTINGS -> mode.isDirect
-    DrawerDestination.WG_SETTINGS -> mode.isWireGuard
     DrawerDestination.GEPH_SETTINGS -> mode.isGeph
-    // FOXY_SETTINGS stays reachable for every engine: the Firefox account
-    // entry in General settings must open the Foxy panel regardless of the
-    // currently selected engine (the drawer *item* is still Foxy-only,
-    // which is controlled separately by drawerItemsFor).
-    DrawerDestination.FOXY_SETTINGS -> true
-    // FALCON_SETTINGS gets the same treatment as FOXY_SETTINGS: the Falcon
-    // entry in General settings must open the Falcon panel regardless of
-    // the currently selected engine (the drawer *item* is still
-    // Falcon-only, which is controlled separately by drawerItemsFor).
-    DrawerDestination.FALCON_SETTINGS -> true
     else -> true
 }
 
@@ -160,11 +146,9 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
     add(DrawerItem(DrawerDestination.HOME, "Home", Icons.Outlined.Home))
     if (mode.isTor || mode.isPow) {
         add(DrawerItem(DrawerDestination.CONFIGS, "Select country", Icons.Outlined.Public))
-    } else if (mode.isDirect || mode.isWireGuard || mode.isGeph || mode.isFoxy || mode.isFalcon) {
+    } else if (mode.isDirect || mode.isGeph) {
         // Engine 4 has no configs or countries: it dials sites directly.
-        // Engine 6 (WireGuard) keeps its tunnels on its own settings page instead.
-        // Engine 7 (Geph) keeps its account and exits on its own settings page instead.
-        // Engine 5 (Firefox VPN) keeps its account and countries on its own settings page instead.
+        // Engine 5 (Geph) keeps its account and exits on its own settings page instead.
     } else {
         add(DrawerItem(DrawerDestination.CONFIGS, "Configs", Icons.Outlined.Description))
         add(DrawerItem(DrawerDestination.SNI_MAKER, "Config Maker", Icons.Outlined.Code))
@@ -180,10 +164,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         mode.isPow -> add(DrawerItem(DrawerDestination.POW_SETTINGS, "PoW settings", Icons.Outlined.Tune))
         mode.isTor -> add(DrawerItem(DrawerDestination.TOR_SETTINGS, "Tor settings", Icons.Outlined.Tune))
         mode.isDirect -> add(DrawerItem(DrawerDestination.DIRECT_SETTINGS, "Direct settings", Icons.Outlined.Tune))
-        mode.isWireGuard -> add(DrawerItem(DrawerDestination.WG_SETTINGS, "WireGuard settings", Icons.Outlined.Tune))
         mode.isGeph -> add(DrawerItem(DrawerDestination.GEPH_SETTINGS, "Geph settings", Icons.Outlined.Tune))
-        mode.isFoxy -> add(DrawerItem(DrawerDestination.FOXY_SETTINGS, "تنظیمات فاکس (فایرفاکس)", Icons.Outlined.Tune))
-        mode.isFalcon -> add(DrawerItem(DrawerDestination.FALCON_SETTINGS, "تنظیمات فالکن (Falcon)", Icons.Outlined.Tune))
         else -> add(DrawerItem(DrawerDestination.ADVANCED_SETTINGS, "Xray settings", Icons.Outlined.Tune))
     }
     // Support is always the last item, for every engine.
@@ -628,10 +609,7 @@ private fun DrawerNavItem(
                         DrawerDestination.POW_SETTINGS -> "تنظیمات PoW"
                         DrawerDestination.TOR_SETTINGS -> "تنظیمات Tor"
                         DrawerDestination.DIRECT_SETTINGS -> "تنظیمات Direct"
-                        DrawerDestination.WG_SETTINGS -> "تنظیمات WireGuard"
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
-                        DrawerDestination.FOXY_SETTINGS -> "تنظیمات فاکس (فایرفاکس)"
-                        DrawerDestination.FALCON_SETTINGS -> "تنظیمات فالکن (Falcon)"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },

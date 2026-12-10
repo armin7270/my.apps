@@ -92,9 +92,6 @@ internal fun EngineMode.identityAccent(): Color {
         EngineMode.TOR_WEBTUNNEL -> Color(0xFF90CAF9)
         EngineMode.UAC_POW -> Color(0xFF4FC3F7)
         EngineMode.UAC_DIRECT -> Color(0xFF64B5F6)
-        EngineMode.FALCON -> Color(0xFF40C4FF)
-        EngineMode.FOXY_FIREFOX -> Color(0xFF42A5F5)
-        EngineMode.WIREGUARD -> Color(0xFF2196F3)
         EngineMode.GEPH -> Color(0xFF29B6F6)
     }
 }
@@ -104,9 +101,6 @@ internal fun EngineMode.toHomeRemoteSlot(): HomeRemoteSlot = when (this) {
     EngineMode.TOR_WEBTUNNEL -> HomeRemoteSlot.EngineTor
     EngineMode.UAC_POW -> HomeRemoteSlot.EnginePow
     EngineMode.UAC_DIRECT -> HomeRemoteSlot.EngineDirect
-    EngineMode.FALCON -> HomeRemoteSlot.Other
-    EngineMode.FOXY_FIREFOX -> HomeRemoteSlot.Other
-    EngineMode.WIREGUARD -> HomeRemoteSlot.Other
     EngineMode.GEPH -> HomeRemoteSlot.Other
 }
 
@@ -116,9 +110,6 @@ internal fun EngineMode.switchContentDescription(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> homeText("Tor engine", "موتور تور")
     EngineMode.UAC_POW -> homeText("PoW engine", "موتور PoW")
     EngineMode.UAC_DIRECT -> homeText("Direct engine", "موتور دایرکت")
-    EngineMode.FALCON -> homeText("Falcon engine", "موتور فالکن")
-    EngineMode.FOXY_FIREFOX -> homeText("Firefox VPN engine", "موتور Firefox VPN")
-    EngineMode.WIREGUARD -> homeText("WireGuard engine", "موتور WireGuard")
     EngineMode.GEPH -> homeText("Geph engine", "موتور Geph")
 }
 
@@ -127,9 +118,6 @@ private fun EngineMode.identityIcon(): ImageVector = when (this) {
     EngineMode.TOR_WEBTUNNEL -> TorOnionIcon
     EngineMode.UAC_POW -> PowHexIcon
     EngineMode.UAC_DIRECT -> DirectArrowIcon
-    EngineMode.FALCON -> FalconBirdIcon
-    EngineMode.FOXY_FIREFOX -> FoxyFoxIcon
-    EngineMode.WIREGUARD -> WgKeyIcon
     EngineMode.GEPH -> GephGlobeIcon
 }
 
@@ -138,9 +126,6 @@ private fun EngineMode.shortName(): String = when (this) {
     EngineMode.TOR_WEBTUNNEL -> "Tor"
     EngineMode.UAC_POW -> "PoW"
     EngineMode.UAC_DIRECT -> "Direct"
-    EngineMode.FALCON -> "Falcon"
-    EngineMode.FOXY_FIREFOX -> "Firefox"
-    EngineMode.WIREGUARD -> "WireGuard"
     EngineMode.GEPH -> "Geph"
 }
 
@@ -361,24 +346,6 @@ private val PowHexIcon: ImageVector by lazy {
     })
 }
 
-private val WgKeyIcon: ImageVector by lazy {
-    strokeIcon("Engine.WgKey", {
-        moveTo(8.2f, 15.8f)
-        curveTo(5.4f, 15.8f, 3.2f, 13.6f, 3.2f, 10.8f)
-        curveTo(3.2f, 8f, 5.4f, 5.8f, 8.2f, 5.8f)
-        curveTo(11f, 5.8f, 13.2f, 8f, 13.2f, 10.8f)
-        curveTo(13.2f, 12.2f, 12.6f, 13.5f, 11.6f, 14.4f)
-        lineTo(20.5f, 20.5f)
-        close()
-    }, {
-        moveTo(16.8f, 16.8f); lineTo(19.8f, 13.8f)
-    }, {
-        moveTo(14.8f, 14.8f); lineTo(17.4f, 12.2f)
-    }, {
-        moveTo(8.2f, 10.8f); lineTo(8.2f, 10.9f)
-    })
-}
-
 private val GephGlobeIcon: ImageVector by lazy {
     strokeIcon("Engine.GephGlobe", {
         moveTo(12f, 3f)
@@ -396,36 +363,6 @@ private val GephGlobeIcon: ImageVector by lazy {
         curveTo(9.8f, 18.6f, 8.6f, 15.4f, 8.6f, 12f)
         curveTo(8.6f, 8.6f, 9.8f, 5.4f, 12f, 3f)
         close()
-    })
-}
-
-private val FoxyFoxIcon: ImageVector by lazy {
-    strokeIcon("Engine.FoxyFox", {
-        // Fox head: two pointed ears, cheeks tapering to the chin.
-        moveTo(4.5f, 3.5f); lineTo(9f, 6.5f); lineTo(15f, 6.5f); lineTo(19.5f, 3.5f)
-        lineTo(19f, 11f); curveTo(18.6f, 15.5f, 15.8f, 18.6f, 12f, 20.5f)
-        curveTo(8.2f, 18.6f, 5.4f, 15.5f, 5f, 11f); close()
-    }, {
-        moveTo(9.3f, 11.5f); lineTo(9.3f, 11.6f)
-    }, {
-        moveTo(14.7f, 11.5f); lineTo(14.7f, 11.6f)
-    }, {
-        moveTo(10.6f, 15.2f); lineTo(13.4f, 15.2f); lineTo(12f, 16.8f); close()
-    })
-}
-
-private val FalconBirdIcon: ImageVector by lazy {
-    strokeIcon("Engine.FalconBird", {
-        // Falcon in a dive: swept-back wing, body tapering to the tail.
-        moveTo(3f, 4f); curveTo(8f, 5.5f, 12.5f, 8.5f, 15.5f, 13f)
-        curveTo(17f, 15.2f, 18.5f, 17.5f, 21f, 19f)
-        curveTo(17.5f, 19.6f, 13.5f, 19.8f, 10f, 17.5f)
-        curveTo(6.5f, 15.2f, 4f, 10.5f, 3f, 4f)
-        close()
-    }, {
-        moveTo(10f, 17.5f); curveTo(9f, 19f, 8.6f, 20.2f, 8.5f, 21.5f)
-    }, {
-        moveTo(13.5f, 15.5f); lineTo(13.5f, 15.6f)
     })
 }
 
