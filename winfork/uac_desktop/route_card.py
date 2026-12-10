@@ -70,11 +70,34 @@ def route_kind(profile, gene_active: bool = False) -> str:
     return label
 
 
-def ping_color(ms) -> str:
+def latency_quality(ms) -> str:
+    """Quality bucket for a measured latency: excellent / good / poor / ''.
+
+    Thresholds match the home LatencyPanel pill (<120 / <300 ms); '' means
+    "no verified sample" and must render as neutral, never as connected.
+    """
     try:
         ms = float(ms)
     except (TypeError, ValueError):
-        return "#8fa9bf"
+        return ""
     if ms <= 0:
-        return "#8fa9bf"
-    return "#45f3b4" if ms < 400 else "#ffd166" if ms < 1200 else "#ff8798"
+        return ""
+    return "excellent" if ms < 120 else "good" if ms < 300 else "poor"
+
+
+def ping_color(ms, mode: str | None = None) -> str:
+    """Orbital state colour for a profile ping (Android palette, both modes).
+
+    Keeps the historical profile-ping thresholds (<400 / <1200 ms); the
+    home latency panel's tighter buckets live in latency_quality().
+    """
+    from .theme import orbital_state_color
+
+    try:
+        ms = float(ms)
+    except (TypeError, ValueError):
+        return orbital_state_color("disconnected", mode)
+    if ms <= 0:
+        return orbital_state_color("disconnected", mode)
+    state = "connected" if ms < 400 else "connecting" if ms < 1200 else "error"
+    return orbital_state_color(state, mode)

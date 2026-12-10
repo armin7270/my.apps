@@ -540,6 +540,7 @@ class Bridge(QObject):
     ip = Signal(str)
     hint = Signal(str)
     activity = Signal(str, str, bool)
+    auto_gui_request = Signal(object)
     processes = Signal(object)
     processes_failed = Signal(str)
     update_checked = Signal(object, int)
@@ -3314,7 +3315,20 @@ class MainWindow(LogsPageMixin, QMainWindow):
         # Assistant guide is retired: the switch stays as a hidden, disabled
         # object (old code paths reference it) but takes no sidebar space.
         self.assistant_option.setParent(footer); self.assistant_option.setVisible(False)
-        self.language_button = QPushButton("English"); self.language_button.setObjectName("footerAction"); self.language_button.setFixedHeight(40); self.language_button.setIcon(cyber_icon("globe", "#9fb4d8", 19)); self.language_button.setIconSize(QSize(19, 19)); self.language_button.clicked.connect(self.toggle_language); footer_layout.addWidget(self.language_button)
+        round_row = QHBoxLayout(); round_row.setContentsMargins(6, 4, 6, 4); round_row.setSpacing(10)
+        self.language_button = _eswitch.RoundChoiceButton("language", self.language, self.language)
+        self.language_button.setToolTip(self.tr("زبان برنامه", "App language"))
+        self.language_button.setAccessibleName("App language")
+        self.language_button.clicked.connect(self._open_language_popup)
+        self.theme_button = _eswitch.RoundChoiceButton("theme", self.global_settings.theme_mode, self.language)
+        self.theme_button.setToolTip(self.tr("تم برنامه", "App theme"))
+        self.theme_button.setAccessibleName("App theme")
+        self.theme_button.clicked.connect(self._open_theme_popup)
+        self.round_controls_label = self._bind_text(QLabel(), "زبان و ظاهر", "Language & theme")
+        self.round_controls_label.setObjectName("roundControlsLabel")
+        round_row.addWidget(self.language_button); round_row.addWidget(self.theme_button)
+        round_row.addWidget(self.round_controls_label, 1)
+        footer_layout.addLayout(round_row)
         self.data_button = QPushButton(); self.data_button.setObjectName("footerAction"); self._bind_text(self.data_button, "باز کردن پوشه داده‌ها", "Open Data Folder"); self.data_button.setFixedHeight(40); self.data_button.setIcon(cyber_icon("folder", "#9fb4d8", 19)); self.data_button.setIconSize(QSize(19, 19)); self.data_button.clicked.connect(lambda: os.startfile(DATA_DIR)); footer_layout.addWidget(self.data_button); side.addWidget(footer)
         layout.addWidget(sidebar)
         content_shell = QFrame(); self.content_shell = content_shell; content_shell.setObjectName("contentShell"); content_layout = QVBoxLayout(content_shell); content_layout.setContentsMargins(0, 0, 0, 0); content_layout.setSpacing(0)
@@ -3348,6 +3362,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.extra_engines_page.setObjectName("extraEnginesPage")
         self.stack.addWidget(self.extra_engines_page)
         self._extra_page_index = self.stack.count() - 1
+        # Android-parity rail hooks: Panel/SSH live on the More Engines
+        # page; Auto persists via auto_mode (race wiring on connect is
+        # staged — see auto_mode.AutoRacer).
+        self._panel_engine_hook = self._show_extra_engines_page
+        self._ssh_engine_hook = self._show_extra_engines_page
+        self._auto_mode_hook = self._set_auto_mode
         self.stack.currentChanged.connect(self._place_activity_bar)
         for widget, object_name in (
                 (self.add_btn, "addConfigButton"),
@@ -3399,20 +3419,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.hero_card.orb = self.orb
         hero_layout.addWidget(orb_shell, 2, Qt.AlignCenter); root.addWidget(hero)
 
-        chips_card = QFrame(); self.engine_chips_card = chips_card; chips_card.setObjectName("engineChipsCard")
-        chips_layout = QHBoxLayout(chips_card); chips_layout.setContentsMargins(14, 10, 14, 10); chips_layout.setSpacing(8)
-        self.engine_chips = {}
-        for key, label in ((ENGINE_XRAY, "Xray"), (ENGINE_POW, "TIP PoW"), (ENGINE_DIRECT, "TIP Direct")):
-            chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCheckable(True); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key)
-            chip.clicked.connect(lambda _checked=False, k=key: self._engine_option_clicked(k))
-            self.engine_chips[key] = chip; chips_layout.addWidget(chip)
-        for key, label in (("tor", "Tor + WebTunnel"), ("geph", "Geph")):
-            chip = self._bind_text(QPushButton(), label, label); chip.setObjectName("engineChip"); chip.setCursor(Qt.PointingHandCursor); chip.setProperty("chipEngine", key); chip.setProperty("chipRole", "shortcut")
-            chip.setToolTip(self.tr("باز کردن صفحهٔ موتورهای بیشتر", "Open the More Engines page"))
-            chip.clicked.connect(lambda _checked=False: self._show_extra_engines_page())
-            self.engine_chips[key] = chip; chips_layout.addWidget(chip)
-        chips_layout.addStretch(1)
-        root.addWidget(chips_card)
+        # Android-parity vertical engine rail (data-driven descriptors in
+        # engine_switch.ENGINE_RAIL_DESCRIPTORS). engine_chips* aliases keep
+        # older references working; selection paint follows engine_mode.
+        self.engine_rail = _eswitch.EngineRail(self.language)
+        self.engine_chips_card = self.engine_rail
+        self.engine_chips = self.engine_rail.buttons
+        self.engine_rail.engine_selected.connect(self._rail_engine_selected)
+        self.engine_rail.auto_toggled.connect(self._rail_auto_toggled)
+        self.engine_rail.shortcut_selected.connect(self._rail_shortcut_selected)
+        self.engine_rail.pending_selected.connect(self._rail_pending_selected)
+        self.engine_rail.set_selected(getattr(self, "engine_mode", ENGINE_XRAY))
+        root.addWidget(self.engine_rail)
 
         self.country_card = QFrame(); self.country_card.setObjectName("countrySelectorCard"); self.country_card.setMinimumHeight(104)
         country_layout = QHBoxLayout(self.country_card); self.country_layout = country_layout; country_layout.setContentsMargins(16, 10, 16, 10); country_layout.setSpacing(12)
@@ -4393,7 +4411,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.assistant_warnings_toggle.toggled.connect(self._assistant_warnings_changed)
         self.assistant_replay_button.clicked.connect(self._replay_assistant_guide)
         self.bridge.engine_log.connect(self._append_log)
-        self.bridge.log.connect(self._append_log); self.bridge.state.connect(self._set_state); self.bridge.traffic.connect(self._set_traffic); self.bridge.target_latency.connect(self._target_latency_finished); self.bridge.maker_imported.connect(self._maker_import_finished); self.bridge.maker_batch.connect(self._maker_test_batch); self.bridge.maker_done.connect(self._maker_test_done); self.bridge.maker_failed.connect(self._maker_failed); self.bridge.scan_progress.connect(self._scan_progress); self.bridge.scan_done.connect(self._scan_done); self.bridge.scan_failed.connect(self._scan_failed); self.bridge.error.connect(self._handle_error); self.bridge.profiles_changed.connect(self.refresh_profiles); self.bridge.profile_pings_done.connect(self._profile_pings_finished); self.bridge.ip.connect(self._ip_checked); self.bridge.hint.connect(self._set_xray_hint); self.bridge.activity.connect(self.activity_bar.set_activity); self.bridge.processes.connect(self._populate_processes); self.bridge.processes_failed.connect(self._process_refresh_failed); self.bridge.update_checked.connect(self._update_checked); self.bridge.update_failed.connect(self._update_failed); self.bridge.build_update_available.connect(self._on_build_update_available); self.bridge.build_update_progress.connect(self._on_build_update_progress); self.bridge.build_update_done.connect(self._on_build_update_done); self.bridge.build_update_note.connect(self._on_build_update_note); self.bridge.proxy_mode_applied.connect(self._proxy_mode_apply_finished); self.bridge.tun_mode_applied.connect(self._tun_mode_apply_finished); self.bridge.gateway_mode_applied.connect(self._gateway_mode_apply_finished); self.bridge.gateway_runtime_state.connect(self._gateway_runtime_state_changed); self.bridge.gateway_devices_changed.connect(self._gateway_devices_updated); self.bridge.gateway_device_names_changed.connect(self._gateway_device_names_updated)
+        self.bridge.log.connect(self._append_log); self.bridge.state.connect(self._set_state); self.bridge.traffic.connect(self._set_traffic); self.bridge.target_latency.connect(self._target_latency_finished); self.bridge.maker_imported.connect(self._maker_import_finished); self.bridge.maker_batch.connect(self._maker_test_batch); self.bridge.maker_done.connect(self._maker_test_done); self.bridge.maker_failed.connect(self._maker_failed); self.bridge.scan_progress.connect(self._scan_progress); self.bridge.scan_done.connect(self._scan_done); self.bridge.scan_failed.connect(self._scan_failed); self.bridge.error.connect(self._handle_error); self.bridge.profiles_changed.connect(self.refresh_profiles); self.bridge.profile_pings_done.connect(self._profile_pings_finished); self.bridge.ip.connect(self._ip_checked); self.bridge.hint.connect(self._set_xray_hint); self.bridge.activity.connect(self.activity_bar.set_activity); self.bridge.auto_gui_request.connect(self._on_auto_gui_request); self.bridge.processes.connect(self._populate_processes); self.bridge.processes_failed.connect(self._process_refresh_failed); self.bridge.update_checked.connect(self._update_checked); self.bridge.update_failed.connect(self._update_failed); self.bridge.build_update_available.connect(self._on_build_update_available); self.bridge.build_update_progress.connect(self._on_build_update_progress); self.bridge.build_update_done.connect(self._on_build_update_done); self.bridge.build_update_note.connect(self._on_build_update_note); self.bridge.proxy_mode_applied.connect(self._proxy_mode_apply_finished); self.bridge.tun_mode_applied.connect(self._tun_mode_apply_finished); self.bridge.gateway_mode_applied.connect(self._gateway_mode_apply_finished); self.bridge.gateway_runtime_state.connect(self._gateway_runtime_state_changed); self.bridge.gateway_devices_changed.connect(self._gateway_devices_updated); self.bridge.gateway_device_names_changed.connect(self._gateway_device_names_updated)
         self._traffic_timer = QTimer(self)
         self._traffic_timer.setInterval(1000)
         self._traffic_timer.timeout.connect(self._poll_traffic)
@@ -4597,6 +4615,19 @@ class MainWindow(LogsPageMixin, QMainWindow):
         if root is not None:
             root.update()
         self._retheme_art()
+        theme_button = getattr(self, "theme_button", None)
+        if theme_button is not None:
+            theme_button.set_state(preference)
+            theme_button.refresh_theme()
+        rail = getattr(self, "engine_rail", None)
+        if rail is not None:
+            rail.refresh_theme()
+        settings_page = getattr(self, "global_settings_page", None)
+        if settings_page is not None:
+            try:
+                settings_page.refresh()   # keep Appearance chips in sync
+            except Exception:
+                pass
         self.update()
 
     def _apply_app_style(self):
@@ -4712,12 +4743,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         if changed or not getattr(self, "_theme_applied", False):
             self._theme_applied = True
             self._retheme_art()
-        if hasattr(self, "global_settings_page"):
-            self.global_settings_page.set_engine(engine)
-        if hasattr(self, "app_routing_view"):
-            self.app_routing_view.set_engine(engine)
-        if hasattr(self, "direct_routing_view"):
-            self.direct_routing_view.set_engine(engine)
+        for page_name in ("global_settings_page", "app_routing_view",
+                          "direct_routing_view"):
+            page = getattr(self, page_name, None)
+            if page is not None:
+                try:
+                    page.set_engine(engine)
+                except Exception:
+                    pass   # page does not know this engine yet (panel/ssh)
         self._sync_brand()
         status = getattr(self, "status", None)
         if status is not None:
@@ -4743,12 +4776,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
         if brand is None:
             return
         mode = getattr(self, "engine_mode", ENGINE_XRAY)
-        accent = _theme.ENGINE_BRAND_PALETTES[mode]["accent"]
+        accent = _theme.ENGINE_BRAND_PALETTES.get(
+            mode, _theme.ENGINE_BRAND_PALETTES[ENGINE_XRAY])["accent"]
         name, badge = {
             ENGINE_XRAY: ("Xray", "XRAY ENGINE"),
             ENGINE_POW: ("PoW", "PoW ENGINE"),
             ENGINE_DIRECT: ("Direct", "DIRECT ENGINE"),
-        }[mode]
+            "panel": ("Panel", "PANEL ENGINE"),
+            "ssh": ("SSH", "SSH ENGINE"),
+            "geph": ("Geph", "GEPH ENGINE"),
+            "tor": ("Tor", "TOR ENGINE"),
+            "auto": ("Auto", "AUTO MODE"),
+        }.get(mode, ("Xray", "XRAY ENGINE"))
         brand.setText(f"TIP <span style='color:{accent}'>{name}</span>")
         self.engine_badge.setText(f"<span style='color:{accent}'>\u25cf</span>&nbsp;&nbsp;{badge}")
         self.logo_card.set_engine(mode)
@@ -4772,14 +4811,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
             button.blockSignals(False)
             active = self.tr("موتور فعال", "Active engine") if key == mode else self.tr("کلیک برای تعویض موتور", "Click to switch engine")
             button.setToolTip(f"{tips.get(key, '')}\n{active}")
-        chips = getattr(self, "engine_chips", None)
-        if chips:
-            for key in (ENGINE_XRAY, ENGINE_POW, ENGINE_DIRECT):
-                chip = chips.get(key)
-                if chip is not None:
-                    chip.blockSignals(True)
-                    chip.setChecked(key == checked)
-                    chip.blockSignals(False)
+        rail = getattr(self, "engine_rail", None)
+        if rail is not None:
+            rail.set_selected(checked)
         if not self._engine_switching:
             self._place_engine_thumb()
 
@@ -4853,7 +4887,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.hero_card.set_atmosphere(mode)
         self.orb_caption.setText("DIRECT CORE" if direct_on else "NETWORK CORE")
         self.pow_country_button.refresh_chevron(direct_on)
-        self.network_metrics.set_engine(mode)
+        try:
+            self.network_metrics.set_engine(mode)
+        except Exception:
+            pass   # metrics skin for panel/ssh lands with their backends
         self._refresh_app_routing_notice()
         self.gateway_option.setVisible(not direct_on)
         self.carrier_control.setVisible(not direct_on)
@@ -5474,8 +5511,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
     def _queue_engine_coach(self):
         self._coach().enqueue(
             "engine_switch", lambda: getattr(self, "engine_switch", None),
-            "از اینجا می‌توانید بین موتورهای Xray، TIP PoW و TIP Direct جابه‌جا شوید.",
-            "Switch between Xray, TIP PoW and TIP Direct here.",
+            "از اینجا یا از ریل موتورها در خانه می‌توانید بین موتورها جابه‌جا شوید.",
+            "Switch engines here or from the engine rail on Home.",
             "فهمیدم", "Got it")
 
     def _queue_restart_coach(self):
@@ -6002,6 +6039,450 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.storage.save_settings()
         self._apply_language()
 
+    # -- Android-parity round controls & engine rail ---------------------
+    # INTEGRATION HOOKS (parent): assign callables to take over the
+    # placeholder behaviours below, e.g.
+    #   window._auto_mode_hook = auto_controller.set_enabled   # (bool)
+    #   window._panel_engine_hook = show_panel_page            # ()
+    #   window._ssh_engine_hook = show_ssh_settings            # ()
+    # (on_auto_mode_toggled / on_panel_engine_selected /
+    # on_ssh_engine_selected / _show_panel_page / _show_ssh_page attribute
+    # names are honoured too.) Until a hook exists, Panel/SSH/Auto never
+    # paint as active — the rail only reflects engine_mode truth.
+    def _open_language_popup(self):
+        popup = _eswitch.ChoicePopup(
+            "زبان برنامه", "App language",
+            (("fa", "فارسی", "Persian", "fa"), ("en", "English", "English", "en")),
+            self.language, self.language, self._choose_language, parent=self)
+        self._round_popup = popup
+        popup.popup_at(self.language_button)
+
+    def _choose_language(self, value):
+        if value != self.language:
+            self.toggle_language()
+
+    def _open_theme_popup(self):
+        popup = _eswitch.ChoicePopup(
+            "تم برنامه", "App theme",
+            (("dark", "تیره", "Dark", "moon"),
+             ("light", "روشن", "Light", "sun"),
+             ("system", "سیستم", "System", "system")),
+            self.global_settings.theme_mode, self.language,
+            self._choose_theme, parent=self)
+        self._round_popup = popup
+        popup.popup_at(self.theme_button)
+
+    def _choose_theme(self, value):
+        if value != self.global_settings.theme_mode:
+            try:
+                self.apply_theme_mode(value)
+            except (ValueError, OSError) as error:
+                self.show_toast(str(error), "danger")
+
+    def _rail_engine_selected(self, key):
+        self._engine_option_clicked(key)
+
+    def _rail_shortcut_selected(self, _key):
+        self._show_extra_engines_page()
+
+    def _rail_pending_selected(self, key):
+        hook = (getattr(self, f"_{key}_engine_hook", None)
+                or getattr(self, f"on_{key}_engine_selected", None)
+                or getattr(self, f"_show_{key}_page", None)
+                or getattr(self, f"show_{key}_page", None))
+        if callable(hook):
+            hook()
+            self._sync_engine_switch()   # reflect whatever the hook set
+            return
+        self.show_toast(self.tr("این موتور به‌زودی فعال می‌شود",
+                                "This engine is coming soon"), "warning")
+
+    def _set_auto_mode(self, on):
+        try:
+            from .auto_mode import get_store, set_auto_enabled
+            set_auto_enabled(bool(on))
+            if on:
+                get_store().record_last_real_engine(
+                    getattr(self, "engine_mode", ENGINE_XRAY))
+        except Exception:
+            pass
+        self.show_toast(
+            self.tr("حالت خودکار روشن شد — بهترین موتور خودش انتخاب می‌شود",
+                    "Auto mode on — the best engine is picked for you")
+            if on else
+            self.tr("حالت خودکار خاموش شد", "Auto mode off"),
+            "success" if on else "info")
+
+    # -- Auto race wiring (auto_mode.AutoRacer in the connect flow) ------
+    # Probes are SOCKS-only real pings that never publish Connected and
+    # never touch the system proxy: Panel/SSH/Geph/Tor coordinators
+    # expose probe(); Xray/Direct/PoW probes below start a throwaway
+    # SOCKS-only session (separate coordinator instances for Direct/PoW
+    # so UI state is untouched, kill-switch/LAN-share forced off) and
+    # tear it down. The Xray probe dials the selected/verified profile
+    # directly without the Pattern fragment core, so on carriers where
+    # spoofing is required it can false-negative — the race then falls
+    # through to the next engine / previous engine, never to a fake
+    # Connected. The winner connects through the exact same paths as a
+    # manual tap (toggle_connection / extra-engine coordinator.start),
+    # which verify real traffic before publishing Connected.
+    def _auto_gui_request(self, action, engine=""):
+        """Run a GUI-thread action from the race thread and wait for it."""
+        import threading as _threading
+        done = _threading.Event()
+        self.bridge.auto_gui_request.emit(
+            {"action": action, "engine": engine, "done": done})
+        done.wait(timeout=30)
+
+    def _on_auto_gui_request(self, request):
+        try:
+            action = request.get("action")
+            engine = request.get("engine", "")
+            if action == "connect_main":
+                if engine != getattr(self, "engine_mode", ENGINE_XRAY):
+                    self._engine_option_clicked(engine)
+                self._auto_race_connecting = True
+                try:
+                    self.toggle_connection(automatic=True)
+                finally:
+                    self._auto_race_connecting = False
+            elif action == "disconnect_main":
+                if self._engine_busy():
+                    self.toggle_connection(automatic=True)
+            elif action == "prepare_extra":
+                page = getattr(self, "extra_engines_page", None)
+                if page is not None:
+                    page._save_card_settings(engine)
+                    page._active = engine
+            elif action == "clear_extra":
+                page = getattr(self, "extra_engines_page", None)
+                if page is not None and page._active == engine:
+                    page._active = None
+        except Exception:
+            pass
+        finally:
+            done = request.get("done")
+            if done is not None:
+                done.set()
+
+    def _auto_probe_xray(self, timeout):
+        import json as _json
+        import os as _os
+        import socket as _socket
+        import subprocess as _subprocess
+        import time as _time
+        from .engine import build_xray_config, resolve_xray_upstream
+        from .extra.common import verify_through_socks
+        from .paths import BIN, DATA_DIR
+        profile = self.storage.selected()
+        if profile is None or not getattr(profile, "source_uri", ""):
+            profile = next(
+                (p for p in self.storage.profiles
+                 if getattr(p, "route_is_verified", False)
+                 and getattr(p, "source_uri", "")), None)
+        if profile is None:
+            return None
+        binary = BIN / ("xray.exe" if _os.name == "nt" else "xray")
+        if not binary.is_file():
+            return None
+
+        def free_port():
+            with _socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                return sock.getsockname()[1]
+
+        socks_port, http_port = free_port(), free_port()
+        config_file = DATA_DIR / "auto-probe-xray.json"
+        proc = None
+        started = _time.monotonic()
+        try:
+            upstream = resolve_xray_upstream(profile)
+            config = build_xray_config(
+                profile, tuning=self.storage.tuning,
+                upstream_address=upstream, socks_port=socks_port,
+                http_port=http_port)
+            config_file.write_text(_json.dumps(config), encoding="utf-8")
+            try:
+                _os.chmod(config_file, 0o600)
+            except OSError:
+                pass
+            proc = _subprocess.Popen(
+                [str(binary), "run", "-config", str(config_file)],
+                cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
+                stderr=_subprocess.DEVNULL,
+                env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
+                creationflags=getattr(_subprocess, "CREATE_NO_WINDOW", 0))
+            deadline = started + max(1.0, float(timeout))
+            while _time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return None
+                if verify_through_socks(socks_port, timeout=4.0):
+                    return int((_time.monotonic() - started) * 1000)
+                _time.sleep(0.5)
+            return None
+        except Exception:
+            return None
+        finally:
+            if proc is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            try:
+                config_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _auto_probe_direct(self, timeout):
+        import socket as _socket
+        import time as _time
+        from .auto_mode import socks_ping_ms
+        from .direct.coordinator import DirectCoordinator, DirectOptions
+        from .paths import DATA_DIR
+        controller = getattr(self, "direct_controller", None)
+        if controller is None or controller.busy:
+            return None
+        statuses = []
+        coordinator = DirectCoordinator(
+            DATA_DIR / "direct-probe", DATA_DIR / "pow",
+            status=statuses.append,
+            log=lambda text: self.bridge.log.emit(f"[auto-probe] {text}"))
+
+        def free_port():
+            with _socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                return sock.getsockname()[1]
+
+        socks_port = free_port()
+        started = _time.monotonic()
+        try:
+            preferences = self.global_settings.snapshot()
+            settings = preferences.for_direct(controller.store.settings())
+            if not coordinator.connect(
+                    DirectOptions(vpn=False, kill_switch=False,
+                                  system_proxy=False,
+                                  socks_port=socks_port,
+                                  http_port=free_port(),
+                                  privacy=preferences),
+                    settings=settings):
+                return None
+            deadline = started + max(1.0, float(timeout))
+            while _time.monotonic() < deadline:
+                phase = statuses[-1].phase if statuses else ""
+                if phase == "connected":
+                    ping = socks_ping_ms(socks_port, timeout=8.0)
+                    if ping is None:
+                        return None
+                    return int((_time.monotonic() - started) * 1000)
+                if phase in ("error", "idle") and statuses:
+                    return None
+                _time.sleep(0.5)
+            return None
+        except Exception:
+            return None
+        finally:
+            try:
+                coordinator.disconnect()
+                coordinator.wait(10)
+            except Exception:
+                pass
+
+    def _auto_probe_pow(self, timeout):
+        import time as _time
+        from dataclasses import replace as _replace
+        from .auto_mode import socks_ping_ms
+        from .pow.coordinator import PowCoordinator
+        from .pow.status import PowStatusStore
+        controller = getattr(self, "pow_controller", None)
+        if controller is None or controller.busy:
+            return None
+        coordinator = PowCoordinator(
+            controller.data_dir, controller.store, PowStatusStore(),
+            log=lambda text: self.bridge.log.emit(f"[auto-probe] {text}"))
+        started = _time.monotonic()
+        try:
+            preferences = self.global_settings.snapshot()
+            settings = _replace(
+                preferences.for_pow(controller.store.snapshot()),
+                kill_switch=False, lan_share=False)
+            coordinator.connect(settings, proxy_mode=True,
+                                system_proxy=False)
+            ping = socks_ping_ms(coordinator.exit_port, timeout=8.0)
+            if ping is None:
+                return None
+            elapsed = int((_time.monotonic() - started) * 1000)
+            return elapsed if elapsed <= float(timeout) * 1000 else None
+        except Exception:
+            return None
+        finally:
+            try:
+                coordinator.disconnect(quiet=True)
+            except Exception:
+                pass
+
+    def _auto_probes(self):
+        from .auto_mode import EngineProbe, default_probes
+        extra = {
+            "xray": EngineProbe(engine="xray", probe=self._auto_probe_xray),
+            "direct": EngineProbe(engine="direct",
+                                  probe=self._auto_probe_direct),
+            "pow": EngineProbe(engine="pow", probe=self._auto_probe_pow),
+        }
+        return default_probes(extra)
+
+    def _auto_cleanup(self):
+        page = getattr(self, "extra_engines_page", None)
+        if page is not None:
+            for engine, coordinator in list(page._coordinators.items()):
+                if coordinator.connected:
+                    try:
+                        coordinator.stop(page._emit(engine))
+                    except Exception:
+                        pass
+                    self._auto_gui_request("clear_extra", engine)
+        self._auto_gui_request("disconnect_main")
+
+    def _auto_connect_engine(self, engine):
+        """Synchronous connect for the racer: returns only once the
+        engine's own verified-Connected state is reached, raises on
+        failure/timeout. Runs on the race thread."""
+        import time as _time
+        if engine in ("geph", "panel", "ssh", "tor"):
+            page = getattr(self, "extra_engines_page", None)
+            if page is None:
+                raise RuntimeError("extra engines page unavailable")
+            coordinator = page._coordinators[engine]
+            self._auto_gui_request("prepare_extra", engine)
+            try:
+                coordinator.start(page._emit(engine))
+            except Exception:
+                self._auto_gui_request("clear_extra", engine)
+                raise
+            if not coordinator.connected:
+                self._auto_gui_request("clear_extra", engine)
+                raise RuntimeError(f"{engine} did not reach Connected")
+            return
+        self._auto_gui_request("connect_main", engine)
+        deadline = _time.monotonic() + 180
+        grace_until = _time.monotonic() + 10
+        while _time.monotonic() < deadline:
+            racer = getattr(self, "_auto_racer", None)
+            if racer is not None and racer._cancelled.is_set():
+                self._auto_cleanup()
+                raise RuntimeError("Auto race cancelled")
+            if engine == ENGINE_POW:
+                controller = getattr(self, "pow_controller", None)
+                if controller is not None and controller.running \
+                        and not controller._connecting:
+                    return
+                if controller is not None and not controller.busy \
+                        and _time.monotonic() > grace_until:
+                    raise RuntimeError("TIP PoW connect failed")
+            elif engine == ENGINE_DIRECT:
+                controller = getattr(self, "direct_controller", None)
+                phase = controller.coordinator.status.phase \
+                    if controller is not None else ""
+                if phase == "connected":
+                    return
+                if phase in ("error", "idle") \
+                        and _time.monotonic() > grace_until:
+                    raise RuntimeError("TIP Direct connect failed")
+            else:  # xray
+                worker = getattr(self, "_connect_thread", None)
+                if self.engine.running and not self.connecting \
+                        and (worker is None or not worker.is_alive()):
+                    return
+                if not self.engine.running and not self.connecting \
+                        and (worker is None or not worker.is_alive()) \
+                        and _time.monotonic() > grace_until:
+                    raise RuntimeError(
+                        self.connection_error or "Xray connect failed")
+            _time.sleep(0.5)
+        raise RuntimeError(f"{engine} connect timed out")
+
+    def _start_auto_race(self):
+        import threading as _threading
+        from .auto_mode import AutoRacer, get_store
+        store = get_store()
+        previous = getattr(self, "engine_mode", ENGINE_XRAY)
+        if previous not in ("xray", "pow", "direct"):
+            previous = store.last_real_engine or ENGINE_XRAY
+        self._auto_race_running = True
+        self._set_connection_visual("connecting")
+        self._set_activity("حالت خودکار: در حال سنجش موتورها…",
+                           "Auto mode: probing engines…")
+
+        def on_step(step):
+            label = step.label(self.language)
+            self.bridge.activity.emit(label, "running", True)
+            self.bridge.log.emit(f"[auto] {step.engine} {step.state}"
+                                 + (f" {step.ping_ms}ms" if step.ping_ms else ""))
+
+        racer = AutoRacer(
+            connect=self._auto_connect_engine,
+            probes=self._auto_probes(),
+            store=store, on_step=on_step,
+            on_log=lambda text: self.bridge.log.emit(text),
+            previous_engine=previous,
+            cleanup=self._auto_cleanup)
+        self._auto_racer = racer
+
+        def work():
+            try:
+                result = racer.run()
+                self.bridge.log.emit(
+                    f"[auto] connected via {result.winner}"
+                    + (" (cached)" if result.from_cache else ""))
+                self.bridge.activity.emit(
+                    self.tr("حالت خودکار وصل شد.", "Auto mode connected."),
+                    "success", False)
+            except Exception as exc:
+                message = str(exc) or type(exc).__name__
+                self.bridge.log.emit(f"[auto] failed: {message}")
+                self.bridge.activity.emit(
+                    self.tr(f"حالت خودکار ناموفق بود: {message}",
+                            f"Auto mode failed: {message}"),
+                    "warning", False)
+                self.bridge.error.emit(message)
+            finally:
+                self._auto_race_running = False
+                self._auto_racer = None
+
+        _threading.Thread(target=work, name="auto-race",
+                          daemon=True).start()
+
+    def _auto_race_applies(self):
+        if getattr(self, "_auto_race_connecting", False):
+            return False
+        try:
+            from .auto_mode import is_auto_enabled
+            if not is_auto_enabled():
+                return False
+        except Exception:
+            return False
+        if self._engine_busy():
+            return False
+        page = getattr(self, "extra_engines_page", None)
+        if page is not None and any(
+                coordinator.connected
+                for coordinator in page._coordinators.values()):
+            return False
+        return True
+
+    def _rail_auto_toggled(self, on):
+        hook = (getattr(self, "_auto_mode_hook", None)
+                or getattr(self, "on_auto_mode_toggled", None))
+        if callable(hook):
+            hook(bool(on))
+            return
+        if on:
+            self.show_toast(self.tr("حالت خودکار به‌زودی فعال می‌شود",
+                                    "Auto mode is coming soon"), "warning")
+
     def _apply_language(self):
         self._apply_app_style()
         QTimer.singleShot(0, getattr(self, "_maker_update_chips", lambda: None))
@@ -6110,6 +6591,21 @@ class MainWindow(LogsPageMixin, QMainWindow):
         for button in self.nav:
             button.setProperty("rtl", self.language != "en"); _restyle(button)
         self.language_button.setText("فارسی" if self.language == "en" else "English")
+        self.language_button.set_state(self.language)
+        self.language_button.set_language(self.language)
+        self.language_button.setToolTip(self.tr("زبان برنامه", "App language"))
+        theme_button = getattr(self, "theme_button", None)
+        if theme_button is not None:
+            theme_button.set_language(self.language)
+            theme_button.setToolTip(self.tr("تم برنامه", "App theme"))
+        rail = getattr(self, "engine_rail", None)
+        if rail is not None:
+            rail.set_language(self.language)
+        round_label = getattr(self, "round_controls_label", None)
+        if round_label is not None:
+            round_label.setAlignment(
+                (Qt.AlignRight if self.language != "en" else Qt.AlignLeft)
+                | Qt.AlignVCenter)
         self.data_button.setText(self.tr("باز کردن پوشه داده‌ها", "Open Data Folder"))
         self._sync_sidebar_language_layout()
         QTimer.singleShot(0, self._sync_sidebar_language_layout)
@@ -6117,6 +6613,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.status_pill.set_language(self.language); self.activity_bar.set_language(self.language)
         self.dns_lab_page.refresh()
         self.direct_routing_view.refresh_labels()
+        extra_page = getattr(self, "extra_engines_page", None)
+        if extra_page is not None and hasattr(extra_page, "set_language"):
+            try:
+                extra_page.set_language(self.language)
+            except Exception:
+                pass
         if self._latest_update:
             self._render_update_info(self._latest_update)
         elif not self._update_in_progress:
@@ -10542,6 +11044,16 @@ class MainWindow(LogsPageMixin, QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def toggle_connection(self, *, automatic=False):
+        if getattr(self, "_auto_race_running", False):
+            racer = getattr(self, "_auto_racer", None)
+            if racer is not None:
+                racer.cancel()
+            self.show_toast(self.tr("مسابقهٔ حالت خودکار لغو شد",
+                                    "Auto mode race cancelled"), "warning")
+            return
+        if not automatic and self._auto_race_applies():
+            self._start_auto_race()
+            return
         auto_connect = getattr(self, "_auto_connect", None)
         if not automatic and auto_connect is not None and self._engine_busy():
             self._bypass_apply_timer.stop()
@@ -11510,6 +12022,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         panel = getattr(self, "latency_panel", None)
         if panel is not None:
             panel.note_sample(milliseconds)
+        location = getattr(self, "location_panel", None)
+        if location is not None:
+            location.set_latency(milliseconds)
 
     def _flush_log_buffer(self, final=False):
         if not self._pending_file_log_lines:
@@ -13034,29 +13549,45 @@ QLabel#summaryPill { min-height: 24px; min-width: 92px; padding: 6px 12px; color
 QLabel#summaryPill[level="error"] { color: #ff8fa0; border-color: rgba(255,107,125,0.5); }
 QLabel#summaryPill[level="warning"] { color: #ffd88a; border-color: rgba(242,184,75,0.5); }
 
-QFrame#engineChipsCard { background: rgba(19,28,46,0.66); border: 1px solid rgba(255,255,255,0.14); border-radius: 24px; }
-QPushButton#engineChip { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 8px 16px; color: #b9c9de; font-weight: 700; }
-QPushButton#engineChip:hover { border-color: #2196f3; color: #e8eef7; background: rgba(33,150,243,0.10); }
-QPushButton#engineChip:checked { background: rgba(33,150,243,0.24); border-color: #2196f3; color: #e8eef7; }
-QPushButton#engineChip:focus { border-color: #2196f3; }
+/* Engine rail + round controls are QPainter-painted (engine_switch.py);
+   these rules are the QSS fallback/label layer. FA/EN twins in lockstep. */
+QFrame#engineRailCard { background: $card; border: 1px solid $border; border-radius: 24px; }
+QFrame#engineRailCard[rtl="true"] { background: $card; border: 1px solid $border; border-radius: 24px; }
+QFrame#engineRailCard[rtl="false"] { background: $card; border: 1px solid $border; border-radius: 24px; }
+QPushButton#engineRailItem { background: transparent; border: 0; padding: 0; }
+QPushButton#engineRailItem[rtl="true"] { background: transparent; border: 0; padding: 0; }
+QLabel#engineRailTitle { color: $text; font-size: 14px; font-weight: 700; }
+QLabel#engineRailSubtitle { color: $muted; font-size: 11px; }
+QPushButton#roundChoiceButton { background: transparent; border: 0; padding: 0; }
+QPushButton#roundChoiceButton[rtl="true"] { background: transparent; border: 0; padding: 0; }
+QLabel#roundControlsLabel { color: $secondary; font-size: 12px; font-weight: 650; }
+QLabel#roundControlsLabel[rtl="true"] { color: $secondary; font-size: 12px; font-weight: 650; }
 
-QFrame#locationPanel, QFrame#latencyPanel { background: $card; border: 1px solid $border; border-radius: 28px; }
-QLabel#locationTitle, QLabel#latencyTitle { color: #dae2ff; font-size: 15px; font-weight: 700; }
-QLabel#locationProtectedPill { background: rgba(60,240,175,0.16); color: #3cf0af; border: 1px solid rgba(60,240,175,0.45); border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
-QLabel#locationTile { background: rgba(10,24,54,0.55); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; color: #89919d; }
-QLabel#locationPlace { color: #dae2ff; font-size: 14px; font-weight: 650; }
-QLabel#locationCoords, QLabel#locationEngine { color: #bfc7d4; font-size: 12px; }
-QLabel#locationIp { color: #dae2ff; font-size: 13px; font-weight: 600; }
-QPushButton#locationCopyButton, QPushButton#latencyPingButton { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 4px 12px; color: #dae2ff; font-weight: 650; }
-QPushButton#locationCopyButton:hover, QPushButton#latencyPingButton:hover { border-color: #2196f3; }
-QPushButton#locationRefreshButton { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 0; }
-QPushButton#locationRefreshButton:hover { border-color: #2196f3; }
-QLabel#latencyValue { color: #dae2ff; font-size: 30px; font-weight: 700; }
+QFrame#locationPanel, QFrame#latencyPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 $card_raised,stop:1 $card); border: 1px solid $border; border-radius: 28px; }
+QFrame#locationPanel[state="verified"] { border: 1px solid $success; }
+QLabel#locationTitle, QLabel#latencyTitle { color: $text; font-size: 15px; font-weight: 700; }
+QLabel#locationProtectedPill { background: $selected; color: $success; border: 1px solid $success; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#locationLatencyPill { background: $chip; color: $text; border: 1px solid $border; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#locationLatencyPill[quality="excellent"] { color: $success; border-color: $success; }
+QLabel#locationLatencyPill[quality="good"] { color: $warning; border-color: $warning; }
+QLabel#locationLatencyPill[quality="poor"] { color: $danger; border-color: $danger; }
+QLabel#locationTile { background: $well; border: 1px solid $border; border-radius: 16px; color: $muted; }
+QLabel#locationPlace { color: $text; font-size: 14px; font-weight: 650; }
+QLabel#locationCoords, QLabel#locationEngine { color: $muted; font-size: 12px; }
+QLabel#locationIp { color: $text; font-size: 13px; font-weight: 600; }
+QPushButton#locationCopyButton, QPushButton#latencyPingButton { background: $chip; border: 1px solid $border; border-radius: 999px; padding: 4px 12px; color: $text; font-weight: 650; }
+QPushButton#locationCopyButton:hover, QPushButton#latencyPingButton:hover { border-color: $accent; }
+QPushButton#locationRefreshButton { background: $chip; border: 1px solid $border; border-radius: 999px; padding: 0; }
+QPushButton#locationRefreshButton:hover { border-color: $accent; }
+QLabel#latencyValue { color: $text; font-size: 30px; font-weight: 700; }
+QLabel#latencyValue[quality="excellent"] { color: $success; }
+QLabel#latencyValue[quality="good"] { color: $warning; }
+QLabel#latencyValue[quality="poor"] { color: $danger; }
 QLabel#latencyQualityPill { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
-QLabel#latencyQualityPill[quality="excellent"] { background: rgba(60,240,175,0.16); color: #3cf0af; border: 1px solid rgba(60,240,175,0.45); }
-QLabel#latencyQualityPill[quality="good"] { background: rgba(242,184,75,0.16); color: #f2b84b; border: 1px solid rgba(242,184,75,0.45); }
-QLabel#latencyQualityPill[quality="poor"] { background: rgba(255,107,125,0.16); color: #ff6b7d; border: 1px solid rgba(255,107,125,0.45); }
-QLabel#latencyStat { color: #bfc7d4; font-size: 12px; font-weight: 600; }
+QLabel#latencyQualityPill[quality="excellent"] { background: $selected; color: $success; border: 1px solid $success; }
+QLabel#latencyQualityPill[quality="good"] { background: $chip; color: $warning; border: 1px solid $warning; }
+QLabel#latencyQualityPill[quality="poor"] { background: $chip; color: $danger; border: 1px solid $danger; }
+QLabel#latencyStat { color: $muted; font-size: 12px; font-weight: 600; }
 
 QPushButton#logFilterChip { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 5px 14px; color: #bfc7d4; font-weight: 650; }
 QPushButton#logFilterChip:hover { border-color: #2196f3; color: #dae2ff; }
@@ -13687,14 +14218,22 @@ def combined_app_style(language: str) -> str:
         # In light mode the base is already mode-correct; the Direct remap
         # is tuned for dark inputs, so Direct gets its own light sheet.
         direct_base = base if _theme.is_light() else _theme.map_css(base, direct=True)
+        xray_sheet = app_style(False, language)
         cached = _eswitch.combine_styles({
-            ENGINE_XRAY: app_style(False, language),
+            ENGINE_XRAY: xray_sheet,
             ENGINE_POW: app_style(True, language),
             ENGINE_DIRECT: _fonts.localize_style(
                 direct_base + _direct_theme.style_for_mode(_theme.effective_mode())
                 + _engine_extras(ENGINE_DIRECT),
                 language,
             ),
+            # INTEGRATION HOOK (parent): bespoke panel/ssh sheets replace
+            # these Xray-sheet placeholders when their engines land.
+            "panel": xray_sheet,
+            "ssh": xray_sheet,
+            "geph": xray_sheet,
+            "tor": xray_sheet,
+            "auto": xray_sheet,
         })
         _COMBINED_STYLE_CACHE[key] = cached
     return cached

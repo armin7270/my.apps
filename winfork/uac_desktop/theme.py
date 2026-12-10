@@ -18,6 +18,28 @@ from functools import lru_cache
 
 XRAY_BLUE = "#2cc7ff"
 XRAY_HUD_BLUE = "#79B5FF"
+
+#: TipsTopNetwork brand accent (Android parity; Panel/SSH accents below are
+#: the Android engine-rail values, verbatim).
+BRAND_ACCENT = "#2196F3"
+
+#: Per-engine accent for the Android-style engine rail (engine_switch.py).
+#: Keys are engine ids; "auto" is the Auto-mode toggle, not an engine.
+#: Serverless is deliberately absent (removed by user order).
+ENGINE_ACCENTS = {
+    "auto": BRAND_ACCENT,
+    "xray": "#35B6FF",
+    "geph": "#00ACC1",
+    "direct": "#38E1FF",
+    "panel": "#1E88E5",
+    "ssh": "#1565C0",
+    "pow": "#00DAF3",
+    "tor": "#7C4DFF",
+}
+
+
+def engine_accent(engine: str) -> str:
+    return ENGINE_ACCENTS.get(engine, BRAND_ACCENT)
 ENGINE_BRAND_PALETTES = {
     "xray": {
         "accent": "#35B6FF", "surface": "#0A1836", "tint": "#12315E",
@@ -33,6 +55,34 @@ ENGINE_BRAND_PALETTES = {
         "accent": "#38E1FF", "surface": "#0A1836", "tint": "#1B2B52",
         "edge": "#37477A", "tray": "#081226", "glass": "#2A3F6E",
         "pill_light": "#CDBDFF", "pill_dark": "#7C4DFF",
+    },
+    # Rail engines whose backends land separately (Panel/SSH) or live on
+    # the More Engines page (Geph/Tor): brand-card palettes so brand_style()
+    # and _sync_brand never KeyError when a parent sets engine_mode to them.
+    "panel": {
+        "accent": "#1E88E5", "surface": "#0A1836", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "pill_light": "#90CAF9", "pill_dark": "#1565C0",
+    },
+    "ssh": {
+        "accent": "#1565C0", "surface": "#0A1836", "tint": "#10294D",
+        "edge": "#1B4066", "tray": "#081226", "glass": "#14456E",
+        "pill_light": "#90CAF9", "pill_dark": "#0D47A1",
+    },
+    "geph": {
+        "accent": "#00ACC1", "surface": "#0A1836", "tint": "#0F3049",
+        "edge": "#1C5568", "tray": "#081226", "glass": "#0F5E6B",
+        "pill_light": "#80DEEA", "pill_dark": "#00838F",
+    },
+    "tor": {
+        "accent": "#7C4DFF", "surface": "#0A1836", "tint": "#1B2B52",
+        "edge": "#37477A", "tray": "#081226", "glass": "#2A3F6E",
+        "pill_light": "#B39DDB", "pill_dark": "#5E35B1",
+    },
+    "auto": {
+        "accent": "#2196F3", "surface": "#0A1836", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "pill_light": "#90CAF9", "pill_dark": "#1565C0",
     },
 }
 
@@ -213,6 +263,16 @@ NETWORK_METRICS = {
                DIRECT_PALETTE["text"], "#ABB0B8"),
 }
 
+# Rail engines without a dedicated metrics skin yet reuse the Xray tuple
+# with their own accent ink, so set_engine("panel"|"ssh"|...) never KeyErrors
+# before the parent integration gives them bespoke palettes.
+for _rail_engine in ("panel", "ssh", "geph", "tor", "auto"):
+    _base = NETWORK_METRICS["xray"]
+    NETWORK_METRICS[_rail_engine] = _base[:5] + (ENGINE_ACCENTS[_rail_engine],) + _base[6:]
+    IP_DETAILS_PALETTES[_rail_engine] = dict(IP_DETAILS_PALETTES["xray"],
+                                             accent=ENGINE_ACCENTS[_rail_engine])
+del _rail_engine, _base
+
 APP_ROUTING_PALETTES = {
     "xray": {
         "background": "#07111E", "surface": "#0B1B2D", "tile": "#102437", "border": "#1E4057",
@@ -234,6 +294,12 @@ APP_ROUTING_PALETTES = {
         "vpn": "#9CC6B6", "track_off": "#383B40", "thumb_on": "#FFF2E9",
     },
 }
+
+
+for _rail_engine in ("panel", "ssh", "geph", "tor", "auto"):
+    APP_ROUTING_PALETTES[_rail_engine] = dict(APP_ROUTING_PALETTES["xray"],
+                                              accent=ENGINE_ACCENTS[_rail_engine])
+del _rail_engine
 
 def connection_wave_colors(engine):
     if engine == "pow":

@@ -382,6 +382,42 @@ class SocksEngineCoordinator:
             if status is not None:
                 status("disconnected", "قطع شد", "Disconnected")
 
+    def probe(self, timeout: float = 25.0) -> int | None:
+        """Auto-race probe: launch core SOCKS-only, real ping, teardown.
+
+        Never touches the system proxy, never publishes Connected;
+        skipped (None) while a session is live. Geph/Tor inherit this;
+        Panel/SSH carry their own equivalents.
+        """
+        if self.connected:
+            return None
+        proc = None
+        started = time.monotonic()
+        try:
+            proc = self._launch(lambda *_a: None)
+            deadline = started + max(1.0, float(timeout))
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return None
+                if verify_through_socks(self.socks_port, timeout=4.0):
+                    return int((time.monotonic() - started) * 1000)
+                time.sleep(0.5)
+            return None
+        except Exception:  # noqa: BLE001 - probe failure is a race result
+            return None
+        finally:
+            if proc is not None:
+                try:
+                    proc.stop()
+                except Exception:
+                    pass
+            for path in self._cleanup_files:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self._cleanup_files = []
+
     def _teardown(self) -> None:
         try:
             self._proxy.disable()

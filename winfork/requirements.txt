@@ -6,3 +6,8 @@ scapy>=2.5
 PyInstaller>=6.0
 pytest>=8.0
 dnspython>=2.4
+# TIP SSH engine (LGPL-2.1-or-later; pulls cryptography/bcrypt/PyNaCl)
+paramiko>=3.4,<6
+# requests SOCKS support (socks5h:// exit-trace/probe legs; without it
+# requests raises InvalidSchema and the socks leg silently never works)
+PySocks>=1.7.1

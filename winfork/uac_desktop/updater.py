@@ -1,4 +1,11 @@
-"""Verified release download and out-of-process Windows update application."""
+"""Verified release download and out-of-process Windows update application.
+
+Legacy portable/MSI path against armin7270/my.apps (UPDATE_REPOSITORY_URL).
+The rolling ``windows-latest`` Setup feed
+(https://github.com/armin7270/my.apps/releases/download/windows-latest/...)
+is handled by :mod:`uac_desktop.build_update`; its non-SemVer tag is
+deliberately rejected by :func:`select_asset` here.
+"""
 from __future__ import annotations
 
 import ctypes

@@ -17,7 +17,10 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QPixm
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import ip_info
+from . import theme as _theme
+from .desktop_layout import LOCATION_TILE_HEIGHT
 from .icons import icon, pixmap  # noqa: F401  (pixmap kept for parity with ip_info patterns)
+from .route_card import latency_quality
 
 
 def tile_xy(lat, lon, zoom):
@@ -55,7 +58,16 @@ class LatencySpark(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._samples: list[float] = []
+        self._color = _theme.BRAND_ACCENT
         self.setMinimumHeight(36)
+
+    def set_quality(self, quality: str):
+        """Tint the line by latency quality (Orbital state colours)."""
+        state = {"excellent": "connected", "good": "connecting",
+                 "poor": "error"}.get(quality)
+        self._color = (_theme.orbital_state_color(state) if state
+                       else _theme.BRAND_ACCENT)
+        self.update()
 
     def set_samples(self, samples):
         self._samples = [float(v) for v in samples]
@@ -73,11 +85,12 @@ class LatencySpark(QWidget):
         height = float(self.height())
         # Soft baseline.
         baseline_y = height - 4.0
-        painter.setPen(QPen(QColor(159, 180, 216, 70), 1))
+        baseline = QColor(_theme.aurora_palette()["muted"]); baseline.setAlpha(70)
+        painter.setPen(QPen(baseline, 1))
         painter.drawLine(QPointF(0.0, baseline_y), QPointF(width, baseline_y))
         if len(self._samples) < 2:
             if self._samples:
-                painter.setPen(QPen(QColor("#00DAF3"), 2))
+                painter.setPen(QPen(QColor(self._color), 2))
                 painter.drawPoint(QPointF(width / 2.0, height / 2.0))
             painter.end()
             return
@@ -97,7 +110,7 @@ class LatencySpark(QWidget):
             x = (index / (count - 1)) * max(1.0, width - 1.0) if count > 1 else 0.0
             y = bottom - ((value - lo) / span) * usable
             points.append(QPointF(x, y))
-        pen = QPen(QColor("#00DAF3"), 2)
+        pen = QPen(QColor(self._color), 2)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
@@ -120,6 +133,7 @@ class LocationPanel(QFrame):
         self._info = {}
         self._connected = False
         self._engine_name = ""
+        self._latency_ms = None
 
         self._relay = _Relay()
         self._relay.result.connect(self._apply)
@@ -142,6 +156,14 @@ class LocationPanel(QFrame):
         self.window._bind_text(self.protected_pill, "محافظت‌شده", "Protected")
         self.protected_pill.hide()
         header.addWidget(self.protected_pill)
+        # Verified-route latency (fed by the LatencyPanel probe, which only
+        # runs against a verified-connected route). Hidden until both a
+        # verified exit and a real sample exist — never a fake reading.
+        self.latency_pill = QLabel()
+        self.latency_pill.setObjectName("locationLatencyPill")
+        self.latency_pill.setLayoutDirection(Qt.LeftToRight)
+        self.latency_pill.hide()
+        header.addWidget(self.latency_pill)
         self.refresh_button = QPushButton()
         self.refresh_button.setObjectName("locationRefreshButton")
         self.refresh_button.setIcon(icon("refresh", "#9fb4d8", 15))
@@ -153,7 +175,7 @@ class LocationPanel(QFrame):
 
         self.tile_label = QLabel()
         self.tile_label.setObjectName("locationTile")
-        self.tile_label.setFixedHeight(150)
+        self.tile_label.setFixedHeight(LOCATION_TILE_HEIGHT)
         self.tile_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.tile_label)
 
@@ -260,11 +282,15 @@ class LocationPanel(QFrame):
         name = self._engine_name
         if name:
             if fa:
-                self.engine_label.setText(f"فعال از طریق {ip_info.iso(name)}")
+                self.engine_label.setText(
+                    f"خروج تأییدشده · فعال از طریق {ip_info.iso(name)}")
             else:
-                self.engine_label.setText(f"Active via {name}")
+                self.engine_label.setText(f"Verified exit · Active via {name}")
         else:
-            self.engine_label.setText("")
+            self.engine_label.setText(
+                "خروج تأییدشده" if fa else "Verified exit")
+        self.setProperty("state", "verified")
+        self._refresh_latency_pill()
 
         self.ip_label.setText(info.get("ip") or "")
 
@@ -293,12 +319,31 @@ class LocationPanel(QFrame):
         pix = QPixmap.fromImage(img)
         target = self.tile_label.size()
         if target.width() < 10:
-            target = QSize(640, 150)
+            target = QSize(640, LOCATION_TILE_HEIGHT)
         self.tile_label.setPixmap(pix.scaled(target, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+
+    def set_latency(self, ms):
+        """Latest verified-route latency sample (None clears it)."""
+        self._latency_ms = None if ms is None else float(ms)
+        self._refresh_latency_pill()
+
+    def _refresh_latency_pill(self):
+        if self._connected and self._latency_ms is not None:
+            self.latency_pill.setText(f"{self._latency_ms:.0f} ms")
+            self.latency_pill.setProperty(
+                "quality", latency_quality(self._latency_ms))
+            self.latency_pill.style().unpolish(self.latency_pill)
+            self.latency_pill.style().polish(self.latency_pill)
+            self.latency_pill.show()
+        else:
+            self.latency_pill.hide()
 
     def _show_disconnected(self):
         self._connected = False
         self._info = {}
+        self._latency_ms = None
+        self.setProperty("state", "idle")
+        self.latency_pill.hide()
         self.protected_pill.hide()
         self.flag_label.hide()
         self.place_label.setText("—")
@@ -393,7 +438,9 @@ class LatencyPanel(QFrame):
     def note_sample(self, ms):
         if ms is None:
             self.value_label.setText("—")
+            self.value_label.setProperty("quality", "")
             self.quality_pill.hide()
+            self.spark.set_quality("")
             return
         value = float(ms)
         self.samples.append(value)
@@ -421,6 +468,10 @@ class LatencyPanel(QFrame):
         self.quality_pill.style().unpolish(self.quality_pill)
         self.quality_pill.style().polish(self.quality_pill)
         self.quality_pill.show()
+        self.value_label.setProperty("quality", key)
+        self.value_label.style().unpolish(self.value_label)
+        self.value_label.style().polish(self.value_label)
+        self.spark.set_quality(key)
 
     def reset(self):
         self.samples.clear()
@@ -429,4 +480,6 @@ class LatencyPanel(QFrame):
         self.stat_avg.setText("AVG —")
         self.stat_jitter.setText("JITTER —")
         self.spark.clear()
+        self.spark.set_quality("")
+        self.value_label.setProperty("quality", "")
         self.quality_pill.hide()

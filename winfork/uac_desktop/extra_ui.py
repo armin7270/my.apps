@@ -18,6 +18,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
                                QWidget)
 
 from .extra import ENGINE_GEPH, ENGINE_TOR
+from .bpb_ui import BpbSettingsWidget
+from .panel_engine import ENGINE_PANEL, PanelCoordinator
+from .panel_ui import PanelConfigsPage
+from .ssh_engine import ENGINE_SSH, SshCoordinator, SshSettingsWidget
 from .extra.common import EngineError
 from .extra.geph import GephCoordinator, create_free_account, fetch_exit_countries
 from .extra.store import STORE
@@ -47,7 +51,10 @@ class ExtraEnginesPage(QWidget):
         self._coordinators = {
             ENGINE_TOR: TorCoordinator(on_log=self._log),
             ENGINE_GEPH: GephCoordinator(on_log=self._log),
+            ENGINE_PANEL: PanelCoordinator(on_log=self._log),
+            ENGINE_SSH: SshCoordinator(on_log=self._log),
         }
+        self.panel_page: PanelConfigsPage | None = None
         self._cards: dict[str, _Card] = {}
         self._build()
 
@@ -85,13 +92,16 @@ class ExtraEnginesPage(QWidget):
         title.setObjectName("pageTitle")
         root.addWidget(title)
         intro = QLabel(self.tr(
-            "موتورهای Tor + WebTunnel و Geph. در هر لحظه فقط یکی از این موتورها می‌تواند وصل باشد.",
-            "Tor + WebTunnel and Geph engines. Only one of them can be connected at a time."))
+            "موتورهای Tor + WebTunnel و Geph و TIP Panel و TIP SSH. در هر لحظه فقط یکی از این موتورها می‌تواند وصل باشد.",
+            "Tor + WebTunnel, Geph, TIP Panel and TIP SSH engines. Only one of them can be connected at a time."))
         intro.setWordWrap(True)
         root.addWidget(intro)
 
         root.addWidget(self._tor_card())
         root.addWidget(self._geph_card())
+        root.addWidget(self._panel_card())
+        root.addWidget(self._ssh_card())
+        root.addWidget(self._bpb_card())
         root.addStretch()
 
     def _card_shell(self, engine: str, title_fa: str, title_en: str,
@@ -165,6 +175,66 @@ class ExtraEnginesPage(QWidget):
             self.geph_country.setCurrentIndex(1)
         row.addWidget(self.geph_country, 1)
         layout.addLayout(row)
+        return frame
+
+    # -- TIP Panel ------------------------------------------------------------
+    def _panel_card(self) -> QFrame:
+        frame, layout, _card = self._card_shell(
+            ENGINE_PANEL, "کانفیگ‌های پنل", "Panel configs",
+            "اشتراک پنل کلودفلر خودت (VLESS/Trojan/WARP) یا ورود دستی کانفیگ‌ها.",
+            "Your Cloudflare panel subscription (VLESS/Trojan/WARP) or manual config import.")
+        language = getattr(self._window, "language", "fa")
+        self.panel_page = PanelConfigsPage(
+            self, coordinator=self._coordinators[ENGINE_PANEL],
+            manage_connection=False)
+        try:
+            self.panel_page.set_language(language)
+        except Exception:
+            pass
+        self.panel_page.connect_requested.connect(
+            lambda: self._toggle(ENGINE_PANEL))
+        self.panel_page.disconnect_requested.connect(
+            lambda: self._toggle(ENGINE_PANEL))
+        layout.addWidget(self.panel_page)
+        return frame
+
+    # -- BPB package ------------------------------------------------------------
+    def _bpb_card(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("extraEngineCard")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(8)
+        title = QLabel(self.tr(
+            "تنظیمات BPB (فرگمنت، نویز، تحریم، مسدودسازی، زنجیره)",
+            "BPB settings (fragment, noise, sanction, block, chain)"))
+        title.setObjectName("extraEngineTitle")
+        layout.addWidget(title)
+        language = getattr(self._window, "language", "fa")
+        self.bpb_settings = BpbSettingsWidget(self, language=language)
+        layout.addWidget(self.bpb_settings)
+        return frame
+
+    def set_language(self, language: str) -> None:
+        for widget in (getattr(self, "bpb_settings", None),
+                       getattr(self, "panel_page", None),
+                       getattr(self, "ssh_settings", None)):
+            setter = getattr(widget, "set_language", None)
+            if callable(setter):
+                try:
+                    setter(language)
+                except Exception:
+                    pass
+
+    # -- TIP SSH --------------------------------------------------------------
+    def _ssh_card(self) -> QFrame:
+        frame, layout, _card = self._card_shell(
+            ENGINE_SSH, "TIP SSH", "TIP SSH",
+            "تونل SSH از سرور خودت. اول سرور و نام کاربری را وارد کن.",
+            "SSH tunnel via your own server. Add host and username first.")
+        language = getattr(self._window, "language", "fa")
+        self.ssh_settings = SshSettingsWidget(self, language=language)
+        layout.addWidget(self.ssh_settings)
         return frame
 
     def _geph_create_account(self) -> None:
@@ -286,6 +356,11 @@ class ExtraEnginesPage(QWidget):
 
     # -- shutdown -------------------------------------------------------------------
     def shutdown(self) -> None:
+        if self.panel_page is not None:
+            try:
+                self.panel_page.shutdown()
+            except Exception:
+                pass
         for coordinator in self._coordinators.values():
             try:
                 if coordinator.connected:

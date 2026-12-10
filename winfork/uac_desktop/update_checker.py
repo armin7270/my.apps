@@ -19,6 +19,11 @@ from . import __version__
 
 
 GITHUB_API_VERSION = "2026-03-10"
+#: Windows builds publish under this rolling tag in armin7270/my.apps
+#: (build-windows-py.yml); downloads live at
+#: https://github.com/armin7270/my.apps/releases/download/windows-latest/<asset>
+WINDOWS_RELEASE_TAG = "windows-latest"
+_SETUP_VERSION_RE = re.compile(r"-(\d+\.\d+\.\d+)-Setup\.exe$", re.I)
 DEFAULT_TIMEOUT = (3.5, 8.0)
 
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -172,6 +177,10 @@ class GitHubRepository:
     def latest_release_api_url(self) -> str:
         return f"https://api.github.com/repos/{self.owner}/{self.name}/releases/latest"
 
+    def release_tag_api_url(self, tag: str) -> str:
+        return (f"https://api.github.com/repos/{self.owner}/{self.name}"
+                f"/releases/tags/{tag}")
+
 
 def parse_github_repository(repo_url: str) -> GitHubRepository:
     """Validate and split an HTTPS ``github.com/owner/repository`` URL."""
@@ -225,7 +234,9 @@ def _preferred_asset(payload: dict[str, Any]) -> tuple[str, str]:
             score += 20
         if "x64" in lowered or "amd64" in lowered:
             score += 10
-        if lowered.endswith(".exe"):
+        if lowered.endswith("-setup.exe"):
+            score += 30
+        elif lowered.endswith(".exe"):
             score += 6
         elif lowered.endswith(".msi"):
             score += 5
@@ -244,11 +255,17 @@ def check_latest_release(
     *,
     session: _Session | None = None,
     timeout: tuple[float, float] = DEFAULT_TIMEOUT,
+    release_tag: str | None = None,
 ) -> UpdateInfo:
     """Return the latest published GitHub release and update availability.
 
     ``session`` is injectable for deterministic tests.  A session created by
     this function is always closed; a caller-owned session is never closed.
+
+    ``release_tag`` checks a named release instead of ``/releases/latest``
+    (the Windows feed is the rolling ``windows-latest`` tag, whose version
+    is read from its ``*-<version>-Setup.exe`` asset; build-number
+    comparison itself lives in :mod:`uac_desktop.build_update`).
     """
 
     repository = parse_github_repository(repo_url)
@@ -270,7 +287,8 @@ def check_latest_release(
     try:
         try:
             response = client.get(
-                repository.latest_release_api_url,
+                repository.release_tag_api_url(release_tag)
+                if release_tag else repository.latest_release_api_url,
                 headers=headers,
                 timeout=(connect_timeout, read_timeout),
             )
@@ -298,7 +316,18 @@ def check_latest_release(
         try:
             latest = SemVersion.parse(tag_name)
         except InvalidVersion as exc:
-            raise UpdateServiceError(f"GitHub release tag is not valid SemVer: {tag_name!r}") from exc
+            # Rolling windows-latest tag: version rides in the Setup asset
+            # name (TipsTopNetwork-<version>-Setup.exe).
+            latest = None
+            if tag_name == WINDOWS_RELEASE_TAG:
+                for asset in payload.get("assets") or []:
+                    if isinstance(asset, dict):
+                        match = _SETUP_VERSION_RE.search(str(asset.get("name") or ""))
+                        if match:
+                            latest = SemVersion.parse(match.group(1))
+                            break
+            if latest is None:
+                raise UpdateServiceError(f"GitHub release tag is not valid SemVer: {tag_name!r}") from exc
         release_url = str(payload.get("html_url") or "").strip()
         if not release_url.lower().startswith((repository.canonical_url + "/releases/").lower()):
             raise UpdateServiceError("GitHub latest release response has an invalid release URL")
@@ -334,6 +363,7 @@ def check_latest_release(
 __all__ = [
     "DEFAULT_TIMEOUT",
     "GITHUB_API_VERSION",
+    "WINDOWS_RELEASE_TAG",
     "GitHubRepository",
     "InvalidRepositoryUrl",
     "InvalidVersion",

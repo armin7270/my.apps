@@ -6,9 +6,12 @@ verifies it, then launches the Inno Setup in silent in-place-upgrade mode
 and exits cleanly.
 
 Feed contract (kept in sync with build-windows-py.yml):
-- GET https://api.github.com/repos/armin7270/tipstopnetwork-releases/releases/tags/windows-latest
-- release name: "Windows build #<run_number>"
-- asset: the single "*‑Setup.exe" asset of that release.
+- GET https://api.github.com/repos/armin7270/my.apps/releases/tags/windows-latest
+  (the repo is public; Windows builds publish there, not to the Android
+  tipstopnetwork-releases repo this module previously pointed at)
+- release name: "Windows build <run_number>" ("#" optional)
+- asset: the single "*-Setup.exe" asset, downloaded from
+  https://github.com/armin7270/my.apps/releases/download/windows-latest/<asset>
 
 This module is UI-independent; ui.py runs it on worker threads and renders
 the bilingual dialogs. All failures raise; the caller logs and stays silent
@@ -28,11 +31,16 @@ from pathlib import Path
 
 import requests
 
+WINDOWS_RELEASE_TAG = "windows-latest"
 PUBLIC_RELEASE_API = (
-    "https://api.github.com/repos/armin7270/tipstopnetwork-releases"
+    "https://api.github.com/repos/armin7270/my.apps"
     "/releases/tags/windows-latest"
 )
-_NAME_RE = re.compile(r"Windows build #(\d+)")
+DOWNLOAD_BASE = (
+    "https://github.com/armin7270/my.apps"
+    "/releases/download/windows-latest/"
+)
+_NAME_RE = re.compile(r"Windows build #?(\d+)")
 _MAX_SETUP = 2 * 1024 ** 3
 
 
@@ -89,9 +97,8 @@ def is_newer(latest: PublicBuild) -> bool:
 
 def download_setup(build: PublicBuild, cancel: threading.Event, progress) -> Path:
     """Stream the Setup to %TEMP% with size + SHA-256 verification."""
-    if not build.download_url.startswith("https://github.com/") and \
-            "githubusercontent.com" not in build.download_url:
-        raise ValueError("Update download URL is not a GitHub URL")
+    if not build.download_url.startswith(DOWNLOAD_BASE):
+        raise ValueError("Update download URL is not the windows-latest feed")
     if build.size <= 0 or build.size > _MAX_SETUP:
         raise ValueError("Update package size is implausible")
     destination = Path(tempfile.gettempdir()) / f"TipsTopNetwork-Setup-build{build.build_number}.exe"

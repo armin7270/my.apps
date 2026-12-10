@@ -60,6 +60,21 @@ METRIC_VALUE_FONT = 24
 METRIC_MIN_VALUE_FONT = 14
 METRIC_IP_FONT = 19
 METRIC_UNIT_FONT = 10
+# Android-parity engine rail (home, replaces the engine chips row) and the
+# round FA/EN + theme popup buttons (sidebar footer). Fixed dp-like sizes:
+# no local Qt rendering to verify against, so geometry stays conservative.
+RAIL_CARD_RADIUS = 24
+RAIL_CARD_MARGINS = (14, 12, 14, 14)
+RAIL_HEADER_HEIGHT = 30
+RAIL_ITEM_HEIGHT = 46
+RAIL_ITEM_GAP = 4
+RAIL_ITEM_RADIUS = 16
+RAIL_ICON_TILE = 34
+RAIL_ICON_GLYPH = 20
+ROUND_BUTTON_SIZE = 44
+ROUND_POPUP_WIDTH = 224
+ROUND_POPUP_ROW_HEIGHT = 44
+LOCATION_TILE_HEIGHT = 150
 METRIC_SIGNAL_SIZE = (37, 23)
 METRIC_SIGNAL_TRANSITION_MS = 180
 

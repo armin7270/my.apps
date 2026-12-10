@@ -209,6 +209,15 @@ def _trace(session, proxies=None, timeout=8.0, rounds: int = 1,
                 r = session.get(url, timeout=timeout, proxies=proxies,
                                 headers={"Connection": "close"})
             except Exception as exc:
+                # InvalidSchema = requests has no SOCKS support (PySocks
+                # missing from the bundle): every provider on this leg will
+                # fail identically, so say it once plainly and stop instead
+                # of logging a cryptic line per provider.
+                if type(exc).__name__ == "InvalidSchema":
+                    if log:
+                        log(f"exit trace [{leg}]: SOCKS support missing "
+                            "(PySocks not bundled); skipping this leg")
+                    return {}
                 if log:
                     log(f"exit trace [{leg}] {host}: {type(exc).__name__}")
                 continue

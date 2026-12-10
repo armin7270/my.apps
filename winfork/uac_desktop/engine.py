@@ -933,6 +933,14 @@ def iran_direct_rules() -> list:
     ]
 
 
+def _xray_env() -> dict:
+    """Xray launch environment: geosite:/geoip: rules resolve against
+    XRAY_LOCATION_ASSET, and the .dat files ship in bin/ next to
+    xray.exe (the config itself lives in DATA_DIR, so cwd cannot be
+    relied on — same variable panel_engine/direct set)."""
+    return {**os.environ, "XRAY_LOCATION_ASSET": str(BIN)}
+
+
 def build_xray_config(profile: ProxyProfile, bypass_processes: list[str] | None = None,
                       tuning: Tuning | None = None,
                       upstream_address: str | None = None,
@@ -940,7 +948,8 @@ def build_xray_config(profile: ProxyProfile, bypass_processes: list[str] | None 
                       direct_edge: bool | None = None,
                       ech_config: str | None = None,
                       xray_outbound_port: int | None = None,
-                      domains_direct: str = "", ips_direct: str = "") -> dict:
+                      domains_direct: str = "", ips_direct: str = "",
+                      bpb_settings=None, use_bpb_hooks: bool = True) -> dict:
     tuning = tuning or Tuning()
     parsed = parse_outbound(profile)
     inferred_direct_edge = (
@@ -1113,7 +1122,7 @@ def build_xray_config(profile: ProxyProfile, bypass_processes: list[str] | None 
             # routeOnly: the sniffed domain is used for routing only; the
             # destination (and ECH / spoof dial) is never rewritten.
             inbound["sniffing"] = {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": True}
-    return {
+    config = {
         "log": {"loglevel": xray_log_level},
         "inbounds": inbounds,
         "outbounds": [
@@ -1123,6 +1132,20 @@ def build_xray_config(profile: ProxyProfile, bypass_processes: list[str] | None 
         ],
         "routing": {"domainStrategy": "AsIs", "rules": rules},
     }
+    if use_bpb_hooks:
+        # BPB package (Android parity; all off by default = the dict
+        # above is returned byte-identical). Ranged fragment only on a
+        # direct TLS dial: never on top of the proven MCI builtin mask,
+        # and never when Xray dials the local Pattern core instead of
+        # the edge (xray_outbound_port). Sanction/block/chain/DNS are
+        # spliced by bpb.apply_to_xray_config.
+        from . import bpb as _bpb
+        current = bpb_settings if bpb_settings is not None else _bpb.settings()
+        if not xray_outbound_port:
+            _bpb.apply_fragment(stream, parsed["security"], current)
+        config = _bpb.apply_to_xray_config(
+            config, inbound_tags=["socks-in", "http-in"], current=current)
+    return config
 
 
 def build_singbox_tun_config(
@@ -2150,6 +2173,20 @@ class Engine:
                 if ech_pattern is None:
                     self.log("ECH VIA PATTERN: on, but this is not an ECH/TLS config; dialing directly as before")
             self._check_cancel(cancel_event)
+            # BPB: resolve block/chain plans once (logs missing geo
+            # categories / chain badge, never credentials) and fire the
+            # bounded UDP noise burst at the edge before anything dials
+            # it. Both are no-ops when their toggles are off; noise is
+            # IP-literal-only and failure-proof by construction.
+            try:
+                from . import bpb as _bpb
+                _bpb.block_plan(log=self.log)
+                _bpb.chain_plan(log=self.log)
+                _bpb.send_udp_noise_burst(
+                    str(upstream_address or ""), int(profile.port),
+                    log=self.log)
+            except Exception:
+                pass
             if ech_pattern is not None:
                 core_profile, core_tuning = ech_pattern
                 self._fragment_required = True
@@ -2193,7 +2230,8 @@ class Engine:
                 process = subprocess.Popen([str(self._binary()), "run", "-config", str(XRAY_CONFIG)],
                                            cwd=str(XRAY_CONFIG.parent), stdout=subprocess.PIPE,
                                            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                           errors="replace", creationflags=creation)
+                                           errors="replace", creationflags=creation,
+                                           env=_xray_env())
                 self.process = process
                 self._run_id += 1
                 run_id = self._run_id
@@ -2268,7 +2306,8 @@ class Engine:
         process = subprocess.Popen([str(self._binary()), "run", "-config", str(XRAY_CONFIG)],
                                    cwd=str(XRAY_CONFIG.parent), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                   errors="replace", creationflags=creation)
+                                   errors="replace", creationflags=creation,
+                                   env=_xray_env())
         self.process = process
         self._run_id += 1
         run_id = self._run_id

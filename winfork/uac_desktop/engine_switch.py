@@ -18,11 +18,24 @@ from __future__ import annotations
 import re
 from string import Template
 
-from PySide6.QtCore import Property, QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
-from PySide6.QtWidgets import QFrame, QWidget
+from dataclasses import dataclass
 
-from .desktop_layout import ENGINE_OPTION_HEIGHT, ENGINE_SWITCH_HEIGHT
+from PySide6.QtCore import (
+    Property, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
+    QSize, Qt, Signal,
+)
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
+    QRadialGradient, QRegion,
+)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from . import theme as _theme
+from .desktop_layout import (
+    ENGINE_OPTION_HEIGHT, ENGINE_SWITCH_HEIGHT, RAIL_CARD_MARGINS, RAIL_CARD_RADIUS,
+    RAIL_HEADER_HEIGHT, RAIL_ICON_GLYPH, RAIL_ICON_TILE, RAIL_ITEM_GAP, RAIL_ITEM_HEIGHT,
+    RAIL_ITEM_RADIUS, ROUND_BUTTON_SIZE, ROUND_POPUP_ROW_HEIGHT, ROUND_POPUP_WIDTH,
+)
 from .theme import ENGINE_BRAND_PALETTES
 
 SWITCH_MS = 220          # pill slide (OutCubic)
@@ -275,3 +288,681 @@ def make_animation(target, prop: bytes, start, end, duration: int = SWITCH_MS, c
     animation.setEndValue(end)
     animation.setEasingCurve(curve)
     return animation
+
+
+# ---------------------------------------------------------------------------
+# Android-parity engine rail + round FA/EN & theme popup controls.
+#
+# INTEGRATION HOOKS (parent): the rail is data-driven — add/remove/reorder
+# engines by editing ENGINE_RAIL_DESCRIPTORS only. Roles:
+#   "auto"     -> EngineRail.auto_toggled(bool)      (Auto-mode toggle)
+#   "engine"   -> EngineRail.engine_selected(key)    (real, switchable now)
+#   "shortcut" -> EngineRail.shortcut_selected(key)  (opens another page;
+#                                                     never shown selected)
+#   "pending"  -> EngineRail.pending_selected(key)   (backend not landed;
+#                                                     never shown selected
+#                                                     until the parent calls
+#                                                     rail.set_selected(key))
+# Panel/SSH ship as "pending" until panel_engine/ssh_engine land; flipping
+# their role to "engine" here is the whole rail-side integration. Selection
+# paint follows rail.set_selected()/set_auto() only — clicks never paint a
+# fake active engine (real-connection rule).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EngineDescriptor:
+    key: str
+    title_fa: str
+    title_en: str
+    sub_fa: str
+    sub_en: str
+    icon: str
+    role: str = "engine"
+    accent: str = ""          # empty -> theme.ENGINE_ACCENTS[key]
+
+    @property
+    def accent_color(self) -> str:
+        return self.accent or _theme.engine_accent(self.key)
+
+
+ENGINE_RAIL_DESCRIPTORS: tuple[EngineDescriptor, ...] = (
+    EngineDescriptor("auto", "خودکار", "Auto",
+                     "بهترین موتور را خودش انتخاب می‌کند",
+                     "Picks the fastest engine for you", "orbit", "auto"),
+    EngineDescriptor("xray", "Xray", "Xray",
+                     "کانفیگ‌های VLESS/Trojan با اسپوف SNI",
+                     "VLESS/Trojan configs with SNI spoofing", "shield"),
+    EngineDescriptor("geph", "Geph", "Geph",
+                     "عبور از فیلترینگ با شبکهٔ Geph",
+                     "Censorship-resistant Geph network", "globe", "shortcut"),
+    EngineDescriptor("direct", "TIP Direct", "TIP Direct",
+                     "وایرگارد روی HTTP/2 یا TLS مستقیم",
+                     "WireGuard over HTTP/2 or direct TLS", "route"),
+    EngineDescriptor("panel", "TIP Panel", "TIP Panel",
+                     "اشتراک پنل کلودفلر خودت",
+                     "Your Cloudflare panel subscription", "grid", "shortcut"),
+    EngineDescriptor("ssh", "TIP SSH", "TIP SSH",
+                     "تونل SSH از سرور خودت",
+                     "SSH tunnel via your own server", "terminal", "shortcut"),
+    EngineDescriptor("pow", "TIP PoW", "TIP PoW",
+                     "سایفون روی WARP",
+                     "Psiphon over WARP", "zap"),
+    EngineDescriptor("tor", "Tor + WebTunnel", "Tor + WebTunnel",
+                     "شبکهٔ Tor با پل‌های WebTunnel",
+                     "Tor network via WebTunnel bridges", "onion", "shortcut"),
+)
+
+
+def _ui_font(size: float, weight: int, language: str) -> QFont:
+    """Rubik first (Android parity), Persian/Latin fallbacks after it.
+
+    Rubik carries no Persian glyphs, so Qt falls back per-glyph to
+    Vazirmatn UI FD for FA text; if Rubik is not bundled the stack simply
+    resolves to the existing families.
+    """
+    font = QFont()
+    if language == "en":
+        font.setFamilies(["Rubik", "Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"])
+    else:
+        font.setFamilies(["Rubik", "Vazirmatn UI FD", "Plus Jakarta Sans", "Segoe UI"])
+    font.setPointSizeF(size)
+    font.setWeight(QFont.Weight(weight))
+    return font
+
+
+def draw_glyph(painter: QPainter, kind: str, rect: QRectF, color: QColor,
+               stroke: float = 1.8) -> None:
+    """Stroke glyphs drawn with QPainter paths (no icon fonts, ever).
+
+    ``rect`` is the square glyph box; paths are authored on a 24-unit grid.
+    """
+    painter.save()
+    painter.translate(rect.x(), rect.y())
+    painter.scale(rect.width() / 24.0, rect.height() / 24.0)
+    pen = QPen(color, stroke * 24.0 / max(rect.width(), 1.0))
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+
+    def line(points):
+        path = QPainterPath(QPointF(*points[0]))
+        for point in points[1:]:
+            path.lineTo(QPointF(*point))
+        painter.drawPath(path)
+
+    if kind == "orbit":                       # Auto
+        painter.drawEllipse(QPointF(12, 12), 7.5, 7.5)
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(18.4, 6.2), 2.3, 2.3)
+        painter.drawEllipse(QPointF(12, 12), 1.6, 1.6)
+    elif kind == "shield":                    # Xray
+        path = QPainterPath(QPointF(12, 3))
+        path.lineTo(QPointF(19, 5.6)); path.lineTo(QPointF(19, 11))
+        path.cubicTo(QPointF(19, 16), QPointF(16, 19.4), QPointF(12, 21))
+        path.cubicTo(QPointF(8, 19.4), QPointF(5, 16), QPointF(5, 11))
+        path.lineTo(QPointF(5, 5.6)); path.closeSubpath()
+        painter.drawPath(path)
+        line([(9, 12), (11.2, 14.2), (15.2, 9.6)])
+    elif kind == "globe":                     # Geph
+        painter.drawEllipse(QPointF(12, 12), 8.5, 8.5)
+        painter.drawEllipse(QPointF(12, 12), 3.8, 8.5)
+        line([(3.5, 12), (20.5, 12)])
+    elif kind == "route":                     # TIP Direct
+        line([(5.5, 18.5), (5.5, 10), (13, 10), (18.5, 5.5)])
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(5.5, 18.5), 2.2, 2.2)
+        painter.setBrush(Qt.NoBrush)
+        line([(14.8, 5.2), (18.7, 5.2), (18.7, 9.1)])
+    elif kind == "grid":                      # TIP Panel
+        for x, y in ((4, 4), (13.4, 4), (4, 13.4), (13.4, 13.4)):
+            painter.drawRoundedRect(QRectF(x, y, 6.6, 6.6), 1.8, 1.8)
+    elif kind == "terminal":                  # TIP SSH
+        painter.drawRoundedRect(QRectF(3.5, 5, 17, 14), 2.5, 2.5)
+        line([(7, 9.5), (10.5, 12), (7, 14.5)])
+        line([(12.5, 15), (17, 15)])
+    elif kind == "zap":                       # TIP PoW
+        path = QPainterPath(QPointF(13, 2.5))
+        for point in ((5, 13.5), (10.5, 13.5), (9, 21.5), (19, 10), (13.5, 10)):
+            path.lineTo(QPointF(*point))
+        path.closeSubpath()
+        painter.drawPath(path)
+    elif kind == "onion":                     # Tor
+        for radius in (8.5, 5.4, 2.4):
+            painter.drawEllipse(QPointF(12, 13), radius, radius)
+        line([(12, 4.5), (12, 2.2), (15, 1.4)])
+    elif kind == "moon":
+        disc = QPainterPath(); disc.addEllipse(QPointF(12, 12), 8, 8)
+        bite = QPainterPath(); bite.addEllipse(QPointF(16.5, 8.5), 6.8, 6.8)
+        painter.setBrush(color); painter.setPen(Qt.NoPen)
+        painter.drawPath(disc.subtracted(bite))
+    elif kind == "sun":
+        painter.drawEllipse(QPointF(12, 12), 4.2, 4.2)
+        for x1, y1, x2, y2 in ((12, 2.5, 12, 5), (12, 19, 12, 21.5), (2.5, 12, 5, 12),
+                               (19, 12, 21.5, 12), (5.3, 5.3, 7, 7), (17, 17, 18.7, 18.7),
+                               (18.7, 5.3, 17, 7), (7, 17, 5.3, 18.7)):
+            line([(x1, y1), (x2, y2)])
+    elif kind == "check":
+        line([(5, 12.5), (10, 17.5), (19, 6.5)])
+    elif kind in ("chevron-ltr", "chevron-rtl"):
+        points = [(9.5, 5), (16, 12), (9.5, 19)]
+        if kind == "chevron-rtl":
+            points = [(24 - x, y) for x, y in points]
+        line(points)
+    elif kind == "system":
+        painter.drawEllipse(QPointF(12, 12), 8.5, 8.5)
+        half = QPainterPath(QPointF(12, 3.5))
+        half.arcTo(QRectF(3.5, 3.5, 17, 17), 90, 180)
+        half.closeSubpath()
+        painter.setBrush(color); painter.setPen(Qt.NoPen)
+        painter.drawPath(half)
+    painter.restore()
+
+
+def _alpha(color: QColor, alpha: int) -> QColor:
+    out = QColor(color)
+    out.setAlpha(alpha)
+    return out
+
+
+class EngineRailButton(QPushButton):
+    """One rail row: accent icon tile + title/subtitle + trailing state.
+
+    Fully painted (no QSS text) so RTL mirroring is exact and the app-wide
+    i18n rebind (which setText()s every QPushButton) cannot clobber it.
+    """
+
+    def __init__(self, descriptor: EngineDescriptor, language: str = "fa", parent=None):
+        super().__init__(parent)
+        self.descriptor = descriptor
+        self._language = language
+        self._selected = False
+        self._auto_on = False
+        self._hover = False
+        self.setObjectName("engineRailItem")
+        self.setProperty("engine", descriptor.key)
+        self.setProperty("railRole", descriptor.role)
+        self.setFixedHeight(RAIL_ITEM_HEIGHT)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._refresh_accessible()
+
+    # -- state (rail-owned; isChecked kept for engine_chips alias compat) --
+    def isChecked(self):  # noqa: N802 - Qt naming
+        return self._auto_on if self.descriptor.role == "auto" else self._selected
+
+    def setChecked(self, checked):  # noqa: N802 - Qt naming
+        if self.descriptor.role == "auto":
+            self._auto_on = bool(checked)
+        else:
+            self._selected = bool(checked)
+        self.update()
+
+    def set_language(self, language: str) -> None:
+        self._language = language
+        self._refresh_accessible()
+        self.update()
+
+    def _refresh_accessible(self) -> None:
+        title = self.descriptor.title_fa if self._language != "en" else self.descriptor.title_en
+        sub = self.descriptor.sub_fa if self._language != "en" else self.descriptor.sub_en
+        self.setAccessibleName(title)
+        self.setToolTip(sub)
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event):
+        desc = self.descriptor
+        palette = _theme.aurora_palette()
+        accent = QColor(desc.accent_color)
+        active = self.isChecked()
+        rtl = self._language != "en"
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if active:
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            gradient.setColorAt(0.0, _alpha(accent, 52))
+            gradient.setColorAt(1.0, _alpha(accent, 22))
+            painter.setBrush(gradient)
+            painter.setPen(QPen(_alpha(accent, 190), 1.0))
+        elif self._hover or self.hasFocus():
+            painter.setBrush(QColor(palette["chip"]))
+            painter.setPen(QPen(QColor(palette["borderstrong"]) if self.hasFocus()
+                                else QColor(palette["border"]), 1.0))
+        else:
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(palette["border"]), 1.0))
+        painter.drawRoundedRect(rect, RAIL_ITEM_RADIUS, RAIL_ITEM_RADIUS)
+
+        pad = 8.0
+        tile = float(RAIL_ICON_TILE)
+        tile_y = (self.height() - tile) / 2.0
+        tile_x = self.width() - pad - tile if rtl else pad
+        tile_rect = QRectF(tile_x, tile_y, tile, tile)
+        if active:
+            gradient = QLinearGradient(tile_rect.topLeft(), tile_rect.bottomRight())
+            gradient.setColorAt(0.0, accent.lighter(118))
+            gradient.setColorAt(1.0, accent.darker(112))
+            painter.setBrush(gradient)
+            painter.setPen(QPen(_alpha(QColor("#FFFFFF"), 70), 1.0))
+            glyph_color = QColor("#FFFFFF")
+        else:
+            painter.setBrush(QColor(palette["surface2"]))
+            painter.setPen(QPen(QColor(palette["border"]), 1.0))
+            glyph_color = accent
+        painter.drawRoundedRect(tile_rect, 11, 11)
+        glyph = float(RAIL_ICON_GLYPH)
+        draw_glyph(painter, desc.icon,
+                   QRectF(tile_rect.center().x() - glyph / 2,
+                          tile_rect.center().y() - glyph / 2, glyph, glyph),
+                   glyph_color)
+
+        # Trailing state: Auto switch / selected check / shortcut chevron.
+        trail_w = 40.0
+        trail_x = pad if rtl else self.width() - pad - trail_w
+        cy = self.height() / 2.0
+        if desc.role == "auto":
+            track = QRectF(trail_x + 2, cy - 10, 36, 20)
+            painter.setBrush(accent if self._auto_on else QColor(palette["surface2"]))
+            painter.setPen(QPen(_alpha(accent, 190) if self._auto_on
+                                else QColor(palette["border"]), 1.0))
+            painter.drawRoundedRect(track, 10, 10)
+            knob_x = track.x() + (track.width() - 16 if self._auto_on else 2)
+            if rtl:  # switch thumb mirrors with the layout
+                knob_x = track.x() + (2 if self._auto_on else track.width() - 16)
+            painter.setBrush(QColor("#FFFFFF"))
+            painter.setPen(Qt.NoPen)
+            painter.drawEllipse(QRectF(knob_x, cy - 7, 14, 14))
+        elif active:
+            disc = QRectF(trail_x + trail_w - 22, cy - 11, 22, 22)
+            if rtl:
+                disc.moveLeft(trail_x)
+            gradient = QLinearGradient(disc.topLeft(), disc.bottomRight())
+            gradient.setColorAt(0.0, accent.lighter(118))
+            gradient.setColorAt(1.0, accent.darker(112))
+            painter.setBrush(gradient)
+            painter.setPen(Qt.NoPen)
+            painter.drawEllipse(disc)
+            draw_glyph(painter, "check", disc.adjusted(4.5, 4.5, -4.5, -4.5),
+                       QColor("#FFFFFF"), stroke=2.4)
+        elif desc.role in ("shortcut", "pending"):
+            box = QRectF(trail_x + trail_w - 20, cy - 10, 20, 20)
+            if rtl:
+                box.moveLeft(trail_x)
+            draw_glyph(painter, "chevron-rtl" if rtl else "chevron-ltr", box,
+                       QColor(palette["muted"]), stroke=2.0)
+
+        text_left = pad if rtl else pad + tile + 10
+        text_right = self.width() - pad - tile - 10 if rtl else self.width() - pad - trail_w - 4
+        text_rect = QRectF(text_left, 0, max(10.0, text_right - text_left), self.height())
+        align = (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter
+        title = desc.title_fa if rtl else desc.title_en
+        sub = desc.sub_fa if rtl else desc.sub_en
+        title_font = _ui_font(10.5, 600, self._language)
+        sub_font = _ui_font(8.5, 400, self._language)
+        painter.setFont(title_font)
+        painter.setPen(QColor(palette["text"]))
+        elided = QFontMetrics(title_font).elidedText(title, Qt.ElideRight, int(text_rect.width()))
+        painter.drawText(QRectF(text_rect.x(), cy - 19, text_rect.width(), 19),
+                         align, elided)
+        painter.setFont(sub_font)
+        painter.setPen(QColor(palette["muted"]))
+        elided = QFontMetrics(sub_font).elidedText(sub, Qt.ElideRight, int(text_rect.width()))
+        painter.drawText(QRectF(text_rect.x(), cy + 1, text_rect.width(), 16),
+                         align, elided)
+        painter.end()
+
+
+class EngineRail(QFrame):
+    """Vertical Android-style engine rail (data-driven, see hooks above)."""
+
+    engine_selected = Signal(str)
+    auto_toggled = Signal(bool)
+    shortcut_selected = Signal(str)
+    pending_selected = Signal(str)
+
+    def __init__(self, language: str = "fa",
+                 descriptors: tuple[EngineDescriptor, ...] = ENGINE_RAIL_DESCRIPTORS,
+                 parent=None):
+        super().__init__(parent)
+        self.setObjectName("engineRailCard")
+        self._language = language
+        self._selected_key = ""
+        self._auto_on = False
+        self.buttons: dict[str, EngineRailButton] = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*RAIL_CARD_MARGINS)
+        layout.setSpacing(RAIL_ITEM_GAP)
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 0, 4, 0)
+        header.setSpacing(8)
+        self._title = QLabel()
+        self._title.setObjectName("engineRailTitle")
+        self._subtitle = QLabel()
+        self._subtitle.setObjectName("engineRailSubtitle")
+        header.addWidget(self._title)
+        header.addWidget(self._subtitle, 1)
+        header_widget = QWidget()
+        header_widget.setFixedHeight(RAIL_HEADER_HEIGHT)
+        header_widget.setLayout(header)
+        layout.addWidget(header_widget)
+        for descriptor in descriptors:
+            button = EngineRailButton(descriptor, language)
+            button.clicked.connect(lambda _c=False, d=descriptor: self._clicked(d))
+            self.buttons[descriptor.key] = button
+            layout.addWidget(button)
+            if descriptor.role == "auto":
+                divider = QFrame()
+                divider.setObjectName("engineRailDivider")
+                divider.setFixedHeight(1)
+                self._divider = divider
+                layout.addWidget(divider)
+        self.set_language(language)
+        self.refresh_theme()
+
+    # -- public state ------------------------------------------------------
+    def selected_key(self) -> str:
+        return self._selected_key
+
+    def auto_on(self) -> bool:
+        return self._auto_on
+
+    def set_selected(self, key: str) -> None:
+        self._selected_key = key or ""
+        for button_key, button in self.buttons.items():
+            if button.descriptor.role != "auto":
+                button.setChecked(button_key == self._selected_key)
+
+    def set_auto(self, on: bool) -> None:
+        self._auto_on = bool(on)
+        for button in self.buttons.values():
+            if button.descriptor.role == "auto":
+                button.setChecked(self._auto_on)
+
+    def set_language(self, language: str) -> None:
+        self._language = language
+        rtl = language != "en"
+        self.setLayoutDirection(Qt.RightToLeft if rtl else Qt.LeftToRight)
+        self.setProperty("rtl", rtl)
+        self._title.setText("موتور اتصال" if rtl else "Connection engine")
+        self._subtitle.setText(
+            "خودکار، سریع‌ترین موتور را پیدا می‌کند" if rtl
+            else "Auto finds the fastest engine")
+        align = (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter
+        self._title.setAlignment(align)
+        self._subtitle.setAlignment(
+            (Qt.AlignLeft if rtl else Qt.AlignRight) | Qt.AlignVCenter)
+        for button in self.buttons.values():
+            button.set_language(language)
+        self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        palette = _theme.aurora_palette()
+        self._title.setStyleSheet(
+            f"color: {palette['text']}; font-size: 14px; font-weight: 700; background: transparent;")
+        self._subtitle.setStyleSheet(
+            f"color: {palette['muted']}; font-size: 11px; background: transparent;")
+        divider = getattr(self, "_divider", None)
+        if divider is not None:
+            divider.setStyleSheet(f"background: {palette['border']}; border: 0;")
+        for button in self.buttons.values():
+            button.update()
+        self.update()
+
+    def _clicked(self, descriptor: EngineDescriptor) -> None:
+        if descriptor.role == "auto":
+            self.set_auto(not self._auto_on)
+            self.auto_toggled.emit(self._auto_on)
+        elif descriptor.role == "shortcut":
+            self.shortcut_selected.emit(descriptor.key)
+        elif descriptor.role == "pending":
+            self.pending_selected.emit(descriptor.key)
+        else:
+            self.engine_selected.emit(descriptor.key)
+
+    def paintEvent(self, _event):
+        palette = _theme.aurora_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        gradient.setColorAt(0.0, QColor(palette["card_raised"]))
+        gradient.setColorAt(1.0, QColor(palette["card"]))
+        painter.setBrush(gradient)
+        painter.setPen(QPen(QColor(palette["border"]), 1.0))
+        painter.drawRoundedRect(rect, RAIL_CARD_RADIUS, RAIL_CARD_RADIUS)
+        painter.end()
+
+
+class _ChoiceRow(QPushButton):
+    """One painted row of a round-button popup (label + active check)."""
+
+    def __init__(self, value, label, glyph, current, language, parent=None):
+        super().__init__(parent)
+        self._value = value
+        self._label = label
+        self._glyph = glyph
+        self._current = current
+        self._language = language
+        self._hover = False
+        self.setObjectName("roundChoiceRow")
+        self.setFixedHeight(ROUND_POPUP_ROW_HEIGHT)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(label)
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event):
+        palette = _theme.aurora_palette()
+        accent = QColor(_theme.BRAND_ACCENT)
+        rtl = self._language != "en"
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self._current:
+            painter.setBrush(_alpha(accent, 40))
+            painter.setPen(QPen(_alpha(accent, 160), 1.0))
+            painter.drawRoundedRect(rect, 14, 14)
+        elif self._hover:
+            painter.setBrush(QColor(palette["chip"]))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 14, 14)
+        cy = self.height() / 2.0
+        badge_x = self.width() - 12 - 30 if rtl else 12
+        badge = QRectF(badge_x, cy - 15, 30, 30)
+        gradient = QLinearGradient(badge.topLeft(), badge.bottomRight())
+        gradient.setColorAt(0.0, accent.lighter(120))
+        gradient.setColorAt(1.0, accent.darker(115))
+        painter.setBrush(gradient if self._current else QColor(palette["surface2"]))
+        painter.setPen(QPen(QColor(palette["border"]), 1.0))
+        painter.drawEllipse(badge)
+        glyph_color = QColor("#FFFFFF") if self._current else accent
+        if self._glyph in ("fa", "en"):
+            painter.setFont(_ui_font(9.5, 700, self._language))
+            painter.setPen(glyph_color)
+            painter.drawText(badge, Qt.AlignCenter, "فا" if self._glyph == "fa" else "EN")
+        elif self._glyph:
+            draw_glyph(painter, self._glyph, badge.adjusted(6, 6, -6, -6), glyph_color)
+        if self._current:
+            disc_x = 12 if rtl else self.width() - 12 - 20
+            disc = QRectF(disc_x, cy - 10, 20, 20)
+            painter.setBrush(accent)
+            painter.setPen(Qt.NoPen)
+            painter.drawEllipse(disc)
+            draw_glyph(painter, "check", disc.adjusted(4, 4, -4, -4),
+                       QColor("#FFFFFF"), stroke=2.4)
+        text_left = 44 if rtl else 52
+        text_right = self.width() - 52 if rtl else self.width() - 44
+        painter.setFont(_ui_font(10.5, 600 if self._current else 500, self._language))
+        painter.setPen(QColor(palette["text"]))
+        painter.drawText(
+            QRectF(text_left, 0, max(10.0, text_right - text_left), self.height()),
+            (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter, self._label)
+        painter.end()
+
+
+class ChoicePopup(QFrame):
+    """Glass popup for the round FA/EN and theme buttons (Android 2.0.109)."""
+
+    def __init__(self, title_fa, title_en, options, current, language, on_choose,
+                 parent=None):
+        """options: [(value, label_fa, label_en, glyph_kind)]"""
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.setObjectName("roundChoicePopup")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setLayoutDirection(Qt.RightToLeft if language != "en" else Qt.LeftToRight)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 10)
+        layout.setSpacing(4)
+        title = QLabel(title_fa if language != "en" else title_en)
+        title.setObjectName("roundChoiceTitle")
+        title.setFixedHeight(26)
+        palette = _theme.aurora_palette()
+        title.setStyleSheet(
+            f"color: {palette['muted']}; font-size: 11px; font-weight: 700; background: transparent;")
+        layout.addWidget(title)
+        for value, label_fa, label_en, glyph in options:
+            row = _ChoiceRow(value, label_fa if language != "en" else label_en,
+                             glyph, value == current, language)
+            row.clicked.connect(lambda _c=False, v=value: self._choose(v, on_choose))
+            layout.addWidget(row)
+        self.setFixedWidth(ROUND_POPUP_WIDTH)
+        self.setFixedHeight(8 + 26 + 4 + len(options) * ROUND_POPUP_ROW_HEIGHT
+                            + max(0, len(options) - 1) * 4 + 10)
+
+    def _choose(self, value, on_choose):
+        self.close()
+        on_choose(value)
+
+    def popup_at(self, anchor: QWidget) -> None:
+        """Open beside ``anchor``: below it, or above when space runs out
+        (the sidebar footer sits at the window's bottom edge)."""
+        origin = anchor.mapToGlobal(QPoint(0, 0))
+        screen = anchor.screen()
+        area = screen.availableGeometry() if screen is not None else QRect(origin, QSize(1920, 1080))
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        x = origin.x() + anchor.width() - self.width() if rtl else origin.x()
+        x = max(area.x() + 8, min(x, area.x() + area.width() - self.width() - 8))
+        y = origin.y() + anchor.height() + 8
+        if y + self.height() > area.y() + area.height() - 8:
+            y = origin.y() - self.height() - 8
+        y = max(area.y() + 8, y)
+        self.move(x, y)
+        self.show()
+        self.raise_()
+
+    def paintEvent(self, _event):
+        palette = _theme.aurora_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        # Opaque-enough glass: a popup over other windows cannot rely on
+        # the app sheet, so paint the Orbital surface directly.
+        surface = QColor(palette["surface"])
+        surface.setAlpha(248)
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        gradient.setColorAt(0.0, surface.lighter(112))
+        gradient.setColorAt(1.0, surface)
+        painter.setBrush(gradient)
+        painter.setPen(QPen(QColor(palette["borderstrong"]), 1.0))
+        painter.drawRoundedRect(rect, 20, 20)
+        painter.end()
+
+
+class RoundChoiceButton(QPushButton):
+    """Circular gradient button (فا/EN or moon/sun) opening a ChoicePopup.
+
+    ``kind`` is "language" (state = "fa"/"en", shows the active language)
+    or "theme" (state = "dark"/"light"/"system", glyph follows the
+    effective mode). The owner wires ``clicked`` to build the popup.
+    """
+
+    def __init__(self, kind: str, state: str, language: str = "fa", parent=None):
+        super().__init__(parent)
+        self._kind = kind
+        self._state = state
+        self._language = language
+        self._hover = False
+        self.setObjectName("roundChoiceButton")
+        self.setProperty("roundKind", kind)
+        self.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def state(self) -> str:
+        return self._state
+
+    def set_state(self, state: str) -> None:
+        self._state = state
+        self.update()
+
+    def set_language(self, language: str) -> None:
+        self._language = language
+        self.update()
+
+    def refresh_theme(self) -> None:
+        self.update()
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        if self._kind == "language":
+            stops = ("#42A5F5", "#1565C0")
+        elif _theme.effective_mode() == "light":
+            stops = ("#FFB300", "#F57C00")       # sun
+        else:
+            stops = ("#5C6BC0", "#1565C0")       # moon
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        gradient.setColorAt(0.0, QColor(stops[0]))
+        gradient.setColorAt(1.0, QColor(stops[1]))
+        painter.setBrush(gradient)
+        painter.setPen(QPen(_alpha(QColor("#FFFFFF"), 110 if self._hover else 60), 1.0))
+        painter.drawEllipse(rect)
+        if self.hasFocus():
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(_theme.BRAND_ACCENT), 2.0))
+            painter.drawEllipse(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+        if self._kind == "language":
+            painter.setFont(_ui_font(11, 700, self._language))
+            painter.setPen(QColor("#FFFFFF"))
+            painter.drawText(rect, Qt.AlignCenter, "فا" if self._state != "en" else "EN")
+        else:
+            glyph = "sun" if _theme.effective_mode() == "light" else "moon"
+            box = rect.adjusted(10, 10, -10, -10)
+            draw_glyph(painter, glyph, box, QColor("#FFFFFF"), stroke=2.0)
+            if self._state == "system":
+                painter.setBrush(QColor("#FFFFFF"))
+                painter.setPen(Qt.NoPen)
+                painter.drawEllipse(QRectF(rect.center().x() - 2.5,
+                                           rect.bottom() - 7, 5, 5))
+        painter.end()
