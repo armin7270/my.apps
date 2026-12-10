@@ -266,6 +266,16 @@ private fun PowSettingsPanel() {
             homeText("Thorough", "دقیق"),
             homeText("Checks more addresses, takes longer.", "آی‌پی‌های بیشتری بررسی می‌شود و زمان بیشتری می‌برد."),
         ),
+        PowMenuChoice(
+            PowCoreConfig.SCAN_STEALTH,
+            homeText("Stealth", "مخفیانه"),
+            homeText("Slower, quieter scan for hostile networks (from Oblivion).", "اسکن آرام‌تر و کم‌سروصداتر برای شبکه‌های سخت‌گیر (از Oblivion)."),
+        ),
+        PowMenuChoice(
+            PowCoreConfig.SCAN_IRONCLAD,
+            homeText("Ironclad", "حداکثری"),
+            homeText("The longest, most persistent scan — for when nothing else connects (from Oblivion).", "طولانی‌ترین و پیگیرترین اسکن — برای وقتی هیچ روشی وصل نمی‌شود (از Oblivion)."),
+        ),
     )
     val exits = listOf(
         PowMenuChoice(

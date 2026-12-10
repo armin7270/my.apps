@@ -19,16 +19,22 @@ object PowCoreConfig {
     const val SCAN_TURBO = "turbo"
     const val SCAN_BALANCED = "balanced"
     const val SCAN_THOROUGH = "thorough"
+    // Ported from Oblivion (bepass-org/oblivion, MIT): its Aether core accepts two slower,
+    // quieter scan modes for hostile networks that the picker did not offer before.
+    const val SCAN_STEALTH = "stealth"
+    const val SCAN_IRONCLAD = "ironclad"
 
     /** MASQUE first: MCI advanced filtering drops UDP (WireGuard and classic WoW) before the handshake. */
     val OUTER_LADDER = listOf("masque", "gool", "wireguard")
-    val SCAN_MODES = listOf(SCAN_TURBO, SCAN_BALANCED, SCAN_THOROUGH)
+    val SCAN_MODES = listOf(SCAN_TURBO, SCAN_BALANCED, SCAN_THOROUGH, SCAN_STEALTH, SCAN_IRONCLAD)
 
     fun normalizeScanMode(raw: String?): String {
         val value = raw?.trim()?.lowercase().orEmpty()
         return when (value) {
             "fast", SCAN_TURBO -> SCAN_TURBO
             "deep", SCAN_THOROUGH -> SCAN_THOROUGH
+            SCAN_STEALTH -> SCAN_STEALTH
+            SCAN_IRONCLAD -> SCAN_IRONCLAD
             SCAN_BALANCED -> SCAN_BALANCED
             else -> SCAN_BALANCED
         }
@@ -168,6 +174,8 @@ object PowCoreConfig {
         val (masque, wireguard, gool) = when (scan) {
             SCAN_TURBO -> Triple(90_000L, 24_000L, 34_000L)
             SCAN_THOROUGH -> Triple(180_000L, 55_000L, 70_000L)
+            SCAN_STEALTH -> Triple(150_000L, 45_000L, 60_000L)
+            SCAN_IRONCLAD -> Triple(240_000L, 70_000L, 95_000L)
             else -> Triple(120_000L, 36_000L, 48_000L)
         }
         return when (protocol) {
