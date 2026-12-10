@@ -36,6 +36,9 @@ class BpbSettingsStore private constructor(context: Context) {
             .putString("sanction_dns", v.sanctionDns)
             .putString("sanction_categories", v.sanctionCategories.joinToString(","))
             .putString("sanction_custom_domains", v.sanctionCustomDomains.joinToString("\n"))
+            .putBoolean("block_ads", v.blockAds)
+            .putBoolean("block_malware", v.blockMalware)
+            .putBoolean("block_phishing", v.blockPhishing)
             .apply()
         mutable.value = v
         return v
@@ -73,6 +76,9 @@ class BpbSettingsStore private constructor(context: Context) {
                 .split('\n', ',', ';')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() },
+            blockAds = b("block_ads", d.blockAds),
+            blockMalware = b("block_malware", d.blockMalware),
+            blockPhishing = b("block_phishing", d.blockPhishing),
         ).validated()
     }
 

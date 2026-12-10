@@ -3,6 +3,7 @@ package com.tipstopnetwork.app.engine.serverless
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
 import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
@@ -222,6 +223,7 @@ internal class ServerlessConnectionCoordinator(private val service: VpnService) 
     }
 
     private fun writeConfig(s: AdvancedSettingsData) {
+        BlockLists.refresh(app)
         val iranDirect = NetworkGuardStore.get(app).snapshot().iranDirect
         val config = ServerlessXrayConfig.build(
             serverless = ServerlessSettingsStore.get(app).snapshot(),

@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.BpbRange
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
@@ -180,6 +184,68 @@ internal fun BpbSettingsPanel() {
                 if (s.sanctionEnabled) {
                     PowRowDivider()
                     BpbSanctionBody(s = s, accent = accent, save = ::save)
+                }
+            }
+
+            PowCard {
+                PowSwitchRow(
+                    icon = Icons.Outlined.Block,
+                    title = homeText("Block ads", "مسدودسازی تبلیغات"),
+                    subtitle = homeText(
+                        "Ad and tracker domains never load (category-ads-all).",
+                        "دامنه‌های تبلیغاتی و ردیاب‌ها اصلاً بارگذاری نمی‌شوند.",
+                    ),
+                    checked = s.blockAds,
+                    accent = accent,
+                    onCheckedChange = { v -> save { it.copy(blockAds = v) } },
+                )
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.BugReport,
+                    title = homeText("Block malware", "مسدودسازی بدافزار"),
+                    subtitle = homeText(
+                        "Known malware domains and IPs are refused.",
+                        "دامنه‌ها و آی‌پی‌های شناخته‌شدهٔ بدافزار رد می‌شوند.",
+                    ),
+                    checked = s.blockMalware,
+                    accent = accent,
+                    onCheckedChange = { v -> save { it.copy(blockMalware = v) } },
+                )
+                PowRowDivider()
+                PowSwitchRow(
+                    icon = Icons.Outlined.Shield,
+                    title = homeText("Block phishing", "مسدودسازی فیشینگ"),
+                    subtitle = homeText(
+                        "Scam and phishing domains and IPs are refused.",
+                        "دامنه‌ها و آی‌پی‌های کلاهبرداری و فیشینگ رد می‌شوند.",
+                    ),
+                    checked = s.blockPhishing,
+                    accent = accent,
+                    onCheckedChange = { v -> save { it.copy(blockPhishing = v) } },
+                )
+                if (s.blockEnabled) {
+                    // Resolve against the on-device geo data so a category the
+                    // bundled dat predates is explained here, not silently dead.
+                    val plan = remember(context, s.blockAds, s.blockMalware, s.blockPhishing) {
+                        BlockLists.refresh(context)
+                    }
+                    Column(
+                        modifier = Modifier.padding(horizontal = PowPad, vertical = 6.dp),
+                    ) {
+                        PowHint(
+                            if (plan.missing.isEmpty()) {
+                                homeText(
+                                    "Applies on the next connect, in every Xray-based engine. Iranian sites and sanction bypass keep priority.",
+                                    "از اتصال بعدی در همهٔ موتورهای مبتنی بر Xray اعمال می‌شود. سایت‌های ایرانی و دور زدن تحریم اولویت دارند.",
+                                )
+                            } else {
+                                homeText(
+                                    "Your geo data has no ${plan.missing.joinToString(", ")} list yet — update geo data in Settings, then reconnect.",
+                                    "داده‌های جغرافیایی شما هنوز فهرست ${plan.missing.joinToString("، ")} را ندارد — داده‌ها را در تنظیمات به‌روز کنید و دوباره وصل شوید.",
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }

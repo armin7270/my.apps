@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
@@ -259,6 +260,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     ): String {
         DomesticDirect.ensure(context)
         DomesticDirect.applyEnabled(NetworkGuardStore.get(context).snapshot().iranDirect)
+        BlockLists.refresh(context)
         stopMasks()
         val masks = if (exitSocksPort == null && settings.adaptiveClientHello && !VpnPauseStore.isPaused()) {
             startMasks(settings.ipv6)
@@ -345,7 +347,14 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         check(binary.isFile) { "Xray binary missing" }
         val config = File(context.filesDir, "xray-direct.json")
         val p = ProcessBuilder(binary.absolutePath, "run", "-config", config.absolutePath)
-            .directory(context.filesDir).redirectErrorStream(true).start()
+            .directory(context.filesDir).redirectErrorStream(true)
+            .also { pb ->
+                // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
+                // GeoAssets.ensure() extracted the dat files into filesDir.
+                // Without this the core looks next to libxray.so and dies.
+                pb.environment()["XRAY_LOCATION_ASSET"] = context.filesDir.absolutePath
+            }
+            .start()
         process = p
         Thread {
             runCatching { p.inputStream.bufferedReader().useLines { it.forEach { line -> AppLogRepository.info(LogSource.XRAY, line) } } }

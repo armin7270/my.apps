@@ -1,5 +1,7 @@
 package com.tipstopnetwork.app.engine.direct
 
+import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.vpn.AdaptiveDnsResolver
 
 import com.tipstopnetwork.app.mci.IranDirectRules
@@ -104,6 +106,9 @@ internal object DirectXrayConfig {
                 add("""{"type":"field","inboundTag":["dns-google"],"outboundTag":"$dnsOobTag"}""")
             }
             add("""{"type":"field","inboundTag":["dns-domestic","dns-fallback"],"outboundTag":"$TAG_PLAIN"}""")
+            // Block-list DNS queries go to blackhole; empty when block is off.
+            BpbXrayConfig.blockDnsRoutingRuleJson(BlockLists.snapshot())
+                .takeIf { it.isNotEmpty() }?.let(::add)
             if (paused) {
                 add("""{"type":"field","network":"tcp,udp","outboundTag":"$TAG_PLAIN"}""")
             }
@@ -119,6 +124,9 @@ internal object DirectXrayConfig {
                 add("""{"type":"field","network":"tcp","ip":[$irIps],"outboundTag":"$TAG_PLAIN"}""")
                 add("""{"type":"field","network":"udp","ip":[$irIps],"outboundTag":"$TAG_UDP"}""")
             }
+            // Block presets after whitelist/Iran-direct (priority); pause's
+            // catch-all above already matched, so pause stays all-direct.
+            addAll(BpbXrayConfig.blockRoutingRulesJson(BlockLists.snapshot(), ""))
             add("""{"type":"field","ip":["10.10.34.0/24"],"outboundTag":"block"}""")
             add("""{"type":"field","network":"tcp","ip":[$privateIps],"outboundTag":"$TAG_PLAIN"}""")
             add("""{"type":"field","network":"udp","ip":[$privateIps],"outboundTag":"$TAG_UDP"}""")
@@ -166,7 +174,14 @@ internal object DirectXrayConfig {
             """{"tag":"dns-unfiltered","address":"https+local://1.1.1.1/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-fallback","address":"${q(s.domesticDns)}","timeoutMs":1200,"unexpectedIPs":["10.10.34.0/24"]}""",
         )
-        val dnsServers = (youtubeDns + domestic + customDns + listOf(
+        // Block-list names fail at the DNS module; after domestic (Iran-direct
+        // priority), before the foreign resolvers. Trailing comma trimmed.
+        val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
+            .removeSuffix(",")
+            .takeIf { it.isNotEmpty() }
+            ?.let { listOf(it) }
+            ?: emptyList()
+        val dnsServers = (youtubeDns + domestic + blockDns + customDns + listOf(
             """{"tag":"dns-cloudflare","address":"https://cloudflare-dns.com/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-google","address":"https://dns.google/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-cloudflare","address":"https://mozilla.cloudflare-dns.com/dns-query","timeoutMs":1800}""",

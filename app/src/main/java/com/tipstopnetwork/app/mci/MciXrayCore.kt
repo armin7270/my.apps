@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
@@ -43,6 +44,8 @@ class MciXrayCore(
         bpbSettings: BpbSettings = BpbSettings.DEFAULT,
     ): XrayStartupTiming = lifecycleMutex.withLock {
         stopLocked()
+        // Before buildConfig: the builder reads the cached block plan.
+        BlockLists.refresh(context)
         startLocked(
             label = "${edge.role} route",
             configName = "xray-mci-${settings.socksPort}.json",
@@ -83,6 +86,7 @@ class MciXrayCore(
 
         DomesticDirect.ensure(context)
         DomesticDirect.applyEnabled(com.tipstopnetwork.app.settings.NetworkGuardStore.get(context).snapshot().iranDirect)
+        BlockLists.refresh(context)
         val configStarted = SystemClock.elapsedRealtime()
         val config = File(context.filesDir, configName).apply {
             writeText(configText, Charsets.UTF_8)
@@ -96,6 +100,12 @@ class MciXrayCore(
             config.absolutePath,
         ).directory(context.filesDir)
             .redirectErrorStream(true)
+            .also { pb ->
+                // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
+                // GeoAssets.ensure() extracted the dat files into filesDir.
+                // Without this the core looks next to libxray.so and dies.
+                pb.environment()["XRAY_LOCATION_ASSET"] = context.filesDir.absolutePath
+            }
             .start()
         val coreStartupMs = SystemClock.elapsedRealtime() - coreStarted
         process = started

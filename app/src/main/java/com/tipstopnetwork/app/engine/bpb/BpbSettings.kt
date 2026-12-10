@@ -93,7 +93,16 @@ data class BpbSettings(
     val sanctionDns: String = DEFAULT_SANCTION_DNS,
     val sanctionCategories: Set<String> = SanctionCategories.KEYS,
     val sanctionCustomDomains: List<String> = emptyList(),
+
+    // 4) Block presets (BPB-VPN routing "Block"): matching domains/IPs go to
+    //    the blackhole outbound and blocked names fail at the DNS module.
+    //    Categories resolve via BlockLists against the on-device geo data.
+    val blockAds: Boolean = false,
+    val blockMalware: Boolean = false,
+    val blockPhishing: Boolean = false,
 ) {
+    /** True when any block preset is switched on (category may still be missing). */
+    val blockEnabled: Boolean get() = blockAds || blockMalware || blockPhishing
     /** True only when sanction bypass would actually emit rules/DNS. */
     val sanctionActive: Boolean
         get() = sanctionEnabled &&

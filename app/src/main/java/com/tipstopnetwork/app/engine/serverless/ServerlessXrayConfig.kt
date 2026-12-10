@@ -1,5 +1,6 @@
 package com.tipstopnetwork.app.engine.serverless
 
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.mci.IranDirectRules
@@ -61,6 +62,9 @@ internal object ServerlessXrayConfig {
             add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","port":"53","outboundTag":"dns-out"}""")
             BpbXrayConfig.sanctionDnsRoutingRuleJson(sanctionSettings)
                 .takeIf { it.isNotEmpty() }?.let(::add)
+            // Block-list DNS queries go to blackhole; empty when block is off.
+            BpbXrayConfig.blockDnsRoutingRuleJson(BlockLists.snapshot())
+                .takeIf { it.isNotEmpty() }?.let(::add)
             if (paused) {
                 // Pause: everything (user traffic + Xray DNS module) goes plain direct.
                 add("""{"type":"field","inboundTag":["dns-query"],"outboundTag":"$TAG_DIRECT"}""")
@@ -76,6 +80,8 @@ internal object ServerlessXrayConfig {
                     add("""{"type":"field","inboundTag":["socks-in"],"domain":[${IranDirectRules.domainsJson()}],"outboundTag":"$TAG_DIRECT"}""")
                     add("""{"type":"field","inboundTag":["socks-in"],"ip":[${IranDirectRules.allDirectIpsJson()}],"outboundTag":"$TAG_DIRECT"}""")
                 }
+                // Block presets after whitelist/sanction/Iran-direct (priority).
+                addAll(BpbXrayConfig.blockRoutingRulesJson(BlockLists.snapshot(), """["socks-in"]"""))
                 if (s.ipv4Only) {
                     add("""{"type":"field","inboundTag":["socks-in"],"network":"tcp,udp","ip":["::/0"],"outboundTag":"block"}""")
                 }
@@ -118,10 +124,14 @@ internal object ServerlessXrayConfig {
             else -> ""
         }
         val sanctionDns = BpbXrayConfig.sanctionDnsServerJson(sanctionSettings)
+        // Block-list names fail at the DNS module; after local/sanction servers.
+        val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
         val dns =
-            """"dns":{"hosts":{$resolverHosts},"servers":[$localDns$sanctionDns$resolverServers],"queryStrategy":"${if (s.ipv4Only) "UseIPv4" else "UseIP"}","disableCache":false,"serveStale":${s.dnsServeStale},"tag":"dns-query"},"""
+            """"dns":{"hosts":{$resolverHosts},"servers":[$localDns$sanctionDns$blockDns$resolverServers],"queryStrategy":"${if (s.ipv4Only) "UseIPv4" else "UseIP"}","disableCache":false,"serveStale":${s.dnsServeStale},"tag":"dns-query"},"""
         val domainStrategy =
-            if (iranDirect || wlJson.isNotEmpty() || sanctionSettings.sanctionActive) {
+            if (iranDirect || wlJson.isNotEmpty() || sanctionSettings.sanctionActive ||
+                BlockLists.snapshot().isActive
+            ) {
                 "IPIfNonMatch"
             } else {
                 "AsIs"

@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.mci
 
 import com.tipstopnetwork.app.ai.AiRoutePlan
+import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.engine.bpb.BpbXrayConfig
 import com.tipstopnetwork.app.profiles.ProfileNetworks
@@ -100,6 +101,10 @@ internal object MciXrayConfigBuilder {
             // address); before the dns-query → proxy rule below. Empty when off.
             BpbXrayConfig.sanctionDnsRoutingRuleJson(bpbSettings)
                 .takeIf { it.isNotEmpty() }?.let(::add)
+            // Block-list DNS queries go to blackhole (never resolved); must
+            // exist whenever the dns-block server below is emitted. Empty when off.
+            BpbXrayConfig.blockDnsRoutingRuleJson(BlockLists.snapshot())
+                .takeIf { it.isNotEmpty() }?.let(::add)
             if (VpnPauseStore.isPaused()) {
                 // Pause: force EVERYTHING off the proxy (user TCP/UDP + Xray DNS module).
                 // dns-query must not stay on proxy or DoH still tunnels while "Paused".
@@ -122,6 +127,9 @@ internal object MciXrayConfigBuilder {
                     add("""{"type":"field","inboundTag":$dnsInbounds,"domain":[${IranDirectRules.domainsJson()}],"outboundTag":"direct"}""")
                     add("""{"type":"field","inboundTag":$dnsInbounds,"ip":[${IranDirectRules.allDirectIpsJson()}],"outboundTag":"direct"}""")
                 }
+                // Block presets (ads/malware/phishing) after whitelist, sanction
+                // and Iran-direct so those keep priority. Empty when off.
+                addAll(BpbXrayConfig.blockRoutingRulesJson(BlockLists.snapshot(), dnsInbounds))
             }
             if (s.ipv4Only) {
                 add("""{"type":"field","inboundTag":$acceptedInbounds,"network":"tcp","ip":["::/0"],"outboundTag":"block"}""")
@@ -187,7 +195,10 @@ internal object MciXrayConfigBuilder {
         }
         // Anti-sanction DNS for sanction domains only; empty (byte-identical) when off.
         val sanctionDns = BpbXrayConfig.sanctionDnsServerJson(bpbSettings)
-        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$sanctionDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":false,"tag":"dns-query"},"""
+        // Block-list names fail at the DNS module; after Iran/sanction servers
+        // (priority), before the resolvers. Empty (byte-identical) when off.
+        val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
+        val dns = """"dns":{"hosts":{$resolverHosts},"servers":[$dialDns$iranDns$sanctionDns$blockDns$resolverServers],"queryStrategy":"UseIPv4","disableCache":false,"serveStale":${s.dnsServeStale},"serveExpiredTTL":${if (s.dnsServeStale) DNS_STALE_CAP_SECONDS else 0},"enableParallelQuery":false,"tag":"dns-query"},"""
 
         val verbose = !runtimeOptions.quietLogging && (runtimeOptions.verboseLogging || debugLogging)
         val logLevel = if (verbose) "debug" else "warning"
@@ -199,7 +210,7 @@ internal object MciXrayConfigBuilder {
               $dns
               "inbounds":[$inbounds],
               "outbounds":[$outbounds],
-              "routing":{"domainStrategy":"${q(if (s.iranDirect || bpbSettings.sanctionActive || DirectDomainWhitelist.snapshotOrEmpty().isNotEmpty()) "IPIfNonMatch" else s.routingDomainStrategy)}","rules":[$routingRules]}
+              "routing":{"domainStrategy":"${q(if (s.iranDirect || bpbSettings.sanctionActive || BlockLists.snapshot().isActive || DirectDomainWhitelist.snapshotOrEmpty().isNotEmpty()) "IPIfNonMatch" else s.routingDomainStrategy)}","rules":[$routingRules]}
             }
         """.trimIndent()
     }

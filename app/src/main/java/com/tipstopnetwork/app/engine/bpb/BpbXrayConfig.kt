@@ -14,6 +14,9 @@ object BpbXrayConfig {
     /** Inbound tag Xray gives sanction DNS queries; routed direct (never via tunnel). */
     const val SANCTION_DNS_TAG = "dns-sanction"
 
+    /** Inbound tag Xray gives block-list DNS queries; routed to blackhole. */
+    const val BLOCK_DNS_TAG = "dns-block"
+
     /**
      * `"finalmask":{"tcp":[{"type":"fragment",…}]}` with ranged lengths/delays,
      * or empty when ranged fragmentation is off. [edgeMaxSplit] is the edge's own
@@ -117,6 +120,57 @@ object BpbXrayConfig {
         val domains = sanctionDomainsJson(s)
         if (domains.isEmpty()) return ""
         return """{"tag":"$SANCTION_DNS_TAG","address":"${q(s.sanctionDns)}","domains":[$domains],"timeoutMs":3000,"skipFallback":true,"finalQuery":true},"""
+    }
+
+    /**
+     * Block routing rules (domain rule + IP rule) sending preset matches to
+     * the `block` blackhole outbound every engine config already carries.
+     * Empty when the plan is inactive. Callers place these AFTER whitelist /
+     * sanction / Iran-direct rules so those keep priority and Iranian sites
+     * are never swallowed. [inboundTagJson] e.g. `["socks-in","tun-in"]`,
+     * or empty for no inbound restriction (Direct's rule style).
+     */
+    fun blockRoutingRulesJson(plan: BlockPlan, inboundTagJson: String): List<String> {
+        if (!plan.isActive) return emptyList()
+        val inbound = if (inboundTagJson.isEmpty()) {
+            ""
+        } else {
+            """"inboundTag":$inboundTagJson,"""
+        }
+        return buildList {
+            if (plan.domainEntries.isNotEmpty()) {
+                val domains = plan.domainEntries.joinToString(",") { "\"${q(it)}\"" }
+                add("""{"type":"field",$inbound"domain":[$domains],"outboundTag":"block"}""")
+            }
+            if (plan.ipEntries.isNotEmpty()) {
+                val ips = plan.ipEntries.joinToString(",") { "\"${q(it)}\"" }
+                add("""{"type":"field",$inbound"ip":[$ips],"outboundTag":"block"}""")
+            }
+        }
+    }
+
+    /**
+     * Routing rule sending the block DNS server's own queries to blackhole,
+     * so blocked names fail at resolution instead of leaking to a resolver.
+     * Must exist whenever [blockDnsServerJson] is emitted. Empty when inactive.
+     */
+    fun blockDnsRoutingRuleJson(plan: BlockPlan): String {
+        if (plan.domainEntries.isEmpty()) return ""
+        return """{"type":"field","inboundTag":["$BLOCK_DNS_TAG"],"outboundTag":"block"}"""
+    }
+
+    /**
+     * DNS-module server entry matching blocked domains, with a trailing
+     * comma ready to splice after the Iran-direct/sanction servers and
+     * before the normal resolvers (those keep priority). The address is
+     * never dialed: [blockDnsRoutingRuleJson] blackholes its queries, and
+     * skipFallback keeps a blocked name from falling through to real
+     * resolvers. Empty when inactive.
+     */
+    fun blockDnsServerJson(plan: BlockPlan): String {
+        if (plan.domainEntries.isEmpty()) return ""
+        val domains = plan.domainEntries.joinToString(",") { "\"${q(it)}\"" }
+        return """{"tag":"$BLOCK_DNS_TAG","address":"1.1.1.1","domains":[$domains],"timeoutMs":1000,"skipFallback":true,"finalQuery":true},"""
     }
 
     private fun q(value: String): String = value
