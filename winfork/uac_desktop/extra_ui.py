@@ -380,6 +380,13 @@ class ExtraEnginesPage(QWidget):
             self._cards[ENGINE_GEPH].status.setText(
                 self.tr("حساب رایگان ساخته و ذخیره شد.", "Free account created and saved."))
         elif action == "geph_exits" and isinstance(payload, list):
+            try:
+                STORE.section(ENGINE_GEPH)["exit_countries"] = sorted(
+                    {str(code).strip().upper() for code, _label in payload
+                     if str(code).strip()})
+                STORE.save()
+            except Exception:
+                pass
             current = self.geph_country.currentText()
             self.geph_country.clear()
             self.geph_country.addItem(self.tr("خودکار", "Auto"), "")

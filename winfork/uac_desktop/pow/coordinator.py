@@ -2016,13 +2016,34 @@ class PowCoordinator:
         # (strategy, region, bias, fallback seconds). The real wait is the
         # EstablishTunnelTimeoutSeconds of the config built for that attempt
         # plus the mobile margin (see psiphon_wait_seconds).
+        strict = bool(getattr(settings, "strict_exit_country", False)
+                      and explicit)
+        if strict:
+            from ..auto_mode import PSIPHON_EGRESS_COUNTRIES
+            if explicit not in PSIPHON_EGRESS_COUNTRIES:
+                # Fast-fail: Psiphon has no exit there (e.g. TR/AE).
+                self._emit_log(
+                    f"Psiphon has no {explicit} exit; strict lock fails fast")
+                if not retune:
+                    status.update(PowPhase.FAILED, 0,
+                                  f"Psiphon has no {explicit} exit")
+                raise PowEngineError(f"Psiphon has no {explicit} exit")
+            self._emit_log(
+                f"Psiphon strict region lock {explicit}: "
+                "no any-country fallback")
         attempts: list[tuple] = []
         if explicit:
             attempts.append((ordered[0], explicit, False, REGION_PHASE_TIMEOUT_SECONDS))
         elif bias_region:
             attempts.append((ordered[0], bias_region, True, NEARBY_PHASE_TIMEOUT_SECONDS))
-        for strategy in ordered:
-            attempts.append((strategy, "", False, strategy.timeout_seconds))
+        if strict:
+            # Every strategy stays pinned to the locked region.
+            for strategy in ordered[1:]:
+                attempts.append((strategy, explicit, False,
+                                 strategy.timeout_seconds))
+        else:
+            for strategy in ordered:
+                attempts.append((strategy, "", False, strategy.timeout_seconds))
 
         deadline = time.monotonic() + _INNER_RETUNE_TIMEOUT_S if retune else None
         for strategy, preferred, bias, fallback in attempts:

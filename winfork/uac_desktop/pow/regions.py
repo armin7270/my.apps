@@ -5,11 +5,12 @@ from __future__ import annotations
 AUTOMATIC = ""
 
 BUNDLED = {
-    "AT": "Austria", "AU": "Australia", "BE": "Belgium", "CA": "Canada",
+    "AT": "Austria", "AU": "Australia", "BE": "Belgium", "BR": "Brazil",
+    "CA": "Canada",
     "CH": "Switzerland", "CZ": "Czechia", "DE": "Germany", "DK": "Denmark",
     "ES": "Spain", "FI": "Finland", "FR": "France", "GB": "United Kingdom",
     "ID": "Indonesia", "IE": "Ireland", "IN": "India", "IT": "Italy",
-    "JP": "Japan", "NL": "Netherlands", "NO": "Norway", "PL": "Poland",
+    "JP": "Japan", "KR": "South Korea", "NL": "Netherlands", "NO": "Norway", "PL": "Poland",
     "RO": "Romania", "RS": "Serbia", "SE": "Sweden", "SG": "Singapore",
     "US": "United States",
 }
@@ -17,7 +18,7 @@ EXTRA_NAMES = {
     "AE": "United Arab Emirates", "AR": "Argentina", "BG": "Bulgaria",
     "BR": "Brazil", "CL": "Chile", "EE": "Estonia", "GR": "Greece",
     "HK": "Hong Kong", "HU": "Hungary", "IL": "Israel", "IS": "Iceland",
-    "KR": "South Korea", "LT": "Lithuania", "LV": "Latvia", "MD": "Moldova",
+    "LT": "Lithuania", "LV": "Latvia", "MD": "Moldova",
     "MX": "Mexico", "MY": "Malaysia", "NZ": "New Zealand", "PT": "Portugal",
     "SK": "Slovakia", "TR": "Türkiye", "TW": "Taiwan", "UA": "Ukraine",
 }

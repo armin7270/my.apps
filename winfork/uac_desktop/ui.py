@@ -6276,6 +6276,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 if page is not None:
                     page._save_card_settings(engine)
                     page._active = engine
+            elif action == "auto_subtitle":
+                from .auto_mode import engine_label as _el
+                name = _el(engine, self.language)
+                if request.get("state") == "probing":
+                    self._bind_text(
+                        self.connection_hint,
+                        f"در حال سنجش {name}…", f"Probing {name}…")
+                else:
+                    self._bind_text(
+                        self.connection_hint,
+                        f"در حال اتصال با {name}…",
+                        f"Connecting via {name}…")
             elif action == "clear_extra":
                 page = getattr(self, "extra_engines_page", None)
                 if page is not None and page._active == engine:
@@ -6323,7 +6335,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             if profile is None:
                 self.bridge.log.emit(
                     f"[auto] xray: no profile for lock {lock}; skipped")
-                return None
+                from .auto_mode import ProbeSkip
+                raise ProbeSkip("no_config")
         if profile is None:
             return None
         binary = BIN / ("xray.exe" if _os.name == "nt" else "xray")
@@ -6480,6 +6493,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 from .pow.config import EXIT_CHAIN, EXIT_PSIPHON
                 settings = _replace(
                     settings, exit_country_code=lock.lower(),
+                    strict_exit_country=True,
                     exit_mode=(EXIT_PSIPHON
                                if settings.exit_mode == EXIT_PSIPHON
                                else EXIT_CHAIN)).validated()
@@ -6615,6 +6629,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
         engine's own verified-Connected state is reached, raises on
         failure/timeout. Runs on the race thread."""
         import time as _time
+        if timeout_s is None and str(lock or "").strip():
+            timeout_s = 45.0  # locked connect must not hang the race
         if engine in ("geph", "panel", "ssh", "tor"):
             page = getattr(self, "extra_engines_page", None)
             if page is None:
@@ -6686,6 +6702,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 original = store.snapshot()
                 store.save(_replace(
                     original, exit_country_code=lock.lower(),
+                    strict_exit_country=True,
                     exit_mode=(EXIT_PSIPHON
                                if original.exit_mode == EXIT_PSIPHON
                                else EXIT_CHAIN)).validated())
@@ -6765,6 +6782,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
         import threading as _threading
         from .auto_mode import AutoRacer, get_store
         store = get_store()
+        cleared = store.pop_cleared_lock_notice()
+        if cleared:
+            from .auto_mode import country_label as _cl
+            self.show_toast(self.tr(
+                f"قفل قبلی ({_cl(cleared, 'fa')}) پاک شد؛ هیچ موتوری خروجی آن کشور را ندارد",
+                f"Previous lock ({_cl(cleared, 'en')}) cleared; no engine exits there"),
+                "warning")
         previous = getattr(self, "engine_mode", ENGINE_XRAY)
         if previous not in ("xray", "pow", "direct"):
             previous = store.last_real_engine or ENGINE_XRAY
@@ -6776,6 +6800,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
         def on_step(step):
             label = step.label(self.language)
             self.bridge.activity.emit(label, "running", True)
+            if step.state in ("probing", "memory", "winner", "fallback"):
+                # Hero subtitle names the engine being probed/connected,
+                # never the previous/fallback engine.
+                from .auto_mode import engine_label as _el
+                self.bridge.auto_gui_request.emit(
+                    {"action": "auto_subtitle", "engine": step.engine,
+                     "state": step.state, "done": None})
             self.bridge.log.emit(f"[auto] {step.engine} {step.state}"
                                  + (f" {step.ping_ms}ms" if step.ping_ms else "")
                                  + (f" exit={step.exit_country}"

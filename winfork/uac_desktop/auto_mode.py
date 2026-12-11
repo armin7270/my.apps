@@ -76,6 +76,14 @@ PROBE_TIMEOUTS = {
     "xray": 30.0, "geph": 20.0, "direct": 45.0, "panel": 25.0,
     "ssh": 25.0, "pow": 45.0, "tor": 60.0,
 }
+#: Tighter probe budgets under a country lock: a locked race must fail
+#: fast and honestly instead of hanging minutes per engine (Android fix).
+LOCK_PROBE_TIMEOUTS = {
+    "xray": 15.0, "geph": 15.0, "direct": 20.0, "panel": 15.0,
+    "ssh": 15.0, "pow": 25.0, "tor": 25.0,
+}
+#: Overall locked-race probe deadline (seconds, memory/cache excluded).
+LOCK_RACE_DEADLINE_S = 90.0
 EARLY_EXIT_PING_MS = 150
 WINNER_TTL_SECONDS = 6 * 60 * 60  # a network's winner is trusted 6 hours
 
@@ -178,6 +186,100 @@ COUNTRIES: tuple[tuple[str, str, str], ...] = (
     ("KZ", "Kazakhstan", "قزاقستان"), ("MD", "Moldova", "مولداوی"),
 )
 _COUNTRY_BY_CODE = {code: (en, fa) for code, en, fa in COUNTRIES}
+
+#: Psiphon egress regions actually offered (AvailableEgressRegions from
+#: the live log, 2026-12-11). TR/AE are NOT Psiphon exits — offering them
+#: as lock countries made Auto hang and then fail (Armin's bug report).
+PSIPHON_EGRESS_COUNTRIES = frozenset(
+    "AT AU BE BR CA CH CZ DE DK ES FI FR GB ID IE IN IT JP KR LT NL NO "
+    "PL RO RS SE SG US".split())
+#: Conservative Tor exit countries: only countries with a substantial,
+#: stable Tor exit population (ExitNodes={cc} StrictNodes must have a
+#: real chance). TR/AE deliberately absent.
+TOR_EXIT_COUNTRIES = frozenset(
+    "AT BE BG CA CH CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LT LU LV "
+    "NL NO PL PT RO SE SI SK UA US".split())
+
+
+def geph_cached_exit_countries() -> frozenset:
+    """Geph exit countries cached from the last broker net_status fetch
+    (extra-engines.json ``geph.exit_countries``); empty when unknown."""
+    try:
+        raw = json.loads(
+            (DATA_DIR / "extra-engines.json").read_text(encoding="utf-8"))
+        codes = raw.get("geph", {}).get("exit_countries", [])
+        return frozenset(c for c in (normalize_lock(str(x)) for x in codes)
+                         if c)
+    except Exception:
+        return frozenset()
+
+
+def supported_lock_codes(geph_cached=None) -> frozenset:
+    """Lock countries at least one engine can really exit from:
+    Psiphon egress + conservative Tor exits + cached Geph exits."""
+    cached = (geph_cached_exit_countries() if geph_cached is None
+              else frozenset(normalize_lock(c) for c in geph_cached))
+    return PSIPHON_EGRESS_COUNTRIES | TOR_EXIT_COUNTRIES | cached
+
+
+def is_supported_lock(code: str, geph_cached=None) -> bool:
+    key = normalize_lock(code)
+    return bool(key) and key in supported_lock_codes(geph_cached)
+
+
+def supported_countries(geph_cached=None) -> tuple[tuple[str, str, str], ...]:
+    """Picker catalogue: only supported lock countries (recommended
+    order first, then the rest of the catalogue order)."""
+    codes = supported_lock_codes(geph_cached)
+    return tuple(entry for entry in COUNTRIES if entry[0] in codes)
+
+
+def engine_lock_support(engine: str, lock: str, geph_cached=None):
+    """True/False when known whether ``engine`` can exit ``lock``;
+    None when config-dependent (Xray/Panel/SSH) or unknown (Geph with
+    no cached exit list yet). False = fast-fail, never probe."""
+    key = normalize_lock(lock)
+    if not key:
+        return True
+    if engine in ("pow", "direct"):  # both exit via Psiphon under a lock
+        return key in PSIPHON_EGRESS_COUNTRIES
+    if engine == "tor":
+        return key in TOR_EXIT_COUNTRIES
+    if engine == "geph":
+        cached = (geph_cached_exit_countries() if geph_cached is None
+                  else frozenset(normalize_lock(c) for c in geph_cached))
+        return (key in cached) if cached else None
+    return None
+
+
+#: Per-engine lock-failure reasons (FA, EN) for the honest error.
+LOCK_REASON_TEXT = {
+    "unsupported_country": ("خروجی این کشور را ندارد",
+                            "has no exit in this country"),
+    "not_configured": ("تنظیم نشده است", "is not configured"),
+    "no_config": ("کانفیگی برای این کشور ندارد",
+                  "has no config for this country"),
+    "no_probe": ("در دسترس نیست", "is unavailable"),
+    "timeout": ("در مهلتش پاسخ نداد", "did not answer in time"),
+    "deadline": ("مهلت کلی مسابقه تمام شد", "race deadline reached"),
+    "wrong_exit": ("خروجی واقعی‌اش کشور دیگری بود",
+                   "its verified exit was another country"),
+    "connect_failed": ("وصل نشد", "failed to connect"),
+    "failed": ("پاسخ نداد", "did not answer"),
+}
+
+
+def lock_reason_text(reason: str, language: str = "fa") -> str:
+    fa, en = LOCK_REASON_TEXT.get(reason, LOCK_REASON_TEXT["failed"])
+    return en if language == "en" else fa
+
+
+class ProbeSkip(Exception):
+    """Probe fast-fail with a machine-readable lock reason."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
 
 
 def country_flag(code: str) -> str:
@@ -326,6 +428,22 @@ class AutoStore:
             pass
         if not isinstance(self._data.get("winners"), dict):
             self._data["winners"] = {}
+        # A stored lock no engine can exit (e.g. TR/AE from the old
+        # picker) is cleared once, with a notice for the UI to show.
+        self._cleared_unsupported_lock = ""
+        stored_lock = normalize_lock(str(self._data.get("locked_country")
+                                         or ""))
+        if stored_lock and not is_supported_lock(stored_lock):
+            self._data["locked_country"] = ""
+            self._cleared_unsupported_lock = stored_lock
+            self._save_locked()
+
+    def pop_cleared_lock_notice(self) -> str:
+        """Unsupported stored lock cleared at load ('' = none); the UI
+        shows it once so the user knows why their lock vanished."""
+        code = self._cleared_unsupported_lock
+        self._cleared_unsupported_lock = ""
+        return code
 
     def _save_locked(self) -> None:
         try:
@@ -366,10 +484,20 @@ class AutoStore:
     def locked_country(self) -> str:
         return normalize_lock(str(self._data.get("locked_country") or ""))
 
-    def set_locked_country(self, code: str) -> None:
+    def set_locked_country(self, code: str) -> bool:
+        """Store a lock; unsupported countries are refused (stored as
+        no lock) so a hang-then-fail lock can never be saved again."""
+        key = normalize_lock(code)
+        if key and not is_supported_lock(key):
+            key = ""
+            with self._lock:
+                self._data["locked_country"] = ""
+                self._save_locked()
+            return False
         with self._lock:
-            self._data["locked_country"] = normalize_lock(code)
+            self._data["locked_country"] = key
             self._save_locked()
+        return True
 
     @staticmethod
     def _winner_key(network_key: str, lock: str) -> str:
@@ -714,6 +842,13 @@ class EngineProbe:
     def budget(self) -> float:
         return self.timeout if self.timeout else PROBE_TIMEOUTS.get(self.engine, 30.0)
 
+    def budget_for(self, lock: str = "") -> float:
+        """Probe budget, tightened under a country lock."""
+        base = self.budget
+        if normalize_lock(lock):
+            return min(base, LOCK_PROBE_TIMEOUTS.get(self.engine, base))
+        return base
+
 
 def _ssh_probe() -> EngineProbe | None:
     # Lazy like Geph/Tor: ssh_engine pulls in extra.common -> engine.py
@@ -928,15 +1063,24 @@ class AutoRaceError(RuntimeError):
 class AutoCountryLockError(AutoRaceError):
     """No engine could verify the locked exit country (bilingual)."""
 
-    def __init__(self, lock: str) -> None:
+    def __init__(self, lock: str, reasons: dict | None = None) -> None:
         self.lock = normalize_lock(lock)
+        self.reasons = dict(reasons or {})
         fa = country_name(self.lock, "fa")
         en = country_name(self.lock, "en")
+        fa_lines = "؛ ".join(
+            f"{engine_label(e, 'fa')}: {lock_reason_text(r, 'fa')}"
+            for e, r in self.reasons.items() if e in ENGINE_ORDER)
+        en_lines = "; ".join(
+            f"{engine_label(e, 'en')}: {lock_reason_text(r, 'en')}"
+            for e, r in self.reasons.items() if e in ENGINE_ORDER)
         super().__init__(
             f"هیچ موتوری نتوانست با خروجی {fa} ({self.lock}) وصل شود؛ "
-            f"برای امنیت به کشور دیگری وصل نشدیم. / "
+            f"برای امنیت به کشور دیگری وصل نشدیم."
+            + (f" ({fa_lines})" if fa_lines else "") + " / "
             f"No engine could connect with a {en} ({self.lock}) exit; "
-            f"not connected to another country.")
+            f"not connected to another country."
+            + (f" ({en_lines})" if en_lines else ""))
 
 
 class AutoRacer:
@@ -992,39 +1136,68 @@ class AutoRacer:
         except Exception:
             pass
 
-    def _probe_one(self, probe: EngineProbe) -> ProbeOutcome | None:
-        """Run one probe with its budget; a hung probe thread is abandoned
-        (daemon) and cleanup() is invoked so the next probe starts clean.
-        Under a country lock an outcome whose verified exit is not the
-        locked country (including unverifiable) is a failed probe."""
-        result: dict[str, ProbeOutcome | None] = {}
+    def _probe_one(self, probe: EngineProbe,
+                   deadline: float | None = None):
+        """Run one probe; returns (outcome, reason).
+
+        Budget is tightened under a lock and capped by the overall race
+        deadline. The join runs in slices so a user disconnect cancels
+        promptly (<1 s) instead of waiting out a hung Tor/PoW probe; a
+        hung probe thread is abandoned (daemon) and cleanup() invoked.
+        Under a lock a verified exit that is not the locked country
+        (including unverifiable) is a failed probe (``wrong_exit``)."""
+        budget = probe.budget_for(self._lock)
+        if deadline is not None:
+            budget = min(budget, deadline - time.monotonic())
+            if budget <= 0.02:
+                return None, "deadline"
+        result: dict = {}
 
         def work() -> None:
             try:
-                outcome = normalize_outcome(probe.probe(probe.budget, self._lock))
+                outcome = normalize_outcome(probe.probe(budget, self._lock))
                 if outcome is not None and self._lock \
                         and outcome.exit_country != self._lock:
                     self._log(
                         f"[auto] probe {probe.engine} exit="
                         f"{outcome.exit_country or 'unknown'} != lock "
                         f"{self._lock}; rejected")
-                    outcome = None
+                    result["outcome"] = None
+                    result["reason"] = "wrong_exit"
+                    return
                 result["outcome"] = outcome
+                result["reason"] = "" if outcome else "failed"
+            except ProbeSkip as skip:
+                result["outcome"] = None
+                result["reason"] = skip.reason
             except Exception:
                 result["outcome"] = None
+                result["reason"] = "failed"
 
         thread = threading.Thread(target=work, name=f"auto-probe-{probe.engine}",
                                   daemon=True)
         thread.start()
-        thread.join(timeout=probe.budget + 5.0)
-        if thread.is_alive():
-            self._log(f"[auto] probe {probe.engine} timed out; cleaning up")
-            try:
-                self._cleanup()
-            except Exception:
-                pass
-            return None
-        return result.get("outcome")
+        wait_until = time.monotonic() + budget + 5.0
+        while thread.is_alive():
+            if self._cancelled.is_set():
+                self._log(f"[auto] probe {probe.engine} cancelled; "
+                          f"cleaning up")
+                try:
+                    self._cleanup()
+                except Exception:
+                    pass
+                return None, "cancelled"
+            remaining = wait_until - time.monotonic()
+            if remaining <= 0:
+                self._log(f"[auto] probe {probe.engine} timed out; "
+                          f"cleaning up")
+                try:
+                    self._cleanup()
+                except Exception:
+                    pass
+                return None, "timeout"
+            thread.join(timeout=min(0.25, remaining))
+        return result.get("outcome"), result.get("reason", "failed")
 
     def _connect_checked(self, engine: str, *, strict: bool) -> str:
         """Connect one candidate; under a lock verify the real exit.
@@ -1175,24 +1348,55 @@ class AutoRacer:
 
         outcomes: dict[str, ProbeOutcome] = {}
         probed: dict[str, int | None] = {}
+        reasons: dict[str, str] = {}
+        self._lock_reasons = reasons
         early_winner: str | None = None
+        deadline = (time.monotonic() + LOCK_RACE_DEADLINE_S
+                    if self._lock else None)
         for engine in ENGINE_ORDER:
             if self._cancelled.is_set():
                 raise AutoRaceError("Auto race cancelled")
             probe = self._probes.get(engine)
-            if probe is None or (probe.is_configured is not None
-                                 and not _safe_configured(probe)):
+            if probe is None:
+                reasons[engine] = "no_probe"
+                probed[engine] = None
+                record(engine, "skipped")
+                self._step(engine, "skipped")
+                continue
+            if probe.is_configured is not None \
+                    and not _safe_configured(probe):
+                reasons[engine] = "not_configured"
+                probed[engine] = None
+                record(engine, "skipped")
+                self._step(engine, "skipped")
+                continue
+            if self._lock and engine_lock_support(engine, self._lock) is False:
+                # Fast-fail: this engine has no exit in the locked
+                # country (e.g. Psiphon/Tor have no TR) — never probe.
+                reasons[engine] = "unsupported_country"
+                probed[engine] = None
+                record(engine, "skipped")
+                self._step(engine, "skipped")
+                self._log(f"[auto] probe engine={engine} skipped: "
+                          f"no {self._lock} exit")
+                continue
+            if deadline is not None and time.monotonic() >= deadline:
+                reasons[engine] = "deadline"
                 probed[engine] = None
                 record(engine, "skipped")
                 self._step(engine, "skipped")
                 continue
             self._step(engine, "probing")
-            outcome = self._probe_one(probe)
+            outcome, reason = self._probe_one(probe, deadline)
+            if reason == "cancelled":
+                raise AutoRaceError("Auto race cancelled")
             probed[engine] = outcome.ping_ms if outcome else None
             if outcome is None:
+                reasons[engine] = reason or "failed"
                 record(engine, "failed")
                 self._step(engine, "failed")
-                self._log(f"[auto] probe engine={engine} failed")
+                self._log(f"[auto] probe engine={engine} failed "
+                          f"({reasons[engine]})")
                 continue
             outcomes[engine] = outcome
             record(engine, "done", outcome)
@@ -1223,14 +1427,15 @@ class AutoRacer:
             if not self._lock and self._previous \
                     and self._previous not in ranked:
                 candidates.append(self._previous)
-        elif self._previous:
+        elif self._previous and not self._lock:
             self._log(f"[auto] every probe failed; falling back to "
-                      f"{self._previous}"
-                      + (" (strict lock verification)" if self._lock else ""))
+                      f"{self._previous}")
             candidates = [self._previous]
         elif self._lock:
+            # Never an unprobed fallback under a lock (that was the
+            # SSH-labelled hang): fail fast with per-engine reasons.
             self._store.record_race(race_record, "", self._lock)
-            raise AutoCountryLockError(self._lock)
+            raise AutoCountryLockError(self._lock, reasons)
         else:
             raise AutoRaceError(
                 "Auto: every engine probe failed and no previous engine is saved")
@@ -1275,7 +1480,9 @@ class AutoRacer:
                               exit_country=country)
         self._store.record_race(race_record, "", self._lock)
         if self._lock:
-            raise AutoCountryLockError(self._lock) from last_error
+            for candidate in candidates[:2]:
+                reasons.setdefault(candidate, "connect_failed")
+            raise AutoCountryLockError(self._lock, reasons) from last_error
         raise AutoRaceError(
             f"Auto connect failed: {last_error}") from last_error
 
@@ -1289,6 +1496,11 @@ def _safe_configured(probe: EngineProbe) -> bool:
 
 __all__ = [
     "ENGINE_ORDER", "ENGINE_LABELS", "PROBE_TIMEOUTS", "COUNTRIES",
+    "LOCK_PROBE_TIMEOUTS", "LOCK_RACE_DEADLINE_S",
+    "PSIPHON_EGRESS_COUNTRIES", "TOR_EXIT_COUNTRIES",
+    "supported_lock_codes", "supported_countries", "is_supported_lock",
+    "engine_lock_support", "geph_cached_exit_countries",
+    "lock_reason_text", "ProbeSkip",
     "EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
     "MEMORY_TTL_SECONDS", "MEMORY_MAX_STRIKES", "MEMORY_TIMEOUTS",
     "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",

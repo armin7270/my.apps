@@ -310,6 +310,9 @@ def auto_bias_region(
 @dataclass
 class PowSettings:
     exit_country_code: str = ""
+    # Auto country lock: Psiphon must exit exactly here — never fall
+    # back to "any country" after the region phase.
+    strict_exit_country: bool = False
     outer_transport: str = OUTER_AUTO
     obfuscation_profile: str = "balanced"
     h2_fragmentation: bool = True
@@ -364,6 +367,7 @@ class PowSettings:
         exit_mode = _choice(self.exit_mode, EXIT_MODES, EXIT_CHAIN if self.chain_psiphon else EXIT_WARP)
         return PowSettings(
             exit_country_code=country,
+            strict_exit_country=bool(self.strict_exit_country) and bool(country),
             outer_transport=transport if (transport == OUTER_AUTO or transport in OUTER_LADDER) else OUTER_AUTO,
             obfuscation_profile=obfuscation if obfuscation in OBFUSCATION_PROFILES else "balanced",
             h2_fragmentation=bool(self.h2_fragmentation),

@@ -131,10 +131,19 @@ if _HAS_QT:
                                        "autoSection"))
             root.addWidget(self._label(
                 "اگر کشوری انتخاب کنی، Auto فقط موتوری را وصل می‌کند که خروجی واقعی‌اش "
-                "همان کشور باشد؛ اگر هیچ‌کدام نتوانند، به کشور دیگری وصل نمی‌شود.",
+                "همان کشور باشد؛ اگر هیچ‌کدام نتوانند، به کشور دیگری وصل نمی‌شود. "
+                "فقط کشورهایی در فهرست‌اند که سایفون، تور یا Geph واقعاً خروجی دارند "
+                "(مثلاً ترکیه و امارات خروجی سایفون/تور ندارند و در فهرست نیستند).",
                 "Pick a country and Auto only connects an engine whose real exit "
-                "is that country; if none can, it will not connect elsewhere.",
+                "is that country; if none can, it will not connect elsewhere. "
+                "Only countries Psiphon, Tor or Geph really exit from are listed "
+                "(e.g. Türkiye and the UAE have no Psiphon/Tor exit).",
                 "autoHint"))
+            self.lock_notice = QLabel()
+            self.lock_notice.setObjectName("autoStatus")
+            self.lock_notice.setWordWrap(True)
+            self.lock_notice.hide()
+            root.addWidget(self.lock_notice)
             self.lock_current = QLabel()
             self.lock_current.setObjectName("autoRaceRow")
             root.addWidget(self.lock_current)
@@ -217,6 +226,21 @@ if _HAS_QT:
             self.toggle.blockSignals(False)
             self.lock_search.setPlaceholderText(self.tr(
                 "جستجوی کشور…", "Search countries…"))
+            cleared = ""
+            pop = getattr(self._store, "pop_cleared_lock_notice", None)
+            if callable(pop):
+                try:
+                    cleared = pop()
+                except Exception:
+                    cleared = ""
+            if cleared:
+                self.lock_notice.setText(self.tr(
+                    f"قفل قبلی ({auto_mode.country_label(cleared, 'fa')}) پاک شد، "
+                    "چون هیچ موتوری خروجی آن کشور را ندارد؛ کشور دیگری انتخاب کن.",
+                    f"Your previous lock ({auto_mode.country_label(cleared, 'en')}) "
+                    "was cleared because no engine exits from that country; "
+                    "pick another one."))
+                self.lock_notice.show()
             lock = self._store.locked_country
             self.lock_current.setText(self.tr(
                 f"قفل فعلی: {auto_mode.country_label(lock, 'fa')}",
@@ -236,7 +260,7 @@ if _HAS_QT:
                 item = QListWidgetItem(any_label + (" ✓" if not lock else ""))
                 item.setData(Qt.UserRole, "")
                 self.lock_list.addItem(item)
-            for code, en, fa in auto_mode.COUNTRIES:
+            for code, en, fa in auto_mode.supported_countries():
                 label = (f"{auto_mode.country_flag(code)} "
                          f"{fa if self._language != 'en' else en} ({code})")
                 if query and query not in label.lower() \
