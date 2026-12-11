@@ -49,6 +49,7 @@ async function initPanel(settings, tgSettings, subscriptions, clients) {
                 throw new Error(`status ${status} - ${message}`);
             }
 
+            applyPanelRole(body.role);
             settings = body.proxySettings;
             tgSettings = body.telegramSettings;
             subscriptions = body.subscriptions;
@@ -1236,4 +1237,175 @@ function renderClients(clients) {
 
         clientsContainer.appendChild(row);
     });
+}
+/* --- Users + Managers (v0.6-v0.8) --- */
+let ttnRole = 'owner';
+async function ttnApi(path, method, data) {
+    const res = await fetch(`./panel/${path}`, {
+        method: method || 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: data ? { 'Content-Type': 'application/json' } : undefined,
+        body: data ? JSON.stringify(data) : undefined
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!json.success) throw new Error(json.message || `status ${res.status}`);
+    return json.body;
+}
+function fmtGB(bytes) {
+    if (!bytes) return '0 GB';
+    const gb = bytes / (1024 * 1024 * 1024);
+    return (gb >= 0.1 ? gb.toFixed(2) : (bytes / (1024 * 1024)).toFixed(1) + ' MB').replace(/\.?0+ GB$/, ' GB');
+}
+function userSubUrl(user, type, core) {
+    const url = new URL(`./sub/${type || 'raw'}`, window.location.href);
+    url.searchParams.set('app', core || 'xray');
+    url.searchParams.set('u', user.subToken);
+    url.hash = `💦 TipsTopNetwork ${user.name}`;
+    return url.href;
+}
+async function loadPanelUsers() {
+    const list = document.getElementById('users-list');
+    if (!list) return;
+    try {
+        const { users } = await ttnApi('users');
+        renderPanelUsers(users || []);
+    } catch (error) {
+        console.error('Users load error:', error);
+        list.innerHTML = '';
+        list.appendChild(elm('div', { className: 'ttn-empty', textContent: 'No users yet' }));
+    }
+}
+function renderPanelUsers(users) {
+    const list = document.getElementById('users-list');
+    list.innerHTML = '';
+    if (!users.length) {
+        list.appendChild(elm('div', { className: 'ttn-empty', textContent: 'No users yet' }));
+        return;
+    }
+    const now = Date.now();
+    users.forEach(user => {
+        const expired = user.expiresAt && user.expiresAt <= now;
+        const quotaDone = user.quotaBytes && user.usedBytes >= user.quotaBytes;
+        const badge = !user.enabled ? ['Disabled', 'warn']
+            : expired ? ['Expired', 'bad']
+            : quotaDone ? ['Quota finished', 'bad'] : ['Active', 'ok'];
+        const daysLeft = user.expiresAt ? Math.ceil((user.expiresAt - now) / 86400000) : null;
+        const card = elm('div', { className: 'ttn-card' });
+        const head = elm('div', { className: 'ttn-card-head' }, [
+            elm('span', { className: 'ttn-card-name', textContent: user.name }),
+            elm('span', { className: `ttn-badge ${badge[1]}`, textContent: badge[0] })
+        ]);
+        const meta = elm('div', { className: 'ttn-meta' });
+        meta.appendChild(elm('span', {
+            textContent: user.expiresAt
+                ? `${new Date(user.expiresAt).toLocaleDateString()} · ${Math.max(0, daysLeft)} days left`
+                : 'Unlimited'
+        }));
+        meta.appendChild(elm('span', {
+            textContent: user.quotaBytes
+                ? `${fmtGB(user.usedBytes)} / ${fmtGB(user.quotaBytes)}`
+                : `${fmtGB(user.usedBytes)} · Unlimited`
+        }));
+        if (user.note) meta.appendChild(elm('span', { textContent: user.note }));
+        card.append(head, meta);
+        if (user.quotaBytes) {
+            const pct = Math.min(100, user.usedBytes / user.quotaBytes * 100);
+            const fill = elm('div', { className: 'ttn-fill' + (pct > 80 ? ' high' : '') });
+            fill.style.width = pct + '%';
+            card.appendChild(elm('div', { className: 'ttn-track' }, fill));
+        }
+        const actions = elm('div', { className: 'ttn-actions' });
+        const mkBtn = (label, fn) => elm('button', { type: 'button', className: 'button', textContent: label, onclick: fn });
+        actions.append(
+            mkBtn('Copy link', () => copyToClipboard(userSubUrl(user))),
+            mkBtn('QR', () => showQRCode(userSubUrl(user))),
+            mkBtn('Renew +30 days', async () => { await ttnApi(`users/${user.id}`, 'PUT', { renewDays: 30 }); loadPanelUsers(); }),
+            mkBtn(user.enabled ? 'Disable' : 'Enable', async () => { await ttnApi(`users/${user.id}`, 'PUT', { enabled: !user.enabled }); loadPanelUsers(); }),
+            mkBtn('Reset usage', async () => { await ttnApi(`users/${user.id}`, 'PUT', { resetUsage: true }); loadPanelUsers(); }),
+            mkBtn('Delete', async () => {
+                const ok = await notify('confirm', 'Delete', [`${user.name}?`]);
+                if (!ok) return;
+                await ttnApi(`users/${user.id}`, 'DELETE');
+                loadPanelUsers();
+            })
+        );
+        card.appendChild(actions);
+        list.appendChild(card);
+    });
+}
+async function createPanelUser(btn) {
+    const name = document.getElementById('new-user-name').value.trim();
+    if (!name) { notify('error', 'Users', ['User name is required.']); return; }
+    const days = Number(document.getElementById('new-user-days').value) || null;
+    const quotaGB = Number(document.getElementById('new-user-quota').value) || null;
+    const note = document.getElementById('new-user-note').value.trim();
+    try {
+        const { user } = await ttnApi('users', 'POST', { name, days, quotaGB, note });
+        document.getElementById('new-user-name').value = '';
+        document.getElementById('new-user-note').value = '';
+        await loadPanelUsers();
+        notify('success', 'Users', [`${user.name}`, userSubUrl(user)]);
+    } catch (error) {
+        notify('error', 'Users', [String(error.message || error)]);
+    }
+}
+async function loadPanelAdmins() {
+    const list = document.getElementById('admins-list');
+    if (!list || ttnRole !== 'owner') return;
+    try {
+        const { admins } = await ttnApi('admins');
+        list.innerHTML = '';
+        if (!admins || !admins.length) {
+            list.appendChild(elm('div', { className: 'ttn-empty', textContent: 'No managers yet' }));
+            return;
+        }
+        admins.forEach(admin => {
+            const card = elm('div', { className: 'ttn-card' });
+            card.appendChild(elm('div', { className: 'ttn-card-head' }, [
+                elm('span', { className: 'ttn-card-name', textContent: admin.username }),
+                elm('span', { className: 'ttn-badge blue', textContent: admin.role === 'owner' ? 'Owner' : 'Manager' })
+            ]));
+            const actions = elm('div', { className: 'ttn-actions' });
+            actions.appendChild(elm('button', {
+                type: 'button', className: 'button', textContent: 'Delete',
+                onclick: async () => {
+                    const ok = await notify('confirm', 'Delete', [`${admin.username}?`]);
+                    if (!ok) return;
+                    try {
+                        await ttnApi(`admins/${encodeURIComponent(admin.username)}`, 'DELETE');
+                        loadPanelAdmins();
+                    } catch (error) { notify('error', 'Managers', [String(error.message || error)]); }
+                }
+            }));
+            card.appendChild(actions);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        console.error('Admins load error:', error);
+    }
+}
+async function createPanelAdmin(btn) {
+    const username = document.getElementById('new-admin-username').value.trim();
+    const password = document.getElementById('new-admin-password').value;
+    const role = document.getElementById('new-admin-role').value;
+    try {
+        await ttnApi('admins', 'POST', { username, password, role });
+        document.getElementById('new-admin-username').value = '';
+        document.getElementById('new-admin-password').value = '';
+        await loadPanelAdmins();
+        notify('success', 'Managers', [username]);
+    } catch (error) {
+        notify('error', 'Managers', [String(error.message || error)]);
+    }
+}
+function applyPanelRole(role) {
+    ttnRole = role || 'owner';
+    const isOwner = ttnRole === 'owner';
+    const adminsSec = document.getElementById('sec-admins');
+    const adminsNav = document.getElementById('nav-admins');
+    if (adminsSec) adminsSec.hidden = !isOwner;
+    if (adminsNav) adminsNav.hidden = !isOwner;
+    loadPanelUsers();
+    if (isOwner) loadPanelAdmins();
 }
