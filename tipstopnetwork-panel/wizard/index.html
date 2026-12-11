@@ -74,7 +74,7 @@ if(_p.lang==='en'||_p.lang==='fa'){document.documentElement.lang=_p.lang;documen
         </a>
       </div>
       <p class="subtitle" data-i18n="subtitle">نصب پنل TipsTopNetwork نسخه ۰.۵ روی اکانت کلودفلر خودتان — سریع و خودکار</p>
-      <span class="version-badge" data-i18n="version">نسخه ۰.۵</span>
+      <span class="version-badge" data-i18n="version">نصب‌کننده نسخه ۰.۶</span>
 
       <!-- Stepper (JS hooks: #stepsPill span[data-pill]) -->
       <nav class="steps-pill" id="stepsPill" data-i18n-aria="stepsAria" aria-label="مراحل نصب">
@@ -97,12 +97,6 @@ if(_p.lang==='en'||_p.lang==='fa'){document.documentElement.lang=_p.lang;documen
       </ol>
       <p class="lead" data-i18n-html="lead">توکن شما فقط در حافظه همین صفحه می‌ماند و مستقیم به <span dir="ltr">api.cloudflare.com</span> فرستاده می‌شود — هیچ سرور واسطی وجود ندارد. ساخت KV، ساخت ورکر و فعال‌سازی آدرس، همه خودکار انجام می‌شود.</p>
       <p class="hint" data-i18n="hint2fa">پیش‌نیاز: تأیید دومرحله‌ای (2FA) اکانت جدید فعال باشد.</p>
-      <label class="switch-row">
-        <span class="switch-text"><b data-i18n="dryTitle">حالت آزمایشی (Dry-Run)</b><small data-i18n="dryDesc">کل فرایند بدون اکانت واقعی شبیه‌سازی می‌شود.</small></span>
-        <input type="checkbox" id="dryRunToggle" checked />
-        <span class="switch-ui" aria-hidden="true"></span>
-      </label>
-      <p class="hint" data-i18n="dryHint">برای نصب واقعی باید این کلید را خاموش کنید و تأییدیه بگیرید.</p>
       <button class="btn-primary" data-next="2">
         <span data-i18n="start">شروع</span>
         <svg class="ic arrow-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
@@ -186,8 +180,9 @@ if(_p.lang==='en'||_p.lang==='fa'){document.documentElement.lang=_p.lang;documen
       </div>
       <div class="result-box info-box" data-i18n-html="passwordInfo"><b>پسورد پنل:</b> در این ویزارد ساخته نمی‌شود. در اولین ورود به پنل، خودتان یک پسورد قوی و یکتا (حداقل ۱۶ کاراکتر) تعیین می‌کنید؛ نام کاربری همان ایمیل اکانت است.</div>
       <div class="result-box warn-box" data-i18n-html="tokenWarning"><b>⚠️ هشدار شفاف درباره توکن:</b> پنل برای ذخیره تنظیمات اصلی (مثل تعویض UUID) خودش را دوباره دیپلوی می‌کند و برای این کار، توکن شما داخل اسکریپت نصب‌شده قرار می‌گیرد. به همین دلیل نصب فقط روی <b>اکانت جدا و خالی</b> انجام شود. حذف کامل این رفتار در فاز سخت‌سازی (Hardening) برنامه‌ریزی شده است.</div>
-      <label class="switch-row hidden" id="realConfirmRow">
-        <span class="switch-text" data-i18n-html="realConfirm">می‌دانم این یک <b>نصب واقعی</b> روی اکانت من انجام می‌دهد.</span>
+      <div class="result-box info-box" id="installTarget"></div>
+      <label class="switch-row" id="realConfirmRow">
+        <span class="switch-text" data-i18n-html="realConfirm">تأیید می‌کنم پنل روی <b>همین اکانت انتخاب‌شده</b> نصب شود.</span>
         <input type="checkbox" id="realConfirm" />
         <span class="switch-ui" aria-hidden="true"></span>
       </label>
