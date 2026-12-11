@@ -625,7 +625,10 @@ class SshCoordinator:
                 "No SSH password or private key yet — add one in TIP SSH settings")
 
     # -- lifecycle ---------------------------------------------------------
-    def start(self, status: StatusFn) -> None:
+    def start(self, status: StatusFn, lock_country: str = "") -> None:
+        # Verify-only engine: the exit is the user's server country;
+        # under a lock it must verify before the proxy is enabled.
+        lock = str(lock_country or "").strip().upper()
         with self._lock:
             if self.connected:
                 return
@@ -648,6 +651,15 @@ class SshCoordinator:
                 if self.latency_ms is None:
                     raise EngineError(
                         f"no answer through SSH server {settings.server_label}")
+                if lock:
+                    info = exit_info_through_socks(self.socks_port)
+                    country = str(info[1]).strip().upper() if info else ""
+                    if country != lock:
+                        raise EngineError(
+                            f"خروجی سرور SSH {country or 'نامشخص'} است، نه "
+                            f"{lock}؛ اتصال برقرار نشد. / SSH server exit is "
+                            f"{country or 'unknown'}, not {lock}; not connected.")
+                    self.country_code = country
                 self._relay = HttpRelay(self.http_port, self.socks_port)
                 self._relay.start()
                 self._windows_proxy().enable(socks_port=self.socks_port,
@@ -780,7 +792,7 @@ class SshCoordinator:
                 break
 
     # -- Auto-race probe -----------------------------------------------------
-    def probe(self, timeout: float = 25.0) -> int | None:
+    def probe(self, timeout: float = 25.0, lock_country: str = ""):
         """One real SSH connect + SOCKS ping, clean teardown.
 
         Skipped (None) when unconfigured or a session is live; never
@@ -816,7 +828,18 @@ class SshCoordinator:
             if not verify_through_socks(port, timeout=min(10.0, timeout)):
                 return None
             ping = max(1, int((time.perf_counter() - started) * 1000))
-            return ping if ping <= timeout * 1000 else None
+            if ping > timeout * 1000:
+                return None
+            lock = str(lock_country or "").strip().upper()
+            if not lock:
+                return ping
+            info = exit_info_through_socks(port)
+            country = str(info[1]).strip().upper() if info else ""
+            if country != lock:
+                self._log(f"[auto] ssh probe exit={country or 'unknown'} "
+                          f"!= lock {lock}")
+                return None
+            return (ping, country)
         except Exception:
             return None
         finally:

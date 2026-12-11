@@ -479,6 +479,7 @@ class EngineRailButton(QPushButton):
         self._language = language
         self._selected = False
         self._auto_on = False
+        self._sub_override: tuple[str, str] | None = None
         self._hover = False
         self.setObjectName("engineRailItem")
         self.setProperty("engine", descriptor.key)
@@ -504,9 +505,18 @@ class EngineRailButton(QPushButton):
         self._refresh_accessible()
         self.update()
 
+    def set_sub_override(self, fa: str, en: str) -> None:
+        # Auto country lock label («خودکار · آلمان»); empty clears.
+        self._sub_override = (fa, en) if (fa or en) else None
+        self._refresh_accessible()
+        self.update()
+
     def _refresh_accessible(self) -> None:
         title = self.descriptor.title_fa if self._language != "en" else self.descriptor.title_en
-        sub = self.descriptor.sub_fa if self._language != "en" else self.descriptor.sub_en
+        if self._sub_override:
+            sub = self._sub_override[0] if self._language != "en" else self._sub_override[1]
+        else:
+            sub = self.descriptor.sub_fa if self._language != "en" else self.descriptor.sub_en
         self.setAccessibleName(title)
         self.setToolTip(sub)
 
@@ -607,7 +617,10 @@ class EngineRailButton(QPushButton):
         text_rect = QRectF(text_left, 0, max(10.0, text_right - text_left), self.height())
         align = (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter
         title = desc.title_fa if rtl else desc.title_en
-        sub = desc.sub_fa if rtl else desc.sub_en
+        if self._sub_override:
+            sub = self._sub_override[0] if rtl else self._sub_override[1]
+        else:
+            sub = desc.sub_fa if rtl else desc.sub_en
         title_font = _ui_font(10.5, 600, self._language)
         sub_font = _ui_font(8.5, 400, self._language)
         painter.setFont(title_font)
@@ -689,6 +702,23 @@ class EngineRail(QFrame):
         for button in self.buttons.values():
             if button.descriptor.role == "auto":
                 button.setChecked(self._auto_on)
+
+    def set_auto_lock(self, code: str) -> None:
+        # Show the locked country on the Auto row (Android home-row parity).
+        code = str(code or "").strip().upper()
+        for button in self.buttons.values():
+            if button.descriptor.role != "auto":
+                continue
+            if len(code) == 2 and code.isalpha():
+                try:
+                    from .auto_mode import country_flag, country_name
+                    button.set_sub_override(
+                        f"خودکار · {country_flag(code)} {country_name(code, 'fa')}",
+                        f"Auto · {country_flag(code)} {country_name(code, 'en')}")
+                except Exception:
+                    button.set_sub_override(f"خودکار · {code}", f"Auto · {code}")
+            else:
+                button.set_sub_override("", "")
 
     def set_language(self, language: str) -> None:
         self._language = language

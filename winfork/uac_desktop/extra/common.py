@@ -319,6 +319,9 @@ class SocksEngineCoordinator:
         self._lock = threading.Lock()
         self.connected = False
         self._cleanup_files: list[Path] = []
+        # Auto country lock for this session only ("" = any country);
+        # subclasses constrain their launch with it when they can.
+        self._session_lock = ""
 
     # -- subclass hooks ----------------------------------------------------
     def _launch(self, status: StatusFn) -> CoreProcess:
@@ -328,10 +331,11 @@ class SocksEngineCoordinator:
         return 30.0
 
     # -- lifecycle ---------------------------------------------------------
-    def start(self, status: StatusFn) -> None:
+    def start(self, status: StatusFn, lock_country: str = "") -> None:
         with self._lock:
             if self.connected:
                 return
+            self._session_lock = str(lock_country or "").strip().upper()
             status("starting", "در حال شروع موتور…", "Starting engine…")
             proc = self._launch(status)
             self._proc = proc
@@ -355,6 +359,18 @@ class SocksEngineCoordinator:
                         "The core started but no real traffic passed through the tunnel.\n"
                         + proc.tail()
                     )
+                if self._session_lock:
+                    # Country lock: verify the real exit before the
+                    # system proxy is touched — never publish Connected
+                    # (or route traffic) through the wrong country.
+                    info = exit_info_through_socks(self.socks_port)
+                    country = str(info[1]).strip().upper() if info else ""
+                    if country != self._session_lock:
+                        raise EngineError(
+                            f"خروجی واقعی {country or 'نامشخص'} است، نه "
+                            f"{self._session_lock}؛ اتصال برقرار نشد. / "
+                            f"Verified exit is {country or 'unknown'}, not "
+                            f"{self._session_lock}; not connected.")
                 self._relay = HttpRelay(self.http_port, self.socks_port)
                 self._relay.start()
                 self._proxy.enable(socks_port=self.socks_port, http_port=self.http_port)
@@ -382,15 +398,20 @@ class SocksEngineCoordinator:
             if status is not None:
                 status("disconnected", "قطع شد", "Disconnected")
 
-    def probe(self, timeout: float = 25.0) -> int | None:
+    def probe(self, timeout: float = 25.0, lock_country: str = ""):
         """Auto-race probe: launch core SOCKS-only, real ping, teardown.
 
         Never touches the system proxy, never publishes Connected;
         skipped (None) while a session is live. Geph/Tor inherit this;
-        Panel/SSH carry their own equivalents.
+        Panel/SSH carry their own equivalents. Under a country lock the
+        launch is constrained (subclass hook) and the real exit country
+        must verify through the probe SOCKS — returns (ping_ms, country),
+        plain ping_ms when unlocked, None on any failure/mismatch.
         """
         if self.connected:
             return None
+        lock = str(lock_country or "").strip().upper()
+        self._session_lock = lock
         proc = None
         started = time.monotonic()
         try:
@@ -400,7 +421,17 @@ class SocksEngineCoordinator:
                 if proc.poll() is not None:
                     return None
                 if verify_through_socks(self.socks_port, timeout=4.0):
-                    return int((time.monotonic() - started) * 1000)
+                    ping = int((time.monotonic() - started) * 1000)
+                    if not lock:
+                        return ping
+                    info = exit_info_through_socks(self.socks_port)
+                    country = str(info[1]).strip().upper() if info else ""
+                    if country != lock:
+                        self._log(
+                            f"[auto] {self.engine_id} probe exit="
+                            f"{country or 'unknown'} != lock {lock}")
+                        return None
+                    return (ping, country)
                 time.sleep(0.5)
             return None
         except Exception:  # noqa: BLE001 - probe failure is a race result

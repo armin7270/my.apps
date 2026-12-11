@@ -4814,6 +4814,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
         rail = getattr(self, "engine_rail", None)
         if rail is not None:
             rail.set_selected(checked)
+            try:
+                from .auto_mode import get_store
+                store = get_store()
+                rail.set_auto(store.enabled)
+                rail.set_auto_lock(store.locked_country)
+            except Exception:
+                pass
         if not self._engine_switching:
             self._place_engine_thumb()
 
@@ -6106,6 +6113,16 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     getattr(self, "engine_mode", ENGINE_XRAY))
         except Exception:
             pass
+        rail = getattr(self, "engine_rail", None)
+        if rail is not None:
+            rail.set_auto(bool(on))
+        page = getattr(self, "extra_engines_page", None)
+        widget = getattr(page, "auto_settings", None) if page else None
+        if widget is not None:
+            try:
+                widget.refresh()
+            except Exception:
+                pass
         self.show_toast(
             self.tr("حالت خودکار روشن شد — بهترین موتور خودش انتخاب می‌شود",
                     "Auto mode on — the best engine is picked for you")
@@ -6165,7 +6182,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             if done is not None:
                 done.set()
 
-    def _auto_probe_xray(self, timeout):
+    def _auto_probe_xray(self, timeout, lock=""):
         import json as _json
         import os as _os
         import socket as _socket
@@ -6174,12 +6191,34 @@ class MainWindow(LogsPageMixin, QMainWindow):
         from .engine import build_xray_config, resolve_xray_upstream
         from .extra.common import verify_through_socks
         from .paths import BIN, DATA_DIR
+        lock = str(lock or "").strip().upper()
         profile = self.storage.selected()
         if profile is None or not getattr(profile, "source_uri", ""):
             profile = next(
                 (p for p in self.storage.profiles
                  if getattr(p, "route_is_verified", False)
                  and getattr(p, "source_uri", "")), None)
+        if lock:
+            # Constrain to profiles labelled/observed in the locked
+            # country; the real exit is verified below regardless.
+            def _country_of(candidate):
+                return str(getattr(candidate, "observed_country_code", "")
+                           or getattr(candidate, "country_code", "")
+                           or "").strip().upper()
+            if profile is None or _country_of(profile) != lock:
+                profile = next(
+                    (p for p in self.storage.profiles
+                     if getattr(p, "source_uri", "")
+                     and _country_of(p) == lock
+                     and getattr(p, "route_is_verified", False)), None) \
+                    or next(
+                    (p for p in self.storage.profiles
+                     if getattr(p, "source_uri", "")
+                     and _country_of(p) == lock), None)
+            if profile is None:
+                self.bridge.log.emit(
+                    f"[auto] xray: no profile for lock {lock}; skipped")
+                return None
         if profile is None:
             return None
         binary = BIN / ("xray.exe" if _os.name == "nt" else "xray")
@@ -6217,7 +6256,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 if proc.poll() is not None:
                     return None
                 if verify_through_socks(socks_port, timeout=4.0):
-                    return int((_time.monotonic() - started) * 1000)
+                    ping = int((_time.monotonic() - started) * 1000)
+                    if not lock:
+                        return ping
+                    from .auto_mode import probe_outcome
+                    outcome = probe_outcome(socks_port, ping, lock)
+                    return (outcome.ping_ms, outcome.exit_country) \
+                        if outcome else None
                 _time.sleep(0.5)
             return None
         except Exception:
@@ -6237,7 +6282,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             except OSError:
                 pass
 
-    def _auto_probe_direct(self, timeout):
+    def _auto_probe_direct(self, timeout, lock=""):
         import socket as _socket
         import time as _time
         from .auto_mode import socks_ping_ms
@@ -6262,6 +6307,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         try:
             preferences = self.global_settings.snapshot()
             settings = preferences.for_direct(controller.store.settings())
+            lock = str(lock or "").strip().upper()
+            if lock:
+                # Session-only Psiphon country exit (stored settings
+                # untouched); real exit verified through probe SOCKS.
+                from dataclasses import replace as _dc_replace
+                settings = _dc_replace(
+                    settings, exit_country_code=lock.lower(),
+                    wireguard_over_direct=True)
             if not coordinator.connect(
                     DirectOptions(vpn=False, kill_switch=False,
                                   system_proxy=False,
@@ -6277,7 +6330,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     ping = socks_ping_ms(socks_port, timeout=8.0)
                     if ping is None:
                         return None
-                    return int((_time.monotonic() - started) * 1000)
+                    elapsed = int((_time.monotonic() - started) * 1000)
+                    if not lock:
+                        return elapsed
+                    from .auto_mode import probe_outcome
+                    outcome = probe_outcome(socks_port, elapsed, lock)
+                    return (outcome.ping_ms, outcome.exit_country) \
+                        if outcome else None
                 if phase in ("error", "idle") and statuses:
                     return None
                 _time.sleep(0.5)
@@ -6291,7 +6350,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             except Exception:
                 pass
 
-    def _auto_probe_pow(self, timeout):
+    def _auto_probe_pow(self, timeout, lock=""):
         import time as _time
         from dataclasses import replace as _replace
         from .auto_mode import socks_ping_ms
@@ -6309,13 +6368,30 @@ class MainWindow(LogsPageMixin, QMainWindow):
             settings = _replace(
                 preferences.for_pow(controller.store.snapshot()),
                 kill_switch=False, lan_share=False)
+            lock = str(lock or "").strip().upper()
+            if lock:
+                # Session-only Psiphon region (chain unless psiphon-only
+                # already); stored settings untouched.
+                from .pow.config import EXIT_CHAIN, EXIT_PSIPHON
+                settings = _replace(
+                    settings, exit_country_code=lock.lower(),
+                    exit_mode=(EXIT_PSIPHON
+                               if settings.exit_mode == EXIT_PSIPHON
+                               else EXIT_CHAIN)).validated()
             coordinator.connect(settings, proxy_mode=True,
                                 system_proxy=False)
             ping = socks_ping_ms(coordinator.exit_port, timeout=8.0)
             if ping is None:
                 return None
             elapsed = int((_time.monotonic() - started) * 1000)
-            return elapsed if elapsed <= float(timeout) * 1000 else None
+            if elapsed > float(timeout) * 1000:
+                return None
+            if not lock:
+                return elapsed
+            from .auto_mode import probe_outcome
+            outcome = probe_outcome(coordinator.exit_port, elapsed, lock)
+            return (outcome.ping_ms, outcome.exit_country) \
+                if outcome else None
         except Exception:
             return None
         finally:
@@ -6346,7 +6422,28 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     self._auto_gui_request("clear_extra", engine)
         self._auto_gui_request("disconnect_main")
 
-    def _auto_connect_engine(self, engine):
+    def _auto_verify_exit(self, engine):
+        """Real exit country of a just-connected engine ('' unknown)."""
+        from .auto_mode import exit_country_through_socks
+        port = 0
+        try:
+            if engine in ("geph", "panel", "ssh", "tor"):
+                page = getattr(self, "extra_engines_page", None)
+                coordinator = page._coordinators[engine] if page else None
+                port = int(getattr(coordinator, "socks_port", 0) or 0)
+            elif engine == ENGINE_POW:
+                port = int(self.pow_controller.coordinator.exit_port or 0)
+            elif engine == ENGINE_DIRECT:
+                status = self.direct_controller.coordinator.status
+                port = int(getattr(status, "socks_port", 0) or 0)
+            else:
+                port = int(getattr(self.engine, "probe_socks_port", 0)
+                           or getattr(self.engine, "socks_port", 0) or 0)
+        except Exception:
+            port = 0
+        return exit_country_through_socks(port) if port else ""
+
+    def _auto_connect_engine(self, engine, lock=""):
         """Synchronous connect for the racer: returns only once the
         engine's own verified-Connected state is reached, raises on
         failure/timeout. Runs on the race thread."""
@@ -6358,7 +6455,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             coordinator = page._coordinators[engine]
             self._auto_gui_request("prepare_extra", engine)
             try:
-                coordinator.start(page._emit(engine))
+                coordinator.start(page._emit(engine), lock)
             except Exception:
                 self._auto_gui_request("clear_extra", engine)
                 raise
@@ -6366,6 +6463,74 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 self._auto_gui_request("clear_extra", engine)
                 raise RuntimeError(f"{engine} did not reach Connected")
             return
+        restore = self._auto_apply_lock_settings(engine, lock)
+        try:
+            return self._auto_connect_main(engine, lock)
+        finally:
+            if restore is not None:
+                restore()
+
+    def _auto_apply_lock_settings(self, engine, lock):
+        """Temporarily constrain stored Direct/PoW/Xray selection to the
+        locked country for this connect; returns a restore callable.
+        Session settings are read at connect time, so restoring right
+        after Connected keeps the user's own settings untouched."""
+        lock = str(lock or "").strip().upper()
+        if not lock:
+            return None
+        try:
+            if engine == ENGINE_DIRECT:
+                from dataclasses import replace as _replace
+                store = self.direct_controller.store
+                original = store.settings()
+                store.save_settings(_replace(
+                    original, exit_country_code=lock.lower(),
+                    wireguard_over_direct=True))
+                return lambda: store.save_settings(original)
+            if engine == ENGINE_POW:
+                from dataclasses import replace as _replace
+                from .pow.config import EXIT_CHAIN, EXIT_PSIPHON
+                store = self.pow_controller.store
+                original = store.snapshot()
+                store.save(_replace(
+                    original, exit_country_code=lock.lower(),
+                    exit_mode=(EXIT_PSIPHON
+                               if original.exit_mode == EXIT_PSIPHON
+                               else EXIT_CHAIN)).validated())
+                return lambda: store.save(original)
+            if engine == ENGINE_XRAY:
+                def _country_of(candidate):
+                    return str(getattr(candidate, "observed_country_code", "")
+                               or getattr(candidate, "country_code", "")
+                               or "").strip().upper()
+                selected = self.storage.selected()
+                if selected is not None and _country_of(selected) == lock:
+                    return None
+                match = next(
+                    (c for c in self.storage.profiles
+                     if getattr(c, "source_uri", "")
+                     and _country_of(c) == lock
+                     and getattr(c, "route_is_verified", False)), None) \
+                    or next(
+                    (c for c in self.storage.profiles
+                     if getattr(c, "source_uri", "")
+                     and _country_of(c) == lock), None)
+                if match is None:
+                    raise RuntimeError(
+                        f"هیچ کانفیگ Xray برای کشور {lock} نیست / "
+                        f"No Xray profile for country {lock}")
+                original_id = self.storage.selected_id
+                self.storage.selected_id = match.id
+                return lambda: setattr(self.storage, "selected_id",
+                                       original_id)
+        except RuntimeError:
+            raise
+        except Exception:
+            return None
+        return None
+
+    def _auto_connect_main(self, engine, lock=""):
+        import time as _time
         self._auto_gui_request("connect_main", engine)
         deadline = _time.monotonic() + 180
         grace_until = _time.monotonic() + 10
@@ -6420,7 +6585,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
             label = step.label(self.language)
             self.bridge.activity.emit(label, "running", True)
             self.bridge.log.emit(f"[auto] {step.engine} {step.state}"
-                                 + (f" {step.ping_ms}ms" if step.ping_ms else ""))
+                                 + (f" {step.ping_ms}ms" if step.ping_ms else "")
+                                 + (f" exit={step.exit_country}"
+                                    if step.exit_country else ""))
 
         racer = AutoRacer(
             connect=self._auto_connect_engine,
@@ -6428,7 +6595,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
             store=store, on_step=on_step,
             on_log=lambda text: self.bridge.log.emit(text),
             previous_engine=previous,
-            cleanup=self._auto_cleanup)
+            cleanup=self._auto_cleanup,
+            lock_country=store.locked_country,
+            verify_exit=self._auto_verify_exit)
         self._auto_racer = racer
 
         def work():

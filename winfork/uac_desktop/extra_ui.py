@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
+from .auto_ui import AutoSettingsWidget
 from .extra import ENGINE_GEPH, ENGINE_TOR
 from .bpb_ui import BpbSettingsWidget
 from .panel_engine import ENGINE_PANEL, PanelCoordinator
@@ -97,12 +98,47 @@ class ExtraEnginesPage(QWidget):
         intro.setWordWrap(True)
         root.addWidget(intro)
 
+        root.addWidget(self._auto_card())
         root.addWidget(self._tor_card())
         root.addWidget(self._geph_card())
         root.addWidget(self._panel_card())
         root.addWidget(self._ssh_card())
         root.addWidget(self._bpb_card())
         root.addStretch()
+
+    def _auto_card(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("extraEngineCard")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(8)
+        title = QLabel(self.tr("تنظیمات خودکار", "Auto settings"))
+        title.setObjectName("extraEngineTitle")
+        layout.addWidget(title)
+        language = getattr(self._window, "language", "fa")
+
+        def _toggle(on: bool) -> None:
+            setter = getattr(self._window, "_set_auto_mode", None)
+            if callable(setter):
+                setter(bool(on))
+
+        def _lock_changed(_code: str) -> None:
+            sync = getattr(self._window, "_sync_engine_switch", None)
+            if callable(sync):
+                sync()
+
+        def _busy() -> bool:
+            checker = getattr(self._window, "_engine_busy", None)
+            try:
+                return bool(checker()) if callable(checker) else False
+            except Exception:
+                return False
+
+        self.auto_settings = AutoSettingsWidget(
+            self, language=language, on_toggle=_toggle,
+            on_lock_changed=_lock_changed, is_busy=_busy)
+        layout.addWidget(self.auto_settings)
+        return frame
 
     def _card_shell(self, engine: str, title_fa: str, title_en: str,
                     desc_fa: str, desc_en: str) -> tuple[QFrame, QVBoxLayout, _Card]:
@@ -216,7 +252,8 @@ class ExtraEnginesPage(QWidget):
         return frame
 
     def set_language(self, language: str) -> None:
-        for widget in (getattr(self, "bpb_settings", None),
+        for widget in (getattr(self, "auto_settings", None),
+                       getattr(self, "bpb_settings", None),
                        getattr(self, "panel_page", None),
                        getattr(self, "ssh_settings", None)):
             setter = getattr(widget, "set_language", None)

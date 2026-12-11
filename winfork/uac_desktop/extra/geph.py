@@ -239,7 +239,7 @@ class GephCoordinator(SocksEngineCoordinator):
         exe = require_binary("geph5-client.exe")
         settings = STORE.section(ENGINE_GEPH)
         secret = str(settings.get("secret", "")).strip()
-        country = str(settings.get("country", "")).strip()
+        country = self._session_lock or str(settings.get("country", "")).strip()
         folder = self.workdir("geph")
         config = build_config(secret, country, False, f"127.0.0.1:{self.socks_port}",
                               cache_file_for(secret))

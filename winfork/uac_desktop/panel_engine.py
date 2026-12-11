@@ -1951,6 +1951,9 @@ class PanelCoordinator(SocksEngineCoordinator):
         self.active_config: PanelConfig | None = None
         self.exit_ip = ""
         self.exit_country = ""
+        # Auto country lock: config chosen by probe/pre-scan for this
+        # session; stored selection is never rewritten.
+        self._config_override: PanelConfig | None = None
 
     # -- helpers -------------------------------------------------------------
     @property
@@ -1963,18 +1966,56 @@ class PanelCoordinator(SocksEngineCoordinator):
         return self.store.is_configured()
 
     def selected_config(self) -> PanelConfig | None:
+        if self._config_override is not None:
+            return self._config_override
         return self.store.snapshot().selected_config
+
+    def _lock_candidates(self, lock: str) -> list[PanelConfig]:
+        """Configs to try under a country lock (bounded, Android parity):
+        name-hint matches first (flag/ISO/country name), then the
+        selected config, then the rest. Verification decides."""
+        state = self.store.snapshot()
+        configs = list(state.configs)
+        if not configs:
+            return []
+        try:
+            from .auto_mode import country_flag, country_name
+            hints = {lock.lower(), country_flag(lock),
+                     country_name(lock, "en").lower(),
+                     country_name(lock, "fa")}
+        except Exception:
+            hints = {lock.lower()}
+
+        def hinted(config: PanelConfig) -> bool:
+            name = (config.name or "").lower()
+            return any(hint and hint.lower() in name for hint in hints)
+
+        selected = state.selected_config
+        ordered = [c for c in configs if hinted(c)]
+        if selected is not None and selected not in ordered:
+            ordered.append(selected)
+        ordered += [c for c in configs if c not in ordered]
+        return ordered[:4]
 
     def _verify_timeout(self) -> float:
         return 45.0        # WireGuard/WARP handshakes can be slow to settle
 
     # -- lifecycle -------------------------------------------------------------
-    def start(self, status: StatusFn) -> None:
+    def start(self, status: StatusFn, lock_country: str = "") -> None:
         self._status = status
         self.exit_ip = ""
         self.exit_country = ""
+        lock = str(lock_country or "").strip().upper()
+        if lock and self._config_override is None:
+            # SOCKS-only pre-scan (bounded): find a config whose real
+            # exit is the locked country before any proxy is enabled.
+            found = self._probe_locked(lock, 25.0)
+            if found is None:
+                raise EngineError(
+                    f"هیچ کانفیگ پنلی با خروجی {lock} پیدا نشد؛ اتصال برقرار نشد. / "
+                    f"No panel config with a {lock} exit was found; not connected.")
         try:
-            super().start(status)  # launch -> verify -> proxy -> connected
+            super().start(status, lock)  # launch -> verify -> proxy -> connected
         except Exception:
             self.active_config = None
             for path in self._cleanup_files:
@@ -1996,6 +2037,7 @@ class PanelCoordinator(SocksEngineCoordinator):
         self._generation += 1
         self._watchdog_stop.set()
         self.active_config = None
+        self._config_override = None
         super().stop(status)
 
     def _launch(self, status: StatusFn) -> CoreProcess:
@@ -2061,14 +2103,10 @@ class PanelCoordinator(SocksEngineCoordinator):
                 f"متصل شد · پنل · {label} · خروجی واقعی: {ip}{suffix}",
                 f"Connected · TIP Panel · {label} · verified exit: {ip}{suffix}")
 
-    def probe(self, timeout: float = 25.0) -> int | None:
-        """Auto-race probe: launch core SOCKS-only, real ping, teardown.
-
-        Never touches the system proxy, never publishes Connected; skipped
-        (None) when unconfigured or a session is live.
-        """
-        if self.connected or not self.is_configured():
-            return None
+    def _probe_one_config(self, config: PanelConfig, timeout: float,
+                          lock: str):
+        """Launch one config SOCKS-only; ping (+verified country) or None."""
+        self._config_override = config
         proc = None
         started = time.monotonic()
         try:
@@ -2078,13 +2116,22 @@ class PanelCoordinator(SocksEngineCoordinator):
                 if proc.poll() is not None:
                     return None
                 if verify_through_socks(self.socks_port, timeout=4.0):
-                    return int((time.monotonic() - started) * 1000)
+                    ping = int((time.monotonic() - started) * 1000)
+                    if not lock:
+                        return ping
+                    info = exit_info_through_socks(self.socks_port)
+                    country = str(info[1]).strip().upper() if info else ""
+                    if country != lock:
+                        self._log(
+                            f"[auto] panel config \"{config.name}\" exit="
+                            f"{country or 'unknown'} != lock {lock}")
+                        return None
+                    return (ping, country)
                 time.sleep(0.5)
             return None
         except Exception:  # noqa: BLE001 - probe failure is a race result
             return None
         finally:
-            self.active_config = None
             if proc is not None:
                 try:
                     proc.stop()
@@ -2096,6 +2143,41 @@ class PanelCoordinator(SocksEngineCoordinator):
                 except OSError:
                     pass
             self._cleanup_files = []
+
+    def _probe_locked(self, lock: str, timeout: float):
+        """Try lock candidates in order; on success keep the winning
+        config as the session override and return its outcome."""
+        per_config = max(6.0, float(timeout) / 2)
+        for config in self._lock_candidates(lock):
+            outcome = self._probe_one_config(config, per_config, lock)
+            if outcome is not None:
+                self._config_override = config
+                return outcome
+        self._config_override = None
+        return None
+
+    def probe(self, timeout: float = 25.0, lock_country: str = ""):
+        """Auto-race probe: launch core SOCKS-only, real ping, teardown.
+
+        Never touches the system proxy, never publishes Connected; skipped
+        (None) when unconfigured or a session is live. Under a country
+        lock, bounded candidate configs are tried until one's real exit
+        verifies as the locked country.
+        """
+        if self.connected or not self.is_configured():
+            return None
+        lock = str(lock_country or "").strip().upper()
+        try:
+            if lock:
+                return self._probe_locked(lock, timeout)
+            selected = self.store.snapshot().selected_config
+            if selected is None:
+                return None
+            return self._probe_one_config(selected, timeout, "")
+        finally:
+            self.active_config = None
+            if not lock:
+                self._config_override = None
 
     def healthy(self) -> bool:
         """One real request through the session SOCKS port (Android parity)."""

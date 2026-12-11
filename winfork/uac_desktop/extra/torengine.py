@@ -38,7 +38,8 @@ def parse_bridges(text: str) -> list[str]:
 
 def render_torrc(data_dir: Path, socks_port: int, control_port: int,
                  plugin: Path, bridges: list[str], geoip: Path | None,
-                 geoip6: Path | None, log_file: Path) -> str:
+                 geoip6: Path | None, log_file: Path,
+                 exit_country: str = "") -> str:
     lines = [
         f"DataDirectory {data_dir}",
         "RunAsDaemon 0",
@@ -66,6 +67,11 @@ def render_torrc(data_dir: Path, socks_port: int, control_port: int,
         "FetchUselessDescriptors 0",
         "DownloadExtraInfo 0",
     ]
+    lock = str(exit_country or "").strip().upper()
+    if len(lock) == 2 and lock.isalpha():
+        # Auto country lock: strict exit-country constraint; the chassis
+        # still verifies the real exit before Connected.
+        lines += [f"ExitNodes {{{lock.lower()}}}", "StrictNodes 1"]
     if bridges:
         lines += [
             "UseBridges 1",
@@ -124,6 +130,7 @@ class TorCoordinator(SocksEngineCoordinator):
             geoip if geoip.is_file() else None,
             geoip6 if geoip6.is_file() else None,
             data_dir / "tor.log",
+            exit_country=self._session_lock,
         )
         rc_file = data_dir / "torrc"
         rc_file.write_text(torrc, encoding="utf-8")
