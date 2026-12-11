@@ -25,6 +25,7 @@ Object.assign(globalThis, {
 });
 
 export function init(request: Request, env: Env) {
+    credentialOverride = null;
     if(env.UUID || env.TR_PASS || typeof EMBEDED_SETTINGS === 'undefined') {
         throw new Error('TipsTopNetwork Panel can only be installed using the TipsTopNetwork Installer Wizard file.');
     }
@@ -100,8 +101,17 @@ export function getSharedSettings(): SharedSettings {
 
 export const getSettings = () => ({
     ...kvSettings,
-    ...globalSettings
+    ...globalSettings,
+    ...(credentialOverride ?? {})
 });
+
+// Per-user subscription generation (v0.6): when a subscription request
+// carries a user's subToken, config builders must emit THAT user's
+// UUID/Trojan password instead of the legacy main credentials.
+let credentialOverride: { vlUUID: string; trPass: string } | null = null;
+export function setCredentialOverride(creds: { vlUUID: string; trPass: string } | null) {
+    credentialOverride = creds;
+}
 
 let globalSettings: EmbededSettings & ReqSettings;
 let warpAccounts: WarpAccount[] = [];
