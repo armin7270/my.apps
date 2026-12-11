@@ -1,0 +1,12 @@
+name = "tipstopnetwork-panel"
+main = "worker.js"
+compatibility_date = "2026-12-11"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# KV namespace is auto-provisioned by the Deploy to Cloudflare flow;
+# the placeholder id below is replaced with the real namespace id.
+[[kv_namespaces]]
+binding = "kv"
+id = "00000000000000000000000000000000"
+preview_id = "00000000000000000000000000000000"
