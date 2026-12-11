@@ -2,7 +2,8 @@ import { getClNormalConfig, getClWarpConfig } from '@cores/clash/configs';
 import { getURLConfigs } from '@cores/common';
 import { getSbCustomConfig, getSbWarpConfig } from '@cores/sing-box/configs';
 import { getXrCustomConfigs, getXrWarpConfigs } from '@cores/xray/configs';
-import { setSettings, getGlobals, getKvSettings, getSharedSettings, getWarpAccounts } from '@settings';
+import { setSettings, getGlobals, getKvSettings, getSharedSettings, getWarpAccounts, setCredentialOverride } from '@settings';
+import { findUserBySubToken, userBlockReason } from '@users';
 import { fallback } from './utils';
 import { getWireguardConfigs } from '@cores/wireguard';
 import { HttpStatus, respond } from '@common';
@@ -10,8 +11,24 @@ import { SharedSettings } from '#types/settings';
 
 export async function handleSubscriptions(request: Request, env: Env): Promise<Response> {
     await setSettings(env);
-    const { pathname, client } = getGlobals();
+    const { pathname, client, searchParams } = getGlobals();
     const path = pathname.split('/')[3];
+
+    // Per-user subscription (v0.6): ?u=<subToken> emits only that user's
+    // credentials; disabled/expired/over-quota users get 403. Legacy
+    // links without ?u keep working with the main credentials.
+    const subToken = searchParams.get('u');
+    if (subToken) {
+        const user = await findUserBySubToken(env, subToken);
+        if (!user) {
+            return respond(false, HttpStatus.NOT_FOUND, 'Subscription not found.');
+        }
+        const blocked = userBlockReason(user);
+        if (blocked) {
+            return respond(false, HttpStatus.FORBIDDEN, `Subscription ${blocked}. Please contact the panel owner.`);
+        }
+        setCredentialOverride({ vlUUID: user.uuid, trPass: user.trojanPassword });
+    }
 
     switch (path) {
         case 'normal':
