@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+        /* TipsTopNetwork: restore ONLY theme+language prefs before first paint. */
+        try { var _p = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+        document.documentElement.dataset.theme = _p.theme === 'light' ? 'light' : 'dark';
+        var _l = _p.lang === 'en' ? 'en' : 'fa';
+        document.documentElement.lang = _l;
+        document.documentElement.dir = _l === 'fa' ? 'rtl' : 'ltr'; } catch (e) { }
+    </script>
+    <title><span class="ttn-wordmark" dir="ltr"><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span> <span class="wm-panel">Panel</span> v0.9.1</title>
+    <link id="favicon" rel="icon" type="image/x-icon" href="data:image/x-icon;base64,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">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+    <style>/* TipsTopNetwork Panel Login v0.3 — brand design system (ExpressVPN-modern site + app).
+   Premium branded card with blue-peak motif, warm-cream light, navy dark. */
+:root{
+  --blue:#2196F3; --blue-d:#1778CE; --blue-soft:rgba(33,150,243,.12);
+  --red:#E5484D; --ease:cubic-bezier(.22,1,.36,1); --spring:cubic-bezier(.34,1.56,.64,1);
+}
+html[data-theme="dark"]{
+  --bg:#060D18; --surface:#0D1C31; --surface-2:#10233C; --text:#EDF3FA;
+  --muted:#94A9C6; --border:#1C3355; --input-bg:#0A1728;
+  --shadow:0 30px 60px -18px rgba(0,0,0,.6);
+  color-scheme:dark;
+}
+html[data-theme="light"]{
+  --bg:#FAF7F0; --surface:#FFFFFF; --surface-2:#FBF8F1; --text:#0B1D31;
+  --muted:#5A6E85; --border:#E6DDC8; --input-bg:#FFFFFF;
+  --shadow:0 30px 60px -24px rgba(90,70,20,.25);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:'Vazirmatn',system-ui,sans-serif;
+  background:var(--bg);color:var(--text);font-size:15px;line-height:1.75;
+  -webkit-font-smoothing:antialiased;display:flex;align-items:center;justify-content:center;
+  padding:28px 16px;transition:background .35s var(--ease),color .35s var(--ease)}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(720px 480px at 85% -10%,rgba(33,150,243,.16),transparent 60%),
+             radial-gradient(560px 420px at 8% 110%,rgba(249,125,0,.08),transparent 60%)}
+.ttn-icon{font-size:21px;line-height:1;vertical-align:middle;user-select:none}
+.ttn-hidden{display:none!important}
+.container{width:100%;max-width:430px}
+.header{text-align:center;margin-bottom:22px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.header h1{margin:0;font-family:'Rubik','Vazirmatn',sans-serif;font-size:24px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;gap:9px;color:var(--text)}
+.panel-version{font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-soft);
+  border:1px solid rgba(33,150,243,.35);border-radius:999px;padding:2px 10px;direction:ltr}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;background:var(--blue-soft);
+  border:1px solid rgba(33,150,243,.35);color:var(--blue);font-size:13px;font-weight:700;
+  padding:5px 15px;border-radius:999px;margin-top:12px}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:#22C55E;
+  box-shadow:0 0 0 4px rgba(34,197,94,.18)}
+.form-container{background:var(--surface);border:1px solid var(--border);border-radius:20px;
+  box-shadow:var(--shadow);padding:28px 26px}
+.form-container h2{margin:0 0 20px;font-size:20px;font-weight:900;letter-spacing:-.3px;text-align:center}
+.login-form{display:flex;flex-direction:column}
+.form-control{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.form-control label{font-size:13.5px;font-weight:700;color:var(--muted)}
+input{width:100%;background:var(--input-bg);border:1.5px solid var(--border);border-radius:12px;
+  padding:12px 14px;font-family:inherit;font-size:15px;color:var(--text);outline:none;
+  transition:border-color .2s,box-shadow .2s}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.input-wrapper{position:relative;display:flex;width:100%}
+.input-wrapper input{padding-inline-end:46px}
+.toggle-password{position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);
+  color:var(--muted);cursor:pointer}
+.toggle-password:hover{color:var(--blue)}
+.hint{color:var(--red);font-size:14px;font-weight:700;min-height:22px;text-align:center}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;
+  border-radius:12px;padding:14px 26px;margin-top:8px;font-family:inherit;font-size:16px;
+  font-weight:800;cursor:pointer;border:1.5px solid transparent;color:#fff;background:var(--blue);
+  box-shadow:0 14px 30px -12px rgba(33,150,243,.6);
+  transition:transform .18s var(--spring),box-shadow .3s var(--ease),background .25s}
+.button:hover{background:var(--blue-d);transform:translateY(-2px)}
+.button:active{transform:scale(.97)}
+
+/* Round circular prefs popup (wizard family) */
+.prefs-wrap{position:fixed;bottom:22px;inset-inline-end:22px;z-index:120}
+.prefs-fab{width:52px;height:52px;border-radius:50%;border:none;cursor:pointer;position:relative;
+  background:linear-gradient(145deg,#42A5F5,#1778CE);color:#fff;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 16px 34px -10px rgba(33,150,243,.7),inset 0 1px 0 rgba(255,255,255,.4);
+  transition:transform .25s var(--spring)}
+.prefs-fab:hover{transform:translateY(-2px) scale(1.04)}
+.prefs-fab.open{transform:rotate(40deg)}
+.prefs-fab-main{width:25px;height:25px}
+.prefs-fab-badge{position:absolute;bottom:-2px;inset-inline-end:-2px;width:20px;height:20px;border-radius:50%;
+  background:var(--surface);color:var(--blue);display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--border)}
+.prefs-fab-badge svg{width:12px;height:12px}
+.prefs-popup{position:absolute;bottom:64px;inset-inline-end:0;width:248px;padding:16px;
+  background:var(--surface);border:1px solid var(--border);border-radius:24px;
+  box-shadow:var(--shadow);animation:pop .3s var(--spring)}
+@keyframes pop{from{opacity:0;transform:scale(.94) translateY(8px)}to{opacity:1;transform:none}}
+.prefs-label{display:block;font-size:12.5px;font-weight:800;color:var(--muted);margin-bottom:8px}
+.prefs-options{display:flex;background:var(--surface-2);border:1px solid var(--border);
+  border-radius:999px;padding:4px;gap:4px}
+.prefs-option{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:none;background:transparent;color:var(--muted);font-family:inherit;font-weight:800;
+  font-size:14px;padding:8px 6px;border-radius:999px;cursor:pointer;transition:all .2s}
+.prefs-option .ic{width:17px;height:17px}
+.prefs-option.selected{background:var(--blue);color:#fff;box-shadow:0 8px 18px -8px rgba(33,150,243,.8)}
+.prefs-divider{height:1px;background:var(--border);margin:14px 0}
+
+.ttn-footer{margin-top:22px;text-align:center;color:var(--muted);font-size:13px}
+.ttn-footer a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.ttn-footer a:hover{color:var(--blue)}
+@media(max-width:480px){.form-container{padding:22px 18px}}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+
+
+/* v0.2.1 mobile tidy-up */
+html,body{overflow-x:clip;max-width:100%}
+.ttn-icon{display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:24px;overflow:hidden;white-space:nowrap;flex-shrink:0}
+.header h1{flex-wrap:wrap}
+.prefs-popup{width:min(248px,calc(100vw - 32px))}
+@media(max-width:480px){
+  body{padding:20px 12px 96px}
+  .header h1{font-size:21px}
+  .prefs-wrap{bottom:16px;inset-inline-end:16px}
+}
+
+/* ===== v0.3 MATURE PREMIUM — restrained brand system ===== */
+html[data-theme="dark"]{
+  --bg:#070F1C; --surface:#0F1F36; --surface-2:#132740; --text:#EAF1F9;
+  --muted:#A9BCD2; --border:#2B4668; --border-strong:#3A5A84; --input-bg:#0B1A2E;
+  --shadow:0 28px 56px -20px rgba(0,0,0,.7);
+  --card-shadow:0 1px 2px rgba(0,0,0,.35),0 22px 48px -22px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.07);
+}
+html[data-theme="light"]{
+  --bg:#E9EEF5; --surface:#FFFFFF; --surface-2:#F4F7FB; --text:#0E1A2B;
+  --muted:#43566C; --border:#B9C9DC; --border-strong:#7C99BC; --input-bg:#FFFFFF;
+  --shadow:0 28px 52px -22px rgba(15,42,80,.32);
+  --card-shadow:0 1px 2px rgba(15,42,80,.10),0 22px 46px -22px rgba(15,42,80,.34),inset 0 1px 0 #FFFFFF;
+  --blue-soft:rgba(33,150,243,.10);
+}
+body{background:var(--bg)}
+body::before{background:radial-gradient(820px 520px at 50% -16%,rgba(33,150,243,.16),transparent 62%)}
+html[data-theme="light"] body::before{background:radial-gradient(820px 520px at 50% -16%,rgba(33,150,243,.10),transparent 62%)}
+.form-container{background:var(--surface);border:1px solid var(--border-strong);border-radius:20px;
+  box-shadow:var(--card-shadow);backdrop-filter:none;-webkit-backdrop-filter:none}
+.eyebrow{background:var(--surface);border:1px solid var(--border-strong);color:var(--blue-d);
+  backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 1px 2px rgba(15,42,80,.08)}
+html[data-theme="dark"] .eyebrow{color:#7CC0F8}
+input{background:var(--input-bg);border:1.5px solid var(--border-strong);box-shadow:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(33,150,243,.20)}
+.button{background:linear-gradient(180deg,#2E9BF5,#1B83DC);
+  box-shadow:0 12px 26px -12px rgba(27,131,220,.65),inset 0 1px 0 rgba(255,255,255,.35)}
+.button:hover{background:linear-gradient(180deg,#2196F3,#1778CE)}
+.prefs-wrap{top:18px;bottom:auto;inset-inline-end:18px}
+.prefs-fab{background:linear-gradient(180deg,#2E9BF5,#1B83DC);
+  border:1px solid rgba(255,255,255,.45);
+  box-shadow:0 16px 34px -12px rgba(27,131,220,.7),inset 0 1px 0 rgba(255,255,255,.45);
+  backdrop-filter:none;-webkit-backdrop-filter:none}
+.prefs-popup{top:64px;bottom:auto;background:var(--surface);border:1px solid var(--border-strong);
+  backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:var(--shadow)}
+.prefs-options{background:var(--surface-2);border:1px solid var(--border)}
+.prefs-option.selected{background:var(--blue)}
+@media(max-width:480px){body{padding:20px 12px 28px}.prefs-wrap{top:14px;inset-inline-end:14px}}
+
+/* ===== v0.4 APP-FAITHFUL login — app dark/light screenshots ===== */
+html[data-theme="dark"]{--bg:#030B16;--surface:rgba(13,28,49,.80);--surface-2:rgba(18,38,64,.74);
+  --text:#F2F7FC;--muted:#9DB4CC;--border:rgba(124,192,248,.26);--border-strong:rgba(124,192,248,.44);
+  --input-bg:rgba(7,20,37,.85)}
+html[data-theme="light"]{--bg:#EDF5F0;--surface:rgba(255,255,255,.88);--surface-2:#F8FBF9;
+  --text:#0B1D31;--muted:#526A80;--border:#C7DCEB;--border-strong:#9FC2DE;--input-bg:#fff;
+  background:linear-gradient(180deg,var(--bg),color-mix(in srgb,var(--bg) 82%,#2196F3 18%))}
+body::before{background:radial-gradient(720px 520px at 50% 6%,rgba(33,150,243,.20),transparent 62%),
+  radial-gradient(560px 420px at 88% 96%,rgba(34,197,94,.10),transparent 62%)}
+.ttn-icon{width:22px;height:22px;flex:0 0 auto}
+.header h1{text-transform:uppercase;letter-spacing:.4px;font-size:26px}
+.hero-sub{margin-top:8px;color:var(--muted);font-family:'Rubik',system-ui,sans-serif;font-size:12.5px;font-weight:700;letter-spacing:3px}
+.hero-line{width:210px;height:3px;margin:12px auto 4px;border-radius:999px;
+  background:linear-gradient(90deg,transparent,#22C55E,#B9F5CF,#22C55E,transparent);box-shadow:0 0 16px rgba(34,197,94,.4)}
+.form-container{background:var(--surface);border:1px solid var(--border-strong);border-radius:26px;
+  backdrop-filter:blur(20px) saturate(155%);-webkit-backdrop-filter:blur(20px) saturate(155%)}
+.button{border-radius:999px}
+.prefs-popup{background:var(--surface);backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%)}
+@media(max-width:480px){.header h1{font-size:21px}}
+
+/* ===== v0.5 login brand header — blue peak badge, no connect button ===== */
+.brand-badge{width:92px;height:92px;margin:0 auto 16px;border-radius:28px;display:flex;
+  align-items:center;justify-content:center;background:var(--surface-2);
+  border:1px solid var(--border-strong);box-shadow:var(--card-shadow);
+  backdrop-filter:blur(18px) saturate(155%);-webkit-backdrop-filter:blur(18px) saturate(155%)}
+.brand-badge .brand-peak{width:56px;height:42px}
+@media(max-width:480px){.brand-badge{width:80px;height:80px;border-radius:24px}.brand-badge .brand-peak{width:48px;height:36px}}
+
+/* ===== TipsTopNetwork official brand (skill: tipstopnetwork_brand, 2026-12-11) =====
+   Ice-blue double peak (#9BE7FB->#35B6E9 / #FFFFFF->#C9EFFF, glow #38BDF8)
+   on dark blue #0B2A5B->#071A3A; wordmark model C white/blue premium,
+   Archivo Black (OFL, subset embedded), red peak dot on the i. */
+@font-face{font-family:'Archivo Black TTN';src:url(data:font/woff2;base64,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) format('woff2');font-weight:400;font-style:normal;font-display:swap}
+.brand-chip{display:inline-flex;align-items:center;justify-content:center;flex:none;width:52px;height:52px;border-radius:16px;
+ background:linear-gradient(160deg,#0B2A5B,#071A3A);border:1px solid rgba(56,189,248,.45);
+ box-shadow:0 10px 24px -8px rgba(56,189,248,.55),inset 0 1px 0 rgba(255,255,255,.25)}
+.brand-chip .brand-peak{width:36px;height:32px;filter:none}
+.ttn-wordmark{font-family:'Archivo Black TTN','Rubik',system-ui,sans-serif;font-weight:400;letter-spacing:.2px;
+ text-transform:none;white-space:nowrap;direction:ltr;unicode-bidi:isolate}
+.ttn-wordmark .wm-a{color:#FFFFFF}
+.ttn-wordmark .wm-b{background:linear-gradient(90deg,#38BDF8,#2196F3);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ttn-wordmark .wm-i{position:relative}
+.ttn-wordmark .wm-i::after{content:"";position:absolute;left:50%;top:.02em;transform:translateX(-50%);
+ width:.30em;height:.26em;background:#FF3344;clip-path:polygon(50% 0,100% 100%,0 100%)}
+html[data-theme="light"] .ttn-wordmark .wm-a{color:#0B2A5B}
+.header h1{text-transform:none}
+
+.brand-badge{background:transparent;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;width:auto;height:auto}
+.brand-badge .brand-chip{width:92px;height:92px;border-radius:28px}
+.brand-badge .brand-chip .brand-peak{width:64px;height:57px}
+.hero-brand{font-family:'Archivo Black TTN','Rubik',system-ui,sans-serif}
+</style>
+</head>
+
+<body>
+<div id="ttn-preview-badge" role="note"><span>پیش‌نمایش Mock</span><button type="button" aria-label="بستن" onclick="this.parentElement.remove()">×</button></div>
+<style>
+#ttn-preview-badge{position:relative;z-index:5;width:fit-content;margin:10px auto 0;display:flex;align-items:center;gap:8px;
+padding:6px 8px 6px 13px;border-radius:999px;background:rgba(10,24,44,.88);color:#EAF1F9;
+border:1px solid rgba(124,192,248,.5);font:800 11.5px Vazirmatn,Rubik,system-ui,sans-serif;
+box-shadow:0 12px 26px -12px rgba(0,0,0,.5);backdrop-filter:blur(14px) saturate(170%);-webkit-backdrop-filter:blur(14px) saturate(170%)}
+#ttn-preview-badge button{width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+background:rgba(255,255,255,.12);color:#fff;font-size:15px;line-height:1;cursor:pointer;padding:0}
+</style>
+    <!-- TipsTopNetwork: round circular theme + language popup (same family as the installer wizard) -->
+    <div class="prefs-wrap">
+        <button type="button" class="prefs-fab" id="prefsToggle" aria-haspopup="true" aria-expanded="false" title="Theme and language">
+            <svg class="prefs-fab-main" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>
+            <span class="prefs-fab-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>
+            </span>
+        </button>
+        <div class="prefs-popup ttn-hidden" id="prefsPopup" role="menu">
+            <div class="prefs-group">
+                <span class="prefs-label">Theme</span>
+                <div class="prefs-options">
+                    <button type="button" class="prefs-option" data-theme-option="dark">
+                        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z"/></svg>
+                        <span>Dark</span>
+                    </button>
+                    <button type="button" class="prefs-option" data-theme-option="light">
+                        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                        <span>Light</span>
+                    </button>
+                </div>
+            </div>
+            <div class="prefs-divider" aria-hidden="true"></div>
+            <div class="prefs-group">
+                <span class="prefs-label">Language</span>
+                <div class="prefs-options">
+                    <button type="button" class="prefs-option" data-lang-option="fa"><span>فارسی</span></button>
+                    <button type="button" class="prefs-option" data-lang-option="en"><span>English</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="container">
+        <div class="header">
+            <div class="brand-badge"><span class="brand-chip" aria-hidden="true"><svg class="brand-peak" viewBox="55 78 400 356" role="img" aria-label="TipsTopNetwork Logo"><defs><linearGradient id="pkS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient><linearGradient id="pkB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient><filter id="pkGlow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="27.0" result="b"/><feFlood flood-color="#38BDF8" flood-opacity="0.75"/><feComposite in2="b" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g filter="url(#pkGlow)"><polygon points="83.5,406.0 187.0,226.0 269.8,406.0" fill="url(#pkS)"/><polygon points="200.8,406.0 283.6,106.0 428.5,406.0" fill="url(#pkB)"/></g></svg></span></div>
+            <h1>
+                TipsTopNetwork Panel
+                <span class="panel-version">
+                    v0.9.1
+                </span>
+            </h1>
+            <div class="hero-sub">PANEL · CLOUDFLARE</div><div class="hero-line" aria-hidden="true"></div><span class="eyebrow"><i></i>TipsTopNetwork</span>
+        </div>
+        <div class="form-container">
+            <h2>User Login</h2>
+            <form id="loginForm" class="login-form">
+                <div class="form-control">
+                    <label for="username">Cloudflare Email</label>
+                    <input type="text" id="username" class="input-wrapper" name="username" required>
+                </div>
+                <div class="form-control">
+                    <label for="password">Password</label>
+                    <div class="input-wrapper">
+                        <input type="password" id="password" name="password" required>
+                        <svg class="ttn-icon toggle-password" id="togglePassword" data-icon="visibility_off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+                    </div>
+                </div>
+                <div id="passwordError" class="hint"></div>
+                <button type="submit" class="button">
+                    <svg class="ttn-icon" data-icon="login" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="m10 8 4 4-4 4M14 12H3"/></svg>
+                    Login
+                </button>
+            </form>
+        </div>
+        <footer class="ttn-footer">TipsTopNetwork Panel — based on BPB Panel by <a href="https://github.com/bia-pain-bache/BPB-Worker-Panel" target="_blank" rel="noopener">bia-pain-bache</a> (GPL-3.0)</footer>
+    </div>
+    <script>
+/* PREVIEW MOCK — no real login, account or credentials. */
+(function () {
+  window.fetch = async function () {
+    return new Response(JSON.stringify({ success: true, status: 200, message: 'Preview mock', body: null }),
+      { headers: { 'Content-Type': 'application/json' } });
+  };
+  document.addEventListener('submit', function (event) {
+    if (!event.target || event.target.id !== 'loginForm') return;
+    event.preventDefault();
+    event.stopPropagation();
+    var hint = document.getElementById('passwordError');
+    if (hint) {
+      hint.style.color = '#16A34A';
+      hint.textContent = '✓ پیش‌نمایش: ورود شبیه‌سازی شد (داده واقعی ارسال نشد) · Preview login simulated';
+    }
+  }, true);
+})();
+</script>
+<script>
+const TTN_EYE = "<path d=\"M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>";
+const TTN_EYE_OFF = "<path d=\"M4 4l16 16\"/><path d=\"M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1\"/><path d=\"M9.9 9.9a3 3 0 0 0 4.2 4.2\"/>";
+document.getElementById('loginForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const username = document.getElementById('username').value.trim().toLowerCase();
+    const password = document.getElementById('password').value.trim();
+
+    try {
+        const response = await fetch('./login/authenticate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                username,
+                password
+            })
+        });
+
+        const { success, status, message } = await response.json();
+        if (!success) {
+            const passwordError = document.getElementById('passwordError');
+            passwordError.textContent = '⚠️ Wrong Credentials.';
+            throw new Error(`Login failed with status ${status}: ${message}`);
+        }
+
+        window.location.href = './panel';
+    } catch (error) {
+        console.error('Login error:', error.message || error);
+    }
+});
+
+document.getElementById('togglePassword').addEventListener('click', function () {
+    const passwordInput = document.getElementById('password');
+    const isPassword = passwordInput.type === 'password';
+    passwordInput.type = isPassword ? 'text' : 'password';
+    this.innerHTML = isPassword ? TTN_EYE_OFF : TTN_EYE; this.dataset.icon = isPassword ? 'visibility_off' : 'visibility';
+});
+</script>
+    <script>
+    /* TipsTopNetwork prefs + FA/EN i18n. Persists ONLY theme/lang (ttn-panel-prefs).
+       Dictionary walker: exact trimmed English text -> Persian, original restored on EN.
+       Skips scripts/styles/textareas and inline SVG icons. */
+    (function () {
+        'use strict';
+        var DICT = {
+            "Theme": "تم",
+            "Dark": "تیره",
+            "Light": "روشن",
+            "Language": "زبان",
+            "Theme and language": "تم و زبان",
+            "Admin": "مدیریت",
+            "Last 24h Requests": "درخواست‌های ۲۴ ساعت اخیر",
+            "Total": "مجموع",
+            "Settings": "تنظیمات",
+            "Update Panel": "به‌روزرسانی پنل",
+            "Update": "به‌روزرسانی",
+            "Reset Password": "بازنشانی رمز عبور",
+            "Reset": "بازنشانی",
+            "Delete Panel": "حذف پنل",
+            "Delete": "حذف",
+            "Telegram Bot": "ربات تلگرام",
+            "Telegram Bot Token": "توکن ربات تلگرام",
+            "Telegram User ID": "شناسه کاربری تلگرام",
+            "Setup": "راه‌اندازی",
+            "Remove": "حذف",
+            "Proxy Settings": "تنظیمات پروکسی",
+            "Common": "عمومی",
+            "Local DNS": "DNS محلی",
+            "Anti Sanction DNS": "DNS ضدتحریم",
+            "Fake DNS": "DNS جعلی",
+            "Enabled": "فعال",
+            "Disabled": "غیرفعال",
+            "Allow connections from LAN": "اجازه اتصال از شبکه محلی (LAN)",
+            "Log Level": "سطح لاگ",
+            "Warning": "هشدار",
+            "Error": "خطا",
+            "Info": "اطلاعات",
+            "Debug": "اشکال‌زدایی",
+            "Custom Domain": "دامنه سفارشی",
+            "Underlying DoH": "DoH پایه",
+            "Panel - Subscriptions Path": "مسیر پنل - اشتراک‌ها",
+            "Fallback Domain": "دامنه جایگزین",
+            "Protocols": "پروتکل‌ها",
+            "Trojan Password": "رمز عبور Trojan",
+            "Remote DNS": "DNS راه دور",
+            "Upstream TCP Proxy": "پروکسی TCP بالادستی",
+            "Chain Proxy": "پروکسی زنجیره‌ای",
+            "Clean IPs - Domains": "IPهای تمیز - دامنه‌ها",
+            "TLS Ports": "پورت‌های TLS",
+            "non-TLS Ports": "پورت‌های بدون TLS",
+            "Fingerprint": "فینگرپرینت",
+            "Best Ping Interval": "بازه بهترین پینگ",
+            "Mode": "حالت",
+            "Proxy IPs - Domains": "IPهای پروکسی - دامنه‌ها",
+            "NAT64 Prefixes": "پیشوندهای NAT64",
+            "ECH Server Name": "نام سرور ECH",
+            "Custom CDN": "CDN سفارشی",
+            "Addresses": "آدرس‌ها",
+            "Host": "هاست",
+            "Xray Fragment": "فرگمنت Xray",
+            "Custom": "سفارشی",
+            "Low": "کم",
+            "Medium": "متوسط",
+            "High": "زیاد",
+            "Severe": "شدید",
+            "Packets": "بسته‌ها",
+            "Packet": "بسته",
+            "Length": "طول",
+            "Delay": "تأخیر",
+            "Max Split": "حداکثر تقسیم",
+            "Random": "تصادفی",
+            "String": "رشته",
+            "Array": "آرایه",
+            "Count": "تعداد",
+            "Size": "اندازه",
+            "MahsaNG Noise": "نویز MahsaNG",
+            "Clash - Amnezia Noise": "نویز Clash - Amnezia",
+            "v2ray Noise": "نویز v2ray",
+            "External Raw Configs": "کانفیگ‌های خام خارجی",
+            "Subscriptions": "اشتراک‌ها",
+            "Single Configs": "کانفیگ‌های تکی",
+            "Warp General": "تنظیمات عمومی Warp",
+            "Endpoints": "اندپوینت‌ها",
+            "Reserved Bytes": "بایت‌های رزروشده",
+            "Renew Warp Accounts": "تمدید اکانت‌های Warp",
+            "Renew": "تمدید",
+            "Warp PRO": "Warp حرفه‌ای",
+            "Routing Rules": "قوانین مسیریابی",
+            "Preset Rules": "قوانین آماده",
+            "Bypass rules": "قوانین دور زدن (Bypass)",
+            "Iran": "ایران",
+            "China": "چین",
+            "Russia": "روسیه",
+            "Block rules": "قوانین مسدودسازی",
+            "Ads.": "تبلیغات",
+            "Porn": "محتوای بزرگسال",
+            "Malware": "بدافزار",
+            "Phishing": "فیشینگ",
+            "Cryptominers": "ماینرهای ارز دیجیتال",
+            "Custom Rules": "قوانین سفارشی",
+            "Bypass IPs - Domains": "IPها و دامنه‌های دور زدن",
+            "Block IPs - Domains": "IPها و دامنه‌های مسدود",
+            "Sanction Rules": "قوانین تحریم",
+            "Bypass Domains": "دامنه‌های دور زدن",
+            "Import - Export": "وارد کردن - صادر کردن",
+            "Remote Settings": "تنظیمات راه دور",
+            "Remote URL": "آدرس راه دور (URL)",
+            "Import Remote": "وارد کردن از راه دور",
+            "Import": "وارد کردن",
+            "Share Yours": "اشتراک‌گذاری تنظیمات شما",
+            "Share": "اشتراک‌گذاری",
+            "File Settings": "تنظیمات فایل",
+            "Import File": "وارد کردن فایل",
+            "Export File": "صادر کردن فایل",
+            "Export": "صادر کردن",
+            "Apply": "اعمال",
+            "DNS over HTTPS": "DNS روی HTTPS",
+            "Ok": "تأیید",
+            "Cancel": "لغو",
+            "Cloudflare Email": "ایمیل کلودفلر",
+            "New Password": "رمز عبور جدید",
+            "Confirm Password": "تأیید رمز عبور",
+            "Save": "ذخیره",
+            "User Login": "ورود کاربر",
+            "Password": "رمز عبور",
+            "Login": "ورود",
+            "Set Password": "تنظیم رمز عبور",
+            "Passwords do not match": "رمزهای عبور مطابقت ندارند",
+            "Must contain at least one capital letter, one number, and be at least 8 characters long.": "باید حداقل یک حرف بزرگ و یک عدد داشته باشد و حداقل ۸ کاراکتر باشد.",
+            "⚠️ Wrong Credentials.": "⚠️ اطلاعات ورود اشتباه است.",
+            "My IP": "IP من",
+            "Information": "اطلاعات",
+            "Cloudflare targets": "مقصدهای کلودفلر",
+            "Other targets": "مقصدهای دیگر",
+            "Country": "کشور",
+            "City": "شهر",
+            "Supported Clients": "کلاینت‌های پشتیبانی‌شده",
+            "Client": "کلاینت",
+            "Minimum Requirement": "حداقل نیازمندی",
+            "Get Latest": "دریافت آخرین نسخه",
+            "Help": "راهنما",
+            "Log out": "خروج",
+            "Scanner": "اسکنر",
+            "Reset panel settings to default": "بازنشانی تنظیمات پنل به حالت پیش‌فرض",
+            "Display QR code": "نمایش کد QR",
+            "Copy subscription URL": "کپی آدرس اشتراک",
+            "Download config": "دانلود کانفیگ",
+            "Copied to clipboard": "در کلیپ‌بورد کپی شد",
+            "Export settings": "صادر کردن تنظیمات",
+            "Import settings": "وارد کردن تنظیمات",
+            "Please apply unsaved changes first.": "لطفاً ابتدا تغییرات ذخیره‌نشده را اعمال کنید.",
+            "Settings imported successfully!": "تنظیمات با موفقیت وارد شد!",
+            "Please first REVIEW new settings and then apply, specially ROUTING settings.": "لطفاً ابتدا تنظیمات جدید را بررسی و سپس اعمال کنید، به‌ویژه تنظیمات مسیریابی (ROUTING).",
+            "Failed to get settings from file.": "دریافت تنظیمات از فایل ناموفق بود.",
+            "Failed to get settings from remote.": "دریافت تنظیمات از راه دور ناموفق بود.",
+            "Are you sure?": "مطمئن هستید؟",
+            "Proceed anyway?": "با این حال ادامه می‌دهید؟",
+            "Geo asset files": "فایل‌های داده جغرافیایی",
+            "v2ray users should set Geo Assets to Chocolate4U and download assets, otherwise configs won't connect.": "کاربران v2ray باید Geo Assets را روی Chocolate4U تنظیم و فایل‌ها را دانلود کنند، وگرنه کانفیگ‌ها وصل نمی‌شوند.",
+            "An error occured, Please try again later.": "خطایی رخ داد، لطفاً بعداً دوباره تلاش کنید.",
+            "Warp accounts updated successfully!": "اکانت‌های Warp با موفقیت به‌روز شدند!",
+            "Failed to renew Warp accounts.": "تمدید اکانت‌های Warp ناموفق بود.",
+            "Reset password": "بازنشانی رمز عبور",
+            "Password changed successfully!": "رمز عبور با موفقیت تغییر کرد!",
+            "Update TipsTopNetwork Panel": "به‌روزرسانی پنل TipsTopNetwork",
+            "Update panel": "به‌روزرسانی پنل",
+            "Your panel upgraded successfully!": "پنل شما با موفقیت به‌روز شد!",
+            "Failed to update your TipsTopNetwork Panel, please try again.": "به‌روزرسانی پنل TipsTopNetwork ناموفق بود، لطفاً دوباره تلاش کنید.",
+            "Delete TipsTopNetwork Panel": "حذف پنل TipsTopNetwork",
+            "Delete panel": "حذف پنل",
+            "This will permanently delete your panel from your Cloudflare account": "این کار پنل شما را برای همیشه از اکانت کلودفلر حذف می‌کند",
+            "Your panel deleted successfully!": "پنل شما با موفقیت حذف شد!",
+            "Failed to delete your TipsTopNetwork Panel, please try again.": "حذف پنل TipsTopNetwork ناموفق بود، لطفاً دوباره تلاش کنید.",
+            "Delete UDP noise": "حذف نویز UDP",
+            "Release notes": "یادداشت‌های انتشار"
+};
+        var prefs = { theme: 'dark', lang: 'fa' };
+        try {
+            var saved = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+            if (saved.theme === 'light' || saved.theme === 'dark') prefs.theme = saved.theme;
+            if (saved.lang === 'en' || saved.lang === 'fa') prefs.lang = saved.lang;
+        } catch (e) { }
+        function save() {
+            try { localStorage.setItem('ttn-panel-prefs', JSON.stringify(prefs)); } catch (e) { }
+        }
+        var textRec = new WeakMap();
+        var attrRec = new WeakMap();
+        function translateString(en) {
+            if (prefs.lang !== 'fa') return en;
+            return en.split('\n').map(function (line) {
+                var key = line.trim();
+                return Object.prototype.hasOwnProperty.call(DICT, key)
+                    ? line.replace(key, DICT[key]) : line;
+            }).join('\n');
+        }
+        function skipped(node) {
+            var p = node.parentElement;
+            return !p || !!p.closest('script, style, textarea, .ttn-icon, [data-ttn-noi18n]');
+        }
+        function translateText(node) {
+            if (skipped(node)) return;
+            var cur = node.nodeValue;
+            if (!cur || !cur.trim()) return;
+            var rec = textRec.get(node);
+            if (!rec || cur !== rec.shown) { rec = { en: cur, shown: cur }; textRec.set(node, rec); }
+            var target = translateString(rec.en);
+            if (node.nodeValue !== target) node.nodeValue = target;
+            rec.shown = target;
+        }
+        function translateAttr(el, attr) {
+            var cur = el.getAttribute(attr);
+            if (!cur || !cur.trim()) return;
+            var all = attrRec.get(el) || {};
+            var rec = all[attr];
+            if (!rec || cur !== rec.shown) { rec = { en: cur, shown: cur }; all[attr] = rec; attrRec.set(el, all); }
+            var target = translateString(rec.en);
+            if (cur !== target) el.setAttribute(attr, target);
+            rec.shown = target;
+        }
+        function walk(root) {
+            if (root.nodeType === 3) { translateText(root); return; }
+            if (root.nodeType !== 1) return;
+            var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            var nodes = [];
+            while (walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach(translateText);
+            if (root.hasAttribute && (root.hasAttribute('title') || root.hasAttribute('placeholder'))) {
+                translateAttr(root, 'title'); translateAttr(root, 'placeholder');
+            }
+            root.querySelectorAll('[title], [placeholder]').forEach(function (el) {
+                translateAttr(el, 'title'); translateAttr(el, 'placeholder');
+            });
+        }
+        function apply() {
+            document.documentElement.dataset.theme = prefs.theme;
+            document.documentElement.lang = prefs.lang;
+            document.documentElement.dir = prefs.lang === 'fa' ? 'rtl' : 'ltr';
+            document.querySelectorAll('[data-theme-option]').forEach(function (b) {
+                b.classList.toggle('selected', b.dataset.themeOption === prefs.theme);
+            });
+            document.querySelectorAll('[data-lang-option]').forEach(function (b) {
+                b.classList.toggle('selected', b.dataset.langOption === prefs.lang);
+            });
+            walk(document.body);
+        }
+        var fab = document.getElementById('prefsToggle');
+        var pop = document.getElementById('prefsPopup');
+        function closePop() {
+            if (!pop.classList.contains('ttn-hidden')) {
+                pop.classList.add('ttn-hidden');
+                fab.classList.remove('open');
+                fab.setAttribute('aria-expanded', 'false');
+            }
+        }
+        fab.addEventListener('click', function (event) {
+            event.stopPropagation();
+            var open = pop.classList.toggle('ttn-hidden') === false;
+            fab.classList.toggle('open', open);
+            fab.setAttribute('aria-expanded', String(open));
+        });
+        document.addEventListener('click', function (event) {
+            if (!pop.contains(event.target)) closePop();
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') closePop();
+        });
+        document.querySelectorAll('[data-theme-option]').forEach(function (b) {
+            b.addEventListener('click', function () { prefs.theme = b.dataset.themeOption; save(); apply(); });
+        });
+        document.querySelectorAll('[data-lang-option]').forEach(function (b) {
+            b.addEventListener('click', function () { prefs.lang = b.dataset.langOption; save(); apply(); });
+        });
+        /* Translate dynamically added chrome (notify modal, noise rows, subscription tables). */
+        new MutationObserver(function (mutations) {
+            mutations.forEach(function (m) {
+                if (m.type === 'characterData') translateText(m.target);
+                else if (m.type === 'attributes') translateAttr(m.target, m.attributeName);
+                else m.addedNodes.forEach(walk);
+            });
+        }).observe(document.body, {
+            childList: true, subtree: true, characterData: true,
+            attributes: true, attributeFilter: ['title', 'placeholder']
+        });
+        apply();
+    })();
+    </script>
+</body>
+
+</html>
