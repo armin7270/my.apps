@@ -12,3 +12,6 @@ from Worker secrets `PANEL_EMAIL`, `SECURE_PATH`, `UUID`, `TR_PASS`
 auto-provisioned KV namespace bound as `kv`.
 
 Based on BPB Panel by bia-pain-bache — GPL-3.0 (see LICENSE/NOTICE.md).
+
+Install page (auto-generated secrets, copy buttons, panel-link builder):
+https://armin7270.github.io/my.apps/
