@@ -3,6 +3,7 @@ package com.tipstopnetwork.app.engine.geph
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
 import com.tipstopnetwork.app.engine.wireguard.WgProbe
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -68,6 +69,7 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
         settings: AdvancedSettingsData,
         backend: TunBackend,
         establishTun: (AdvancedSettingsData) -> ParcelFileDescriptor?,
+        lockCountry: String = "",
     ) = withContext(Dispatchers.IO) {
         opMutex.withLock {
             stopLocked()
@@ -81,7 +83,13 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
             val store = GephStore.get(app)
             val prefs = store.snapshot()
             val proxyMode = settings.connectionMode == CONNECTION_MODE_PROXY
-            val attempts = plan(prefs, store)
+            val attempts = plan(prefs, store, lockCountry)
+            if (attempts.isEmpty()) {
+                publish(GephPhase.FAILED, "Geph برای کشور قفل‌شده خروجی نداره")
+                throw IllegalStateException(
+                    "Geph has no usable exit in locked country ${lockCountry.uppercase()}",
+                )
+            }
             var lastError: Throwable? = null
             for (exit in attempts) {
                 coroutineContext.ensureActive()
@@ -162,8 +170,35 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
         }
     }
 
-    /** The exits to try, in order. A country the user picked is tried alone. */
-    private fun plan(prefs: GephSettings, store: GephStore): List<GephExitChoice> {
+    /**
+     * The exits to try, in order. A country the user picked is tried alone.
+     * An Auto country lock overrides the picker: only that country is
+     * tried, and when the known exit list says this account cannot use it
+     * (Plus-only or absent) the plan is empty so the caller fails/skips
+     * honestly instead of connecting somewhere else.
+     */
+    private fun plan(
+        prefs: GephSettings,
+        store: GephStore,
+        lockCountry: String = "",
+    ): List<GephExitChoice> {
+        val lock = lockCountry.trim().uppercase()
+        if (lock.isNotEmpty()) {
+            val exits = store.exits.value
+            if (exits.isNotEmpty()) {
+                val level = GephAccount.level(app)
+                val country = GephExits.countries(exits, null).firstOrNull { it.code == lock }
+                if (country == null || !country.usable(level)) {
+                    AppLogRepository.warning(
+                        LogSource.SERVICE,
+                        "[GEPH] country lock $lock unavailable for this account " +
+                            if (country == null) "(no exit listed)" else "(Plus-only)",
+                    )
+                    return emptyList()
+                }
+            }
+            return listOf(GephExitChoice(lock))
+        }
         if (prefs.countryCode.isNotEmpty()) return listOf(GephExitChoice(prefs.countryCode, prefs.city.ifBlank { null }))
         val level = GephAccount.level(app)
         val exits = store.exits.value
@@ -245,27 +280,50 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
      * Never registers an account (that takes a minute) and never touches a
      * live session — the race only runs before any connect.
      */
-    suspend fun probe(timeoutMs: Long): Long? = withContext(Dispatchers.IO) {
-        if (session != null || !GephEngine.available(app)) return@withContext null
-        val cred = GephAccount.credential(app) ?: return@withContext null
-        opMutex.withLock {
-            if (session != null) return@withLock null
-            val prefs = GephStore.get(app).snapshot()
-            val exit = plan(prefs, GephStore.get(app)).firstOrNull() ?: GephExitChoice.AUTO
-            val enginePort = WgProbe.freePort()
-            try {
-                startEngine(cred, exit, enginePort, prefs.allowDirect)
-                awaitSession(timeoutMs) ?: return@withLock null
-                LivePing.measure("127.0.0.1", enginePort, PROBE_MS)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
-            } finally {
-                stopEngine()
+    suspend fun probe(timeoutMs: Long, lockCountry: String = ""): AutoProbeOutcome? =
+        withContext(Dispatchers.IO) {
+            if (session != null || !GephEngine.available(app)) return@withContext null
+            val cred = GephAccount.credential(app) ?: return@withContext null
+            opMutex.withLock {
+                if (session != null) return@withLock null
+                val prefs = GephStore.get(app).snapshot()
+                val lock = lockCountry.trim().uppercase()
+                // With a lock, an empty plan means unavailable/Plus-only:
+                // skip the probe instead of measuring a wrong country.
+                val exit = if (lock.isNotEmpty()) {
+                    plan(prefs, GephStore.get(app), lock).firstOrNull()
+                        ?: return@withLock null
+                } else {
+                    plan(prefs, GephStore.get(app)).firstOrNull() ?: GephExitChoice.AUTO
+                }
+                val enginePort = WgProbe.freePort()
+                try {
+                    startEngine(cred, exit, enginePort, prefs.allowDirect)
+                    val info = awaitSession(timeoutMs) ?: return@withLock null
+                    val ping = LivePing.measure("127.0.0.1", enginePort, PROBE_MS)
+                        ?: return@withLock null
+                    // The broker-reported session country is the ground
+                    // truth for Geph (IP sites mis-geolocate its exits);
+                    // a lock mismatch fails the probe.
+                    val country = info.sessions.firstOrNull()?.country
+                        ?.trim()?.uppercase().orEmpty()
+                    if (lock.isNotEmpty() && country != lock) {
+                        AppLogRepository.warning(
+                            LogSource.SERVICE,
+                            "[GEPH] probe exit country=$country does not match lock $lock",
+                        )
+                        return@withLock null
+                    }
+                    AutoProbeOutcome(ping, country.ifEmpty { null })
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    stopEngine()
+                }
             }
         }
-    }
 
     /** One real request through the tunnel's entry port. */
     suspend fun healthy(): Boolean = withContext(Dispatchers.IO) {

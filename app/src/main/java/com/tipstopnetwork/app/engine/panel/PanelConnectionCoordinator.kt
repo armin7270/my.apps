@@ -3,6 +3,7 @@ package com.tipstopnetwork.app.engine.panel
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
@@ -15,6 +16,7 @@ import com.tipstopnetwork.app.mci.GeoAssets
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.NetworkGuardStore
+import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.settings.TunBackend
 import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
@@ -56,6 +58,7 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
     @Volatile private var lastConfig: String = ""
     private val recentLog = ArrayDeque<String>()
 
+
     private data class Session(val socksPort: Int, val proxyMode: Boolean, val config: PanelConfig)
 
     fun socksPort(): Int = session?.socksPort ?: 0
@@ -72,6 +75,7 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
     suspend fun connect(
         settings: AdvancedSettingsData,
         backend: TunBackend,
+        lockCountry: String = "",
         establishTun: (AdvancedSettingsData) -> ParcelFileDescriptor?,
     ) = withContext(Dispatchers.IO) {
         opMutex.withLock {
@@ -79,8 +83,9 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
             val s = settings.validated()
             val proxyMode = s.connectionMode == CONNECTION_MODE_PROXY
             val started = SystemClock.elapsedRealtime()
-            val config = try {
-                selectedConfig()
+            val lock = lockCountry.trim().uppercase()
+            val candidates = try {
+                candidateConfigs(lock)
             } catch (error: Throwable) {
                 publish(
                     PanelPhase.FAILED,
@@ -89,10 +94,52 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                 )
                 throw error
             }
+            var config = candidates.first()
             publish(PanelPhase.STARTING, "در حال راه‌اندازی پنل…", startedAt = started, config = config)
             try {
                 coroutineContext.ensureActive()
-                val latency = startCoreAndVerify(s, config, nativeNoiseBurst = true, publishStatus = true)
+                // Under a country lock, configs whose name hints the locked
+                // country go first and the real exit is verified through
+                // the SOCKS port; a wrong-country config is torn down and
+                // the next candidate tried (bounded), never kept.
+                var latency: Long? = null
+                var lastFailure: Throwable? = null
+                for (candidate in candidates) {
+                    config = candidate
+                    try {
+                        val ping = startCoreAndVerify(
+                            s,
+                            candidate,
+                            nativeNoiseBurst = true,
+                            publishStatus = true,
+                        )
+                        if (lock.isNotEmpty()) {
+                            val country = verifiedExitCountry(s.socksPort)
+                            if (country != lock) {
+                                AppLogRepository.warning(
+                                    LogSource.SERVICE,
+                                    "[PANEL] config \"${candidate.name}\" exit " +
+                                        "country=${country.ifBlank { "unknown" }} " +
+                                        "does not match lock $lock",
+                                )
+                                stopProcess()
+                                continue
+                            }
+                        }
+                        latency = ping
+                        break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        lastFailure = error
+                        stopProcess()
+                        if (lock.isEmpty()) throw error
+                    }
+                }
+                val verifiedLatency = latency ?: throw (lastFailure
+                    ?: IllegalStateException(
+                        "No panel config exits in locked country $lock",
+                    ))
                 coroutineContext.ensureActive()
                 val live = Session(s.socksPort, proxyMode, config)
                 if (!proxyMode) startTun(s, backend, live, establishTun)
@@ -101,13 +148,13 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                 publish(
                     PanelPhase.CONNECTED,
                     "وصل شد · پنل · ${config.name}",
-                    latencyMs = latency,
+                    latencyMs = verifiedLatency,
                     startedAt = started,
                     config = config,
                 )
                 AppLogRepository.success(
                     LogSource.SERVICE,
-                    "[PANEL] connected ${config.protocol.wireName} \"${config.name}\" ${latency}ms in " +
+                    "[PANEL] connected ${config.protocol.wireName} \"${config.name}\" ${verifiedLatency}ms in " +
                         "${SystemClock.elapsedRealtime() - started}ms proxy=$proxyMode",
                 )
                 verifyExitAsync(live)
@@ -132,25 +179,66 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
      * finalmask UDP noise is still in the config), one real ping, clean stop.
      * Never touches a live session.
      */
-    suspend fun probe(settings: AdvancedSettingsData, timeoutMs: Long): Long? =
-        withContext(Dispatchers.IO) {
-            if (session != null) return@withContext null
-            opMutex.withLock {
-                if (session != null) return@withLock null
-                try {
-                    val config = PanelStore.get(app).snapshot().selectedConfig ?: return@withLock null
-                    val latency = startCoreAndVerify(settings.validated(), config, nativeNoiseBurst = false, publishStatus = false)
-                    latency.takeIf { it in 1..timeoutMs }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    stopLocked()
-                    PanelStatusStore.reset()
+    suspend fun probe(
+        settings: AdvancedSettingsData,
+        timeoutMs: Long,
+        lockCountry: String = "",
+    ): AutoProbeOutcome? = withContext(Dispatchers.IO) {
+        if (session != null) return@withContext null
+        opMutex.withLock {
+            if (session != null) return@withLock null
+            try {
+                val s = settings.validated()
+                val lock = lockCountry.trim().uppercase()
+                val candidates = runCatching { candidateConfigs(lock) }
+                    .getOrNull() ?: return@withLock null
+                var outcome: AutoProbeOutcome? = null
+                for (candidate in candidates) {
+                    try {
+                        val latency = startCoreAndVerify(
+                            s,
+                            candidate,
+                            nativeNoiseBurst = false,
+                            publishStatus = false,
+                        )
+                        if (latency !in 1..timeoutMs) {
+                            stopProcess()
+                            continue
+                        }
+                        if (lock.isEmpty()) {
+                            outcome = AutoProbeOutcome(latency)
+                            break
+                        }
+                        val country = verifiedExitCountry(s.socksPort)
+                        if (country == lock) {
+                            outcome = AutoProbeOutcome(latency, country)
+                            break
+                        }
+                        AppLogRepository.warning(
+                            LogSource.SERVICE,
+                            "[PANEL] probe config \"${candidate.name}\" exit " +
+                                "country=${country.ifBlank { "unknown" }} " +
+                                "does not match lock $lock",
+                        )
+                        stopProcess()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        stopProcess()
+                        if (lock.isEmpty()) break
+                    }
                 }
+                outcome
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                stopLocked()
+                PanelStatusStore.reset()
             }
         }
+    }
 
     /** One real request through the session SOCKS port. */
     suspend fun healthy(): Boolean = withContext(Dispatchers.IO) {
@@ -240,6 +328,42 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
             ?: throw IllegalStateException(
                 "No panel config yet — add your panel subscription in TIP Panel settings",
             )
+
+    /**
+     * Configs to try, in order. Without a lock: just the selected config
+     * (unchanged behavior). With a lock: configs whose name hints the
+     * locked country (flag, ISO code or country name) first, then the
+     * selected config, then the rest — bounded so a big subscription
+     * cannot stall the race; the verified exit decides, not the name.
+     */
+    private fun candidateConfigs(lock: String): List<PanelConfig> {
+        val state = PanelStore.get(app).snapshot()
+        val selected = state.selectedConfig
+            ?: throw IllegalStateException(
+                "No panel config yet — add your panel subscription in TIP Panel settings",
+            )
+        if (lock.isEmpty()) return listOf(selected)
+        val hinted = state.configs.filter { nameHintsCountry(it.name, lock) }
+        return (hinted + listOf(selected) + state.configs)
+            .distinctBy { it.id }
+            .take(MAX_LOCK_CANDIDATES)
+    }
+
+    private fun nameHintsCountry(name: String, lock: String): Boolean {
+        val meta = CountryMetadata.resolve(lock, null)
+        val flag = meta.flagEmoji
+        if (flag != null && name.contains(flag)) return true
+        val upper = name.uppercase()
+        if (upper.contains(lock)) return true
+        val countryName = meta.countryName
+        return countryName.isNotBlank() &&
+            upper.contains(countryName.uppercase())
+    }
+
+    /** Real exit country through [socksPort]; "" when unverifiable. */
+    private fun verifiedExitCountry(socksPort: Int): String =
+        ExitIpInfoRepository.get(app).lookupViaBlocking(socksPort)
+            ?.countryCode?.trim()?.uppercase().orEmpty()
 
     private fun writeConfig(s: AdvancedSettingsData, panelConfig: PanelConfig) {
         BlockLists.refresh(app)
@@ -419,6 +543,8 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
 
     companion object {
         private const val CONFIG_FILE = "xray-panel.json"
+        /** Bounded config tries under a country lock. */
+        private const val MAX_LOCK_CANDIDATES = 4
         private const val PROBE_MS = 10_000
         private const val SOCKS_WAIT_MS = 5_000L
         private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")

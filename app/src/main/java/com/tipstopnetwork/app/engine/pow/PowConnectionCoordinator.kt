@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.system.Os
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
@@ -22,6 +23,7 @@ import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.TunBackend
+import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.TunStats
 import com.tipstopnetwork.app.vpn.VpnPauseStore
@@ -218,6 +220,7 @@ class PowConnectionCoordinator(
         backend: TunBackend,
         establishTun: (PowTun2Socks.PrivateAddress, Int) -> ParcelFileDescriptor?,
         probeOnly: Boolean = false,
+        lockCountry: String = "",
     ) {
         lifecycle.withLock { stopLocked() }
         tunBackend = backend
@@ -249,7 +252,21 @@ class PowConnectionCoordinator(
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
-        currentSettings = store.snapshot()
+        // Auto country lock: exit country exists only on the Psiphon leg,
+        // so force the chain + region for this session; stored settings
+        // stay untouched.
+        currentSettings = if (lockCountry.isBlank()) {
+            store.snapshot()
+        } else {
+            store.snapshot().copy(
+                exitCountryCode = lockCountry.trim().lowercase(),
+                exitMode = if (store.snapshot().exitMode == PowEngineSettings.EXIT_PSIPHON) {
+                    PowEngineSettings.EXIT_PSIPHON
+                } else {
+                    PowEngineSettings.EXIT_CHAIN
+                },
+            ).validated()
+        }
         startupSelecting = true
         proxyMode = settings.connectionMode == CONNECTION_MODE_PROXY
         socksPort = if (proxyMode) settings.socksPort else PowCoreConfig.SOCKS_PORT

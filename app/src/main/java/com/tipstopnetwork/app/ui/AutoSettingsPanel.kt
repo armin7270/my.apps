@@ -1,10 +1,27 @@
 package com.tipstopnetwork.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -32,7 +49,9 @@ import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeState
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.auto.AutoWinnerInfo
+import com.tipstopnetwork.app.profiles.CountryMetadata
 import com.tipstopnetwork.app.ui.theme.UacColors
+import java.util.Locale
 import com.tipstopnetwork.app.vpn.NetworkFingerprintResolver
 
 private val AutoAccent = Color(0xFF2196F3)
@@ -93,6 +112,7 @@ internal fun AutoSettingsPanel() {
     val context = LocalContext.current
     val store = remember(context) { AutoModeStore.get(context) }
     val enabled by store.enabled.collectAsStateWithLifecycle()
+    val lockedCountry by store.lockedCountry.collectAsStateWithLifecycle()
     val race by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
     var blockedNotice by remember { mutableStateOf(false) }
     var networkKey by remember { mutableStateOf<String?>(null) }
@@ -108,8 +128,14 @@ internal fun AutoSettingsPanel() {
             AutoConfigBootstrapper(context).networkKey(snapshot)
         }.getOrDefault("")
         networkKey = key
-        winnerInfo = store.cachedWinnerInfo(key)
         winnerChecked = true
+    }
+
+    // The cached winner is per country lock too; refresh when it changes.
+    LaunchedEffect(networkKey, lockedCountry) {
+        val key = networkKey ?: return@LaunchedEffect
+        winnerInfo = store.cachedWinnerInfo(key, lockedCountry)
+        clearedNotice = false
     }
 
     PowDirectional {
@@ -171,6 +197,11 @@ internal fun AutoSettingsPanel() {
                 )
             }
 
+            AutoCountryLockCard(
+                lockedCountry = lockedCountry,
+                onSelect = { store.setLockedCountry(it) },
+            )
+
             PowCard {
                 Column(
                     modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp),
@@ -204,8 +235,10 @@ internal fun AutoSettingsPanel() {
                             if (entry != null) {
                                 Text(
                                     text = when (entry.state) {
-                                        AutoProbeState.DONE ->
-                                            homeLtr("${entry.pingMs ?: 0} ms")
+                                        AutoProbeState.DONE -> homeLtr(
+                                            "${entry.pingMs ?: 0} ms" +
+                                                (entry.exitCountry?.let { " · $it" } ?: ""),
+                                        )
                                         AutoProbeState.FAILED ->
                                             homeText("no answer", "جواب نداد")
                                         AutoProbeState.SKIPPED ->
@@ -335,7 +368,7 @@ internal fun AutoSettingsPanel() {
                     ) {
                         val key = networkKey.orEmpty()
                         if (key.isNotBlank()) {
-                            store.clearWinner(key)
+                            store.clearWinner(key, lockedCountry)
                         } else {
                             store.clearAllWinners()
                         }
@@ -372,6 +405,249 @@ internal fun AutoSettingsPanel() {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Countries offered first in the lock picker (nearby / well-provisioned). */
+private val AutoLockRecommended = listOf(
+    "DE", "NL", "US", "FR", "GB", "CA", "SE", "CH", "AT", "PL",
+    "FI", "ES", "IT", "SG", "JP", "AU", "TR", "AE",
+)
+
+/**
+ * Country lock card (Armin's request, 2026-12-11): pick a country and the
+ * Auto race may only connect through an engine whose real exit is that
+ * country; "any country" restores the original race.
+ */
+@Composable
+private fun AutoCountryLockCard(
+    lockedCountry: String,
+    onSelect: (String) -> Unit,
+) {
+    val isPersian = LocalHomePersian.current
+    val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
+    var expanded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val allCodes = remember {
+        (AutoLockRecommended + Locale.getISOCountries().toList())
+            .distinct()
+            .filter { it.length == 2 }
+    }
+    fun countryName(code: String): String =
+        Locale("", code).getDisplayCountry(nameLocale).ifBlank { code }
+    val visibleCodes = remember(query, isPersian) {
+        val needle = query.trim()
+        if (needle.isBlank()) {
+            allCodes
+        } else {
+            allCodes.filter { code ->
+                code.contains(needle, ignoreCase = true) ||
+                    Locale("", code).getDisplayCountry(Locale.ENGLISH)
+                        .contains(needle, ignoreCase = true) ||
+                    Locale("", code).getDisplayCountry(Locale("fa"))
+                        .contains(needle, ignoreCase = true)
+            }
+        }
+    }
+    val selectedMeta = CountryMetadata.resolve(lockedCountry, null)
+    PowCard {
+        Column(
+            modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PowIconTile(Icons.Outlined.Lock, AutoAccent)
+                Text(
+                    homeText("Country lock", "قفل کشور"),
+                    color = UacColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (lockedCountry.isEmpty()) {
+                        homeText("Any country", "هر کشوری")
+                    } else {
+                        homeLtr(
+                            listOfNotNull(
+                                selectedMeta.flagEmoji,
+                                countryName(lockedCountry),
+                                lockedCountry,
+                            ).joinToString(" "),
+                        )
+                    },
+                    color = AutoAccent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            PowHint(
+                if (lockedCountry.isEmpty()) {
+                    homeText(
+                        "Off — the fastest engine wins, wherever it exits. " +
+                            "Lock a country and Auto only connects through " +
+                            "an engine whose real exit is that country.",
+                        "خاموشه؛ سریع‌ترین موتور برنده‌ست، خروجی‌ش هرجا که باشه. " +
+                            "یه کشور رو قفل کن تا حالت خودکار فقط با موتوری وصل " +
+                            "بشه که خروجی واقعی‌ش همون کشوره.",
+                    )
+                } else {
+                    homeText(
+                        "Locked to ${countryName(lockedCountry)}: every engine " +
+                            "is constrained or verified, and if none can exit " +
+                            "there the connect fails honestly instead of " +
+                            "landing in another country.",
+                        "رو ${countryName(lockedCountry)} قفله: هر موتور یا به " +
+                            "همین کشور محدود می‌شه یا خروجی‌ش بررسی می‌شه؛ اگه " +
+                            "هیچ‌کدوم نتونن از اینجا خارج بشن، اتصال صادقانه " +
+                            "ناموفق می‌شه و یواشکی نمی‌ره یه کشور دیگه.",
+                    )
+                },
+            )
+            PowButton(
+                text = if (expanded) {
+                    homeText("Close country list", "بستن لیست کشورها")
+                } else {
+                    homeText("Choose country", "انتخاب کشور")
+                },
+                enabled = true,
+                accent = AutoAccent,
+                filled = false,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                expanded = !expanded
+                if (!expanded) query = ""
+            }
+            if (expanded) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = UacColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    placeholder = {
+                        Text(homeText("Search country…", "جستجوی کشور…"))
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AutoAccent,
+                        cursorColor = AutoAccent,
+                        focusedLabelColor = AutoAccent,
+                    ),
+                )
+                AutoLockCountryRow(
+                    code = "",
+                    label = homeText("Any country (no lock)", "هر کشوری (بدون قفل)"),
+                    selected = lockedCountry.isEmpty(),
+                ) {
+                    onSelect("")
+                    expanded = false
+                    query = ""
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(visibleCodes, key = { it }) { code ->
+                        val meta = CountryMetadata.resolve(code, null)
+                        AutoLockCountryRow(
+                            code = code,
+                            label = listOfNotNull(
+                                meta.flagEmoji,
+                                countryName(code),
+                            ).joinToString(" "),
+                            selected = code == lockedCountry,
+                        ) {
+                            onSelect(code)
+                            expanded = false
+                            query = ""
+                        }
+                    }
+                }
+                if (visibleCodes.isEmpty()) {
+                    PowHint(
+                        homeText(
+                            "No country matches that search.",
+                            "کشوری با این جستجو پیدا نشد.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoLockCountryRow(
+    code: String,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) {
+                    AutoAccent.copy(alpha = 0.12f)
+                } else {
+                    Color.White.copy(alpha = 0.03f)
+                },
+            )
+            .border(
+                1.dp,
+                if (selected) AutoAccent.copy(alpha = 0.55f) else Color.Transparent,
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = PowPad, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (code.isEmpty()) {
+            Icon(
+                Icons.Outlined.Public,
+                contentDescription = null,
+                tint = AutoAccent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            label,
+            color = if (selected) AutoAccent else UacColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (code.isNotEmpty()) {
+            Text(
+                homeLtr(code),
+                color = UacColors.TextSecondary,
+                fontSize = 11.sp,
+            )
+        }
+        if (selected) {
+            Icon(
+                Icons.Outlined.Check,
+                contentDescription = null,
+                tint = AutoAccent,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

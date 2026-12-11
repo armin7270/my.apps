@@ -11,6 +11,8 @@ data class AutoProbeEntry(
     val engine: EngineMode,
     val state: AutoProbeState = AutoProbeState.PENDING,
     val pingMs: Long? = null,
+    /** Verified exit country when a country lock is on, else null. */
+    val exitCountry: String? = null,
 )
 
 data class AutoRaceSnapshot(
@@ -44,7 +46,8 @@ object AutoRaceStore {
     fun probing(engine: EngineMode) = update(engine, AutoProbeState.PROBING, null)
 
     @Synchronized
-    fun done(engine: EngineMode, pingMs: Long) = update(engine, AutoProbeState.DONE, pingMs)
+    fun done(engine: EngineMode, pingMs: Long, exitCountry: String? = null) =
+        update(engine, AutoProbeState.DONE, pingMs, exitCountry)
 
     @Synchronized
     fun failed(engine: EngineMode) = update(engine, AutoProbeState.FAILED, null)
@@ -63,12 +66,25 @@ object AutoRaceStore {
         mutable.value = AutoRaceSnapshot()
     }
 
-    private fun update(engine: EngineMode, state: AutoProbeState, pingMs: Long?) {
+    private fun update(
+        engine: EngineMode,
+        state: AutoProbeState,
+        pingMs: Long?,
+        exitCountry: String? = null,
+    ) {
         val current = mutable.value
         if (!current.active) return
         mutable.value = current.copy(
             entries = current.entries.map {
-                if (it.engine == engine) it.copy(state = state, pingMs = pingMs ?: it.pingMs) else it
+                if (it.engine == engine) {
+                    it.copy(
+                        state = state,
+                        pingMs = pingMs ?: it.pingMs,
+                        exitCountry = exitCountry ?: it.exitCountry,
+                    )
+                } else {
+                    it
+                }
             },
         )
     }

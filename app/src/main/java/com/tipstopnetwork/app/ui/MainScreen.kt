@@ -1342,6 +1342,7 @@ private fun SelectedProfileRow(
     val sshSettings by sshStore.state.collectAsStateWithLifecycle()
     val autoStore = remember(context) { AutoModeStore.get(context) }
     val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
+    val autoLockedCountry by autoStore.lockedCountry.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
     // Latency is only recorded for Xray profiles (ProfileLatencyCache);
     // the other engines pick exit countries, for which no per-country
@@ -1355,7 +1356,16 @@ private fun SelectedProfileRow(
     }
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val selectedLabel = when {
-        autoEnabled -> homeText("Auto", "Auto · خودکار")
+        autoEnabled -> if (autoLockedCountry.isEmpty()) {
+            homeText("Auto", "Auto · خودکار")
+        } else {
+            val lockName = Locale("", autoLockedCountry)
+                .getDisplayCountry(nameLocale).ifBlank { autoLockedCountry }
+            homeText(
+                "Auto · $lockName",
+                "Auto · خودکار · $lockName",
+            )
+        }
         engineMode.isTor -> if (torSettings.exitCountryCode.isEmpty()) {
             homeText("Automatic", "خودکار")
         } else {
@@ -1383,7 +1393,7 @@ private fun SelectedProfileRow(
         else -> profile.name
     }
     val selectionKey = when {
-        autoEnabled -> "auto"
+        autoEnabled -> "auto:$autoLockedCountry"
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
         engineMode.isDirect -> "direct:${directSettings.wireGuardOverDirect}:${directSettings.exitCountryCode}"

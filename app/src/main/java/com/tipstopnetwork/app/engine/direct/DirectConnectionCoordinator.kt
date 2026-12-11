@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -11,6 +12,7 @@ import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
+import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.SocksDnsProbe
 import com.tipstopnetwork.app.vpn.TunPacketFilter
@@ -60,9 +62,21 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     suspend fun connect(
         advanced: AdvancedSettingsData,
         proxyMode: Boolean,
+        lockCountry: String = "",
         establishTun: () -> ParcelFileDescriptor?,
     ) {
-        val settings = DirectEngineStore.get(context).snapshot()
+        val stored = DirectEngineStore.get(context).snapshot()
+        // Auto country lock: the exit country only exists on the
+        // WireGuard+Psiphon chain, so force that chain and the region
+        // for this session without touching the user's stored settings.
+        val settings = if (lockCountry.isBlank()) {
+            stored
+        } else {
+            stored.copy(
+                wireGuardOverDirect = true,
+                exitCountryCode = lockCountry.trim().lowercase(),
+            ).validated()
+        }
         val s = advanced.validated()
         stop()
         verifyDirectStartup(
@@ -84,10 +98,35 @@ class DirectConnectionCoordinator(private val context: VpnService) {
      * including its own DNS/HTTPS verification), measure one real ping
      * through the SOCKS port, then stop cleanly. Returns ping ms or null.
      */
-    suspend fun probe(advanced: AdvancedSettingsData): Long? {
+    suspend fun probe(
+        advanced: AdvancedSettingsData,
+        lockCountry: String = "",
+    ): AutoProbeOutcome? {
         return try {
-            connect(advanced, proxyMode = true) { null }
-            LivePing.measure(advanced.socksAddress, advanced.socksPort, LivePing.TIMEOUT_MS)
+            connect(advanced, proxyMode = true, establishTun = { null }, lockCountry = lockCountry)
+            val ping = LivePing.measure(advanced.socksAddress, advanced.socksPort, LivePing.TIMEOUT_MS)
+                ?: return null
+            val lock = lockCountry.trim().uppercase()
+            if (lock.isEmpty()) {
+                AutoProbeOutcome(ping)
+            } else {
+                // Real exit lookup through the probe SOCKS; a mismatch or
+                // an unverifiable exit fails the probe under a lock.
+                val verified = withContext(Dispatchers.IO) {
+                    ExitIpInfoRepository.get(context).lookupViaBlocking(advanced.socksPort)
+                }
+                val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
+                if (country != lock) {
+                    AppLogRepository.warning(
+                        LogSource.XRAY,
+                        "[DIRECT] probe exit country=${country.ifBlank { "unknown" }} " +
+                            "does not match lock $lock",
+                    )
+                    null
+                } else {
+                    AutoProbeOutcome(ping, country)
+                }
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Throwable) {

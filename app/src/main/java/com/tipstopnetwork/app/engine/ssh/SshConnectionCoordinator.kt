@@ -14,6 +14,7 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.SocketFactory
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
 import com.tipstopnetwork.app.engine.wireguard.WgProbe
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -99,6 +100,7 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
     suspend fun connect(
         settings: AdvancedSettingsData,
         backend: TunBackend,
+        lockCountry: String = "",
         establishTun: (AdvancedSettingsData) -> ParcelFileDescriptor?,
     ) = withContext(Dispatchers.IO) {
         opMutex.withLock {
@@ -125,6 +127,21 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
                         "no answer through SSH server ${sshSettings.serverLabel}",
                     )
                 coroutineContext.ensureActive()
+                // Auto country lock: the exit is the user's server country,
+                // unknown until verified through the engine SOCKS port.
+                val lock = lockCountry.trim().uppercase()
+                if (lock.isNotEmpty()) {
+                    val country = ExitIpInfoRepository.get(app)
+                        .lookupViaBlocking(enginePort)
+                        ?.countryCode?.trim()?.uppercase().orEmpty()
+                    if (country != lock) {
+                        throw IllegalStateException(
+                            "SSH server exit country " +
+                                "${country.ifBlank { "unknown" }} does not match " +
+                                "locked country $lock",
+                        )
+                    }
+                }
                 // Iran split always in front: Iran-direct when enabled, and
                 // pause (direct-only) works in both modes like Geph/Tor.
                 val iranDirect = NetworkGuardStore.get(app).snapshot().iranDirect
@@ -176,7 +193,11 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
      * Skipped entirely when SSH is not configured; never touches a live
      * session and never publishes Connected.
      */
-    suspend fun probe(settings: AdvancedSettingsData, timeoutMs: Long): Long? =
+    suspend fun probe(
+        settings: AdvancedSettingsData,
+        timeoutMs: Long,
+        lockCountry: String = "",
+    ): AutoProbeOutcome? =
         withContext(Dispatchers.IO) {
             if (session != null) return@withContext null
             opMutex.withLock {
@@ -192,8 +213,28 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
                     probeSsh = openSession(store, sshSettings, PROBE_CONNECT_TIMEOUT_MS)
                     val port = WgProbe.freePort()
                     if (!probeServer.start(port)) return@withLock null
-                    LivePing.measure("127.0.0.1", port, PROBE_MS)
+                    val ping = LivePing.measure("127.0.0.1", port, PROBE_MS)
                         ?.takeIf { it in 1..timeoutMs }
+                        ?: return@withLock null
+                    val lock = lockCountry.trim().uppercase()
+                    if (lock.isEmpty()) {
+                        AutoProbeOutcome(ping)
+                    } else {
+                        val country = ExitIpInfoRepository.get(app)
+                            .lookupViaBlocking(port)
+                            ?.countryCode?.trim()?.uppercase().orEmpty()
+                        if (country != lock) {
+                            AppLogRepository.warning(
+                                LogSource.SERVICE,
+                                "[SSH] probe exit country=" +
+                                    "${country.ifBlank { "unknown" }} does not " +
+                                    "match lock $lock",
+                            )
+                            null
+                        } else {
+                            AutoProbeOutcome(ping, country)
+                        }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {

@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.tor
 
 import android.net.VpnService
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.settings.TunBackend
 import com.tipstopnetwork.app.vpn.SocksTunRelay
 import android.os.ParcelFileDescriptor
@@ -11,6 +12,7 @@ import com.tipstopnetwork.app.mci.DomesticSocksSplit
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
+import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.NetworkFingerprintResolver
 import com.tipstopnetwork.app.vpn.TunStats
@@ -60,10 +62,21 @@ class TorConnectionCoordinator(
     suspend fun connect(
         settings: AdvancedSettingsData,
         backend: TunBackend,
+        lockCountry: String = "",
         establishTun: (AdvancedSettingsData) -> ParcelFileDescriptor?,
     ) {
         TorLiveFlow.reset()
-        val stored = engineStore.snapshot()
+        // Auto country lock: pin ExitNodes to the locked country, strict,
+        // for this session only; stored Tor settings stay untouched.
+        val stored = if (lockCountry.isBlank()) {
+            engineStore.snapshot()
+        } else {
+            engineStore.snapshot().copy(
+                exitCountryCode = lockCountry.trim().lowercase(),
+                exitStrict = true,
+                fastExit = false,
+            ).validated()
+        }
         sessionSocksPort = if (settings.connectionMode == CONNECTION_MODE_PROXY) {
             settings.socksPort
         } else {
@@ -201,12 +214,37 @@ class TorConnectionCoordinator(
      * stop the daemon cleanly. Returns ping ms or null. Tor is probed last
      * in the race — bootstrap is the slowest of the five engines.
      */
-    suspend fun probe(settings: AdvancedSettingsData): Long? {
+    suspend fun probe(
+        settings: AdvancedSettingsData,
+        lockCountry: String = "",
+    ): AutoProbeOutcome? {
         val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
         return try {
-            connect(proxySettings, TunBackend.HEV) { null }
+            connect(proxySettings, TunBackend.HEV, lockCountry) { null }
             val port = publicSocksPort().takeIf { it > 0 } ?: return null
-            LivePing.measure("127.0.0.1", port, LivePing.TOR_TIMEOUT_MS)
+            val ping = LivePing.measure("127.0.0.1", port, LivePing.TOR_TIMEOUT_MS)
+                ?: return null
+            val lock = lockCountry.trim().uppercase()
+            if (lock.isEmpty()) {
+                AutoProbeOutcome(ping)
+            } else {
+                // Strict ExitNodes should guarantee the country; verify
+                // the real exit anyway — a mismatch fails the probe.
+                val verified = withContext(Dispatchers.IO) {
+                    ExitIpInfoRepository.get(appContext).lookupViaBlocking(port)
+                }
+                val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
+                if (country != lock) {
+                    AppLogRepository.warning(
+                        LogSource.TOR,
+                        "[TOR] probe exit country=${country.ifBlank { "unknown" }} " +
+                            "does not match lock $lock",
+                    )
+                    null
+                } else {
+                    AutoProbeOutcome(ping, country)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {

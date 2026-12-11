@@ -29,7 +29,9 @@ import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.auto.AutoCountryLockException
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
 import com.tipstopnetwork.app.engine.bpb.UdpNoiseMaker
@@ -645,6 +647,7 @@ class UacVpnService : VpnService() {
                 // message at all, so fall back to a plain bilingual explanation instead
                 // of leaving a blank FAILED state the user reads as "does not work".
                 val toastReason = when {
+                    error is AutoCountryLockException -> error.message
                     error is TunBackendStartException -> error.message
                     activeEngine.isGeph && error is GephMissingException ->
                         "هسته‌ی Geph داخل این نسخه نیست. نسخه‌ی کامل را نصب کن."
@@ -1175,8 +1178,21 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
         profile: ProxyProfile,
         recovering: Boolean = false,
+        lockCountry: String = "",
     ) {
         if (!profile.isAuto) {
+            val lock = lockCountry.trim().uppercase()
+            if (lock.isNotEmpty()) {
+                val country = runCatching {
+                    val direct = DirectCompatProfileParser.parse(profile)
+                    ProfileCountryRepository.get(this)
+                        .resolutionFor(profile, ProfileEndpoint(direct.address, direct.port))
+                        ?.country?.countryCode
+                }.getOrNull() ?: profile.country.countryCode
+                if (country?.trim()?.uppercase() != lock) {
+                    throw AutoCountryLockException(lock)
+                }
+            }
             AutoBootstrapStore.reset()
             activeAutoUri = null
             com.tipstopnetwork.app.auto.XrayLiveFlow.beginManual(profile.name)
@@ -1184,7 +1200,7 @@ class UacVpnService : VpnService() {
             connectRoutes(token, settings, profile)
             return
         }
-        connectAuto(token, settings, recovering)
+        connectAuto(token, settings, recovering, lockCountry)
     }
 
     private var autoSpeedJob: kotlinx.coroutines.Job? = null
@@ -1217,7 +1233,12 @@ class UacVpnService : VpnService() {
         }
     }
 
-    private suspend fun connectAuto(token: Long, settings: AdvancedSettingsData, recovering: Boolean) {
+    private suspend fun connectAuto(
+        token: Long,
+        settings: AdvancedSettingsData,
+        recovering: Boolean,
+        lockCountry: String = "",
+    ) {
         AutoBootstrapStore.begin()
         com.tipstopnetwork.app.auto.XrayLiveFlow.reset()
         if (recovering) com.tipstopnetwork.app.auto.XrayLiveFlow.branch("پایش سلامت", "کانفیگ فعلی جواب نداد", "۳ کانفیگ بعدی")
@@ -1268,15 +1289,31 @@ class UacVpnService : VpnService() {
         // candidates resolved to a locked country stay eligible; candidates with
         // an unknown country are kept only when nothing resolves into the lock.
         // The pinned server stays first even when the lock filters it out.
-        val lockedCountries = autoBootstrapper.store.lockedCountries()
+        val raceLock = lockCountry.trim().uppercase()
+        val lockedCountries = if (raceLock.isNotEmpty()) {
+            setOf(raceLock)
+        } else {
+            autoBootstrapper.store.lockedCountries()
+        }
         fun List<String>.countryLocked(): List<String> {
             if (lockedCountries.isEmpty() || isEmpty()) return this
             val codes = associateWith { autoCandidateCountryCode(it) }
             val inLock = filter { val code = codes[it]; code != null && code in lockedCountries }
             val unknown = filter { codes[it] == null }
-            var eligible = if (inLock.isNotEmpty()) inLock else unknown
+            // The Auto-race country lock is strict: unknown-country
+            // candidates and a pinned server outside the lock stay out.
+            // The older Xray-Auto lock keeps its lenient fallback.
+            var eligible = if (raceLock.isNotEmpty()) {
+                inLock
+            } else if (inLock.isNotEmpty()) {
+                inLock
+            } else {
+                unknown
+            }
             val p = pinnedAuto
-            if (p != null && p in this && p !in eligible) eligible = listOf(p) + eligible
+            if (raceLock.isEmpty() && p != null && p in this && p !in eligible) {
+                eligible = listOf(p) + eligible
+            }
             AppLogRepository.info(
                 LogSource.ADAPTIVE,
                 "AUTO country lock ${lockedCountries.sorted().joinToString(", ", "[", "]")}: " +
@@ -1311,6 +1348,7 @@ class UacVpnService : VpnService() {
             AutoBootstrapStore.fail("اتصال به کانفیگ‌های تست‌شده ناموفق بود؛ دوباره تلاش کنید یا کانفیگ خودتان را وارد کنید")
         }
         AppLogRepository.error(LogSource.SERVICE, "AUTO found no working config for this network")
+        if (raceLock.isNotEmpty()) throw AutoCountryLockException(raceLock)
         failClosedLocked(token)
     }
 
@@ -1671,18 +1709,28 @@ class UacVpnService : VpnService() {
 
 
     /** Existing per-engine connect path, shared by manual selection and the Auto race winner. */
-    private suspend fun connectEngineByMode(mode: EngineMode, token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectEngineByMode(
+        mode: EngineMode,
+        token: Long,
+        settings: AdvancedSettingsData,
+        lockCountry: String = "",
+    ) {
         activeEngine = mode
         when {
-            mode.isTor -> connectTorEngine(token, settings)
-            mode.isPow -> connectPowEngine(token, settings)
-            mode.isDirect -> connectDirectEngine(token, settings)
-            mode.isGeph -> connectGephEngine(token, settings)
-            mode.isPanel -> connectPanelEngine(token, settings)
-            mode.isSsh -> connectSshEngine(token, settings)
+            mode.isTor -> connectTorEngine(token, settings, lockCountry)
+            mode.isPow -> connectPowEngine(token, settings, lockCountry)
+            mode.isDirect -> connectDirectEngine(token, settings, lockCountry)
+            mode.isGeph -> connectGephEngine(token, settings, lockCountry)
+            mode.isPanel -> connectPanelEngine(token, settings, lockCountry)
+            mode.isSsh -> connectSshEngine(token, settings, lockCountry)
             else -> {
                 profileStore.clearActive()
-                connectXray(token, settings, profileStore.selectedProfile())
+                connectXray(
+                    token,
+                    settings,
+                    profileStore.selectedProfile(),
+                    lockCountry = lockCountry,
+                )
             }
         }
     }
@@ -1703,18 +1751,24 @@ class UacVpnService : VpnService() {
         fallbackEngine: EngineMode,
     ) {
         val autoStore = AutoModeStore.get(this)
+        val lock = autoStore.lockedCountrySnapshot()
+        if (lock.isNotEmpty()) {
+            AppLogRepository.info(LogSource.SERVICE, "[AUTO] country lock=$lock")
+        }
         val snapshot = runCatching { fingerprintResolver.captureAdaptiveContext() }.getOrNull()
         val networkKey = snapshot?.let { autoBootstrapper.networkKey(it) }.orEmpty()
 
-        // Fast path: this network already has a fresh winner.
-        val cached = autoStore.cachedWinner(networkKey)
+        // Fast path: this network already has a fresh winner (recorded
+        // under the same country lock — the cache key includes it).
+        val cached = autoStore.cachedWinner(networkKey, lock)
         if (cached != null) {
             AppLogRepository.info(LogSource.SERVICE, "[AUTO] cached winner=${cached.id} for this network")
             AutoRaceStore.begin(listOf(cached))
             AutoRaceStore.probing(cached)
             try {
-                connectEngineByMode(cached, token, settings)
-                AutoRaceStore.done(cached, 0L)
+                connectEngineByMode(cached, token, settings, lock)
+                verifyAutoExitCountry(cached, settings, lock, strict = false)
+                AutoRaceStore.done(cached, 0L, lock.ifEmpty { null })
                 AutoRaceStore.finish(cached)
                 AppLogRepository.success(LogSource.SERVICE, "[AUTO] winner=${cached.id} (cached)")
                 return
@@ -1726,7 +1780,7 @@ class UacVpnService : VpnService() {
                     LogSource.SERVICE,
                     "[AUTO] cached winner ${cached.id} failed (${error.message.orEmpty().take(120)}); racing",
                 )
-                autoStore.clearWinner(networkKey)
+                autoStore.clearWinner(networkKey, lock)
                 runCatching { cleanupRoute() }
                 ConnectionStateStore.markConnecting()
             }
@@ -1759,11 +1813,16 @@ class UacVpnService : VpnService() {
             if (token != generation.get()) throw CancellationException("stale connect generation")
             probed += engine
             AutoRaceStore.probing(engine)
-            val ping = probeEngine(engine, settings, snapshot)
-            if (ping != null) {
-                AutoRaceStore.done(engine, ping)
+            val outcome = probeEngine(engine, settings, snapshot, lock)
+            val ping = outcome?.pingMs
+            if (outcome != null && ping != null) {
+                AutoRaceStore.done(engine, ping, outcome.exitCountry)
                 results += engine to ping
-                AppLogRepository.info(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} ping=${ping}ms")
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "[AUTO] probe engine=${engine.id} ping=${ping}ms" +
+                        (outcome.exitCountry?.let { " exit=$it" } ?: ""),
+                )
                 if (ping <= AUTO_EARLY_EXIT_PING_MS) {
                     earlyWinner = engine
                     AppLogRepository.info(
@@ -1780,15 +1839,22 @@ class UacVpnService : VpnService() {
         order.filter { it !in probed }.forEach { AutoRaceStore.skipped(it) }
 
         val ranked = results.sortedBy { it.second }.map { it.first }
+        // Under a country lock the fallback engine is only a candidate
+        // when it was probed into the locked country, or when every probe
+        // failed — then it connects under the same lock constraints and
+        // its exit is verified strictly, so it can never silently land
+        // in another country.
         val candidates = when {
             earlyWinner != null -> listOf(earlyWinner) + ranked.filter { it != earlyWinner }
-            ranked.isNotEmpty() -> ranked + listOf(fallbackEngine).filter { it !in ranked }
+            ranked.isNotEmpty() -> ranked +
+                listOf(fallbackEngine).filter { it !in ranked && lock.isEmpty() }
             else -> listOf(fallbackEngine)
         }
         if (ranked.isEmpty() && earlyWinner == null) {
             AppLogRepository.warning(
                 LogSource.SERVICE,
-                "[AUTO] every probe failed; falling back to ${fallbackEngine.id}",
+                "[AUTO] every probe failed; falling back to ${fallbackEngine.id}" +
+                    if (lock.isNotEmpty()) " under country lock $lock" else "",
             )
         }
 
@@ -1799,9 +1865,18 @@ class UacVpnService : VpnService() {
             if (token != generation.get()) throw CancellationException("stale connect generation")
             try {
                 AppLogRepository.info(LogSource.SERVICE, "[AUTO] winner=${candidate.id}")
-                connectEngineByMode(candidate, token, settings)
+                connectEngineByMode(candidate, token, settings, lock)
+                // Safety net: a probed winner was already verified, so an
+                // unverifiable lookup only logs; the unprobed fallback
+                // must prove the locked country or fail honestly.
+                verifyAutoExitCountry(
+                    candidate,
+                    settings,
+                    lock,
+                    strict = candidate !in ranked && earlyWinner == null,
+                )
                 val ping = results.firstOrNull { it.first == candidate }?.second ?: 0L
-                autoStore.recordWinner(networkKey, candidate, ping)
+                autoStore.recordWinner(networkKey, candidate, ping, lock)
                 AutoRaceStore.finish(candidate)
                 AppLogRepository.success(
                     LogSource.SERVICE,
@@ -1825,7 +1900,77 @@ class UacVpnService : VpnService() {
             }
         }
         AutoRaceStore.finish(null)
+        if (lock.isNotEmpty() && lastError !is AutoCountryLockException) {
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] no engine could exit in locked country $lock: " +
+                    lastError?.message.orEmpty().take(160),
+            )
+            throw AutoCountryLockException(lock, lastError)
+        }
         throw lastError ?: IllegalStateException("Auto connect failed")
+    }
+
+    /**
+     * Post-connect exit check for the Auto country lock. A verified
+     * mismatch always tears the candidate down (the caller tries the next
+     * one); an unverifiable lookup only fails when [strict] — the
+     * unprobed fallback — because a probed winner already proved its
+     * exit country during the probe. Geph is exempt from the IP lookup:
+     * its broker-reported session country is the ground truth (IP sites
+     * mis-geolocate Geph exits) and was checked in probe/connect.
+     */
+    private suspend fun verifyAutoExitCountry(
+        engine: EngineMode,
+        settings: AdvancedSettingsData,
+        lock: String,
+        strict: Boolean,
+    ) {
+        if (lock.isEmpty() || engine.isGeph) return
+        val port = when {
+            engine.isPanel -> panelCoordinator.socksPort()
+            engine.isSsh -> sshCoordinator.socksPort()
+            engine.isTor -> torCoordinator.publicSocksPort()
+            engine.isPow -> powCoordinator.socksPort()
+            else -> settings.socksPort
+        }
+        if (port <= 0) {
+            if (strict) throw AutoCountryLockException(lock)
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] exit country unverifiable for ${engine.id} (no SOCKS port); " +
+                    "probe had verified lock $lock",
+            )
+            return
+        }
+        val verified = withContext(Dispatchers.IO) {
+            ExitIpInfoRepository.get(this@UacVpnService).lookupViaBlocking(port)
+        }
+        val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
+        when {
+            country == lock -> AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] verified exit country=$country via ${engine.id} (lock $lock)",
+            )
+            country.isNotEmpty() -> {
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] ${engine.id} exit country=$country does not match lock $lock; tearing down",
+                )
+                runCatching { cleanupRoute() }
+                ConnectionStateStore.markConnecting()
+                throw AutoCountryLockException(lock)
+            }
+            strict -> {
+                runCatching { cleanupRoute() }
+                ConnectionStateStore.markConnecting()
+                throw AutoCountryLockException(lock)
+            }
+            else -> AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] exit country unverifiable via ${engine.id}; probe had verified lock $lock",
+            )
+        }
     }
 
     /** One engine probe with its budget; null on failure/timeout. Always leaves the core stopped. */
@@ -1833,7 +1978,8 @@ class UacVpnService : VpnService() {
         engine: EngineMode,
         settings: AdvancedSettingsData,
         snapshot: UnderlyingNetworkSnapshot?,
-    ): Long? = coroutineScope {
+        lockCountry: String = "",
+    ): AutoProbeOutcome? = coroutineScope {
         val timeoutMs = when (engine) {
             EngineMode.GEPH -> 20_000L
             EngineMode.UAC_POW -> 45_000L
@@ -1846,18 +1992,18 @@ class UacVpnService : VpnService() {
         val deferred = async {
             runCatching {
                 when (engine) {
-                    EngineMode.GEPH -> gephCoordinator.probe(timeoutMs)
-                    EngineMode.UAC_POW -> powCoordinator.probe(settings)
-                    EngineMode.UAC_DIRECT -> directCoordinator.probe(settings)
-                    EngineMode.TOR_WEBTUNNEL -> torCoordinator.probe(settings)
-                    EngineMode.XRAY_CF -> probeXray(settings, snapshot)
-                    EngineMode.PANEL -> panelCoordinator.probe(settings, timeoutMs)
-                    EngineMode.SSH -> sshCoordinator.probe(settings, timeoutMs)
+                    EngineMode.GEPH -> gephCoordinator.probe(timeoutMs, lockCountry)
+                    EngineMode.UAC_POW -> powCoordinator.probe(settings, lockCountry)
+                    EngineMode.UAC_DIRECT -> directCoordinator.probe(settings, lockCountry)
+                    EngineMode.TOR_WEBTUNNEL -> torCoordinator.probe(settings, lockCountry)
+                    EngineMode.XRAY_CF -> probeXray(settings, snapshot, lockCountry)
+                    EngineMode.PANEL -> panelCoordinator.probe(settings, timeoutMs, lockCountry)
+                    EngineMode.SSH -> sshCoordinator.probe(settings, timeoutMs, lockCountry)
                 }
             }.getOrNull()
         }
-        val ping = withTimeoutOrNull(timeoutMs) { deferred.await() }
-        if (ping == null && !deferred.isCompleted) {
+        val outcome = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (outcome == null && !deferred.isCompleted) {
             // Timed out: cancel and give blocking native calls a grace window
             // to unwind, then force the core down so the next probe starts
             // from a clean slate (several probes share the SOCKS port).
@@ -1875,7 +2021,7 @@ class UacVpnService : VpnService() {
                 }
             }
         }
-        ping?.takeIf { it > 0 }
+        outcome?.takeIf { it.pingMs > 0 }
     }
 
     /**
@@ -1886,13 +2032,44 @@ class UacVpnService : VpnService() {
     private suspend fun probeXray(
         settings: AdvancedSettingsData,
         snapshot: UnderlyingNetworkSnapshot?,
-    ): Long? {
+        lockCountry: String = "",
+    ): AutoProbeOutcome? {
+        val lock = lockCountry.trim().uppercase()
         val profile = profileStore.selectedProfile()
         if (!profile.isAuto) {
-            return runCatching { latencyTester.measure(profile) }.getOrNull()
+            if (lock.isNotEmpty()) {
+                val country = runCatching {
+                    val direct = DirectCompatProfileParser.parse(profile)
+                    ProfileCountryRepository.get(this)
+                        .resolutionFor(profile, ProfileEndpoint(direct.address, direct.port))
+                        ?.country?.countryCode
+                }.getOrNull() ?: profile.country.countryCode
+                if (country?.trim()?.uppercase() != lock) {
+                    AppLogRepository.warning(
+                        LogSource.SERVICE,
+                        "[AUTO] Xray manual profile country=" +
+                            "${country?.trim()?.uppercase().orEmpty().ifBlank { "unknown" }} " +
+                            "does not match lock $lock",
+                    )
+                    return null
+                }
+            }
+            val ping = runCatching { latencyTester.measure(profile) }.getOrNull()
+                ?: return null
+            return AutoProbeOutcome(ping, lock.ifEmpty { null })
         }
         val snap = snapshot ?: return null
-        autoBootstrapper.healthy(snap).firstOrNull()?.let { return it.delayMs }
+        // Under a lock only candidates resolved into the locked country
+        // count; unknown-country candidates never win.
+        fun List<AutoRankedEntry>.inLock(): List<AutoRankedEntry> =
+            if (lock.isEmpty()) {
+                this
+            } else {
+                filter { autoCandidateCountryCode(it.uri)?.trim()?.uppercase() == lock }
+            }
+        autoBootstrapper.healthy(snap).inLock().firstOrNull()?.let {
+            return AutoProbeOutcome(it.delayMs, lock.ifEmpty { null })
+        }
         val systemDns = runCatching {
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
             snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
@@ -1901,13 +2078,14 @@ class UacVpnService : VpnService() {
         val ranked = runCatching { autoBootstrapper.bootstrap(snap, settings, systemDns) }
             .getOrDefault(emptyList())
         AutoBootstrapStore.reset()
-        return ranked.firstOrNull()?.delayMs
+        return ranked.inLock().firstOrNull()
+            ?.let { AutoProbeOutcome(it.delayMs, lock.ifEmpty { null }) }
     }
 
-    private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
-        torCoordinator.connect(settings, sessionTunBackend) { candidateSettings ->
+        torCoordinator.connect(settings, sessionTunBackend, lockCountry) { candidateSettings ->
             establishTun(candidateSettings)
         }
         coroutineContext.ensureActive()
@@ -1926,13 +2104,16 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.TOR, "Tor / WebTunnel engine is active")
     }
 
-    private suspend fun connectPowEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectPowEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.UAC_POW
-        powCoordinator.connect(settings, sessionTunBackend, { address, mtu ->
-            establishPowTun(address, mtu)
-        })
+        powCoordinator.connect(
+            settings,
+            sessionTunBackend,
+            { address, mtu -> establishPowTun(address, mtu) },
+            lockCountry = lockCountry,
+        )
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         resourcesActive = true
@@ -1949,7 +2130,7 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.POW, "UAC PoW engine is active")
     }
 
-    private suspend fun connectDirectEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectDirectEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.UAC_DIRECT
@@ -1959,7 +2140,7 @@ class UacVpnService : VpnService() {
         runCatching { powCoordinator.stop() }
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
-        directCoordinator.connect(settings, isProxyMode()) { establishTun(settings) }
+        directCoordinator.connect(settings, isProxyMode(), lockCountry) { establishTun(settings) }
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         resourcesActive = true
@@ -1978,7 +2159,7 @@ class UacVpnService : VpnService() {
     }
 
     /** Engine 5: Geph (geph5-client) behind its own TUN relay. Ported from Blackdey (AGPL-3.0). */
-    private suspend fun connectGephEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectGephEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.GEPH
@@ -1990,7 +2171,7 @@ class UacVpnService : VpnService() {
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
         try {
-            gephCoordinator.connect(settings, sessionTunBackend) { candidateSettings -> establishTun(candidateSettings) }
+            gephCoordinator.connect(settings, sessionTunBackend, { candidateSettings -> establishTun(candidateSettings) }, lockCountry)
         } catch (error: Throwable) {
             runCatching { gephCoordinator.stop() }
             throw error
@@ -2012,7 +2193,7 @@ class UacVpnService : VpnService() {
     }
 
     /** Engine 6: TIP Panel — selected BPB panel subscription config behind its TUN relay. */
-    private suspend fun connectPanelEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectPanelEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.PANEL
@@ -2026,7 +2207,7 @@ class UacVpnService : VpnService() {
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
         try {
-            panelCoordinator.connect(settings, sessionTunBackend) { candidateSettings ->
+            panelCoordinator.connect(settings, sessionTunBackend, lockCountry) { candidateSettings ->
                 establishTun(candidateSettings)
             }
         } catch (error: Throwable) {
@@ -2053,7 +2234,7 @@ class UacVpnService : VpnService() {
     }
 
     /** Engine 7: TIP SSH — the user's SSH server behind its TUN relay (TCP only). */
-    private suspend fun connectSshEngine(token: Long, settings: AdvancedSettingsData) {
+    private suspend fun connectSshEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.SSH
@@ -2067,7 +2248,7 @@ class UacVpnService : VpnService() {
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
         try {
-            sshCoordinator.connect(settings, sessionTunBackend) { candidateSettings ->
+            sshCoordinator.connect(settings, sessionTunBackend, lockCountry) { candidateSettings ->
                 establishTun(candidateSettings)
             }
         } catch (error: Throwable) {
@@ -2838,14 +3019,28 @@ class UacVpnService : VpnService() {
                     delay(MciConfig.RUNTIME_RECOVERY_BACKOFF_MS)
                     if (recoveryToken != generation.get()) throw CancellationException("stale recovery generation")
                     val settings = advancedSettingsStore.snapshot()
+                    // An Auto-locked session recovers under the same lock,
+                    // never silently into another country.
+                    val autoStore = AutoModeStore.get(this@UacVpnService)
+                    val recoveryLock = if (autoStore.snapshot()) {
+                        autoStore.lockedCountrySnapshot()
+                    } else {
+                        ""
+                    }
                     when {
-                        activeEngine.isTor -> connectTorEngine(recoveryToken, settings)
-                        activeEngine.isPow -> connectPowEngine(recoveryToken, settings)
-                        activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings)
-                        activeEngine.isGeph -> connectGephEngine(recoveryToken, settings)
-                        activeEngine.isPanel -> connectPanelEngine(recoveryToken, settings)
-                        activeEngine.isSsh -> connectSshEngine(recoveryToken, settings)
-                        else -> connectXray(recoveryToken, settings, profile, recovering = true)
+                        activeEngine.isTor -> connectTorEngine(recoveryToken, settings, recoveryLock)
+                        activeEngine.isPow -> connectPowEngine(recoveryToken, settings, recoveryLock)
+                        activeEngine.isDirect -> connectDirectEngine(recoveryToken, settings, recoveryLock)
+                        activeEngine.isGeph -> connectGephEngine(recoveryToken, settings, recoveryLock)
+                        activeEngine.isPanel -> connectPanelEngine(recoveryToken, settings, recoveryLock)
+                        activeEngine.isSsh -> connectSshEngine(recoveryToken, settings, recoveryLock)
+                        else -> connectXray(
+                            recoveryToken,
+                            settings,
+                            profile,
+                            recovering = true,
+                            lockCountry = recoveryLock,
+                        )
                     }
                 }
             } catch (_: CancellationException) {
