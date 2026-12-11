@@ -1,6 +1,7 @@
 import { HttpStatus, respond } from '@common';
 import { SignJWT, jwtVerify } from 'jose';
 import { getGlobals } from '@settings';
+import { AdminRole, getAdmins, saveAdmins } from '@users';
 
 // --- Password hashing (PBKDF2-HMAC-SHA256 via WebCrypto) -------------------
 // Stored in KV under 'pwd' as: pbkdf2$<iterations>$<saltB64>$<hashB64>
@@ -11,7 +12,7 @@ import { getGlobals } from '@settings';
 const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_SALT_BYTES = 16;
 const PBKDF2_HASH_BITS = 256;
-const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 8;
 
 function bytesToBase64(bytes: Uint8Array): string {
     let binary = '';
@@ -52,7 +53,7 @@ async function derivePasswordHash(
     return new Uint8Array(bits);
 }
 
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
     const salt = new Uint8Array(PBKDF2_SALT_BYTES);
     crypto.getRandomValues(salt);
     const hash = await derivePasswordHash(password, salt, PBKDF2_ITERATIONS);
@@ -63,7 +64,7 @@ function isHashedPassword(stored: string): boolean {
     return stored.startsWith('pbkdf2$');
 }
 
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
     if (!isHashedPassword(stored)) {
         // Legacy plaintext: constant-time-ish compare.
         return timingSafeEqual(
@@ -173,17 +174,32 @@ export async function generateJWTToken(request: Request, env: Env): Promise<Resp
     const data = await request.json().catch(() => null) as any;
     const savedPass = await env.kv.get('pwd');
     const { accEmail } = getGlobals();
-    const username = typeof data?.username === 'string' ? data.username.toLowerCase() : '';
+    const username = typeof data?.username === 'string' ? data.username.trim().toLowerCase() : '';
     const password = typeof data?.password === 'string' ? data.password : '';
-    const usernameOk = timingSafeEqual(
-        new TextEncoder().encode(username),
-        new TextEncoder().encode(accEmail.toLowerCase())
-    );
-    // Verify the password even when the username is wrong, so response
-    // timing does not reveal which part failed.
-    const passwordOk = savedPass !== null && await verifyPassword(password, savedPass);
 
-    if (!usernameOk || !passwordOk) {
+    // Panel managers (v0.7): username+password against the admins list.
+    // Legacy single-password login (account email + 'pwd') still works
+    // and migrates to an owner admin on first successful login.
+    const admins = await getAdmins(env);
+    const admin = admins.find(a => a.username.toLowerCase() === username);
+    let role: AdminRole = 'owner';
+    let loginOk = false;
+    if (admin) {
+        loginOk = await verifyPassword(password, admin.passwordHash);
+        role = admin.role;
+    } else {
+        const usernameOk = timingSafeEqual(
+            new TextEncoder().encode(username),
+            new TextEncoder().encode(accEmail.toLowerCase())
+        );
+        // Verify the password even when the username is wrong, so response
+        // timing does not reveal which part failed.
+        const passwordOk = savedPass !== null && await verifyPassword(password, savedPass);
+        loginOk = usernameOk && passwordOk;
+        role = 'owner';
+    }
+
+    if (!loginOk) {
         const updated = await recordLoginFailure(env, ip);
         if (updated.lockedUntil > Date.now()) {
             return tooManyRequests(updated.lockedUntil);
@@ -193,9 +209,22 @@ export async function generateJWTToken(request: Request, env: Env): Promise<Resp
 
     await env.kv.delete(`loginAttempts:${ip}`);
 
-    // Migrate a legacy plaintext password to a PBKDF2 hash.
-    if (savedPass !== null && !isHashedPassword(savedPass)) {
-        await env.kv.put('pwd', await hashPassword(password));
+    // Migrate a legacy plaintext password to a PBKDF2 hash, and create
+    // the owner admin record for legacy logins (v0.7).
+    if (!admin) {
+        const hashed = savedPass !== null && isHashedPassword(savedPass)
+            ? savedPass
+            : await hashPassword(password);
+        if (savedPass !== null && !isHashedPassword(savedPass)) {
+            await env.kv.put('pwd', hashed);
+        }
+        admins.push({
+            username: accEmail.toLowerCase(),
+            passwordHash: hashed,
+            role: 'owner',
+            createdAt: Date.now()
+        });
+        await saveAdmins(env, admins);
     }
 
     let secretKey = await env.kv.get('secretKey');
@@ -206,7 +235,7 @@ export async function generateJWTToken(request: Request, env: Env): Promise<Resp
 
     const secret = new TextEncoder().encode(secretKey);
     const { accID } = getGlobals();
-    const jwtToken = await new SignJWT({ id: accID })
+    const jwtToken = await new SignJWT({ id: accID, sub: username, role })
         .setProtectedHeader({ alg: 'HS256' })
         .setIssuedAt()
         .setExpirationTime('24h')
@@ -225,37 +254,44 @@ function generateSecretKey(): string {
     return Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function authenticate(request: Request, env: Env): Promise<boolean> {
+export interface PanelSession {
+    username: string;
+    role: AdminRole;
+}
+
+export async function getSession(request: Request, env: Env): Promise<PanelSession | null> {
     try {
         const secretKey = await env.kv.get('secretKey');
-        if (secretKey === null) {
-            console.log('Secret key not found in KV.');
-            return false;
-        }
+        if (secretKey === null) return null;
 
         const secret = new TextEncoder().encode(secretKey);
         const cookie = request.headers.get('Cookie')?.match(/(^|;\s*)jwtToken=([^;]*)/);
         const token = cookie ? cookie[2] : null;
-        if (!token) {
-            console.log('Unauthorized: Token not available!');
-            return false;
-        }
+        if (!token) return null;
 
         const { payload } = await jwtVerify(token, secret);
-        console.log(`Successfully authenticated, User ID: ${payload.id}`);
-
-        return true;
-    } catch (error) {
-        console.log(error);
-        return false;
+        // Legacy JWTs (pre-v0.7) carry no role: they were the owner.
+        const role: AdminRole = payload.role === 'manager' ? 'manager' : 'owner';
+        const username = typeof payload.sub === 'string' ? payload.sub : getGlobals().accEmail;
+        return { username, role };
+    } catch {
+        return null;
     }
 }
 
+export async function authenticate(request: Request, env: Env): Promise<boolean> {
+    return (await getSession(request, env)) !== null;
+}
+
 export async function resetPassword(request: Request, env: Env): Promise<Response> {
-    const auth = await authenticate(request, env);
+    const session = await getSession(request, env);
+    const auth = session !== null;
     const oldPwd = await env.kv.get('pwd');
     if (oldPwd && !auth) {
         return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized.');
+    }
+    if (session && session.role !== 'owner') {
+        return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can reset the password.');
     }
 
     const data = await request.json().catch(() => null) as any;
@@ -284,7 +320,24 @@ export async function resetPassword(request: Request, env: Env): Promise<Respons
         return respond(false, HttpStatus.BAD_REQUEST, 'Please enter a new Password.');
     }
 
-    await env.kv.put('pwd', await hashPassword(newPassword));
+    const hashed = await hashPassword(newPassword);
+    await env.kv.put('pwd', hashed);
+    // Keep the owner admin record in sync (v0.7).
+    const admins = await getAdmins(env);
+    const ownerName = (session?.username ?? accEmail).toLowerCase();
+    const owner = admins.find(a => a.username.toLowerCase() === ownerName && a.role === 'owner')
+        ?? admins.find(a => a.role === 'owner');
+    if (owner) {
+        owner.passwordHash = hashed;
+        await saveAdmins(env, admins);
+    } else if (admins.length === 0) {
+        await saveAdmins(env, [{
+            username: accEmail.toLowerCase(),
+            passwordHash: hashed,
+            role: 'owner',
+            createdAt: Date.now()
+        }]);
+    }
 
     return respond(true, HttpStatus.OK, 'Successfully logged in!', null, {
         'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
