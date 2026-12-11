@@ -442,22 +442,41 @@ private fun DrawerHeader(
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_uac_drawer_shield),
-            contentDescription = null,
-            tint = engineMode.identityAccent(),
-            modifier = Modifier.size(if (compact) 28.dp else 38.dp),
-        )
-        Spacer(Modifier.height(if (compact) 4.dp else 9.dp))
-        Text(
-            // Brand always; the engine name must not replace it here either.
-            text = "TipsTopNetwork",
-            color = DrawerText,
-            fontSize = if (compact) 16.sp else 19.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.3).sp,
-            textAlign = TextAlign.Center,
-        )
+        // Official brand lockup (model C white/blue premium, 2026-12-11):
+        // ice-blue double peak + white bold wordmark on dark blue, exactly
+        // like Armin's approved screenshots. The dark pill keeps the white
+        // wordmark readable in both themes.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFF0B2A5B), Color(0xFF071A3A)),
+                    ),
+                )
+                .padding(
+                    horizontal = if (compact) 14.dp else 18.dp,
+                    vertical = if (compact) 7.dp else 9.dp,
+                ),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_brand_peak),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(if (compact) 22.dp else 27.dp),
+            )
+            Text(
+                // Brand always; the engine name must not replace it here either.
+                text = "TipsTopNetwork",
+                color = Color.White,
+                fontSize = if (compact) 16.sp else 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
         Text(
             text = homeText("Secure network tools", "ابزارهای امن شبکه"),

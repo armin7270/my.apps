@@ -93,7 +93,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import com.tipstopnetwork.app.R
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -335,17 +339,35 @@ internal fun AppTitle(compact: Boolean, accent: Color) {
         modifier = Modifier
             .padding(horizontal = if (compact) 56.dp else 64.dp),
     ) {
-        Text(
-            // The brand is always the title; the engine name sits in the
-            // small subtitle below. Single design: solid on-surface text,
-            // no gradient, no glow.
-            text = "TIPSTOPNETWORK",
-            color = UacColors.TextPrimary,
-            fontSize = if (compact) 20.sp else 23.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.55.sp,
-            textAlign = TextAlign.Center,
-        )
+        // Official brand lockup (model C white/blue premium, 2026-12-11):
+        // ice-blue double peak + bold TipsTop (white on dark) / Network
+        // (brand blue). The brand is always the title; the engine name
+        // sits in the small subtitle below.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_brand_peak),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(if (compact) 24.dp else 28.dp),
+            )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = UacColors.TextPrimary)) {
+                        append("TipsTop")
+                    }
+                    withStyle(SpanStyle(color = Color(0xFF2196F3))) {
+                        append("Network")
+                    }
+                },
+                fontSize = if (compact) 20.sp else 23.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp,
+                textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = homeLtr(

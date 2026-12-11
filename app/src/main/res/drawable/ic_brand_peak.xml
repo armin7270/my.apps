@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Official TipsTopNetwork logo (brand law 2026-12-11, model C white/blue
+     premium): small cyan peak + big ice-white peak. Source:
+     ~/workspace/brand/svg/logo-peak.svg. Do not recolor. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#5FC8EE"
+        android:pathData="M83.5,406 L187,226 L269.8,406 Z" />
+    <path
+        android:fillColor="#EAF9FF"
+        android:pathData="M200.8,406 L283.6,106 L428.5,406 Z" />
+</vector>

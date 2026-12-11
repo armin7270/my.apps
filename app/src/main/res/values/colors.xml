@@ -2,4 +2,6 @@
 <resources>
     <color name="status_bar">#020912</color>
     <color name="notification_accent">#25DDF5</color>
+    <!-- Official brand dark blue (model C) behind the ice-blue peak. -->
+    <color name="ic_launcher_background">#071A3A</color>
 </resources>
