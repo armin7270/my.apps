@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نصب پنل TipsTopNetwork</title>
+<style>
+:root{--bg:#0B1220;--surface:rgba(19,28,46,.72);--text:#E8EEF7;--muted:#8CA3BF;--accent:#2196F3;--cyan:#22D3EE;--green:#22C55E;--amber:#F59E0B;--border:rgba(140,163,191,.35)}
+html[data-theme=light]{--bg:#F6F8FB;--surface:rgba(255,255,255,.82);--text:#0E1A2B;--muted:#5B718C;--border:rgba(91,113,140,.4)}
+*{box-sizing:border-box}body{margin:0;font-family:Tahoma,system-ui,sans-serif;background:radial-gradient(900px 500px at 80% -10%,rgba(33,150,243,.35),transparent),radial-gradient(700px 420px at 10% 0,rgba(34,211,238,.18),transparent),var(--bg);color:var(--text);line-height:1.9}
+.wrap{max-width:760px;margin:0 auto;padding:28px 16px 60px}
+.card{background:var(--surface);backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--border);border-radius:22px;padding:22px;margin:16px 0;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.25)}
+h1{margin:0;font-size:30px;letter-spacing:.5px}h2{margin:0 0 10px;font-size:20px}.sub{color:var(--muted)}
+.peak{color:var(--accent)}
+.deploy{display:block;text-align:center;background:linear-gradient(90deg,var(--accent),var(--cyan));color:#fff;text-decoration:none;font-weight:bold;font-size:19px;padding:16px;border-radius:999px;margin:14px 0;box-shadow:0 10px 26px rgba(33,150,243,.45)}
+button{background:linear-gradient(90deg,var(--accent),var(--cyan));color:#fff;border:0;border-radius:999px;padding:10px 20px;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:4px 14px;font-size:14px}
+.field{display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap}
+.field label{min-width:130px;font-weight:bold}
+code{flex:1;min-width:200px;direction:ltr;text-align:left;background:rgba(0,0,0,.25);border:1px solid var(--border);border-radius:12px;padding:8px 12px;word-break:break-all;font-size:14px}
+html[data-theme=light] code{background:rgba(255,255,255,.7)}
+ol{padding-right:22px}li{margin:8px 0}
+.warn{border-color:var(--amber)}.ok{color:var(--green)}
+.theme{position:fixed;top:16px;inset-inline-end:16px;width:52px;height:52px;border-radius:50%;font-size:22px;padding:0}
+.small{font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<button class="theme" onclick="toggleTheme()" aria-label="تم">◐</button>
+<div class="wrap">
+<div class="card">
+<h1>TipsTopNetwork <span class="peak">▲</span></h1>
+<p class="sub">نصب پنل نسخه ۰٫۹ روی اکانت کلودفلر <b>خودتان</b> — بدون توکن API، بدون سرور واسط. کاربر، تاریخ انقضا، مدیر پنل و سقف حجم دارد.</p>
+<p>روش قبلی (وارد کردن توکن در صفحه) به‌خاطر محدودیت امنیتی مرورگر (CORS) کار نمی‌کرد؛ حالا نصب با دکمه رسمی خود کلودفلر انجام می‌شود.</p>
+</div>
+
+<div class="card">
+<h2>قدم ۱ — مقدارهای مخفی بسازید</h2>
+<p class="sub">این چهار مقدار را همین‌جا بسازید، کپی کنید و یک جای امن نگه دارید. در قدم بعد کلودفلر از شما می‌خواهدشان.</p>
+<div class="field"><label>PANEL_EMAIL</label><code id="v-email">ایمیل اکانت کلودفلر خودتان</code></div>
+<div class="field"><label>SECURE_PATH</label><code id="v-path"></code><button class="ghost" onclick="copyVal('v-path',this)">کپی</button></div>
+<div class="field"><label>UUID</label><code id="v-uuid"></code><button class="ghost" onclick="copyVal('v-uuid',this)">کپی</button></div>
+<div class="field"><label>TR_PASS</label><code id="v-pass"></code><button class="ghost" onclick="copyVal('v-pass',this)">کپی</button></div>
+<button onclick="gen()">ساخت مقدارهای جدید</button>
+<p class="small">آدرس پنل شما می‌شود: <span dir="ltr">https://&lt;نام-ورکر&gt;.&lt;ساب‌دامین-شما&gt;.workers.dev/SECURE_PATH/panel</span></p>
+</div>
+
+<div class="card">
+<h2>قدم ۲ — نصب روی کلودفلر خودتان</h2>
+<ol>
+<li>یک اکانت کلودفلر <b>جدا و خالی</b> بسازید و تأیید دومرحله‌ای را فعال کنید. (برای این روش یک اکانت GitHub هم لازم است؛ کلودفلر کد را در گیت‌هاب خودتان کپی می‌کند.)</li>
+<li>روی دکمه زیر بزنید و با اکانت کلودفلر خودتان وارد شوید.</li>
+<li>در فرم نصب، چهار مقدار قدم ۱ را وارد کنید و Deploy را بزنید. فضای KV خودکار ساخته می‌شود.</li>
+<li>بعد از نصب، آدرس ورکر را باز کنید و به انتهایش <code dir="ltr">/SECURE_PATH/panel</code> اضافه کنید.</li>
+<li>با ایمیل‌تان وارد شوید و رمز قوی پنل را تعیین کنید. از بخش «کاربرها» اولین مشتری را بسازید.</li>
+</ol>
+<a class="deploy" href="https://deploy.workers.cloudflare.com/?url=https://github.com/armin7270/my.apps/tree/main/tipstopnetwork-panel/deploy">نصب پنل روی کلودفلر من</a>
+</div>
+
+<div class="card warn">
+<h2>هشدارهای مهم</h2>
+<ol>
+<li>اگر قبلاً توکن API ساخته‌اید و جایی (چت/اسکرین‌شات) دیده شده، همان توکن را در داشبورد کلودفلر <b>حذف (Revoke)</b> کنید؛ این روش اصلاً توکن نمی‌خواهد.</li>
+<li>پلن رایگان کلودفلر حدود ۱۰۰ هزار درخواست در روز است؛ پنل برای استفاده شخصی/چند مشتری مناسب است.</li>
+<li>SECURE_PATH و لینک اشتراک هر کاربر، کلید ورود است؛ برای کسی نفرستید.</li>
+<li>شمارش حجم کاربران تقریبی است، نه بایت‌دقیق.</li>
+</ol>
+</div>
+
+<div class="card">
+<h2>روش جایگزین — نصب دستی بدون GitHub</h2>
+<ol>
+<li>در داشبورد کلودفلر: Workers &amp; Pages ← Create ← Worker بسازید.</li>
+<li>فایل <a href="https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/worker.js">worker.js</a> را دانلود و محتوایش را در ویرایشگر ورکر پیست و Deploy کنید.</li>
+<li>یک KV namespace بسازید و در Settings ← Bindings با نام <code dir="ltr">kv</code> به ورکر وصل کنید.</li>
+<li>در Settings ← Variables and Secrets چهار مقدار قدم ۱ را به‌صورت Secret اضافه کنید.</li>
+<li>در Settings ← Runtime، گزینه Node.js compatibility را فعال کنید و دوباره Deploy کنید.</li>
+</ol>
+<p class="small">بر پایه BPB Panel (bia-pain-bache) — لایسنس GPL-3.0. سورس: <a href="https://github.com/armin7270/my.apps/tree/main/tipstopnetwork-panel">github.com/armin7270/my.apps</a></p>
+</div>
+</div>
+<script>
+function rnd(n){const c='abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';const a=new Uint8Array(n);crypto.getRandomValues(a);return[...a].map(x=>c[x%c.length]).join('')}
+function gen(){document.getElementById('v-path').textContent=rnd(16);document.getElementById('v-uuid').textContent=crypto.randomUUID();document.getElementById('v-pass').textContent=rnd(20)}
+async function copyVal(id,btn){await navigator.clipboard.writeText(document.getElementById(id).textContent);btn.textContent='کپی شد ✓';setTimeout(()=>btn.textContent='کپی',1500)}
+function toggleTheme(){const h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'light':'dark'}
+gen();
+</script>
+</body>
+</html>
