@@ -124,7 +124,9 @@ def test_dashboard_keeps_bounds_during_connection_activity(window, engine, langu
         window.resize(*size)
         page = window.home_page
         body = page.widget()
-        panels = [window.home_root.itemAt(i).widget() for i in range(window.home_root.count())]
+        # Stitch home rows (cards/tiles) are layouts, not widgets.
+        panels = [w for i in range(window.home_root.count())
+                  if (w := window.home_root.itemAt(i).widget()) is not None]
         controls = (window.status_pill, window.wizard_restart_btn, window.orb_shell,
                     window.connect_button, window.activity_bar.indicator, window.activity_bar.message)
         baseline = None

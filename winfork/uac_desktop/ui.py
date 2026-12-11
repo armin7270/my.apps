@@ -7390,6 +7390,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 gateway_popup.set_language(self.language)
             except Exception:
                 pass
+        # Stitch selected-engine row has no i18n binding; _set_state is
+        # Xray-only, so refresh it here or PoW/Direct keep Persian text
+        # after switching to English (and vice versa).
+        self._refresh_selected_row()
 
     def _change_global_settings(self, **changes):
         before = self.global_settings.snapshot()

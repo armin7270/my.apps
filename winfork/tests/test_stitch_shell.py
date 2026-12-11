@@ -31,6 +31,13 @@ def test_live_logs_labelled_actions():
         assert needle in LOG, needle
 
 
+def test_selected_row_refreshes_on_language_switch():
+    # _set_state is Xray-only; _apply_language must refresh the row too,
+    # or PoW/Direct keep the previous language's selected-engine text.
+    apply_language = UI.split("def _apply_language", 1)[1].split("\n    def ", 1)[0]
+    assert "_refresh_selected_row()" in apply_language
+
+
 def test_no_999px_pill_radius():
     # Qt renders radius > half height as square corners.
     assert "border-radius: 999px" not in UI

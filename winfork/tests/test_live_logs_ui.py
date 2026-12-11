@@ -124,17 +124,22 @@ def test_persian_view(window):
     assert "162.159.199.95:443" in window.logs.toPlainText()
 
 
-def test_toolbar_is_one_compact_segmented_group(window):
+def test_toolbar_is_stitch_labelled_pill_actions(window):
     from uac_desktop.log_panel import LogToolButton
 
-    window.resize(1080, 700); window.show(); QApplication.processEvents()
+    window.resize(1080, 700); window.show_page(4); window.show()
+    for _ in range(5):
+        QApplication.processEvents()
     group = window.log_tools
     buttons = group.findChildren(LogToolButton)
     assert [b.accessibleName() for b in buttons] == [
-        "Jump to latest", "Copy all", "Export to file…", "Share / open folder", "Clear"]
-    assert group.height() == 30 and window.log_filter.height() == 30
+        "Jump to latest", "Copy all", "Save file", "Share", "Clear"]
+    assert group.height() == 44 and window.log_filter.height() == 30
     assert [b.objectName() for b in buttons].count("logToolButtonDanger") == 1
-    assert all(b.toolTip() for b in buttons) and all(not b.text() for b in buttons)
+    assert all(b.toolTip() for b in buttons)
+    # Stitch: copy/save/share/clear are labelled pills, jump stays icon-only.
+    assert [b.text() for b in buttons[1:]] == ["Copy all", "Save file", "Share", "Clear"]
+    assert not buttons[0].text()
     # Filter, toggles and the group share one vertical centre line.
     centre = lambda w: w.mapTo(window, w.rect().center()).y()
     assert abs(centre(group) - centre(window.log_filter)) <= 1
