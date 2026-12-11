@@ -1,4 +1,4 @@
-PANEL_EMAIL=you@example.com
-SECURE_PATH=change-me-random-path
-UUID=00000000-0000-4000-8000-000000000000
-TR_PASS=change-me-random-password
+PANEL_EMAIL=
+SECURE_PATH=
+UUID=
+TR_PASS=
