@@ -30,6 +30,18 @@ const panelMock = `<script>
   var seg = window.location.pathname.split('/')[1] || '';
   settings.securePath = /\\/panel\\/?$/.test(window.location.pathname) && seg ? decodeURIComponent(seg) : 'preview';
   body.proxySettings = settings;
+  body.role = 'owner';
+  body.username = 'owner@preview.local';
+  var now = Date.now(), GB = 1024 * 1024 * 1024;
+  var mockUsers = [
+    { id: 'u1', name: 'علی رضایی', uuid: '11111111-1111-4111-8111-111111111111', trojanPassword: 'preview1', subToken: 'preview-token-1', enabled: true, expiresAt: now + 23 * 86400000, createdAt: now - 7 * 86400000, note: 'پلن یک‌ماهه', quotaBytes: 50 * GB, usedBytes: 12.4 * GB },
+    { id: 'u2', name: 'Sara', uuid: '22222222-2222-4222-8222-222222222222', trojanPassword: 'preview2', subToken: 'preview-token-2', enabled: true, expiresAt: now + 3 * 86400000, createdAt: now - 27 * 86400000, note: '', quotaBytes: 20 * GB, usedBytes: 18.9 * GB },
+    { id: 'u3', name: 'مشتری قدیمی', uuid: '33333333-3333-4333-8333-333333333333', trojanPassword: 'preview3', subToken: 'preview-token-3', enabled: true, expiresAt: now - 2 * 86400000, createdAt: now - 32 * 86400000, note: '', quotaBytes: null, usedBytes: 3.1 * GB }
+  ];
+  var mockAdmins = [
+    { username: 'owner@preview.local', role: 'owner', createdAt: now - 30 * 86400000 },
+    { username: 'manager1', role: 'manager', createdAt: now - 5 * 86400000 }
+  ];
   window.__TTN_PREVIEW_SETTINGS__ = settings;
   function json(obj) { return new Response(JSON.stringify(obj), { headers: { 'Content-Type': 'application/json' } }); }
   function ok(b, message) { return json({ success: true, status: 200, message: message || 'Preview mock — nothing was sent', body: b === undefined ? null : b }); }
@@ -46,6 +58,36 @@ const panelMock = `<script>
     var u = String(url && url.url ? url.url : url);
     var method = (opts && opts.method) || 'GET';
     if (u.includes('panel/settings')) return ok(body, 'preview');
+    if (u.includes('panel/users')) {
+      var uid = u.split('panel/users/')[1];
+      if (method === 'GET') return ok({ users: mockUsers });
+      if (method === 'POST') {
+        var f = {}; try { f = JSON.parse((opts && opts.body) || '{}'); } catch (e) { }
+        var nu = { id: 'u' + Date.now(), name: f.name || 'User', uuid: '44444444-4444-4444-8444-444444444444', trojanPassword: 'preview', subToken: 'preview-token-' + Date.now(), enabled: true, expiresAt: f.days ? Date.now() + f.days * 86400000 : null, createdAt: Date.now(), note: f.note || '', quotaBytes: f.quotaGB ? f.quotaGB * GB : null, usedBytes: 0 };
+        mockUsers.push(nu); return ok({ user: nu });
+      }
+      var target = mockUsers.find(function (x) { return x.id === uid; });
+      if (method === 'DELETE') { mockUsers = mockUsers.filter(function (x) { return x.id !== uid; }); return ok(null); }
+      if (method === 'PUT' && target) {
+        var d = {}; try { d = JSON.parse((opts && opts.body) || '{}'); } catch (e) { }
+        if (d.renewDays) { target.expiresAt = Math.max(Date.now(), target.expiresAt || 0) + d.renewDays * 86400000; target.enabled = true; }
+        if (typeof d.enabled === 'boolean') target.enabled = d.enabled;
+        if (d.resetUsage) target.usedBytes = 0;
+        return ok({ user: target });
+      }
+      return ok({ users: mockUsers });
+    }
+    if (u.includes('panel/admins')) {
+      var aname = decodeURIComponent(u.split('panel/admins/')[1] || '');
+      if (method === 'GET') return ok({ admins: mockAdmins });
+      if (method === 'POST') {
+        var af = {}; try { af = JSON.parse((opts && opts.body) || '{}'); } catch (e) { }
+        mockAdmins.push({ username: af.username || 'manager', role: af.role || 'manager', createdAt: Date.now() });
+        return ok({ admins: mockAdmins });
+      }
+      if (method === 'DELETE') { mockAdmins = mockAdmins.filter(function (x) { return x.username !== aname; }); return ok({ admins: mockAdmins }); }
+      return ok({ admins: mockAdmins });
+    }
     if (u.includes('panel/usage')) return ok({ total: 12345, worker: 6789 }, 'preview');
     if (u.includes('panel/my-ip')) return ok({ country: 'Iran', countryCode: 'IR', city: 'Urmia', isp: 'Preview ISP' }, 'preview');
     if (u.includes('geojs.io')) return json({ ip: '203.0.113.10' });
@@ -159,5 +201,5 @@ function build(page, mock, overrides, outName) {
   console.log(outName, Buffer.byteLength(html), 'bytes');
 }
 
-build('panel', panelMock, panelOverrides, 'preview-panel-v0.5.html');
-build('login', loginMock, '', 'preview-login-v0.5.html');
+build('panel', panelMock, panelOverrides, 'preview-panel-v' + pkg.version.replace(/\.0$/, '') + '.html');
+build('login', loginMock, '', 'preview-login-v' + pkg.version.replace(/\.0$/, '') + '.html');
