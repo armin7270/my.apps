@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/lockup-dark.svg" alt="TipsTopNetwork" width="420"></p>
+
 # نصب پنل TipsTopNetwork — راهنمای قدم‌به‌قدم
 
 > روش قبلی (وارد کردن توکن API در صفحه نصب) به‌خاطر محدودیت CORS
