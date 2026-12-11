@@ -276,6 +276,9 @@ LOCK_REASON_TEXT = {
     "wrong_exit": ("خروجی واقعی‌اش کشور دیگری بود",
                    "its verified exit was another country"),
     "connect_failed": ("وصل نشد", "failed to connect"),
+    "early_exit": ("نیازی به سنجشش نشد (موتور قبلی کافی بود)",
+                   "not probed (an earlier engine was good enough)"),
+    "cancelled": ("لغو شد", "was cancelled"),
     "failed": ("پاسخ نداد", "did not answer"),
 }
 
@@ -866,11 +869,10 @@ def _ssh_probe() -> EngineProbe | None:
     # (winreg), so registration reads the store file directly and the
     # coordinator is only imported when the probe actually runs.
     def probe(timeout: float, lock: str = ""):
-        try:
-            from . import ssh_engine
-            return ssh_engine.SshCoordinator().probe(timeout, lock)
-        except Exception:
-            return None
+        # Errors propagate: _probe_one logs the real exception instead
+        # of an unexplained "did not answer".
+        from . import ssh_engine
+        return ssh_engine.SshCoordinator().probe(timeout, lock)
 
     def configured() -> bool:
         try:
@@ -886,87 +888,84 @@ def _ssh_probe() -> EngineProbe | None:
                        is_configured=configured)
 
 
-def _panel_probe() -> EngineProbe | None:
-    """Feature-detect the TIP Panel module from the parallel workstream.
+def _panel_probe() -> EngineProbe:
+    """TIP Panel probe, fully lazy like SSH/Geph/Tor.
 
-    Accepts any of ``panel_engine`` / ``panel`` exposing a coordinator
-    class with ``probe(timeout)`` and/or module-level ``is_configured()``;
-    absent or unconfigured panel is simply skipped in the race.
+    Registration must never fail or silently drop the engine (that made
+    Auto look like it only ever probed one engine): the module import,
+    coordinator construction and configured check all happen inside the
+    callables, and any failure surfaces as a skipped/failed probe with
+    a logged reason instead of a missing engine.
     """
-    for module_name in ("panel_engine", "panel"):
-        try:
-            module = importlib.import_module(f".{module_name}", __package__)
-        except Exception:
-            continue
-        is_configured = getattr(module, "is_configured", None)
+    def _load():
+        for module_name in ("panel_engine", "panel"):
+            try:
+                return importlib.import_module(f".{module_name}", __package__)
+            except Exception:
+                continue
+        return None
+
+    def probe(timeout: float, lock: str = ""):
+        module = _load()
+        if module is None:
+            raise ProbeSkip("no_probe")
         for attr in ("PanelCoordinator", "TipPanelCoordinator", "Coordinator"):
             cls = getattr(module, attr, None)
             if cls is None:
                 continue
-            try:
-                coordinator = cls()
-            except Exception:
-                continue
-            probe = getattr(coordinator, "probe", None)
-            if not callable(probe):
-                continue
-            configured = is_configured
-            if not callable(configured):
-                configured = getattr(coordinator, "is_configured", None)
-            return EngineProbe(
-                engine="panel",
-                probe=lambda timeout, lock="", p=probe: p(timeout, lock),
-                is_configured=configured if callable(configured) else None,
-            )
+            coordinator = cls()
+            probe_fn = getattr(coordinator, "probe", None)
+            if callable(probe_fn):
+                return probe_fn(timeout, lock)
         probe_fn = getattr(module, "probe", None)
         if callable(probe_fn):
-            return EngineProbe(
-                engine="panel",
-                probe=lambda timeout, lock="", p=probe_fn: p(timeout, lock),
-                is_configured=is_configured if callable(is_configured) else None,
-            )
-    return None
-
-
-def _geph_probe() -> EngineProbe | None:
-    # Coordinator import is lazy: extra.common pulls in engine.py
-    # (Windows-only via winreg), while registration must stay
-    # importable/testable off-Windows. The probe itself returns None
-    # when the coordinator cannot load.
-    try:
-        from .extra.store import STORE
-    except Exception:
-        return None
-
-    def probe(timeout: float, lock: str = ""):
-        try:
-            from .extra.geph import GephCoordinator
-            return GephCoordinator().probe(timeout, lock)
-        except Exception:
-            return None
-
-    return EngineProbe(
-        engine="geph",
-        probe=probe,
-        is_configured=lambda: bool(
-            str(STORE.section("geph").get("secret", "")).strip()),
-    )
-
-
-def _tor_probe() -> EngineProbe | None:
-    try:
-        from .extra.store import STORE
-    except Exception:
-        return None
-
-    def probe(timeout: float, lock: str = ""):
-        try:
-            from .extra.torengine import TorCoordinator
-            return TorCoordinator().probe(timeout, lock)
-        except Exception:
-            return None
+            return probe_fn(timeout, lock)
+        raise ProbeSkip("no_probe")
 
     def configured() -> bool:
+        module = _load()
+        if module is None:
+            return False
+        is_configured = getattr(module, "is_configured", None)
+        if callable(is_configured):
+            return bool(is_configured())
+        for attr in ("PanelCoordinator", "TipPanelCoordinator", "Coordinator"):
+            cls = getattr(module, attr, None)
+            if cls is not None:
+                check = getattr(cls(), "is_configured", None)
+                return bool(check()) if callable(check) else True
+        return False
+
+    return EngineProbe(engine="panel", probe=probe,
+                       is_configured=configured)
+
+
+def _geph_probe() -> EngineProbe:
+    # Fully lazy (see _panel_probe): registration always succeeds, the
+    # coordinator/store are only touched when the race reaches Geph.
+    # Unconfigured = no Geph account secret saved yet (free account is
+    # created from the Geph card); that skip is logged with its reason.
+    def probe(timeout: float, lock: str = ""):
+        from .extra.geph import GephCoordinator
+        return GephCoordinator().probe(timeout, lock)
+
+    def configured() -> bool:
+        from .extra.store import STORE
+        return bool(str(STORE.section("geph").get("secret", "")).strip())
+
+    return EngineProbe(engine="geph", probe=probe,
+                       is_configured=configured)
+
+
+def _tor_probe() -> EngineProbe:
+    # Fully lazy (see _panel_probe). Tor counts as configured with the
+    # built-in bridges (the default) or user bridges.
+    def probe(timeout: float, lock: str = ""):
+        from .extra.torengine import TorCoordinator
+        return TorCoordinator().probe(timeout, lock)
+
+    def configured() -> bool:
+        from .extra.store import STORE
         settings = STORE.section("tor")
         return bool(str(settings.get("bridges", "")).strip()
                     or settings.get("use_builtin_bridges", True))
@@ -985,22 +984,13 @@ def default_probes(extra: dict[str, EngineProbe] | None = None) -> list[EnginePr
     ``skipped`` by the racer, never silently won.
     """
     found: dict[str, EngineProbe] = dict(extra or {})
-    if "geph" not in found:
-        probe = _geph_probe()
-        if probe is not None:
-            found["geph"] = probe
-    if "tor" not in found:
-        probe = _tor_probe()
-        if probe is not None:
-            found["tor"] = probe
-    if "ssh" not in found:
-        probe = _ssh_probe()
-        if probe is not None:
-            found["ssh"] = probe
-    if "panel" not in found:
-        probe = _panel_probe()
-        if probe is not None:
-            found["panel"] = probe
+    # Panel/SSH/Geph/Tor are always registered (lazy probes): every
+    # engine is probed or skipped with a logged reason, never silently
+    # absent from the race.
+    for engine, factory in (("geph", _geph_probe), ("tor", _tor_probe),
+                            ("ssh", _ssh_probe), ("panel", _panel_probe)):
+        if engine not in found:
+            found[engine] = factory()
     return [found[engine] for engine in ENGINE_ORDER if engine in found]
 
 
@@ -1066,6 +1056,8 @@ class AutoResult:
     exit_ip: str = ""          # verified exit IP, when known (location seed)
     from_memory: bool = False   # fast-reconnect attempt won, no race ran
     config_ref: str = ""        # remembered config identity, when known
+    reasons: dict[str, str] = field(default_factory=dict)
+    # per-engine outcome reason (skipped/failed/early_exit/…) for logs/UI
 
 
 class AutoRaceError(RuntimeError):
@@ -1139,7 +1131,18 @@ class AutoRacer:
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
+        """User-initiated cancel (disconnect tap during the race).
+
+        The parent must NOT call this for the race's own winner/memory
+        connect or cleanup: those run through the same connect entry
+        point, and cancelling there kills the race before the winner
+        ever connects (the "only probes PoW, never connects" bug).
+        """
         self._cancelled.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
 
     def _step(self, engine: str, state: str, ping_ms: int | None = None,
               exit_country: str = "") -> None:
@@ -1182,34 +1185,55 @@ class AutoRacer:
             except ProbeSkip as skip:
                 result["outcome"] = None
                 result["reason"] = skip.reason
-            except Exception:
+            except Exception as exc:  # honest reason, not a silent None
                 result["outcome"] = None
                 result["reason"] = "failed"
+                result["error"] = f"{type(exc).__name__}: {exc}"[:200]
 
         thread = threading.Thread(target=work, name=f"auto-probe-{probe.engine}",
                                   daemon=True)
+        started = time.monotonic()
         thread.start()
-        wait_until = time.monotonic() + budget + 5.0
+        # Grace past the budget for probe teardown, scaled so a tiny
+        # test budget does not hang the race for a fixed 5 s.
+        wait_until = started + budget + min(5.0, max(1.0, budget * 0.25))
         while thread.is_alive():
             if self._cancelled.is_set():
                 self._log(f"[auto] probe {probe.engine} cancelled; "
                           f"cleaning up")
-                try:
-                    self._cleanup()
-                except Exception:
-                    pass
+                # No join on cancel: the race is ending, promptness wins.
+                self._stop_probe_thread(probe.engine, thread, wait_s=0.0)
                 return None, "cancelled"
             remaining = wait_until - time.monotonic()
             if remaining <= 0:
-                self._log(f"[auto] probe {probe.engine} timed out; "
-                          f"cleaning up")
-                try:
-                    self._cleanup()
-                except Exception:
-                    pass
+                self._log(f"[auto] probe {probe.engine} exceeded its "
+                          f"{budget:.0f}s budget; cleaning up")
+                self._stop_probe_thread(probe.engine, thread)
                 return None, "timeout"
             thread.join(timeout=min(0.25, remaining))
+        if result.get("error"):
+            self._log(f"[auto] probe {probe.engine} error: "
+                      f"{result['error']}")
         return result.get("outcome"), result.get("reason", "failed")
+
+    def _stop_probe_thread(self, engine: str,
+                           thread: threading.Thread,
+                           wait_s: float = 5.0) -> None:
+        """Cleanup + bounded wait for an abandoned probe thread.
+
+        A hung probe (PoW/Direct/Tor bootstrap) can still hold its
+        core, ports and data dir; starting the next probe or the
+        winner connect on top of that zombie is a connect failure of
+        its own, so wait (bounded) for the thread to actually die.
+        """
+        try:
+            self._cleanup()
+        except Exception:
+            pass
+        thread.join(timeout=wait_s)
+        if thread.is_alive():
+            self._log(f"[auto] probe {engine} still running after "
+                      f"cleanup; continuing anyway")
 
     def _connect_checked(self, engine: str, *, strict: bool) -> str:
         """Connect one candidate; under a lock verify the real exit.
@@ -1284,13 +1308,20 @@ class AutoRacer:
         for engine in order:
             self._step(engine, "pending")
         race_record: dict[str, dict] = {}
+        self._log("[auto] race order=" + ">".join(order)
+                  + f" lock={self._lock or 'any'}"
+                  + f" previous={self._previous or '-'}"
+                  + " probes=" + (",".join(
+                      e for e in order if e in self._probes) or "none"))
 
         def record(engine: str, state: str,
-                   outcome: ProbeOutcome | None = None) -> None:
+                   outcome: ProbeOutcome | None = None,
+                   reason: str = "") -> None:
             race_record[engine] = {
                 "state": state,
                 "ping_ms": outcome.ping_ms if outcome else None,
                 "exit_country": outcome.exit_country if outcome else "",
+                "reason": reason,
             }
 
         # Fastest path: last successful Auto connection, one bounded
@@ -1317,7 +1348,7 @@ class AutoRacer:
                     invalidated = self._store.record_failure(
                         expected_at=memory_record.at)
                     self._log(f"[auto] fast reconnect {memory_record.engine} "
-                              f"failed ({type(exc).__name__}); "
+                              f"failed ({type(exc).__name__}: {exc}); "
                               + ("memory forgotten" if invalidated
                                  else "strike recorded")
                               + "; racing")
@@ -1332,6 +1363,10 @@ class AutoRacer:
                         fallback_config_ref=memory_record.config_ref,
                         fallback_exit_ip=memory_record.exit_ip)
                     self._log(f"[auto] winner={memory_record.engine} (memory)")
+                    record(memory_record.engine, "done",
+                           ProbeOutcome(0, country) if country else None)
+                    self._store.record_race(race_record,
+                                            memory_record.engine, self._lock)
                     return AutoResult(
                         winner=memory_record.engine, exit_country=country,
                         exit_ip=(saved.exit_ip if saved else "")
@@ -1356,12 +1391,15 @@ class AutoRacer:
                 self._store.record_last_real_engine(cached)
                 saved = self._record_success(cached, country)
                 self._log(f"[auto] winner={cached} (cached)")
+                record(cached, "done",
+                       ProbeOutcome(0, country) if country else None)
+                self._store.record_race(race_record, cached, self._lock)
                 return AutoResult(winner=cached, from_cache=True,
                                   exit_country=country,
                                   exit_ip=saved.exit_ip if saved else "")
             except Exception as exc:
                 self._log(f"[auto] cached winner {cached} failed "
-                          f"({type(exc).__name__}); racing")
+                          f"({type(exc).__name__}: {exc}); racing")
                 self._store.clear_winner(self._network_key, self._lock)
                 self._cleanup()
 
@@ -1379,22 +1417,26 @@ class AutoRacer:
             if probe is None:
                 reasons[engine] = "no_probe"
                 probed[engine] = None
-                record(engine, "skipped")
+                record(engine, "skipped", reason="no_probe")
                 self._step(engine, "skipped")
+                self._log(f"[auto] probe engine={engine} skipped: "
+                          f"no probe registered")
                 continue
             if probe.is_configured is not None \
                     and not _safe_configured(probe):
                 reasons[engine] = "not_configured"
                 probed[engine] = None
-                record(engine, "skipped")
+                record(engine, "skipped", reason="not_configured")
                 self._step(engine, "skipped")
+                self._log(f"[auto] probe engine={engine} skipped: "
+                          f"not configured")
                 continue
             if self._lock and engine_lock_support(engine, self._lock) is False:
                 # Fast-fail: this engine has no exit in the locked
                 # country (e.g. Psiphon/Tor have no TR) — never probe.
                 reasons[engine] = "unsupported_country"
                 probed[engine] = None
-                record(engine, "skipped")
+                record(engine, "skipped", reason="unsupported_country")
                 self._step(engine, "skipped")
                 self._log(f"[auto] probe engine={engine} skipped: "
                           f"no {self._lock} exit")
@@ -1402,17 +1444,22 @@ class AutoRacer:
             if deadline is not None and time.monotonic() >= deadline:
                 reasons[engine] = "deadline"
                 probed[engine] = None
-                record(engine, "skipped")
+                record(engine, "skipped", reason="deadline")
                 self._step(engine, "skipped")
+                self._log(f"[auto] probe engine={engine} skipped: "
+                          f"race deadline reached")
                 continue
             self._step(engine, "probing")
+            self._log(f"[auto] probing engine={engine} "
+                      f"budget={probe.budget_for(self._lock):.0f}s"
+                      + (f" lock={self._lock}" if self._lock else ""))
             outcome, reason = self._probe_one(probe, deadline)
             if reason == "cancelled":
                 raise AutoRaceError("Auto race cancelled")
             probed[engine] = outcome.ping_ms if outcome else None
             if outcome is None:
                 reasons[engine] = reason or "failed"
-                record(engine, "failed")
+                record(engine, "failed", reason=reasons[engine])
                 self._step(engine, "failed")
                 self._log(f"[auto] probe engine={engine} failed "
                           f"({reasons[engine]})")
@@ -1433,8 +1480,11 @@ class AutoRacer:
                 for rest in order:
                     if rest not in probed:
                         probed[rest] = None
-                        record(rest, "skipped")
+                        reasons[rest] = "early_exit"
+                        record(rest, "skipped", reason="early_exit")
                         self._step(rest, "skipped")
+                        self._log(f"[auto] probe engine={rest} skipped: "
+                                  f"early exit on {engine}")
                 break
 
         ranked = sorted(outcomes, key=lambda e: outcomes[e].ping_ms)
@@ -1477,12 +1527,18 @@ class AutoRacer:
                     candidate, strict=candidate not in outcomes)
             except Exception as exc:
                 last_error = exc
+                reasons[candidate] = "connect_failed"
                 self._log(f"[auto] {candidate} connect failed "
-                          f"({type(exc).__name__})"
+                          f"({type(exc).__name__}: {exc})"
                           + ("; trying next best" if index == 0
                              and len(candidates) > 1 else ""))
-                if index == 0 and len(candidates) > 1:
+                # Always tear down a half-open winner/fallback, even
+                # the last one: leaving it up blocks the next manual
+                # connect and fakes a Connected state.
+                try:
                     self._cleanup()
+                except Exception:
+                    pass
                 continue
             ping = outcome.ping_ms if outcome else 0
             self._store.record_winner(self._network_key, candidate, ping,
@@ -1500,7 +1556,8 @@ class AutoRacer:
                       + (f" (probe {ping}ms)" if ping else ""))
             return AutoResult(winner=candidate, ping_ms=ping, probed=probed,
                               exit_country=country,
-                              exit_ip=saved.exit_ip if saved else "")
+                              exit_ip=saved.exit_ip if saved else "",
+                              reasons=dict(reasons))
         self._store.record_race(race_record, "", self._lock)
         if self._lock:
             for candidate in candidates[:2]:

@@ -285,15 +285,9 @@ def _accent_state_word(text: str) -> str:
     """Highlight OFF/ON (or the Persian words) in the hero title."""
     import re as _re
     plain = _re.sub(r"<[^>]+>", "", text or "")
-    if _theme.is_pow():
-        accent = _theme.accent()
-        words = ("OFF", "ON", "خاموش", "روشن", "متصل")
-    elif _theme.is_direct():
-        connected = plain == "VPN is ON" or "متصل" in plain
-        accent = _direct_theme.HERO_CONNECTED_WORD if connected else _direct_theme.CONNECTION_ACCENTS["disconnected"]
-        words = ("ON", "متصل") if connected else ("OFF", "خاموش")
-    else:
-        return plain
+    connected = plain == "VPN is ON" or "متصل" in plain
+    accent = _theme.orbital_state_color("connected" if connected else "disconnected")
+    words = ("ON", "متصل") if connected else ("OFF", "خاموش")
     for word in words:
         if word in plain:
             marked = plain.replace(word, f"<span style='color:{accent}'>{word}</span>", 1)
@@ -1023,20 +1017,15 @@ class HeroCard(MotionFrame):
         super().paintEvent(event)
         painter = QPainter(self)
         _set_high_quality_rendering(painter)
-        if self._direct:
-            painter.save()
-            _direct_theme.paint_card_wash(painter, QRectF(self.rect()))
-            if self._velocity_flow is not None:
-                self._velocity_flow.paint(painter)
-            painter.restore()
-            _direct_theme.paint_connection_edge(painter, QRectF(self.rect()), *self._edge_colors)
-            return
+        # One Android hero treatment for every engine (Direct included):
+        # token surface, radial state glow centred on the disc, state
+        # hairline. No per-engine orange wash.
         width, height = self.width(), self.height()
         light = _theme.is_light()
         state_color = QColor(_theme.orbital_state_color(
             "connected" if self._wave_state == "paused" else self._wave_state))
         # Ambient state glow behind the disc + brand glow opposite.
-        glow = QRadialGradient(QPointF(width * .78, height * .46), max(150, height * 1.02))
+        glow = QRadialGradient(QPointF(width * .50, height * .42), max(150, height * 1.02))
         glow.setColorAt(0, QColor(state_color.red(), state_color.green(),
                                   state_color.blue(), 44 if not light else 26))
         glow.setColorAt(.48, QColor(33, 150, 243, 16 if not light else 10))
@@ -3425,19 +3414,33 @@ class MainWindow(LogsPageMixin, QMainWindow):
         # Assistant guide is retired: the switch stays as a hidden, disabled
         # object (old code paths reference it) but takes no sidebar space.
         self.assistant_option.setParent(footer); self.assistant_option.setVisible(False)
-        round_row = QHBoxLayout(); round_row.setContentsMargins(6, 4, 6, 4); round_row.setSpacing(10)
+        # Android round popup buttons, exact: 62dp gradient-blue circles,
+        # amber border (painted in engine_switch), label below, gap 30.
+        round_row = QHBoxLayout(); round_row.setContentsMargins(6, 6, 6, 2); round_row.setSpacing(30)
         self.language_button = _eswitch.RoundChoiceButton("language", self.language, self.language)
+        self.language_button.setFixedSize(62, 62)
         self.language_button.setToolTip(self.tr("زبان برنامه", "App language"))
         self.language_button.setAccessibleName("App language")
         self.language_button.clicked.connect(self._open_language_popup)
         self.theme_button = _eswitch.RoundChoiceButton("theme", self.global_settings.theme_mode, self.language)
+        self.theme_button.setFixedSize(62, 62)
         self.theme_button.setToolTip(self.tr("تم برنامه", "App theme"))
         self.theme_button.setAccessibleName("App theme")
         self.theme_button.clicked.connect(self._open_theme_popup)
-        self.round_controls_label = self._bind_text(QLabel(), "زبان و ظاهر", "Language & theme")
+        self.round_controls_label = self._bind_text(QLabel(), "زبان", "Language")
         self.round_controls_label.setObjectName("roundControlsLabel")
-        round_row.addWidget(self.language_button); round_row.addWidget(self.theme_button)
-        round_row.addWidget(self.round_controls_label, 1)
+        self.round_controls_label.setAlignment(Qt.AlignCenter)
+        self.theme_round_label = self._bind_text(QLabel(), "ظاهر", "Theme")
+        self.theme_round_label.setObjectName("roundControlsLabel")
+        self.theme_round_label.setAlignment(Qt.AlignCenter)
+        round_row.addStretch(1)
+        for _button, _label in ((self.language_button, self.round_controls_label),
+                                (self.theme_button, self.theme_round_label)):
+            _column = QVBoxLayout(); _column.setSpacing(4)
+            _column.addWidget(_button, 0, Qt.AlignCenter)
+            _column.addWidget(_label, 0, Qt.AlignCenter)
+            round_row.addLayout(_column)
+        round_row.addStretch(1)
         footer_layout.addLayout(round_row)
         self.data_button = QPushButton(); self.data_button.setObjectName("footerAction"); self._bind_text(self.data_button, "باز کردن پوشه داده‌ها", "Open Data Folder"); self.data_button.setFixedHeight(40); self.data_button.setIcon(cyber_icon("folder", "#9fb4d8", 19)); self.data_button.setIconSize(QSize(19, 19)); self.data_button.clicked.connect(lambda: os.startfile(DATA_DIR)); footer_layout.addWidget(self.data_button); side.addWidget(footer)
         layout.addWidget(sidebar)
@@ -3510,24 +3513,34 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.wizard_restart_btn = None
         self.home_header = self._page_header("کنترل اتصال", "Connection Center", f"{ltr_isolate('Xray')}، پروکسی ویندوز و فرگمنت {ltr_isolate('TLS')}", "Xray with Windows proxy and TLS fragmentation", self.status_pill); root.addWidget(self.home_header)
         self._install_wizard_restart_button()
-        hero = HeroCard(); self.hero_card = hero; hero.setMinimumHeight(262); hero_layout = QHBoxLayout(hero); self.hero_layout = hero_layout; hero_layout.setContentsMargins(38, 28, 34, 28); hero_layout.setSpacing(34)
-        hero_copy = QVBoxLayout(); self.hero_copy_layout = hero_copy; hero_copy.setSpacing(9)
-        eyebrow = QHBoxLayout(); eyebrow.setSpacing(9); eyebrow_icon = QLabel(); eyebrow_icon.setPixmap(cyber_pixmap("lock", "#2196F3", 18)); eyebrow_icon.setFixedSize(20, 20)
+        # Android home hero, exact anatomy: centred premium power disc,
+        # status 28sp SemiBold below it, hint, brand-blue connect button.
+        hero = HeroCard(); self.hero_card = hero; hero.setMinimumHeight(404)
+        hero_layout = QVBoxLayout(hero); self.hero_layout = hero_layout
+        hero_layout.setContentsMargins(24, 18, 24, 20); hero_layout.setSpacing(6)
+        hero_layout.setAlignment(Qt.AlignCenter)
+        hero_copy = QVBoxLayout(); self.hero_copy_layout = hero_copy; hero_copy.setSpacing(4)
+        eyebrow = QHBoxLayout(); eyebrow.setSpacing(7)
+        eyebrow_icon = QLabel(); eyebrow_icon.setPixmap(cyber_pixmap("lock", "#2196F3", 16)); eyebrow_icon.setFixedSize(18, 18)
         self.hero_badge = self._bind_text(QLabel(), "تونل امن دسکتاپ", "SECURE DESKTOP TUNNEL"); self.hero_badge.setObjectName("heroBadge")
-        eyebrow.addWidget(eyebrow_icon); eyebrow.addWidget(self.hero_badge, 1); hero_copy.addLayout(eyebrow)
-        self.status = QLabel(f"{ltr_isolate('VPN')} خاموش است"); self.status.setObjectName("heroStatus"); self.status.setWordWrap(True); self.status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); hero_copy.addWidget(self.status)
-        self.connection_hint = QLabel("آماده اتصال"); self.connection_hint.setObjectName("heroHint"); self.connection_hint.setWordWrap(True); self.connection_hint.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); hero_copy.addWidget(self.connection_hint)
-        hero_copy.addStretch()
-        self.connect_button = GlowButton("اتصال"); self.connect_button.setObjectName("connectButton"); self.connect_button.setProperty("i18nFa", "اتصال"); self.connect_button.setProperty("i18nEn", "Connect"); self.connect_button.setProperty("state", "idle"); self.connect_button.setIcon(cyber_icon("play", "#031422", 21)); self.connect_button.setIconSize(QSize(21, 21)); self.connect_button.setMinimumSize(216, 60); self.connect_button.setMaximumWidth(260); self.connect_button.setCursor(Qt.PointingHandCursor)
-        actions = QHBoxLayout()
-        actions.addWidget(self.connect_button)
-        actions.addStretch(1)
-        hero_copy.addLayout(actions)
-        hero_layout.addLayout(hero_copy, 3)
-        orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell"); orb_shell.setMinimumWidth(240); orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(18, 8, 18, 10); orb_layout.setSpacing(2)
-        self.orb = _orbital_orb.OrbitalOrb(); orb_caption = QLabel("NETWORK CORE"); self.orb_caption = orb_caption; orb_caption.setObjectName("orbCaption"); orb_caption.setAlignment(Qt.AlignCenter); orb_layout.addWidget(self.orb, alignment=Qt.AlignCenter); orb_layout.addWidget(orb_caption)
+        self.hero_badge.setAlignment(Qt.AlignCenter | Qt.AlignVCenter)
+        eyebrow.addStretch(1); eyebrow.addWidget(eyebrow_icon); eyebrow.addWidget(self.hero_badge); eyebrow.addStretch(1)
+        hero_copy.addLayout(eyebrow)
+        hero_layout.addLayout(hero_copy)
+        orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell")
+        orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(0, 2, 0, 0); orb_layout.setSpacing(0)
+        self.orb = _orbital_orb.OrbitalOrb()
+        orb_caption = QLabel("NETWORK CORE"); self.orb_caption = orb_caption; orb_caption.setObjectName("orbCaption"); orb_caption.setAlignment(Qt.AlignCenter); orb_caption.hide()
+        orb_layout.addWidget(self.orb, 0, Qt.AlignCenter); orb_layout.addWidget(orb_caption)
         self.hero_card.orb = self.orb
-        hero_layout.addWidget(orb_shell, 2, Qt.AlignCenter); root.addWidget(hero)
+        hero_layout.addWidget(orb_shell, 0, Qt.AlignCenter)
+        self.status = QLabel(f"{ltr_isolate('VPN')} خاموش است"); self.status.setObjectName("heroStatus"); self.status.setWordWrap(True)
+        self.status.setAlignment(Qt.AlignCenter); hero_layout.addWidget(self.status)
+        self.connection_hint = QLabel("آماده اتصال"); self.connection_hint.setObjectName("heroHint"); self.connection_hint.setWordWrap(True)
+        self.connection_hint.setAlignment(Qt.AlignCenter); hero_layout.addWidget(self.connection_hint)
+        self.connect_button = GlowButton("اتصال"); self.connect_button.setObjectName("connectButton"); self.connect_button.setProperty("i18nFa", "اتصال"); self.connect_button.setProperty("i18nEn", "Connect"); self.connect_button.setProperty("state", "idle"); self.connect_button.setIcon(cyber_icon("power", "#FFFFFF", 20)); self.connect_button.setIconSize(QSize(20, 20)); self.connect_button.setFixedSize(260, 56); self.connect_button.setCursor(Qt.PointingHandCursor)
+        hero_layout.addWidget(self.connect_button, 0, Qt.AlignCenter)
+        root.addWidget(hero)
 
         # Android-parity vertical engine rail (data-driven descriptors in
         # engine_switch.ENGINE_RAIL_DESCRIPTORS). engine_chips* aliases keep
@@ -3540,11 +3553,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.engine_rail.shortcut_selected.connect(self._rail_shortcut_selected)
         self.engine_rail.pending_selected.connect(self._rail_pending_selected)
         self.engine_rail.set_selected(getattr(self, "engine_mode", ENGINE_XRAY))
+        self._compact_engine_grid()
         root.addWidget(self.engine_rail)
 
         self.country_card = QFrame(); self.country_card.setObjectName("countrySelectorCard"); self.country_card.setMinimumHeight(104)
         country_layout = QHBoxLayout(self.country_card); self.country_layout = country_layout; country_layout.setContentsMargins(16, 10, 16, 10); country_layout.setSpacing(12)
-        country_icon = QLabel(); self.country_icon = country_icon; country_icon.setObjectName("countryIcon"); country_icon.setFixedSize(46, 46); country_icon.setAlignment(Qt.AlignCenter); country_icon.setPixmap(cyber_pixmap("globe", "#78fff0", 24)); country_layout.addWidget(country_icon, 0, Qt.AlignVCenter)
+        country_icon = QLabel(); self.country_icon = country_icon; country_icon.setObjectName("countryIcon"); country_icon.setFixedSize(46, 46); country_icon.setAlignment(Qt.AlignCenter); country_icon.setPixmap(cyber_pixmap("globe", "#2196F3", 24)); country_layout.addWidget(country_icon, 0, Qt.AlignVCenter)
         country_copy = QVBoxLayout(); country_copy.setSpacing(3); country_copy.setAlignment(Qt.AlignVCenter)
         self.country_eyebrow = self._bind_text(QLabel(), "انتخاب هوشمند مسیر", "SMART ROUTE SELECTION"); self.country_eyebrow.setObjectName("countryEyebrow")
         self.country_title = self._bind_text(QLabel(), "کشور خروجی", "Exit country"); self.country_title.setObjectName("countryTitle")
@@ -3700,6 +3714,43 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self._layout_home_dashboard()
         return page
 
+    def _compact_engine_grid(self):
+        """Re-lay the engine rail as compact Android action-tile cards:
+        a 4-column grid with Auto BESIDE TIP Direct/TIP PoW/Xray (row 1)
+        and Geph/Panel/SSH/Tor (row 2) — never full-width rows or a
+        full-width Auto bar. Buttons/wiring are the rail's own; only
+        their grid cells change."""
+        rail = self.engine_rail
+        layout = rail.layout()
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item is not None and item.layout() is not None:
+                old_grid = item.layout()
+                while old_grid.count():
+                    old_grid.takeAt(0)
+                layout.removeItem(item)
+                break
+        divider = getattr(rail, "_divider", None)
+        if divider is not None:
+            divider.hide()
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 2, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        order = ("auto", "direct", "pow", "xray", "geph", "panel", "ssh", "tor")
+        keys = [key for key in order if key in rail.buttons]
+        keys += [key for key in rail.buttons if key not in keys]
+        for position, key in enumerate(keys):
+            button = rail.buttons[key]
+            button.setFixedHeight(64)
+            button.setMinimumWidth(0)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            grid.addWidget(button, position // 4, position % 4)
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
+        layout.addLayout(grid)
+        self.engine_grid = grid
+
     def _place_activity_bar(self, index):
         home = index == 0
         target = self.home_root if home else self.activity_layout
@@ -3712,36 +3763,17 @@ class MainWindow(LogsPageMixin, QMainWindow):
     def _layout_hero(self, compact):
         if not hasattr(self, "hero_layout"):
             return
-        self.hero_layout.setDirection(QBoxLayout.LeftToRight)
         self.hero_card.setProperty("compact", bool(compact))
-        margins = (18, 12, 18, 12) if compact else (32, 22, 28, 22)
-        self.hero_layout.setContentsMargins(*margins)
-        self.hero_layout.setSpacing(18 if compact else 30)
-        self.hero_copy_layout.setSpacing(5 if compact else 9)
-        self.orb_shell.setMinimumWidth(160 if compact else 270)
-        self.orb_shell.setMaximumWidth(190 if compact else 330)
-        self._fit_orb(compact)
-        self.connect_button.setFixedSize(176 if compact else 216, _layout.CONNECT_HEIGHT)
+        self.hero_layout.setContentsMargins(*(18, 12, 18, 14) if compact else (24, 18, 24, 20))
+        self.hero_layout.setSpacing(4 if compact else 6)
+        self.hero_copy_layout.setSpacing(3 if compact else 4)
+        # Android disc diameter: min(54% width, slot, 220dp).
+        disc = 176 if compact else 220
+        self.orb.setFixedSize(disc, disc)
+        self.orb_shell.setMinimumWidth(disc)
+        self.orb_shell.setMaximumWidth(disc + 24)
+        self.connect_button.setFixedSize(232 if compact else 260, 56)
         _restyle(self.hero_card)
-
-    def _fit_orb(self, compact):
-        """Size the NETWORK CORE animation from the space the hero card
-        really has, so the outer ring and the caption are never clipped."""
-        hero_margins = self.hero_layout.contentsMargins()
-        hero_height = self.hero_card.maximumHeight()
-        if hero_height >= 16777215 or hero_height <= 0:
-            hero_height = max(self.hero_card.height(), 178)
-        shell_layout = self.orb_shell.layout()
-        shell_margins = shell_layout.contentsMargins()
-        caption_height = self.orb_caption.minimumHeight()
-        available_height = (
-            hero_height - hero_margins.top() - hero_margins.bottom()
-            - shell_margins.top() - shell_margins.bottom()
-            - caption_height - shell_layout.spacing() - 6
-        )
-        available_width = (190 if compact else 330) - shell_margins.left() - shell_margins.right()
-        size = int(max(84, min(224, available_height, available_width)))
-        self.orb.setFixedSize(size, size)
 
     def _relayout_control_bar(self):
         if not hasattr(self, "controls_layout"):
@@ -3806,7 +3838,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         for row, tiles in enumerate(rows, start=1):
             column = 0
             for tile in tiles:
-                span = 2 if mode == ENGINE_XRAY and tile is self.auto_option else 1
+                span = 1  # Auto is one compact tile, never a full-width bar
                 grid.addWidget(tile, row, column, 1, span)
                 column += span
 
@@ -3829,7 +3861,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         hint, caption = _layout.HERO_TEXT_HEIGHTS[language]
         self.connection_hint.setFixedHeight(hint)
         self.orb_caption.setFixedHeight(caption)
-        self.hero_card.setFixedHeight(layout.hero)
+        self.hero_card.setFixedHeight(404 if dense else 452)  # centred disc hero (Android)
         self._layout_hero(dense or layout.hero < 250)
         self.country_card.setVisible(True)
         self.country_card.setFixedHeight(layout.country)
@@ -6303,7 +6335,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     self._auto_race_connecting = False
             elif action == "disconnect_main":
                 if self._engine_busy():
-                    self.toggle_connection(automatic=True)
+                    self._auto_race_connecting = True
+                    try:
+                        self.toggle_connection(automatic=True)
+                    finally:
+                        self._auto_race_connecting = False
             elif action == "prepare_extra":
                 page = getattr(self, "extra_engines_page", None)
                 if page is not None:
@@ -7049,11 +7085,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         rail = getattr(self, "engine_rail", None)
         if rail is not None:
             rail.set_language(self.language)
-        round_label = getattr(self, "round_controls_label", None)
-        if round_label is not None:
-            round_label.setAlignment(
-                (Qt.AlignRight if self.language != "en" else Qt.AlignLeft)
-                | Qt.AlignVCenter)
+        for round_label in (getattr(self, "round_controls_label", None),
+                            getattr(self, "theme_round_label", None)):
+            if round_label is not None:
+                round_label.setAlignment(Qt.AlignCenter)
         self.data_button.setText(self.tr("باز کردن پوشه داده‌ها", "Open Data Folder"))
         self._sync_sidebar_language_layout()
         QTimer.singleShot(0, self._sync_sidebar_language_layout)
@@ -7081,15 +7116,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         for table in self.profile_pages:
             table.no_matches = self.tr("کانفیگی با این جست‌وجو پیدا نشد.", "No configs match this search.")
         self._update_config_actions()
-        self.log_filter.setPlaceholderText(self.tr("فیلتر لاگ‌ها…", "Filter logs…"))
+        self.log_filter.setPlaceholderText(self.tr("جست‌وجو در لاگ‌ها…", "Search logs…"))
         self._set_log_count(len(self._all_log_lines))
         try:
             self._render_logs()
         except Exception:
             pass
         if not self.activity_bar.busy: self.activity_bar.set_activity("", "idle", False)
-        hero_alignment = (Qt.AlignLeft | Qt.AlignAbsolute) if self.language == "en" else (Qt.AlignRight | Qt.AlignAbsolute)
-        self.status.setAlignment(hero_alignment | Qt.AlignVCenter); self.connection_hint.setAlignment(hero_alignment | Qt.AlignVCenter); self.hero_badge.setAlignment(hero_alignment | Qt.AlignVCenter)
+        self.status.setAlignment(Qt.AlignCenter); self.connection_hint.setAlignment(Qt.AlignCenter); self.hero_badge.setAlignment(Qt.AlignCenter | Qt.AlignVCenter)
         if self.connecting:
             self._set_connection_visual("connecting")
         elif self.connection_error and not self.engine.running:
@@ -11492,7 +11526,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def toggle_connection(self, *, automatic=False):
-        if getattr(self, "_auto_race_running", False):
+        if getattr(self, "_auto_race_running", False) and not getattr(
+                self, "_auto_race_connecting", False):
             racer = getattr(self, "_auto_racer", None)
             if racer is not None:
                 racer.cancel()
@@ -12216,10 +12251,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             dialog.set_connection_state(direct_color_state or state)
         self.connect_button.setProperty("directState", direct_color_state)
         self.status_pill.setProperty("directState", direct_color_state)
-        if direct:
-            icon_color = _direct_theme.BUTTON_TEXT_COLORS[direct_color_state]
-        else:
-            icon_color = "#031422" if state == "disconnected" else "#eaffff"
+        icon_color = "#FFFFFF"
         self.connect_button.setProperty("state", button_state); self.connect_button.setIcon(cyber_icon(icon_name, icon_color, 20)); _restyle(self.connect_button)
         visual_state = "connecting" if state == "disconnecting" else state
         self.status_pill.set_state(visual_state)
@@ -14127,8 +14159,8 @@ QLabel#engineRailTitle { color: $text; font-size: 14px; font-weight: 700; }
 QLabel#engineRailSubtitle { color: $muted; font-size: 11px; }
 QPushButton#roundChoiceButton { background: transparent; border: 0; padding: 0; }
 QPushButton#roundChoiceButton[rtl="true"] { background: transparent; border: 0; padding: 0; }
-QLabel#roundControlsLabel { color: $secondary; font-size: 12px; font-weight: 650; }
-QLabel#roundControlsLabel[rtl="true"] { color: $secondary; font-size: 12px; font-weight: 650; }
+QLabel#roundControlsLabel { color: $muted; font-size: 12px; font-weight: 500; }
+QLabel#roundControlsLabel[rtl="true"] { color: $muted; font-size: 12px; font-weight: 500; }
 
 QFrame#extraEngineCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 26px; }
 QFrame#extraEngineCard[rtl="true"] { border: 1px solid $border; border-radius: 26px; }
@@ -14172,13 +14204,13 @@ QFrame#statusPill[state="error"] { border-color: $danger; background: rgba(255,5
 QLabel#statusPillText { color: $text; font-size: 11px; font-weight: 600; }
 
 QFrame#heroCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 28px; }
-QFrame#orbShell { background: qradialgradient(cx:0.5,cy:0.4,radius:0.85,stop:0 rgba(33,150,243,0.13),stop:0.55 rgba(33,150,243,0.045),stop:1 rgba(33,150,243,0)); border: 1px solid $border; border-radius: 28px; }
+QFrame#orbShell { background: transparent; border: 0; }
 QLabel#orbCaption { color: $muted; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
 QLabel#heroBadge, QLabel#sectionEyebrow { color: $accent; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
-QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError { color: $text; font-size: 32px; font-weight: 700; }
+QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError { color: $accent; font-size: 28px; font-weight: 600; }
 QLabel#heroStatusOn { color: $success; }
 QLabel#heroStatusError { color: $danger; }
-QLabel#heroHint { color: $muted; font-size: 14px; }
+QLabel#heroHint { color: $muted; font-size: 12px; }
 
 QFrame#countrySelectorCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 26px; }
 QFrame#countrySelectorCard:hover { border-color: $accent; }
@@ -14199,8 +14231,8 @@ QComboBox#countryCombo QAbstractItemView::item:selected { background: rgba(33,15
 
 QLabel#fieldLabel { color: $muted; font-size: 12px; font-weight: 600; }
 QFrame#quickControls { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 26px; }
-QFrame#toggleOption, QFrame#proxyModeOption, QFrame#tunModeOption, QFrame#gatewayModeOption, QFrame#carrierControl { background: rgba(8,24,47,0.74); border: 1px solid rgba(54,211,255,0.13); border-radius: 12px; }
-QFrame#toggleOption:hover, QFrame#proxyModeOption:hover, QFrame#tunModeOption:hover, QFrame#gatewayModeOption:hover, QFrame#carrierControl:hover { border-color: rgba(54,211,255,0.35); background: rgba(12,36,61,0.82); }
+QFrame#toggleOption, QFrame#proxyModeOption, QFrame#tunModeOption, QFrame#gatewayModeOption, QFrame#carrierControl { background: $surface; border: 1px solid $border; border-radius: 16px; }
+QFrame#toggleOption:hover, QFrame#proxyModeOption:hover, QFrame#tunModeOption:hover, QFrame#gatewayModeOption:hover, QFrame#carrierControl:hover { border-color: $borderstrong; background: $selected; }
 QFrame#proxyModeOption[active="true"] { border-color: rgba(35,245,224,0.38); background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,55,64,0.84),stop:1 rgba(10,35,63,0.82)); }
 QFrame#proxyModeOption[active="false"] { border-color: rgba(111,145,181,0.24); background: rgba(8,21,40,0.72); }
 QFrame#tunModeOption[active="true"] { border-color: rgba(97,220,255,0.62); background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,60,78,0.92),stop:1 rgba(28,39,91,0.88)); }
@@ -14228,7 +14260,7 @@ QLabel#gatewayDeviceMac { color: #7999b9; font-size: 9px; font-weight: 600; }
 QLabel#gatewayDeviceState { color: #55f5b4; font-size: 10px; font-weight: 850; }
 QFrame#gatewayDeviceEmpty { background: rgba(7,21,42,0.62); border: 1px dashed rgba(86,137,177,0.35); border-radius: 12px; }
 QLabel#gatewayDeviceEmptyText { color: #8da6bf; font-size: 11px; font-weight: 650; }
-QLabel#controlLabel { color: #d3e0ee; font-size: 12px; font-weight: 650; }
+QLabel#controlLabel { color: $text; font-size: 12px; font-weight: 600; }
 QCheckBox#toggleSwitch { background: transparent; border: 0; padding: 0; }
 
 QFrame#activityBar { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,26,53,0.96),stop:0.7 rgba(8,30,55,0.94),stop:1 rgba(10,37,66,0.92)); border: 1px solid rgba(54,211,255,0.25); border-radius: 15px; }
@@ -14249,9 +14281,9 @@ QPushButton#primaryButton:disabled, QPushButton#scanPrimaryButton:disabled, QPus
 QPushButton#connectButton { border-radius: 14px; font-size: 17px; font-weight: 700; }
 QPushButton#connectButton:hover, QPushButton#scanPrimaryButton:hover, QPushButton#primaryAction:hover, QPushButton#modalPrimary:hover { background: #42A5F5; border-color: rgba(255,255,255,0.30); color: #ffffff; }
 QPushButton#connectButton[state="connected"] { background: $success; border-color: $success; color: #ffffff; }
-QPushButton#connectButton[state="cancel"] { background: $warning; border-color: $warning; color: #ffffff; }
-QPushButton#connectButton[state="cancel"]:hover { background: #FBBF24; border-color: #FBBF24; color: #ffffff; }
-QPushButton#connectButton[state="loading"]:disabled { background: $warning; border-color: $warning; color: #ffffff; }
+QPushButton#connectButton[state="cancel"] { background: #F59E0B; border-color: #F59E0B; color: #ffffff; }  /* amber ONLY while connecting */
+QPushButton#connectButton[state="cancel"]:hover { background: #F59E0B; border-color: #F59E0B; color: #ffffff; }
+QPushButton#connectButton[state="loading"]:disabled { background: #1565C0; border-color: #1565C0; color: #ffffff; }
 QPushButton#connectButton[state="error"] { background: $danger; border-color: $danger; color: #ffffff; }
 QPushButton#secondaryAction, QPushButton#modalSecondary, QPushButton#advancedButton { background: transparent; border: 1px solid $border; border-radius: 14px; color: $text; }
 QPushButton#advancedButton { min-height: 20px; padding: 5px 12px; }
@@ -14808,6 +14840,36 @@ def combined_app_style(language: str) -> str:
             "tor": xray_sheet,
             "auto": xray_sheet,
         })
+        # Android home state colours win over every per-engine sheet
+        # (Direct's orange, PoW's remapped violet): disconnected is
+        # brand blue #2196F3, amber #F59E0B only while connecting,
+        # green connected, red error. Higher specificity than the
+        # engine-scoped rules, appended last.
+        connected = _theme.orbital_state_color("connected")
+        cached += f"""
+QMainWindow QPushButton#connectButton[directState][state="idle"],
+QMainWindow QPushButton#connectButton[state="idle"] {{
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42A5F5,stop:0.55 #2196F3,stop:1 #1565C0);
+    border: 1px solid rgba(255,255,255,0.30); color: #FFFFFF; }}
+QMainWindow QPushButton#connectButton[directState][state="idle"]:hover,
+QMainWindow QPushButton#connectButton[state="idle"]:hover {{
+    background: #42A5F5; border-color: rgba(255,255,255,0.30); color: #FFFFFF; }}
+QMainWindow QPushButton#connectButton[directState][state="cancel"],
+QMainWindow QPushButton#connectButton[state="cancel"] {{
+    background: #F59E0B; border-color: #F59E0B; color: #FFFFFF; }}
+QMainWindow QPushButton#connectButton[directState][state="connected"],
+QMainWindow QPushButton#connectButton[state="connected"] {{
+    background: {connected}; border-color: {connected}; color: #FFFFFF; }}
+QMainWindow QPushButton#connectButton[directState][state="loading"]:disabled,
+QMainWindow QPushButton#connectButton[state="loading"]:disabled {{
+    background: #1565C0; border-color: #1565C0; color: #FFFFFF; }}
+QMainWindow QPushButton#connectButton[directState][state="error"],
+QMainWindow QPushButton#connectButton[state="error"] {{
+    background: #FF3344; border-color: #FF3344; color: #FFFFFF; }}
+QMainWindow QFrame#statusPill[directState] QLabel#statusPillText {{ color: {_theme.aurora_palette()["text"]}; }}
+QMainWindow QFrame#heroCard {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {_theme.aurora_palette()["surface"]},stop:1 {_theme.aurora_palette()["background"]}); border: 1px solid {_theme.aurora_palette()["border"]}; border-radius: 28px; }}
+QMainWindow QFrame#orbShell {{ background: transparent; border: 0; }}
+"""
         _COMBINED_STYLE_CACHE[key] = cached
     return cached
 

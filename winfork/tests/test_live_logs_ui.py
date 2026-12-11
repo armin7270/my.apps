@@ -130,7 +130,8 @@ def test_toolbar_is_one_compact_segmented_group(window):
     window.resize(1080, 700); window.show(); QApplication.processEvents()
     group = window.log_tools
     buttons = group.findChildren(LogToolButton)
-    assert [b.accessibleName() for b in buttons] == ["Jump to latest", "Copy", "Export to file…", "Clear"]
+    assert [b.accessibleName() for b in buttons] == [
+        "Jump to latest", "Copy all", "Export to file…", "Share / open folder", "Clear"]
     assert group.height() == 30 and window.log_filter.height() == 30
     assert [b.objectName() for b in buttons].count("logToolButtonDanger") == 1
     assert all(b.toolTip() for b in buttons) and all(not b.text() for b in buttons)

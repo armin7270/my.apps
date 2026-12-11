@@ -104,11 +104,11 @@ if _HAS_QT:
             root.setSpacing(8)
             root.addWidget(self._label(
                 "حالت خودکار موتورها را با درخواست واقعی می‌سنجد و سریع‌ترین را وصل می‌کند؛ "
-                "پینگ زیر ۱۵۰ میلی‌ثانیه همان‌جا انتخاب می‌شود، پنل/SSH تنظیم‌نشده رد می‌شوند و "
+                "پینگ زیر ۳۰۰ میلی‌ثانیه (با قفل کشور زیر ۸۰۰) همان‌جا انتخاب می‌شود، پنل/SSH تنظیم‌نشده رد می‌شوند و "
                 "برندهٔ هر شبکه ۶ ساعت به یاد می‌ماند. آخرین اتصال موفق هم ۷ روز ذخیره می‌شود و "
                 "دفعهٔ بعد اول همان امتحان می‌شود تا مسابقه از اول شروع نشود.",
                 "Auto probes engines with a real request and connects the fastest; "
-                "a ping under 150 ms wins immediately, unconfigured Panel/SSH are "
+                "a ping under 300 ms (800 ms under a country lock) wins immediately, unconfigured Panel/SSH are "
                 "skipped, and each network's winner is remembered for 6 hours. The "
                 "last successful connection is kept for 7 days and tried first next "
                 "time, so the race does not restart from scratch.",
@@ -284,10 +284,17 @@ if _HAS_QT:
                 state = entry.get("state", "")
                 ping = entry.get("ping_ms")
                 country = entry.get("exit_country") or ""
+                reason = str(entry.get("reason") or "")
                 if state == "done" and ping:
                     text = f"{name} · {ping}ms"
                     if country:
                         text += f" · {country}"
+                elif state in ("skipped", "failed") and reason:
+                    # Honest per-engine reason (not configured, no exit
+                    # in the locked country, timeout, …), not a bare
+                    # "skipped / no answer".
+                    text = (f"{name} · "
+                            f"{auto_mode.lock_reason_text(reason, self._language)}")
                 elif state == "skipped":
                     text = self.tr(f"{name} · رد شد", f"{name} · skipped")
                 elif state == "failed":
