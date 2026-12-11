@@ -11,6 +11,9 @@ interface CfUsageResult {
 
 export async function getCfWorkerUsage(): Promise<CfUsageResult> {
     const { accID, apiToken, mainDomain } = getGlobals();
+    if (!apiToken || !accID) {
+        return { success: false, error: 'Usage stats need an API token; check Workers usage in the Cloudflare dashboard.' };
+    }
     const scriptName = mainDomain.split('.')[0];
 
     try {
