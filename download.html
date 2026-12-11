@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>دانلود TipsTopNetwork</title>
+<meta name="description" content="دانلود TipsTopNetwork برای اندروید و ویندوز">
+<style>
+  :root{
+    --bg:#0B1220; --surface:#131C2E; --text:#E8EEF7; --muted:#8CA3BF;
+    --accent:#2196F3; --accent2:#35B6E9; --ice:#9BE7FB; --green:#22C55E;
+    --radius:22px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:Rubik,Vazirmatn,"Vazirmatn UI FD",Tahoma,"Segoe UI",system-ui,sans-serif;
+    background:var(--bg); color:var(--text); min-height:100dvh;
+    background-image:
+      radial-gradient(700px 420px at 85% -10%, rgba(33,150,243,.28), transparent 60%),
+      radial-gradient(600px 400px at 5% 0%, rgba(53,182,233,.18), transparent 60%),
+      radial-gradient(800px 600px at 50% 115%, rgba(11,42,91,.55), transparent 65%);
+    padding:20px 16px 40px;
+  }
+  .wrap{max-width:560px;margin:0 auto}
+  /* header */
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand svg{width:44px;height:44px;filter:drop-shadow(0 0 12px rgba(56,189,248,.55))}
+  .wordmark{font-size:23px;font-weight:800;letter-spacing:.2px;white-space:nowrap}
+  .wordmark .w1{color:#fff}
+  .wordmark .w2{background:linear-gradient(90deg,#35B6E9,#2196F3);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lang-btn{
+    border:1px solid rgba(155,231,251,.35); background:rgba(19,28,46,.65);
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    color:var(--text); border-radius:999px; padding:8px 16px;
+    font:inherit; font-size:14px; font-weight:700; cursor:pointer;
+  }
+  .lang-btn:active{transform:scale(.96)}
+  h1{font-size:26px;margin:22px 0 6px;text-align:center}
+  .sub{color:var(--muted);text-align:center;margin:0 0 20px;font-size:15px;line-height:1.9}
+  /* glass card */
+  .card{
+    background:linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
+    border:1px solid rgba(155,231,251,.16);
+    border-radius:var(--radius); padding:18px;
+    backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
+    box-shadow:0 18px 44px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.08);
+    margin-bottom:16px;
+  }
+  .hint{
+    display:none; align-items:center; gap:8px; font-size:14px; color:var(--ice);
+    background:rgba(33,150,243,.12); border:1px solid rgba(53,182,233,.35);
+    border-radius:14px; padding:10px 14px; margin-bottom:16px; line-height:1.8;
+  }
+  .hint.show{display:flex}
+  /* platform tabs */
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px}
+  .tab{
+    border:1px solid rgba(155,231,251,.18); background:rgba(19,28,46,.55);
+    color:var(--muted); border-radius:18px; padding:16px 8px; cursor:pointer;
+    font:inherit; font-size:17px; font-weight:800;
+    display:flex;flex-direction:column;align-items:center;gap:8px;
+    transition:all .2s ease;
+  }
+  .tab svg{width:34px;height:34px}
+  .tab.active{
+    color:#fff; border-color:rgba(53,182,233,.7);
+    background:linear-gradient(160deg, rgba(33,150,243,.32), rgba(33,150,243,.10));
+    box-shadow:0 10px 28px rgba(33,150,243,.28), inset 0 1px 0 rgba(255,255,255,.15);
+  }
+  .panel{display:none}
+  .panel.active{display:block;animation:fade .25s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .panel h2{font-size:17px;margin:2px 0 4px}
+  .panel p{color:var(--muted);font-size:14px;line-height:1.9;margin:0 0 14px}
+  /* download options */
+  .opt{
+    display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--text);
+    background:rgba(11,18,32,.45); border:1px solid rgba(155,231,251,.14);
+    border-radius:16px; padding:14px; margin-bottom:10px; transition:all .18s ease;
+  }
+  .opt:active{transform:scale(.985)}
+  .opt:hover{border-color:rgba(53,182,233,.55)}
+  .opt .info{flex:1;min-width:0}
+  .opt .name{font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .opt .desc{color:var(--muted);font-size:13px;margin-top:3px;line-height:1.7}
+  .badge{
+    font-size:11px;font-weight:800;color:#06263d;background:linear-gradient(90deg,var(--ice),var(--accent2));
+    border-radius:999px;padding:2px 9px;
+  }
+  .badge.green{background:linear-gradient(90deg,#86efac,var(--green));color:#052e16}
+  .dl{
+    flex:none;width:44px;height:44px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:#fff;
+    background:linear-gradient(160deg,var(--accent2),var(--accent));
+    box-shadow:0 8px 20px rgba(33,150,243,.4);
+  }
+  .dl svg{width:20px;height:20px}
+  .drive{
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    color:var(--ice);text-decoration:none;font-size:14px;font-weight:700;
+    border:1px dashed rgba(155,231,251,.4);border-radius:14px;padding:12px;margin-top:14px;
+    background:rgba(33,150,243,.07);
+  }
+  .drive svg{width:19px;height:19px;flex:none}
+  .note{color:var(--muted);font-size:13px;line-height:1.9;margin-top:12px}
+  /* footer */
+  footer{text-align:center;margin-top:26px;color:var(--muted);font-size:14px}
+  footer .links{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  footer a{
+    color:var(--text);text-decoration:none;font-weight:700;font-size:14px;
+    border:1px solid rgba(155,231,251,.22);border-radius:999px;padding:9px 18px;
+    background:rgba(19,28,46,.6);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    display:inline-flex;align-items:center;gap:7px;
+  }
+  footer a svg{width:16px;height:16px;color:var(--accent2)}
+  @media (max-width:380px){ .wordmark{font-size:19px} h1{font-size:22px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <!-- ice-blue double peak -->
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="pk1" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/>
+          </linearGradient>
+          <linearGradient id="pk2" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/>
+          </linearGradient>
+        </defs>
+        <path d="M6 52 L24 20 L36 40 L42 30 L58 52 Z" fill="url(#pk2)" opacity=".95"/>
+        <path d="M6 52 L24 20 L33 35 L26 52 Z" fill="url(#pk1)"/>
+      </svg>
+      <div class="wordmark"><span class="w1">TipsTop</span><span class="w2">Network</span></div>
+    </div>
+    <button class="lang-btn" id="langBtn" type="button">English</button>
+  </header>
+
+  <h1 data-fa="دانلود برنامه" data-en="Download the app">دانلود برنامه</h1>
+  <p class="sub" data-fa="دستگاهت رو انتخاب کن و نسخه مناسب همون رو دانلود کن"
+     data-en="Pick your device and download the right version for it">دستگاهت رو انتخاب کن و نسخه مناسب همون رو دانلود کن</p>
+
+  <div class="hint" id="hint"></div>
+
+  <div class="card">
+    <div class="tabs" role="tablist">
+      <button class="tab" id="tabAndroid" type="button">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 18c0 .55.45 1 1 1h1v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h2v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h1c.55 0 1-.45 1-1V8H6v10zM3.5 8C2.67 8 2 8.67 2 9.5v7c0 .83.67 1.5 1.5 1.5S5 17.33 5 16.5v-7C5 8.67 4.33 8 3.5 8zm17 0c-.83 0-1.5.67-1.5 1.5v7c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-7c0-.83-.67-1.5-1.5-1.5zm-4.97-5.84l1.3-1.3c.2-.2.2-.51 0-.71-.2-.2-.51-.2-.71 0l-1.48 1.48C13.85 1.23 12.95 1 12 1c-.96 0-1.86.23-2.66.63L7.85.15c-.2-.2-.51-.2-.71 0-.2.2-.2.51 0 .71l1.31 1.31C6.07 3.26 5 5.01 5 7h14c0-1.99-1.06-3.75-2.47-4.84zM10 5H9V4h1v1zm5 0h-1V4h1v1z"/></svg>
+        <span>Android</span>
+      </button>
+      <button class="tab" id="tabWindows" type="button">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5l8-1.1v7.1H3zM12.2 4.2L21 3v8.5h-8.8zM3 12.7h8v7.1L3 18.7zM12.2 12.7H21V21l-8.8-1.2z"/></svg>
+        <span>Windows</span>
+      </button>
+    </div>
+
+    <!-- Android -->
+    <section class="panel" id="panelAndroid">
+      <h2 data-fa="نسخه اندروید" data-en="Android version">نسخه اندروید</h2>
+      <p data-fa="اگه نمی‌دونی گوشی‌ت کدومه، «یونیورسال» رو بگیر؛ رو همه گوشی‌ها نصب می‌شه."
+         data-en="Not sure which one your phone needs? Get Universal — it installs on every phone.">اگه نمی‌دونی گوشی‌ت کدومه، «یونیورسال» رو بگیر؛ رو همه گوشی‌ها نصب می‌شه.</p>
+
+      <a class="opt" href="https://github.com/armin7270/my.apps/releases/download/latest/TipsTopNetwork-Android-universal.apk">
+        <div class="info">
+          <div class="name"><span data-fa="یونیورسال" data-en="Universal">یونیورسال</span>
+            <span class="badge green" data-fa="همه گوشی‌ها" data-en="All phones">همه گوشی‌ها</span></div>
+          <div class="desc" data-fa="برای همه پردازنده‌ها — انتخاب امن" data-en="Works on every processor — the safe choice">برای همه پردازنده‌ها — انتخاب امن</div>
+        </div>
+        <span class="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg></span>
+      </a>
+
+      <a class="opt" href="https://github.com/armin7270/my.apps/releases/download/latest/TipsTopNetwork-Android-arm64-v8a.apk">
+        <div class="info">
+          <div class="name"><span dir="ltr">arm64-v8a</span>
+            <span class="badge" data-fa="پیشنهادی" data-en="Recommended">پیشنهادی</span></div>
+          <div class="desc" data-fa="بیشتر گوشی‌های امروزی (۶۴ بیتی)" data-en="Most modern phones (64-bit)">بیشتر گوشی‌های امروزی (۶۴ بیتی)</div>
+        </div>
+        <span class="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg></span>
+      </a>
+
+      <a class="opt" href="https://github.com/armin7270/my.apps/releases/download/latest/TipsTopNetwork-Android-armeabi-v7a.apk">
+        <div class="info">
+          <div class="name"><span dir="ltr">armeabi-v7a</span></div>
+          <div class="desc" data-fa="گوشی‌های قدیمی (۳۲ بیتی)" data-en="Older phones (32-bit)">گوشی‌های قدیمی (۳۲ بیتی)</div>
+        </div>
+        <span class="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg></span>
+      </a>
+
+      <a class="opt" href="https://github.com/armin7270/my.apps/releases/download/latest/TipsTopNetwork-Android-x86_64.apk">
+        <div class="info">
+          <div class="name"><span dir="ltr">x86_64</span></div>
+          <div class="desc" data-fa="امولاتور و دستگاه‌های اینتل" data-en="Emulators and Intel devices">امولاتور و دستگاه‌های اینتل</div>
+        </div>
+        <span class="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg></span>
+      </a>
+
+      <a class="drive" href="https://drive.google.com/drive/folders/108h4ijIZ_hw4uvhRLm9nEL-XwDXSN9mJ" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4h7L21 14l-3.5 6h-11L3 14z"/><path d="M8.5 4L3 14h18M12 10l-3.5 10M15.5 4L21 14"/></svg>
+        <span data-fa="دانلود از گوگل درایو (سریع‌تر با اینترنت ایران)" data-en="Download from Google Drive (faster in Iran)">دانلود از گوگل درایو (سریع‌تر با اینترنت ایران)</span>
+      </a>
+    </section>
+
+    <!-- Windows -->
+    <section class="panel" id="panelWindows">
+      <h2 data-fa="نسخه ویندوز" data-en="Windows version">نسخه ویندوز</h2>
+      <p data-fa="نصب‌کننده رسمی برای ویندوز ۱۰ و ۱۱."
+         data-en="Official installer for Windows 10 and 11.">نصب‌کننده رسمی برای ویندوز ۱۰ و ۱۱.</p>
+
+      <a class="opt" href="https://github.com/armin7270/my.apps/releases/download/windows-latest/TipsTopNetwork-2.5.0-Setup.exe">
+        <div class="info">
+          <div class="name"><span data-fa="ویندوز ۶۴ بیتی" data-en="Windows 64-bit">ویندوز ۶۴ بیتی</span>
+            <span class="badge" data-fa="نسخه ۲٫۵٫۰" data-en="v2.5.0">نسخه ۲٫۵٫۰</span></div>
+          <div class="desc" data-fa="برای تقریباً همه کامپیوترهای امروزی" data-en="For almost every modern PC">برای تقریباً همه کامپیوترهای امروزی</div>
+        </div>
+        <span class="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg></span>
+      </a>
+
+      <p class="note" data-fa="نسخه ۳۲ بیتی نداریم؛ اگه ویندوزت خیلی قدیمیه و ۳۲ بیتیه، این برنامه روش نصب نمی‌شه."
+         data-en="There is no 32-bit build; if your Windows is a very old 32-bit one, this app won't install on it.">نسخه ۳۲ بیتی نداریم؛ اگه ویندوزت خیلی قدیمیه و ۳۲ بیتیه، این برنامه روش نصب نمی‌شه.</p>
+
+      <a class="drive" href="https://drive.google.com/drive/folders/108h4ijIZ_hw4uvhRLm9nEL-XwDXSN9mJ" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4h7L21 14l-3.5 6h-11L3 14z"/><path d="M8.5 4L3 14h18M12 10l-3.5 10M15.5 4L21 14"/></svg>
+        <span data-fa="دانلود از گوگل درایو (سریع‌تر با اینترنت ایران)" data-en="Download from Google Drive (faster in Iran)">دانلود از گوگل درایو (سریع‌تر با اینترنت ایران)</span>
+      </a>
+    </section>
+  </div>
+
+  <footer>
+    <div class="links">
+      <a href="https://t.me/TipsTopNetwork_bot" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.4L19 19.1c-.2 1-.8 1.2-1.7.8l-4.6-3.4-2.2 2.1c-.25.25-.46.46-.94.46l.34-4.8 8.7-7.9c.38-.33-.08-.52-.6-.18L7.2 12.6 2.6 11.2c-1-.3-1-1 .2-1.5l18-6.9c.83-.3 1.56.2 1.1 2.6z"/></svg>
+        <span data-fa="ربات تلگرام" data-en="Telegram bot">ربات تلگرام</span>
+      </a>
+      <a href="https://tipstopnetwork.ir" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.6 4 5.7 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.7-4-9s1.3-6.4 4-9z"/></svg>
+        <span>tipstopnetwork.ir</span>
+      </a>
+    </div>
+    <div>TipsTopNetwork</div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var lang = 'fa';
+  var tabs = { android: document.getElementById('tabAndroid'), windows: document.getElementById('tabWindows') };
+  var panels = { android: document.getElementById('panelAndroid'), windows: document.getElementById('panelWindows') };
+  var hint = document.getElementById('hint');
+  var detected = null;
+
+  function select(platform){
+    for (var k in tabs){
+      tabs[k].classList.toggle('active', k === platform);
+      panels[k].classList.toggle('active', k === platform);
+    }
+  }
+  tabs.android.addEventListener('click', function(){ select('android'); });
+  tabs.windows.addEventListener('click', function(){ select('windows'); });
+
+  var ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) detected = 'android';
+  else if (/Windows/i.test(ua)) detected = 'windows';
+  select(detected || 'android');
+
+  function renderHint(){
+    if (!detected){ hint.className = 'hint'; return; }
+    hint.className = 'hint show';
+    if (detected === 'android'){
+      hint.textContent = lang === 'fa'
+        ? '📱 به نظر میاد با گوشی اندرویدی اومدی؛ نسخه اندروید برات انتخاب شد. اگه مطمئن نیستی «یونیورسال» رو بگیر.'
+        : '📱 Looks like you are on Android — the Android version is selected for you. If unsure, get Universal.';
+    } else {
+      hint.textContent = lang === 'fa'
+        ? '🪟 به نظر میاد با ویندوز اومدی؛ نسخه ویندوز برات انتخاب شد.'
+        : '🪟 Looks like you are on Windows — the Windows version is selected for you.';
+    }
+  }
+
+  var langBtn = document.getElementById('langBtn');
+  function applyLang(){
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
+    document.title = lang === 'fa' ? 'دانلود TipsTopNetwork' : 'Download TipsTopNetwork';
+    langBtn.textContent = lang === 'fa' ? 'English' : 'فارسی';
+    var nodes = document.querySelectorAll('[data-fa]');
+    for (var i = 0; i < nodes.length; i++){
+      nodes[i].textContent = nodes[i].getAttribute('data-' + lang);
+    }
+    renderHint();
+  }
+  langBtn.addEventListener('click', function(){
+    lang = lang === 'fa' ? 'en' : 'fa';
+    applyLang();
+  });
+  applyLang();
+})();
+</script>
+</body>
+</html>
