@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+
+<defs>
+<linearGradient id="pkS" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient>
+<linearGradient id="pkB" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient>
+<filter id="pkGlow" x="-60%" y="-60%" width="220%" height="220%">
+<feGaussianBlur stdDeviation="27.0" result="b"/>
+<feFlood flood-color="#38BDF8" flood-opacity="0.75"/>
+<feComposite in2="b" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter></defs>
+<g filter="url(#pkGlow)">
+<polygon points="83.5,406.0 187.0,226.0 269.8,406.0" fill="url(#pkS)"/>
+<polygon points="200.8,406.0 283.6,106.0 428.5,406.0" fill="url(#pkB)"/></g>
+</svg>
