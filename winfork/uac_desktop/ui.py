@@ -70,6 +70,13 @@ from .models import (
 from .network import (GeoLocation, ScanResult, current_ip, current_location,
                       profile_ping, profile_real_delay, scan_domains, tcp_ping)
 from .paths import ASSETS, DATA_DIR, LOG_FILE
+
+TELEGRAM_BOT_URL = "https://t.me/TipsTopNetwork_bot"
+WEBSITE_URL = "https://tipstopnetwork.ir"
+DRIVE_DOWNLOAD_URL = "https://drive.google.com/drive/folders/108h4ijIZ_hw4uvhRLm9nEL-XwDXSN9mJ"
+# TODO(Armin): set Instagram (and channel) handle; button stays hidden while empty.
+INSTAGRAM_URL = ""
+TELEGRAM_CHANNEL_URL = "" 
 from .network_metrics import SharedNetworkMetrics
 from .home_panels import LatencyPanel, LocationPanel
 from .traffic import SessionTraffic
@@ -4498,6 +4505,32 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.update_check_button = self._action_button("بررسی دوباره", "Check Again", "refresh", "secondaryAction"); self.update_check_button.clicked.connect(lambda: self._check_build_update(manual=True))
         self.update_download_button = self._action_button("دریافت بروزرسانی", "Download Update", "download", "primaryAction"); self.update_download_button.setEnabled(False); self.update_download_button.clicked.connect(self._on_update_card_download)
         update_actions.addWidget(self.update_check_button); update_actions.addWidget(self.update_download_button); update_layout.addLayout(update_actions); root.addWidget(self.update_card)
+        # Promo / share (brand cards): bot, website, Drive download + QR.
+        promo = MotionFrame(); promo.setObjectName("supportHero")
+        promo_layout = QHBoxLayout(promo); promo_layout.setContentsMargins(24, 22, 24, 22); promo_layout.setSpacing(20)
+        promo_copy = QVBoxLayout(); promo_copy.setSpacing(10)
+        promo_title = self._bind_text(QLabel(), "تیپس‌تاپ نتورک رو به دوستات معرفی کن", "Share TipsTopNetwork with friends"); promo_title.setObjectName("supportTitle")
+        promo_desc = self._bind_text(QLabel(), "با اسکن کد QR نسخه اندروید و ویندوز رو سریع از گوگل درایو دانلود کن.", "Scan the QR code to download Android & Windows — fast from Google Drive."); promo_desc.setObjectName("supportDescription"); promo_desc.setWordWrap(True)
+        promo_copy.addWidget(promo_title); promo_copy.addWidget(promo_desc)
+        promo_buttons = QHBoxLayout(); promo_buttons.setSpacing(8)
+        bot_btn = self._action_button("ربات تلگرام", "Telegram Bot", "globe", "primaryAction"); bot_btn.clicked.connect(lambda: webbrowser.open(TELEGRAM_BOT_URL))
+        site_btn = self._action_button("وب‌سایت رسمی", "Official Website", "external-link", "secondaryAction"); site_btn.clicked.connect(lambda: webbrowser.open(WEBSITE_URL))
+        drive_btn = self._action_button("دانلود از درایو", "Download (Drive)", "download", "secondaryAction"); drive_btn.clicked.connect(lambda: webbrowser.open(DRIVE_DOWNLOAD_URL))
+        copy_btn = self._action_button("کپی لینک دانلود", "Copy Download Link", "copy", "secondaryAction"); copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(DRIVE_DOWNLOAD_URL))
+        for _b in (bot_btn, site_btn, drive_btn, copy_btn): promo_buttons.addWidget(_b)
+        if INSTAGRAM_URL:
+            ig_btn = self._action_button("اینستاگرام", "Instagram", "external-link", "secondaryAction"); ig_btn.clicked.connect(lambda: webbrowser.open(INSTAGRAM_URL)); promo_buttons.addWidget(ig_btn)
+        promo_copy.addLayout(promo_buttons)
+        promo_handles = QLabel("@TipsTopNetwork_bot  •  tipstopnetwork.ir"); promo_handles.setObjectName("supportDescription"); promo_handles.setLayoutDirection(Qt.LeftToRight)
+        promo_copy.addWidget(promo_handles); promo_copy.addStretch()
+        promo_layout.addLayout(promo_copy, 1)
+        qr_label = QLabel(); qr_label.setFixedSize(190, 190); qr_label.setAlignment(Qt.AlignCenter)
+        qr_pix = QPixmap(str(ASSETS / "qr-download.png"))
+        if not qr_pix.isNull():
+            qr_label.setPixmap(qr_pix.scaled(190, 190, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        qr_label.setStyleSheet("background: white; border-radius: 16px; padding: 8px;")
+        promo_layout.addWidget(qr_label)
+        root.addWidget(promo)
         info_grid = QGridLayout(); info_grid.setSpacing(14)
         support_cards = [
             ("activity", "مشکل اتصال دارید؟", "Connection problem?", "ابتدا Activity Bar و سپس Live Logs را بررسی کنید؛ خطای واقعی مسیر همان‌جا نمایش داده می‌شود.", "Check the Activity Bar first, then Live Logs for the real route error."),
