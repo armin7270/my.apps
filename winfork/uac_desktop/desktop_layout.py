@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 
-MIN_WINDOW_SIZE = (1080, 700)
+MIN_WINDOW_SIZE = (1024, 640)
 SIDEBAR_WIDTH = (238, 286)
 SIDEBAR_MARGIN = ((14, 10, 14, 10), (18, 20, 18, 18))
 BRAND_MARGIN = ((10, 8, 10, 8), (12, 10, 12, 10))

@@ -5,6 +5,28 @@ import sys
 import ctypes
 
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
+
+# Crash evidence: native faults + unhandled Python exceptions land in
+# %APPDATA%\TipsTopNetwork\crash.log instead of vanishing silently.
+try:
+    import faulthandler as _fh
+    import traceback as _tb
+    _crash_dir = os.path.join(os.getenv("APPDATA", os.path.expanduser("~")), "TipsTopNetwork")
+    os.makedirs(_crash_dir, exist_ok=True)
+    _crash_fh = open(os.path.join(_crash_dir, "crash.log"), "a", encoding="utf-8")
+    _fh.enable(file=_crash_fh)
+    _orig_excepthook = sys.excepthook
+    def _excepthook(exc_type, exc, tb):
+        try:
+            _crash_fh.write("[unhandled]\n" + "".join(_tb.format_exception(exc_type, exc, tb)))
+            _crash_fh.flush()
+        except Exception:
+            pass
+        _orig_excepthook(exc_type, exc, tb)
+    sys.excepthook = _excepthook
+except Exception:
+    pass
 
 from uac_desktop.engine import WindowsProxy
 from uac_desktop.gateway import GatewayManager

@@ -369,10 +369,10 @@ class ExtraEnginesPage(QWidget):
     def _on_action(self, action: str, payload: object) -> None:
         if action == "wg_warp" and isinstance(payload, dict):
             self._wg_add_tunnel(str(payload["name"]), str(payload["conf"]), "warp")
-            self._cards[ENGINE_WIREGUARD].status.setText(
+            (self._cards.get('wireguard').status.setText if 'wireguard' in self._cards else lambda *_: None)(
                 self.tr("تونل WARP ساخته شد.", "WARP tunnel created."))
         elif action == "wg_error":
-            self._cards[ENGINE_WIREGUARD].status.setText(str(payload))
+            (self._cards.get('wireguard').status.setText if 'wireguard' in self._cards else lambda *_: None)(str(payload))
         elif action == "geph_secret":
             self.geph_secret.setText(str(payload))
             STORE.section(ENGINE_GEPH)["secret"] = str(payload)

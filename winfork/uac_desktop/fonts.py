@@ -119,6 +119,13 @@ def load_fonts() -> dict[str, list[str]]:
     QFont.insertSubstitutions(HEADING, [LATIN, PERSIAN, "Segoe UI"])
     QFont.insertSubstitutions(PERSIAN, [LATIN, "Segoe UI"])
     QFont.insertSubstitutions(MONO, [PERSIAN, "Consolas"])
+    missing = [n for n in FONT_FILES if n not in _LOADED]
+    try:
+        from .paths import LOG_FILE
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(f"[fonts] loaded={sorted(_LOADED)} missing={missing}\n")
+    except Exception:
+        pass
     return dict(_LOADED)
 
 
@@ -191,6 +198,7 @@ QLabel#modalTitle, QLabel#settingsTitle, QLabel#toolTitle, QLabel#supportTitle, 
 QLabel#powCardTitle, QLabel#powState, QLabel#brand, QLabel#globalSettingsHeading,
 QLabel#gatewayPopupTitle, QLabel#closeChoiceTitle, QLabel#updateTitle, QLabel#updateNotificationTitle,
 QLabel#powDialogTitle {{ font-family: {HEADING_STACK_EN}; }}
+QLabel#brand { font-family: "Rubik", "Vazirmatn UI FD", "Segoe UI"; font-weight: 700; font-size: 19px; letter-spacing: 0.2px; }
 QLabel#metricLabel, QLabel#fieldLabel, QLabel#pageSubtitle, QLabel#powExitSubtitle,
 QLabel#powDialogSubtitle, QLabel#gatewayPopupSubtitle, QLabel#powRowDesc {{ font-weight: 500; }}
 QLabel#metricValue[numeric="true"] {{ font-family: {MONO_STACK}; font-weight: 500; font-size: 18px; }}
@@ -216,6 +224,15 @@ def localize_style(css: str, language: str) -> str:
         # Persian: Vazirmatn first and no tracking (letter spacing breaks joining).
         css = css.replace(UI_STACK_EN, UI_STACK_FA)
         css = css.replace(HEADING_STACK_EN, HEADING_STACK_FA)
+        # Actual base stack in ui.py carries Plus Jakarta Sans between Rubik
+        # and Vazirmatn; without this the FA swap never matched and Persian
+        # fell back to Segoe UI (Rubik has no Persian glyphs).
+        css = css.replace(
+            '"Rubik", "Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"',
+            '"Vazirmatn UI FD", "Rubik", "Plus Jakarta Sans", "Segoe UI"')
+        css = css.replace(
+            '"Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"',
+            '"Vazirmatn UI FD", "Plus Jakarta Sans", "Segoe UI"')
         css = re.sub(r"\s*letter-spacing:\s*[^;}]+;?", " ", css)
         # Live Logs body is Persian prose; JetBrains Mono first breaks Arabic joining.
         css = css.replace(

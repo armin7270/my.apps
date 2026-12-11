@@ -643,7 +643,7 @@ class EngineRailButton(QPushButton):
             draw_glyph(painter, "chevron-rtl" if rtl else "chevron-ltr", box,
                        QColor(palette["muted"]), stroke=2.0)
 
-        text_left = pad if rtl else pad + tile + 10
+        text_left = pad + trail_w + 4 if rtl else pad + tile + 10  # RTL trailing switch/check sits at left; text must clear it
         text_right = self.width() - pad - tile - 10 if rtl else self.width() - pad - trail_w - 4
         text_rect = QRectF(text_left, 0, max(10.0, text_right - text_left), self.height())
         align = (Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignVCenter

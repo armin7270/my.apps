@@ -15,6 +15,7 @@ import time
 import uuid
 import webbrowser
 from dataclasses import replace
+from pathlib import Path
 
 import psutil
 import requests
@@ -31,7 +32,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QStackedWidget, QTableView,
+    QProgressDialog, QPushButton, QScrollArea, QStackedWidget, QTableView,
     QTableWidget, QTableWidgetItem, QTableWidgetSelectionRange,
     QTabBar, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QSizePolicy, QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect, QBoxLayout, QStyle, QStyleOptionButton, QStyleOptionComboBox, QToolButton,
@@ -211,6 +212,36 @@ def _cube_pixmap(size: int = 46) -> QPixmap:
     face([i_top, i_r, i_c, i_l], pal["cube_hole"])
     painter.setPen(QPen(_BaseQColor(255, 255, 255, 70), 1.0))
     painter.drawLine(p_c, p_b)
+    painter.end()
+    return art
+
+
+def _brand_peak_pixmap(size=46):
+    """Unified TipsTopNetwork logo: blue double peak (brand law 2026-12-11)."""
+    ratio = 2.0
+    art = QPixmap(int(size * ratio), int(size * ratio))
+    art.setDevicePixelRatio(ratio)
+    art.fill(Qt.transparent)
+    painter = QPainter(art)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    # Brand polygons (viewBox coords from ~/workspace/brand), normalised.
+    polys = [
+        ([(70.0,235.0),(124.6,145.6),(160.9,207.3),(139.1,235.0)], "#0A7BD6"),
+        ([(124.6,145.6),(160.9,80.9),(160.9,207.3)], "#0768C4"),
+        ([(160.9,80.9),(251.9,235.0),(182.7,235.0),(160.9,207.3)], "#065FB8"),
+    ]
+    x0, x1, y0, y1 = 70.0, 251.9, 80.9, 235.0
+    scale = (size * 0.92) / max(x1 - x0, y1 - y0)
+    ox = (size - (x1 - x0) * scale) / 2.0
+    oy = (size - (y1 - y0) * scale) / 2.0
+    painter.setPen(Qt.NoPen)
+    for points, color in polys:
+        path = QPainterPath()
+        for i, (x, y) in enumerate(points):
+            pt = QPointF(ox + (x - x0) * scale, oy + (y - y0) * scale)
+            path.moveTo(pt) if i == 0 else path.lineTo(pt)
+        path.closeSubpath()
+        painter.fillPath(path, QColor(color))
     painter.end()
     return art
 
@@ -3032,7 +3063,16 @@ class MainWindow(LogsPageMixin, QMainWindow):
     DIRECT_ROUTING_PAGE = 14
 
     def __init__(self):
-        super().__init__(); self.setWindowTitle("TipsTopNetwork"); self.resize(1440, 900); self.setMinimumSize(*_layout.MIN_WINDOW_SIZE)
+        super().__init__(); self.setWindowTitle("TipsTopNetwork"); self.setMinimumSize(*_layout.MIN_WINDOW_SIZE)
+        try:
+            from PySide6.QtGui import QGuiApplication
+            geo = QGuiApplication.primaryScreen().availableGeometry()
+            w = min(1280, int(geo.width() * 0.94)); h = min(860, int(geo.height() * 0.94))
+            self.resize(max(_layout.MIN_WINDOW_SIZE[0], w), max(_layout.MIN_WINDOW_SIZE[1], h))
+            self.move(geo.x() + max(0, (geo.width() - self.width()) // 2),
+                      geo.y() + max(0, (geo.height() - self.height()) // 2))
+        except Exception:
+            self.resize(1180, 760)
         self.setAccessibleName("TipsTopNetwork")
         self.storage = Storage(); self.language = self.storage.settings.get("language", "fa"); self.bridge = Bridge(); self.scan_cancelled = False; self.scanning = False; self.connecting = False; self.connection_error = ""; self.last_results: list[ScanResult] = []; self.sni_undo_snapshot = None
         self._toast = None
@@ -3451,7 +3491,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.wizard_restart_btn = None
         self.home_header = self._page_header("کنترل اتصال", "Connection Center", f"{ltr_isolate('Xray')}، پروکسی ویندوز و فرگمنت {ltr_isolate('TLS')}", "Xray with Windows proxy and TLS fragmentation", self.status_pill); root.addWidget(self.home_header)
         self._install_wizard_restart_button()
-        hero = HeroCard(); self.hero_card = hero; hero.setMinimumHeight(318); hero_layout = QHBoxLayout(hero); self.hero_layout = hero_layout; hero_layout.setContentsMargins(38, 28, 34, 28); hero_layout.setSpacing(34)
+        hero = HeroCard(); self.hero_card = hero; hero.setMinimumHeight(262); hero_layout = QHBoxLayout(hero); self.hero_layout = hero_layout; hero_layout.setContentsMargins(38, 28, 34, 28); hero_layout.setSpacing(34)
         hero_copy = QVBoxLayout(); self.hero_copy_layout = hero_copy; hero_copy.setSpacing(9)
         eyebrow = QHBoxLayout(); eyebrow.setSpacing(9); eyebrow_icon = QLabel(); eyebrow_icon.setPixmap(cyber_pixmap("lock", "#23f5e0", 18)); eyebrow_icon.setFixedSize(20, 20)
         self.hero_badge = self._bind_text(QLabel(), "تونل امن دسکتاپ", "SECURE DESKTOP TUNNEL"); self.hero_badge.setObjectName("heroBadge")
@@ -3465,7 +3505,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         actions.addStretch(1)
         hero_copy.addLayout(actions)
         hero_layout.addLayout(hero_copy, 3)
-        orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell"); orb_shell.setMinimumWidth(284); orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(18, 8, 18, 10); orb_layout.setSpacing(2)
+        orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell"); orb_shell.setMinimumWidth(240); orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(18, 8, 18, 10); orb_layout.setSpacing(2)
         self.orb = _orbital_orb.OrbitalOrb(); orb_caption = QLabel("NETWORK CORE"); self.orb_caption = orb_caption; orb_caption.setObjectName("orbCaption"); orb_caption.setAlignment(Qt.AlignCenter); orb_layout.addWidget(self.orb, alignment=Qt.AlignCenter); orb_layout.addWidget(orb_caption)
         self.hero_card.orb = self.orb
         hero_layout.addWidget(orb_shell, 2, Qt.AlignCenter); root.addWidget(hero)
@@ -3502,8 +3542,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.route_source_tabs.setCurrentIndex(1 if route_source == "user-config" else 0)
         self.route_source_tabs.setAccessibleName("Connection config source")
         source_row = QHBoxLayout(); source_row.setSpacing(7); source_row.addWidget(self.route_source_tabs, 1); source_row.addWidget(self.country_count)
-        self.country_combo = QComboBox(); self.country_combo.setObjectName("countryCombo"); self.country_combo.setMinimumWidth(300); self.country_combo.setMinimumHeight(48); self.country_combo.setAccessibleName("Exit country"); self.country_combo.setCursor(Qt.PointingHandCursor); self.country_combo.setIconSize(QSize(30, 20))
-        self.original_configs_label = QLabel("TIP Original Configs"); self.original_configs_label.setObjectName("originalConfigsLabel"); self.original_configs_label.setMinimumWidth(300); self.original_configs_label.setMinimumHeight(48); self.original_configs_label.setAlignment(Qt.AlignCenter); self.original_configs_label.setLayoutDirection(Qt.LeftToRight)
+        self.country_combo = QComboBox(); self.country_combo.setObjectName("countryCombo"); self.country_combo.setMinimumWidth(230); self.country_combo.setMinimumHeight(48); self.country_combo.setAccessibleName("Exit country"); self.country_combo.setCursor(Qt.PointingHandCursor); self.country_combo.setIconSize(QSize(30, 20))
+        self.original_configs_label = QLabel("TIP Original Configs"); self.original_configs_label.setObjectName("originalConfigsLabel"); self.original_configs_label.setMinimumWidth(230); self.original_configs_label.setMinimumHeight(48); self.original_configs_label.setAlignment(Qt.AlignCenter); self.original_configs_label.setLayoutDirection(Qt.LeftToRight)
         country_actions.addLayout(source_row); country_actions.addWidget(self.country_combo); country_actions.addWidget(self.original_configs_label)
         from .pow_ui import PowExitSelector; self.pow_country_button = PowExitSelector(); self.pow_country_button.setAccessibleName("PoW exit country"); self.pow_country_button.clicked.connect(self._open_pow_country_picker); self.pow_country_button.setVisible(False)
         country_actions.addWidget(self.pow_country_button); country_layout.addWidget(self.country_actions_widget)
@@ -4839,10 +4879,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
             "tor": ("Tor", "TOR ENGINE"),
             "auto": ("Auto", "AUTO MODE"),
         }.get(mode, ("Xray", "XRAY ENGINE"))
-        brand.setText(f"TIP <span style='color:{accent}'>{name}</span>")
+        brand.setText("Tips<span style='color:#FF2E3E'>Top</span>Network")
         self.engine_badge.setText(f"<span style='color:{accent}'>\u25cf</span>&nbsp;&nbsp;{badge}")
         self.logo_card.set_engine(mode)
-        self.logo_mark.setPixmap(_engine_mark(mode, 28 if mode == ENGINE_POW else 26, accent))
+        self.logo_mark.setPixmap(_brand_peak_pixmap(46))
         self.rating_button.setIcon(cyber_icon("star" if mode == ENGINE_DIRECT else "external-link", "#bfefff", 18))
 
     def _sync_engine_switch(self):
@@ -14046,6 +14086,7 @@ QPushButton:focus { border: 1px solid $accent; }
 QPushButton:pressed { background: rgba(10,91,101,0.92); padding-top: 9px; padding-bottom: 7px; }
 QPushButton:disabled { background: rgba(9,20,37,0.78); border-color: rgba(65,91,121,0.34); color: #536b86; }
 QPushButton#connectButton, QPushButton#primaryButton, QPushButton#scanPrimaryButton, QPushButton#primaryAction, QPushButton#modalPrimary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 $accent,stop:1 $accent2); border: 1px solid rgba(199,255,250,0.86); color: #031422; font-size: 14px; font-weight: 900; }
+QPushButton#connectButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42A5F5,stop:0.55 #2196F3,stop:1 #1565C0); border: 1px solid rgba(144,202,249,0.9); color: #FFFFFF; }
 QPushButton#primaryButton:disabled, QPushButton#scanPrimaryButton:disabled, QPushButton#primaryAction:disabled, QPushButton#modalPrimary:disabled { background: rgba(9,20,37,0.82); border-color: rgba(65,91,121,0.34); color: #536b86; }
 QPushButton#connectButton { border-radius: 999px; font-size: 17px; }
 QPushButton#connectButton:hover, QPushButton#scanPrimaryButton:hover, QPushButton#primaryAction:hover, QPushButton#modalPrimary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #42a5f5,stop:1 #1e88e5); border-color: #bbdefb; color: #ffffff; }

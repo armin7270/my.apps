@@ -19,7 +19,8 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
-    QBrush, QColor, QConicalGradient, QFont, QPainter, QPainterPath, QPen,
+    QBrush, QColor, QConicalGradient, QFont, QLinearGradient, QPainter,
+    QPainterPath, QPen,
     QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
@@ -110,6 +111,20 @@ class OrbitalOrb(QWidget):
         return QColor(_theme.orbital_state_color(key))
 
     def paintEvent(self, event):
+        try:
+            self._paint(event)
+        except Exception:
+            if not getattr(self, '_paint_error_logged', False):
+                self._paint_error_logged = True
+                try:
+                    import traceback
+                    from .paths import LOG_FILE
+                    with open(LOG_FILE, 'a', encoding='utf-8') as fh:
+                        fh.write('[orb paint error]\n' + traceback.format_exc())
+                except Exception:
+                    pass
+
+    def _paint(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         side = float(min(self.width(), self.height()))
