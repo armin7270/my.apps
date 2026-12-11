@@ -167,6 +167,7 @@ fun MainScreen(
     var panelSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var sshSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var xraySettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
+    var autoSettingsBack by rememberSaveable { mutableStateOf(DrawerDestination.SETTINGS) }
     var connectFlowVisible by remember { mutableStateOf(false) }
     val languageStore = remember(context) { LanguageStore.get(context) }
     val selectedLanguage by languageStore.language.collectAsStateWithLifecycle()
@@ -323,7 +324,8 @@ fun MainScreen(
                 DrawerDestination.DIRECT_SETTINGS,
                 DrawerDestination.GEPH_SETTINGS,
                 DrawerDestination.PANEL_SETTINGS,
-                DrawerDestination.SSH_SETTINGS -> DrawerDestination.SETTINGS
+                DrawerDestination.SSH_SETTINGS,
+                DrawerDestination.AUTO_SETTINGS -> DrawerDestination.SETTINGS
                 else -> DrawerDestination.HOME
             }
         }
@@ -352,6 +354,8 @@ fun MainScreen(
             panelSettingsBack
         } else if (selectedDestination == DrawerDestination.SSH_SETTINGS) {
             sshSettingsBack
+        } else if (selectedDestination == DrawerDestination.AUTO_SETTINGS) {
+            autoSettingsBack
         } else if (selectedDestination == DrawerDestination.ADVANCED_SETTINGS) {
             xraySettingsBack
         } else {
@@ -456,6 +460,9 @@ fun MainScreen(
                     if (it == DrawerDestination.SSH_SETTINGS && selectedDestination != DrawerDestination.SSH_SETTINGS) {
                         sshSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
                     }
+                    if (it == DrawerDestination.AUTO_SETTINGS && selectedDestination != DrawerDestination.AUTO_SETTINGS) {
+                        autoSettingsBack = if (selectedDestination == DrawerDestination.SETTINGS) DrawerDestination.SETTINGS else DrawerDestination.HOME
+                    }
                     selectedDestination = it
                     closeDrawer()
                 },
@@ -541,6 +548,10 @@ fun MainScreen(
                         sshSettingsBack = DrawerDestination.SETTINGS
                         selectedDestination = DrawerDestination.SSH_SETTINGS
                     },
+                    onAutoSettingsClick = {
+                        autoSettingsBack = DrawerDestination.SETTINGS
+                        selectedDestination = DrawerDestination.AUTO_SETTINGS
+                    },
                 )
                 DrawerDestination.ADVANCED_SETTINGS -> XraySettingsScreen(
                     onBack = { selectedDestination = xraySettingsBack },
@@ -566,6 +577,9 @@ fun MainScreen(
                 DrawerDestination.SSH_SETTINGS -> SshSettingsScreen(
                     onBack = { selectedDestination = sshSettingsBack },
                     showSetupHint = sshSetupHint,
+                )
+                DrawerDestination.AUTO_SETTINGS -> AutoSettingsScreen(
+                    onBack = { selectedDestination = autoSettingsBack },
                 )
                 DrawerDestination.SUPPORT -> SupportScreen(
                     onMenuClick = openDrawer,
@@ -596,6 +610,12 @@ fun MainScreen(
                         showProfileSelector = !engineMode.isDirect || directOptionsUnlocked,
                         onConfigClick = {
                             when {
+                                // Auto selected: its own page, never the
+                                // last-used engine's settings/configs.
+                                autoEnabled -> {
+                                    autoSettingsBack = DrawerDestination.HOME
+                                    selectedDestination = DrawerDestination.AUTO_SETTINGS
+                                }
                                 engineMode.isTor -> homeTorCountriesVisible = true
                                 engineMode.isGeph -> homeGephCountriesVisible = true
                                 engineMode.isPow -> homePowCountriesVisible = true
@@ -1320,12 +1340,14 @@ private fun SelectedProfileRow(
     val panelState by panelStore.state.collectAsStateWithLifecycle()
     val sshStore = remember(context) { com.tipstopnetwork.app.engine.ssh.SshSettingsStore.get(context) }
     val sshSettings by sshStore.state.collectAsStateWithLifecycle()
+    val autoStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
     val isPersian = LocalHomePersian.current
     // Latency is only recorded for Xray profiles (ProfileLatencyCache);
     // the other engines pick exit countries, for which no per-country
     // latency is stored, so the Aurora latency bar stays hidden there.
-    val latencyMs = remember(context, profile.id, engineMode) {
-        if (engineMode.isXray) {
+    val latencyMs = remember(context, profile.id, engineMode, autoEnabled) {
+        if (engineMode.isXray && !autoEnabled) {
             ProfileLatencyCache(context).snapshot(setOf(profile.id))[profile.id]
         } else {
             null
@@ -1333,6 +1355,7 @@ private fun SelectedProfileRow(
     }
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     val selectedLabel = when {
+        autoEnabled -> homeText("Auto", "Auto · خودکار")
         engineMode.isTor -> if (torSettings.exitCountryCode.isEmpty()) {
             homeText("Automatic", "خودکار")
         } else {
@@ -1360,6 +1383,7 @@ private fun SelectedProfileRow(
         else -> profile.name
     }
     val selectionKey = when {
+        autoEnabled -> "auto"
         engineMode.isTor -> "tor:${torSettings.exitCountryCode}"
         engineMode.isPow -> "pow:${powSettings.exitCountryCode}"
         engineMode.isDirect -> "direct:${directSettings.wireGuardOverDirect}:${directSettings.exitCountryCode}"

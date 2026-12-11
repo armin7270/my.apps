@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.engine.EngineMode
+import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
 import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.engine.pow.PowLiveExit
@@ -118,6 +120,9 @@ internal fun HomeLocationDashboard(
     val rawExitState by exitRepository.state.collectAsStateWithLifecycle()
     val powWarpOnly by PowLiveExit.warpOnlyState.collectAsStateWithLifecycle()
     val directStatus by DirectStatusStore.status.collectAsStateWithLifecycle()
+    val autoStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
+    val autoRace by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
     val lookupId = ExitIpInfoRepository.lookupId(
         profile.id,
         torEngine = engineMode.isTor,
@@ -152,7 +157,14 @@ internal fun HomeLocationDashboard(
             state = state,
             info = info,
             loading = exitState.isLoading,
-            engineName = engineDisplayName(engineMode),
+            // Auto selected: chip reads AUTO while idle/connecting and the
+            // winning engine once connected — never the stale last engine.
+            engineName = when {
+                autoEnabled && state == ConnectionState.CONNECTED ->
+                    autoRace.winner?.let { engineDisplayName(it) } ?: "Auto"
+                autoEnabled -> "Auto"
+                else -> engineDisplayName(engineMode)
+            },
             onRefresh = {
                 if (state == ConnectionState.CONNECTED) {
                     exitRepository.refresh(profile.id, force = true)

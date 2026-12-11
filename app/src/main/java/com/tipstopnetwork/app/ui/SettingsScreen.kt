@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import java.util.Date
 import java.text.DateFormat
 import kotlinx.coroutines.withContext
@@ -189,6 +190,7 @@ internal fun SettingsScreen(
     onGephSettingsClick: () -> Unit = {},
     onPanelSettingsClick: () -> Unit = {},
     onSshSettingsClick: () -> Unit = {},
+    onAutoSettingsClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isPersian = LocalHomePersian.current
@@ -290,6 +292,19 @@ internal fun SettingsScreen(
                             onClick = onGephSettingsClick,
                         )
                     }
+                    // Auto settings is always reachable, like Panel configs:
+                    // its toggle and cached winner live there.
+                    SettingsNavRow(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = homeText("Auto engine", "موتور خودکار"),
+                        summary = homeText(
+                            "Race every engine · fastest wins",
+                            "مسابقه همه موتورها · سریع‌ترین برنده‌ست",
+                        ),
+                        isPersian = isPersian,
+                        showDivider = true,
+                        onClick = onAutoSettingsClick,
+                    )
                     // Panel configs page is always reachable (import/export),
                     // not only while the Panel engine is selected.
                     SettingsNavRow(

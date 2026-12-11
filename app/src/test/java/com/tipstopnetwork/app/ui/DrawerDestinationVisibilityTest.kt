@@ -50,4 +50,13 @@ class DrawerDestinationVisibilityTest {
         assertTrue(DrawerDestination.SSH_SETTINGS.visibleFor(EngineMode.SSH))
         assertTrue(DrawerDestination.SSH_SETTINGS.visibleFor(EngineMode.XRAY_CF))
     }
+
+    @Test
+    fun autoSettingsAlwaysVisible() {
+        // Auto is a boolean over the last engine; its page must open from
+        // every engine selection, never redirect to that engine's page.
+        for (mode in EngineMode.entries) {
+            assertTrue(DrawerDestination.AUTO_SETTINGS.visibleFor(mode))
+        }
+    }
 }

@@ -44,14 +44,22 @@ class AutoModeStore private constructor(context: Context) {
     }
 
     /** Fresh cached winner for [networkKey], or null when absent/stale. */
-    fun cachedWinner(networkKey: String, now: Long = System.currentTimeMillis()): EngineMode? {
+    fun cachedWinner(networkKey: String, now: Long = System.currentTimeMillis()): EngineMode? =
+        cachedWinnerInfo(networkKey, now)?.engine
+
+    /** Fresh cached winner with its probe ping and age base, for the Auto page. */
+    fun cachedWinnerInfo(
+        networkKey: String,
+        now: Long = System.currentTimeMillis(),
+    ): AutoWinnerInfo? {
         if (networkKey.isBlank()) return null
         val raw = prefs.getString(KEY_WINNER_PREFIX + networkKey, null) ?: return null
         val parts = raw.split('|')
         if (parts.size != 3) return null
         val at = parts[2].toLongOrNull() ?: return null
         if (now - at !in 0..WINNER_TTL_MS) return null
-        return EngineMode.entries.firstOrNull { it.id == parts[0] }
+        val engine = EngineMode.entries.firstOrNull { it.id == parts[0] } ?: return null
+        return AutoWinnerInfo(engine, parts[1].toLongOrNull() ?: 0L, at)
     }
 
     fun recordWinner(networkKey: String, engine: EngineMode, pingMs: Long) {
@@ -69,6 +77,15 @@ class AutoModeStore private constructor(context: Context) {
         prefs.edit().remove(KEY_WINNER_PREFIX + networkKey).apply()
     }
 
+    /** Forget every network's winner (Auto page clear action fallback). */
+    fun clearAllWinners() {
+        val editor = prefs.edit()
+        prefs.all.keys
+            .filter { it.startsWith(KEY_WINNER_PREFIX) }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     companion object {
         private const val PREFS = "auto_engine_v1"
         private const val KEY_ENABLED = "auto_enabled"
@@ -83,3 +100,10 @@ class AutoModeStore private constructor(context: Context) {
         }
     }
 }
+
+/** A network's remembered Auto winner: engine, probe ping, record time. */
+data class AutoWinnerInfo(
+    val engine: EngineMode,
+    val pingMs: Long,
+    val recordedAt: Long,
+)

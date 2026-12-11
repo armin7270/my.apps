@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -111,6 +112,7 @@ internal enum class DrawerDestination {
     GEPH_SETTINGS,
     PANEL_SETTINGS,
     SSH_SETTINGS,
+    AUTO_SETTINGS,
     SUPPORT,
     CHANGELOG,
 }
@@ -149,6 +151,9 @@ internal fun DrawerDestination.visibleFor(mode: EngineMode): Boolean = when (thi
     // or connected: the unconfigured-engine guard routes there without
     // switching the selection first.
     DrawerDestination.SSH_SETTINGS -> true
+    // Auto settings is a first-class page too: tapping the home row while
+    // Auto is selected must land here, not on the last engine's page.
+    DrawerDestination.AUTO_SETTINGS -> true
     DrawerDestination.CONFIGS -> !mode.isDirect && !mode.isGeph && !mode.isPanel && !mode.isSsh
     else -> true
 }
@@ -168,6 +173,7 @@ private fun drawerItemsFor(mode: EngineMode): List<DrawerItem> = buildList {
         add(DrawerItem(DrawerDestination.ROUTE_SPEED_TEST, "Route Speed Test", Icons.Outlined.Speed))
     }
     add(DrawerItem(DrawerDestination.PANEL_SETTINGS, "Panel configs", Icons.Outlined.Link))
+    add(DrawerItem(DrawerDestination.AUTO_SETTINGS, "Auto settings", Icons.Outlined.AutoAwesome))
     add(DrawerItem(DrawerDestination.LIVE_LOGS, "Logs", Icons.AutoMirrored.Outlined.ListAlt))
     add(DrawerItem(DrawerDestination.GAME_DNS, "Game DNS", Icons.Outlined.Gamepad))
     add(DrawerItem(DrawerDestination.CLEAN_IP, "Clean IP Scanner", Icons.Outlined.Search))
@@ -629,6 +635,7 @@ private fun DrawerNavItem(
                         DrawerDestination.GEPH_SETTINGS -> "تنظیمات Geph"
                         DrawerDestination.PANEL_SETTINGS -> "کانفیگ‌های پنل"
                         DrawerDestination.SSH_SETTINGS -> "تنظیمات SSH"
+                        DrawerDestination.AUTO_SETTINGS -> "تنظیمات خودکار"
                         DrawerDestination.SUPPORT -> "پشتیبانی"
                         DrawerDestination.CHANGELOG -> "تغییرات"
                     },
