@@ -5,6 +5,7 @@ import { fetchWarpAccounts } from '@api/warp';
 import { deployWorkers, deleteWorker } from '@api/workers';
 import { resetPassword, logout, authenticate, getSession } from '@auth';
 import { handleAdmins, handleUsers } from './users';
+import { handleCommercialPanel } from './commercial';
 import { decompressGzipBase64, respond, HttpStatus, safeError } from '@common';
 import { getDataset, updateDataset } from '@kv';
 import { buildScript, updateMainSettings } from '@main';
@@ -20,6 +21,9 @@ export async function handlePanel(request: Request, env: Env): Promise<Response>
 
     if (path === 'panel/users' || path.startsWith('panel/users/')) {
         return handleUsers(request, env, path.slice('panel/users'.length).replace(/^\//, ''));
+    }
+    if (path === 'panel/api-key' || path === 'panel/plans' || path === 'panel/backup') {
+        return handleCommercialPanel(request, env, path.slice('panel/'.length));
     }
     if (path === 'panel/admins' || path.startsWith('panel/admins/')) {
         return handleAdmins(request, env, path.slice('panel/admins'.length).replace(/^\//, ''));
@@ -89,7 +93,14 @@ async function renderPanel(request: Request, env: Env): Promise<Response> {
     const html = str.replaceAll('__ICON__', ICON_CONTENT);
 
     return new Response(html, {
-        headers: { 'Content-Type': 'text/html; charset=utf-8' }
+        headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+        }
     });
 }
 

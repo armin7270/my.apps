@@ -2,6 +2,7 @@ import { handleDoH } from '@handlers/doh';
 import { renderError } from '@handlers/error';
 import { handleLogin } from '@handlers/login';
 import { handlePanel } from '@handlers/panel';
+import { handleProvisioningApi } from '@handlers/commercial';
 import { handleProxyIPs } from '@handlers/proxy-ip';
 import { generateQRCode } from '@handlers/qrcode';
 import { handleSubscriptions } from '@handlers/subscription';
@@ -21,6 +22,15 @@ export default {
 			switch (path) {
 				case `/${securePath}/panel`:
 					return handlePanel(request, env);
+
+				case `/${securePath}/api`: {
+					// Provisioning API (v1.0): /{securePath}/api/v1/users…
+					const segments = pathname.split('/').filter(Boolean);
+					if (segments[1] === 'api' && segments[2] === 'v1') {
+						return handleProvisioningApi(request, env, segments.slice(3).join('/'));
+					}
+					return fallback(request);
+				}
 
 				case `/${securePath}/login`:
 					return handleLogin(request, env);

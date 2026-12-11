@@ -38,6 +38,13 @@ const panelMock = `<script>
     { id: 'u2', name: 'Sara', uuid: '22222222-2222-4222-8222-222222222222', trojanPassword: 'preview2', subToken: 'preview-token-2', enabled: true, expiresAt: now + 3 * 86400000, createdAt: now - 27 * 86400000, note: '', quotaBytes: 20 * GB, usedBytes: 18.9 * GB },
     { id: 'u3', name: 'مشتری قدیمی', uuid: '33333333-3333-4333-8333-333333333333', trojanPassword: 'preview3', subToken: 'preview-token-3', enabled: true, expiresAt: now - 2 * 86400000, createdAt: now - 32 * 86400000, note: '', quotaBytes: null, usedBytes: 3.1 * GB }
   ];
+  var mockPlans = [
+    { id: '1m', label: '۱ ماهه', days: 30, quotaGB: 50 },
+    { id: '3m', label: '۳ ماهه', days: 90, quotaGB: 150 },
+    { id: '6m', label: '۶ ماهه', days: 180, quotaGB: 300 },
+    { id: '12m', label: '۱۲ ماهه', days: 365, quotaGB: 600 }
+  ];
+  var mockApiKey = { hasKey: true, createdAt: now - 2 * 86400000, lastUsedAt: now - 3600000 };
   var mockAdmins = [
     { username: 'owner@preview.local', role: 'owner', createdAt: now - 30 * 86400000 },
     { username: 'manager1', role: 'manager', createdAt: now - 5 * 86400000 }
@@ -87,6 +94,27 @@ const panelMock = `<script>
       }
       if (method === 'DELETE') { mockAdmins = mockAdmins.filter(function (x) { return x.username !== aname; }); return ok({ admins: mockAdmins }); }
       return ok({ admins: mockAdmins });
+    }
+    if (u.includes('panel/plans')) {
+      if (method === 'PUT') {
+        var pf = {}; try { pf = JSON.parse((opts && opts.body) || '{}'); } catch (e) { }
+        if (Array.isArray(pf.plans) && pf.plans.length) mockPlans = pf.plans;
+        return ok({ plans: mockPlans });
+      }
+      return ok({ plans: mockPlans });
+    }
+    if (u.includes('panel/api-key')) {
+      if (method === 'POST') {
+        mockApiKey = { hasKey: true, createdAt: Date.now(), lastUsedAt: null };
+        return ok({ apiKey: 'PREVIEW-MOCK-KEY-not-a-real-key', createdAt: mockApiKey.createdAt });
+      }
+      if (method === 'DELETE') { mockApiKey = { hasKey: false, createdAt: null, lastUsedAt: null }; return ok(null); }
+      return ok(mockApiKey);
+    }
+    if (u.includes('panel/backup')) {
+      if (method === 'POST') return ok({ users: mockUsers.length, plans: mockPlans.length });
+      return new Response(JSON.stringify({ version: 'preview', exportedAt: new Date().toISOString(), users: mockUsers, plans: mockPlans, settings: {} }, null, 2),
+        { headers: { 'Content-Type': 'application/json' } });
     }
     if (u.includes('panel/usage')) return ok({ total: 12345, worker: 6789 }, 'preview');
     if (u.includes('panel/my-ip')) return ok({ country: 'Iran', countryCode: 'IR', city: 'Urmia', isp: 'Preview ISP' }, 'preview');

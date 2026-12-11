@@ -1,7 +1,7 @@
 import { HttpStatus, respond } from '@common';
 import { SignJWT, jwtVerify } from 'jose';
 import { getGlobals } from '@settings';
-import { AdminRole, getAdmins, saveAdmins } from '@users';
+import { AdminRole, getAdmins, randomToken, saveAdmins } from '@users';
 
 // --- Password hashing (PBKDF2-HMAC-SHA256 via WebCrypto) -------------------
 // Stored in KV under 'pwd' as: pbkdf2$<iterations>$<saltB64>$<hashB64>
@@ -102,7 +102,7 @@ interface LoginAttempts {
     lockedUntil: number;
 }
 
-function getClientIp(request: Request): string {
+export function getClientIp(request: Request): string {
     return request.headers.get('CF-Connecting-IP')
         ?? request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim()
         ?? 'unknown';
@@ -343,4 +343,129 @@ export async function resetPassword(request: Request, env: Env): Promise<Respons
         'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
         'Content-Type': 'text/plain',
     });
+}
+
+// --- Provisioning API key (v1.0, commercial) -------------------------------
+// KV 'apiKey' -> { hash, createdAt, lastUsedAt }. The plaintext key
+// (ttn_<48 hex>) is shown to the owner exactly once at generation time;
+// only its PBKDF2 salted hash (same scheme as panel passwords) is stored.
+// Auth failures are rate-limited per IP in KV exactly like login failures
+// (10 failures lock the IP for 15 minutes); overall request rate is capped
+// per IP in isolate memory (120/min, best-effort across isolates).
+export interface ApiKeyRecord {
+    hash: string;
+    createdAt: number;
+    lastUsedAt: number | null;
+}
+
+const MAX_API_AUTH_FAILURES = 10;
+const API_LOCK_MS = 15 * 60 * 1000;
+const API_RATE_LIMIT = 120;
+const API_RATE_WINDOW_MS = 60 * 1000;
+const apiRate = new Map<string, { count: number; windowStart: number }>();
+
+export async function getApiKeyRecord(env: Env): Promise<ApiKeyRecord | null> {
+    const record = await env.kv.get('apiKey', { type: 'json' }).catch(() => null) as ApiKeyRecord | null;
+    return record && typeof record.hash === 'string' ? record : null;
+}
+
+/** Generates a fresh key, replacing any previous one. Returns plaintext once. */
+export async function generateApiKey(env: Env): Promise<{ apiKey: string; createdAt: number }> {
+    const apiKey = `ttn_${randomToken(24)}`;
+    const record: ApiKeyRecord = {
+        hash: await hashPassword(apiKey),
+        createdAt: Date.now(),
+        lastUsedAt: null
+    };
+    await env.kv.put('apiKey', JSON.stringify(record));
+    return { apiKey, createdAt: record.createdAt };
+}
+
+export async function revokeApiKey(env: Env): Promise<void> {
+    await env.kv.delete('apiKey');
+}
+
+export type ApiAuthResult =
+    | { ok: true }
+    | { ok: false; status: HttpStatus; error: string; retryAfter?: number };
+
+export async function verifyApiKey(request: Request, env: Env): Promise<ApiAuthResult> {
+    const ip = getClientIp(request);
+
+    // Per-IP request rate cap (in-memory, isolate-local).
+    const now = Date.now();
+    const rate = apiRate.get(ip);
+    if (!rate || now - rate.windowStart >= API_RATE_WINDOW_MS) {
+        apiRate.set(ip, { count: 1, windowStart: now });
+    } else {
+        rate.count += 1;
+        if (rate.count > API_RATE_LIMIT) {
+            return {
+                ok: false, status: HttpStatus.TOO_MANY_REQUESTS,
+                error: 'Too many API requests. Please try again later.',
+                retryAfter: Math.max(1, Math.ceil((rate.windowStart + API_RATE_WINDOW_MS - now) / 1000))
+            };
+        }
+    }
+
+    // Per-IP auth-failure lock (KV, same pattern as the login limiter).
+    const attemptsRaw = await env.kv.get(`apiAttempts:${ip}`);
+    let attempts: LoginAttempts = { count: 0, lockedUntil: 0 };
+    if (attemptsRaw) {
+        try {
+            const parsed = JSON.parse(attemptsRaw) as Partial<LoginAttempts>;
+            attempts = {
+                count: typeof parsed.count === 'number' ? parsed.count : 0,
+                lockedUntil: typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0
+            };
+            if (attempts.lockedUntil && attempts.lockedUntil <= now) {
+                attempts = { count: 0, lockedUntil: 0 };
+            }
+        } catch { /* keep defaults */ }
+    }
+    if (attempts.lockedUntil > now) {
+        return {
+            ok: false, status: HttpStatus.TOO_MANY_REQUESTS,
+            error: 'Too many failed API authentication attempts. Please try again later.',
+            retryAfter: Math.max(1, Math.ceil((attempts.lockedUntil - now) / 1000))
+        };
+    }
+
+    const header = request.headers.get('Authorization') ?? '';
+    const presented = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const record = await getApiKeyRecord(env);
+    const valid = Boolean(record) && presented.startsWith('ttn_')
+        && await verifyPassword(presented, record!.hash);
+
+    if (!valid) {
+        attempts.count += 1;
+        if (attempts.count >= MAX_API_AUTH_FAILURES) {
+            attempts.lockedUntil = now + API_LOCK_MS;
+        }
+        const ttlSeconds = attempts.lockedUntil
+            ? Math.max(60, Math.ceil((attempts.lockedUntil - now) / 1000))
+            : Math.ceil(API_LOCK_MS / 1000);
+        await env.kv.put(`apiAttempts:${ip}`, JSON.stringify(attempts), {
+            expirationTtl: ttlSeconds
+        });
+        if (attempts.lockedUntil > now) {
+            return {
+                ok: false, status: HttpStatus.TOO_MANY_REQUESTS,
+                error: 'Too many failed API authentication attempts. Please try again later.',
+                retryAfter: Math.ceil(API_LOCK_MS / 1000)
+            };
+        }
+        return {
+            ok: false, status: HttpStatus.UNAUTHORIZED,
+            error: record ? 'Invalid API key.' : 'API key is not configured.'
+        };
+    }
+
+    if (attempts.count) await env.kv.delete(`apiAttempts:${ip}`);
+    // Track last use, throttled to one KV write per minute.
+    if (!record!.lastUsedAt || now - record!.lastUsedAt >= 60 * 1000) {
+        record!.lastUsedAt = now;
+        await env.kv.put('apiKey', JSON.stringify(record));
+    }
+    return { ok: true };
 }

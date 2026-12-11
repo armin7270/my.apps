@@ -119,6 +119,7 @@
         <a href="#sec-admin"><svg class="ttn-icon" data-icon="dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Admin</a>
         <a href="#sec-users"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/></svg>Users</a>
         <a href="#sec-admins" id="nav-admins" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Managers</a>
+        <a href="#sec-api" id="nav-api" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h4M12 21h3"/></svg>Sales API</a>
         <a href="#sec-proxy"><svg class="ttn-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Proxy Settings</a>
         <a href="#subscriptions"><svg class="ttn-icon" data-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Subscriptions</a>
         <a href="#sec-doh"><svg class="ttn-icon" data-icon="dns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>DNS over HTTPS</a>
@@ -1003,6 +1004,11 @@
             <button type="button" class="button ttn-primary" id="add-user-btn" onclick="createPanelUser(this)">Add User</button>
             <p class="ttn-note">Each user gets their own subscription link. Empty duration or quota means unlimited. Traffic counting is approximate, not byte-exact.</p>
         </div>
+        <div class="container section ttn-plans-box">
+            <h3>Plan presets</h3>
+            <p class="ttn-note">Write the user name above, then tap a plan to create the user in one click.</p>
+            <div id="plan-presets" class="ttn-plan-row"></div>
+        </div>
         <div id="users-list" class="ttn-cards"></div>
     </div>
 
@@ -1023,6 +1029,41 @@
             <p class="ttn-note">Managers can manage users and renewals only. Settings, passwords and managers stay owner-only.</p>
         </div>
         <div id="admins-list" class="ttn-cards"></div>
+    </div>
+
+    <div class="form-container container" id="sec-api" hidden>
+        <h2><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h4M12 21h3"/></svg> Sales API</h2>
+        <div class="container section">
+            <h3>API key</h3>
+            <p class="ttn-note">Your sales bot or site uses this key to create and renew users automatically. The key is shown only once — copy it right away. Generating a new key revokes the old one.</p>
+            <div id="api-key-status" class="ttn-meta"></div>
+            <div id="api-key-once" class="ttn-keybox" hidden>
+                <input type="text" id="api-key-value" readonly dir="ltr" data-ttn-noi18n>
+                <button type="button" class="button" id="api-key-copy">Copy</button>
+            </div>
+            <div class="ttn-actions ttn-api-actions">
+                <button type="button" class="button ttn-primary" id="api-key-generate">Generate API key</button>
+                <button type="button" class="button delete" id="api-key-revoke">Revoke key</button>
+            </div>
+            <h3>Endpoints</h3>
+            <pre id="api-docs" class="ttn-docs" dir="ltr" data-ttn-noi18n></pre>
+        </div>
+        <div class="container section">
+            <h3>Plan presets</h3>
+            <p class="ttn-note">Edit duration and volume for each plan. The sales API and one-click creation use these values.</p>
+            <div id="plan-editor"></div>
+            <button type="button" class="button ttn-primary" id="plans-save">Save plans</button>
+        </div>
+        <div class="container section">
+            <h3>Backup</h3>
+            <p class="ttn-note">Download a backup of users and plans, or import one to replace them. Passwords and the API key are never included.</p>
+            <div class="ttn-actions ttn-api-actions">
+                <button type="button" class="button" id="backup-download">Download backup</button>
+                <label class="button ttn-file-btn">Choose backup file<input type="file" id="backup-file" accept="application/json,.json" hidden></label>
+                <button type="button" class="button delete" id="backup-import">Import backup</button>
+            </div>
+            <p class="ttn-note" id="backup-file-name"></p>
+        </div>
     </div>
 
     <div id="subscriptions" class="form-container container">
@@ -1227,6 +1268,35 @@
             "Disable": "غیرفعال‌سازی",
             "No users yet": "هنوز کاربری نیست",
             "No managers yet": "هنوز مدیری نیست",
+            "Sales API": "API فروش",
+            "Plan presets": "پلن‌های آماده",
+            "Write the user name above, then tap a plan to create the user in one click.": "نام کاربر را بالا بنویس، بعد روی یک پلن بزن تا کاربر با یک کلیک ساخته شود.",
+            "API key": "کلید API",
+            "Your sales bot or site uses this key to create and renew users automatically. The key is shown only once — copy it right away. Generating a new key revokes the old one.": "ربات یا سایت فروش تو با این کلید کاربر می‌سازد و تمدید می‌کند. کلید فقط یک بار نشان داده می‌شود — همان لحظه کپی‌اش کن. ساختن کلید جدید، قبلی را باطل می‌کند.",
+            "Copy": "کپی",
+            "Generate API key": "ساختن کلید API",
+            "Revoke key": "باطل کردن کلید",
+            "Endpoints": "اندپوینت‌ها",
+            "Edit duration and volume for each plan. The sales API and one-click creation use these values.": "مدت و حجم هر پلن را ویرایش کن. API فروش و ساخت یک‌کلیکی از همین مقادیر استفاده می‌کنند.",
+            "Save plans": "ذخیره پلن‌ها",
+            "Backup": "پشتیبان‌گیری",
+            "Download a backup of users and plans, or import one to replace them. Passwords and the API key are never included.": "از کاربرها و پلن‌ها پشتیبان بگیر، یا یک پشتیبان وارد کن تا جایگزین شوند. رمزها و کلید API هیچ‌وقت داخل فایل نیستند.",
+            "Download backup": "دانلود پشتیبان",
+            "Choose backup file": "انتخاب فایل پشتیبان",
+            "Import backup": "وارد کردن پشتیبان",
+            "No API key yet": "هنوز کلید API ساخته نشده",
+            "API key is active": "کلید API فعال است",
+            "Created": "ساخته‌شده در",
+            "Last used": "آخرین استفاده",
+            "Never used yet": "هنوز استفاده نشده",
+            "Copy this key now. It will not be shown again.": "همین حالا این کلید را کپی کن؛ دوباره نشان داده نمی‌شود.",
+            "Revoke the API key? Your sales bot will stop working until you generate a new one.": "کلید API باطل شود؟ ربات فروش تا ساختن کلید جدید کار نمی‌کند.",
+            "Plans saved.": "پلن‌ها ذخیره شدند.",
+            "Importing replaces all current users and plans. Continue?": "وارد کردن، همه کاربرها و پلن‌های فعلی را جایگزین می‌کند. ادامه می‌دهی؟",
+            "Choose a backup file first.": "اول یک فایل پشتیبان انتخاب کن.",
+            "Backup imported.": "پشتیبان وارد شد.",
+            "days": "روز",
+            "GB": "گیگ",
 
             "Last 24h Requests": "درخواست‌های ۲۴ ساعت اخیر",
             "Total": "مجموع",

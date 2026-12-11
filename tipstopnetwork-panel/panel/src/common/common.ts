@@ -54,6 +54,7 @@ export function respond(
 ): Response {
     const headers = {
         'Content-Type': 'application/json',
+        'X-Content-Type-Options': 'nosniff',
         ...customHeaders,
     };
 

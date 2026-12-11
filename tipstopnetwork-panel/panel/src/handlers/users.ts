@@ -3,6 +3,7 @@ import { HttpStatus, respond, safeError } from '@common';
 import {
     AdminRole,
     getAdmins,
+    getPlans,
     getUsers,
     newPanelUser,
     PanelUser,
@@ -36,12 +37,22 @@ export async function handleUsers(request: Request, env: Env, rest: string): Pro
             const data = await request.json().catch(() => null) as any;
             const name = typeof data?.name === 'string' ? data.name.trim() : '';
             if (!name) return respond(false, HttpStatus.BAD_REQUEST, 'User name is required.');
+            // Plan preset (v1.0): fills days/quota unless explicitly overridden.
+            let planDays: number | null = null;
+            let planQuotaGB: number | null = null;
+            if (typeof data?.plan === 'string' && data.plan) {
+                const preset = (await getPlans(env)).find(p => p.id === data.plan);
+                if (!preset) return respond(false, HttpStatus.BAD_REQUEST, `Unknown plan: ${data.plan}`);
+                planDays = preset.days;
+                planQuotaGB = preset.quotaGB;
+            }
+            const quotaGB = typeof data?.quotaGB === 'number' ? data.quotaGB : planQuotaGB;
             const user = newPanelUser({
                 name,
-                days: typeof data?.days === 'number' ? data.days : null,
+                days: typeof data?.days === 'number' ? data.days : planDays,
                 expiresAt: typeof data?.expiresAt === 'number' ? data.expiresAt : null,
-                quotaBytes: typeof data?.quotaGB === 'number' && data.quotaGB > 0
-                    ? Math.round(data.quotaGB * GB) : null,
+                quotaBytes: quotaGB !== null && quotaGB > 0
+                    ? Math.round(quotaGB * GB) : null,
                 note: typeof data?.note === 'string' ? data.note : ''
             });
             users.push(user);

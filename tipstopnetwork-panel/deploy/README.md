@@ -7,7 +7,9 @@
 Persian step-by-step guide + secret generator:
 https://armin7270.github.io/my.apps/
 
-Panel v0.9.1 (users, expiry, managers, approximate volume quota) runs on
+Panel v1.0.0 (users, expiry, managers, approximate volume quota, editable
+plan presets, sales/provisioning API with a Bearer key, owner backup
+export/import) runs on
 your own Cloudflare account. No API token is needed: identity comes
 from Worker secrets `PANEL_EMAIL`, `SECURE_PATH`, `UUID`, `TR_PASS`
 (prompted during deploy from `.dev.vars.example`), storage is the

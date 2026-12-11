@@ -1406,6 +1406,217 @@ function applyPanelRole(role) {
     const adminsNav = document.getElementById('nav-admins');
     if (adminsSec) adminsSec.hidden = !isOwner;
     if (adminsNav) adminsNav.hidden = !isOwner;
+    const apiSec = document.getElementById('sec-api');
+    const apiNav = document.getElementById('nav-api');
+    if (apiSec) apiSec.hidden = !isOwner;
+    if (apiNav) apiNav.hidden = !isOwner;
     loadPanelUsers();
-    if (isOwner) loadPanelAdmins();
+    loadPlanPresets();
+    if (isOwner) { loadPanelAdmins(); loadApiKeyStatus(); }
 }
+
+/* --- Sales API + plan presets + backup (v1.0, owner only) --- */
+let ttnPlans = [];
+async function loadPlanPresets() {
+    try {
+        const { plans } = await ttnApi('plans');
+        ttnPlans = plans || [];
+    } catch (error) {
+        console.error('Plans load error:', error);
+        ttnPlans = [];
+    }
+    renderPlanPresets();
+    renderPlanEditor();
+}
+function planButtonLabel(plan) {
+    const wrap = elm('span', { className: 'ttn-plan-label' });
+    wrap.append(
+        elm('span', { textContent: plan.label }),
+        elm('span', { className: 'mono', textContent: ` ${plan.days} ` }),
+        elm('span', { textContent: 'days' }),
+        elm('span', { className: 'mono', textContent: ` · ${plan.quotaGB} ` }),
+        elm('span', { textContent: 'GB' })
+    );
+    return wrap;
+}
+function renderPlanPresets() {
+    const row = document.getElementById('plan-presets');
+    if (!row) return;
+    row.innerHTML = '';
+    ttnPlans.forEach(plan => {
+        const btn = elm('button', {
+            type: 'button', className: 'button ttn-plan-btn',
+            onclick: () => createUserFromPlan(plan)
+        });
+        btn.appendChild(planButtonLabel(plan));
+        row.appendChild(btn);
+    });
+}
+async function createUserFromPlan(plan) {
+    const name = document.getElementById('new-user-name').value.trim();
+    if (!name) { notify('error', 'Users', ['User name is required.']); return; }
+    const note = document.getElementById('new-user-note').value.trim();
+    try {
+        const { user } = await ttnApi('users', 'POST', { name, plan: plan.id, note });
+        document.getElementById('new-user-name').value = '';
+        document.getElementById('new-user-note').value = '';
+        await loadPanelUsers();
+        notify('success', 'Users', [`${user.name}`, userSubUrl(user)]);
+    } catch (error) {
+        notify('error', 'Users', [String(error.message || error)]);
+    }
+}
+function renderPlanEditor() {
+    const box = document.getElementById('plan-editor');
+    if (!box) return;
+    box.innerHTML = '';
+    ttnPlans.forEach(plan => {
+        const row = elm('div', { className: 'ttn-plan-edit' });
+        row.append(
+            elm('span', { className: 'ttn-plan-name', textContent: plan.label }),
+            elm('label', { className: 'ttn-field' }, [
+                elm('span', { textContent: 'Duration (days)' }),
+                elm('input', { type: 'number', id: `plan-days-${plan.id}`, min: '1', max: '3650', value: plan.days })
+            ]),
+            elm('label', { className: 'ttn-field' }, [
+                elm('span', { textContent: 'Volume quota (GB)' }),
+                elm('input', { type: 'number', id: `plan-quota-${plan.id}`, min: '0', step: 'any', value: plan.quotaGB })
+            ])
+        );
+        box.appendChild(row);
+    });
+}
+async function savePlans() {
+    const plans = ttnPlans.map(plan => ({
+        id: plan.id,
+        label: plan.label,
+        days: Number(document.getElementById(`plan-days-${plan.id}`).value),
+        quotaGB: Number(document.getElementById(`plan-quota-${plan.id}`).value)
+    }));
+    try {
+        const saved = await ttnApi('plans', 'PUT', { plans });
+        ttnPlans = saved.plans || plans;
+        renderPlanPresets();
+        renderPlanEditor();
+        notify('success', 'Sales API', ['Plans saved.']);
+    } catch (error) {
+        notify('error', 'Sales API', [String(error.message || error)]);
+    }
+}
+function apiBaseUrl() {
+    const secure = window.location.pathname.split('/').filter(Boolean)[0] || '';
+    return `${window.location.origin}/${secure}/api/v1`;
+}
+function renderApiDocs() {
+    const docs = document.getElementById('api-docs');
+    if (!docs) return;
+    const base = apiBaseUrl();
+    docs.textContent = [
+        `Base: ${base}`,
+        'Auth: Authorization: Bearer ttn_...',
+        '',
+        'POST   /users              {name, plan:"1m"|days, quotaGB} -> 201 {user, links}',
+        'GET    /users              -> {users}',
+        'GET    /users/:id          -> {user}',
+        'POST   /users/:id/renew    {days} -> {user, links}',
+        'POST   /users/:id/disable  -> {user}',
+        'POST   /users/:id/enable   -> {user}'
+    ].join('\n');
+}
+async function loadApiKeyStatus() {
+    renderApiDocs();
+    const status = document.getElementById('api-key-status');
+    if (!status) return;
+    try {
+        const info = await ttnApi('api-key');
+        status.innerHTML = '';
+        if (!info.hasKey) {
+            status.appendChild(elm('span', { className: 'ttn-badge warn', textContent: 'No API key yet' }));
+            return;
+        }
+        status.append(
+            elm('span', { className: 'ttn-badge ok', textContent: 'API key is active' }),
+            elm('span', { textContent: 'Created' }),
+            elm('span', { className: 'mono', textContent: new Date(info.createdAt).toLocaleString() }),
+            elm('span', { textContent: 'Last used' }),
+            info.lastUsedAt
+                ? elm('span', { className: 'mono', textContent: new Date(info.lastUsedAt).toLocaleString() })
+                : elm('span', { textContent: 'Never used yet' })
+        );
+    } catch (error) {
+        console.error('API key status error:', error);
+    }
+}
+async function generateApiKeyUi() {
+    try {
+        const { apiKey } = await ttnApi('api-key', 'POST');
+        const box = document.getElementById('api-key-once');
+        document.getElementById('api-key-value').value = apiKey;
+        box.hidden = false;
+        await loadApiKeyStatus();
+        notify('success', 'Sales API', ['Copy this key now. It will not be shown again.']);
+    } catch (error) {
+        notify('error', 'Sales API', [String(error.message || error)]);
+    }
+}
+async function revokeApiKeyUi() {
+    const ok = await notify('confirm', 'Sales API',
+        ['Revoke the API key? Your sales bot will stop working until you generate a new one.']);
+    if (!ok) return;
+    try {
+        await ttnApi('api-key', 'DELETE');
+        document.getElementById('api-key-once').hidden = true;
+        document.getElementById('api-key-value').value = '';
+        await loadApiKeyStatus();
+    } catch (error) {
+        notify('error', 'Sales API', [String(error.message || error)]);
+    }
+}
+async function downloadBackup() {
+    try {
+        const res = await fetch('./panel/backup', { credentials: 'include', cache: 'no-store' });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = elm('a', { href: url, download: 'tipstopnetwork-panel-backup.json' });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    } catch (error) {
+        notify('error', 'Backup', [String(error.message || error)]);
+    }
+}
+async function importBackupUi() {
+    const input = document.getElementById('backup-file');
+    const file = input.files && input.files[0];
+    if (!file) { notify('error', 'Backup', ['Choose a backup file first.']); return; }
+    const ok = await notify('confirm', 'Backup',
+        ['Importing replaces all current users and plans. Continue?']);
+    if (!ok) return;
+    try {
+        const data = JSON.parse(await file.text());
+        await ttnApi('backup', 'POST', data);
+        await loadPanelUsers();
+        await loadPlanPresets();
+        notify('success', 'Backup', ['Backup imported.']);
+    } catch (error) {
+        notify('error', 'Backup', [String(error.message || error)]);
+    }
+}
+(function wireCommercialUi() {
+    const on = (id, event, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, fn);
+    };
+    on('api-key-generate', 'click', generateApiKeyUi);
+    on('api-key-revoke', 'click', revokeApiKeyUi);
+    on('api-key-copy', 'click', () => copyToClipboard(document.getElementById('api-key-value').value));
+    on('plans-save', 'click', savePlans);
+    on('backup-download', 'click', downloadBackup);
+    on('backup-import', 'click', importBackupUi);
+    on('backup-file', 'change', (event) => {
+        const name = document.getElementById('backup-file-name');
+        if (name) name.textContent = event.target.files[0]?.name || '';
+    });
+})();

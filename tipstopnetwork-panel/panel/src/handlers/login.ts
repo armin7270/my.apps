@@ -32,7 +32,12 @@ async function renderLogin(request: Request, env: Env): Promise<Response> {
 
     return new Response(html, {
         headers: {
-            'Content-Type': 'text/html; charset=utf-8'
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
         }
     });
 }

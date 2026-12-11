@@ -162,3 +162,57 @@ export async function flushUserUsage(env: Env, userId: string): Promise<void> {
         console.log('Usage flush failed:', error);
     }
 }
+
+// --- Plan presets (v1.0, commercial) ---------------------------------------
+// KV 'plans' -> PlanPreset[]. The four preset ids are fixed; the owner may
+// edit days/quotaGB (labels stay). Missing/invalid KV data falls back to
+// the defaults below, field by field.
+export interface PlanPreset {
+    id: string;
+    label: string;
+    days: number;
+    quotaGB: number;
+}
+
+export const DEFAULT_PLANS: PlanPreset[] = [
+    { id: '1m', label: '۱ ماهه', days: 30, quotaGB: 50 },
+    { id: '3m', label: '۳ ماهه', days: 90, quotaGB: 150 },
+    { id: '6m', label: '۶ ماهه', days: 180, quotaGB: 300 },
+    { id: '12m', label: '۱۲ ماهه', days: 365, quotaGB: 600 }
+];
+
+export function isValidPlanDays(days: unknown): days is number {
+    return typeof days === 'number' && Number.isFinite(days) && days >= 1 && days <= 3650;
+}
+
+export function isValidQuotaGB(quotaGB: unknown): quotaGB is number {
+    return typeof quotaGB === 'number' && Number.isFinite(quotaGB) && quotaGB >= 0;
+}
+
+/** Normalize arbitrary input into the four known presets, or null if invalid. */
+export function normalizePlans(input: unknown): PlanPreset[] | null {
+    if (!Array.isArray(input)) return null;
+    const plans: PlanPreset[] = [];
+    for (const preset of DEFAULT_PLANS) {
+        const found = input.find((p: any) => p && p.id === preset.id);
+        if (!found) return null;
+        if (!isValidPlanDays(found.days) || !isValidQuotaGB(found.quotaGB)) return null;
+        plans.push({
+            id: preset.id,
+            label: typeof found.label === 'string' && found.label.trim()
+                ? found.label.trim().slice(0, 40) : preset.label,
+            days: Math.round(found.days),
+            quotaGB: found.quotaGB
+        });
+    }
+    return plans;
+}
+
+export async function getPlans(env: Env): Promise<PlanPreset[]> {
+    const stored = await env.kv.get('plans', { type: 'json' }).catch(() => null);
+    return normalizePlans(stored) ?? DEFAULT_PLANS.map(p => ({ ...p }));
+}
+
+export async function savePlans(env: Env, plans: PlanPreset[]): Promise<void> {
+    await env.kv.put('plans', JSON.stringify(plans));
+}
