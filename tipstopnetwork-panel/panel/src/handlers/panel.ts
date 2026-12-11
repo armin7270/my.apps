@@ -3,7 +3,8 @@ import { deployPages, deletePagesProject } from '@api/pages';
 import { getUsage } from '@api/usage';
 import { fetchWarpAccounts } from '@api/warp';
 import { deployWorkers, deleteWorker } from '@api/workers';
-import { resetPassword, logout, authenticate } from '@auth';
+import { resetPassword, logout, authenticate, getSession } from '@auth';
+import { handleAdmins, handleUsers } from './users';
 import { decompressGzipBase64, respond, HttpStatus, safeError } from '@common';
 import { getDataset, updateDataset } from '@kv';
 import { buildScript, updateMainSettings } from '@main';
@@ -16,6 +17,13 @@ export async function handlePanel(request: Request, env: Env): Promise<Response>
     const { pathname } = getGlobals();
     const parts = pathname.split('/');
     const path = parts.slice(2).join('/');
+
+    if (path === 'panel/users' || path.startsWith('panel/users/')) {
+        return handleUsers(request, env, path.slice('panel/users'.length).replace(/^\//, ''));
+    }
+    if (path === 'panel/admins' || path.startsWith('panel/admins/')) {
+        return handleAdmins(request, env, path.slice('panel/admins'.length).replace(/^\//, ''));
+    }
 
     switch (path) {
         case 'panel':
@@ -56,6 +64,17 @@ export async function handlePanel(request: Request, env: Env): Promise<Response>
     }
 }
 
+async function requireOwner(request: Request, env: Env): Promise<Response | null> {
+    const session = await getSession(request, env);
+    if (!session) {
+        return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
+    }
+    if (session.role !== 'owner') {
+        return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can do this.');
+    }
+    return null;
+}
+
 async function renderPanel(request: Request, env: Env): Promise<Response> {
     const pwd = await env.kv.get('pwd');
     if (pwd) {
@@ -80,10 +99,8 @@ async function updatePanel(request: Request, env: Env): Promise<Response> {
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
-            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-        }
+        const denied = await requireOwner(request, env);
+        if (denied) return denied;
 
         const { deployType } = getGlobals();
         const script = await buildScript(true);
@@ -109,10 +126,8 @@ async function deletePanel(request: Request, env: Env): Promise<Response> {
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
-            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-        }
+        const denied = await requireOwner(request, env);
+        if (denied) return denied;
 
         const { deployType } = getGlobals();
         if (deployType === 'pages') {
@@ -142,12 +157,22 @@ async function getPanelSettings(request: Request, env: Env): Promise<Response> {
 
         const { settings: kvSettings, telegramBot } = await getDataset(env);
         const mainSettings = getMainSettings();
+        const session = await getSession(request, env);
+        const role = session?.role ?? 'owner';
+        const proxySettings = { ...kvSettings, ...mainSettings };
+        if (role !== 'owner') {
+            // Managers never receive the legacy main credentials.
+            (proxySettings as any).vlUUID = '';
+            (proxySettings as any).trPass = '';
+        }
         const data = {
-            proxySettings: { ...kvSettings, ...mainSettings },
-            telegramSettings: telegramBot,
+            proxySettings,
+            telegramSettings: role === 'owner' ? telegramBot : { telegramBotToken: '', telegramUserId: '' },
             subscriptions,
             clients,
-            isPassSet
+            isPassSet,
+            role,
+            username: session?.username ?? ''
         };
 
         return respond(true, HttpStatus.OK, undefined, data, {
@@ -172,10 +197,8 @@ async function updatePanelSettings(request: Request, env: Env): Promise<Response
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
-            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-        }
+        const denied = await requireOwner(request, env);
+        if (denied) return denied;
 
         const newSettings: PanelSettings = await request.json();
         const errors = validateSettings(newSettings);
@@ -207,10 +230,8 @@ async function resetPanelSettings(request: Request, env: Env): Promise<Response>
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
-            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-        }
+        const denied = await requireOwner(request, env);
+        if (denied) return denied;
 
         const [kvSettings, mainSettings] = await Promise.all([
             updateDataset(env),
@@ -249,10 +270,8 @@ async function updateWarpConfigs(request: Request, env: Env): Promise<Response> 
     if (request.method !== 'POST') return respond(false, HttpStatus.METHOD_NOT_ALLOWED, 'Method not allowed.');
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
-            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-        }
+        const denied = await requireOwner(request, env);
+        if (denied) return denied;
 
         const warpAccounts = await fetchWarpAccounts(env);
         if (warpAccounts.length < 2) {
