@@ -17,7 +17,7 @@ from .quick_controls import PALETTES
 GLOBAL_SETTINGS_STYLE = """
 QTabWidget#settingsTabs::pane { border: 0; background: transparent; }
 QTabWidget#settingsTabs QTabBar::tab { background: #131e3c; color: #bfc7d4;
-    border: 1px solid #293452; border-radius: 999px; min-height: 25px; padding: 4px 15px; margin: 0 3px; }
+    border: 1px solid #293452; border-radius: 16px; min-height: 25px; padding: 4px 15px; margin: 0 3px; }
 QTabWidget#settingsTabs QTabBar::tab:hover { background: #1e2947; color: #f1f8ff; }
 QTabWidget#settingsTabs QTabBar::tab:selected { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
 QTabWidget#settingsTabs QTabBar::tab:focus { border-color: #00daf3; }
@@ -36,12 +36,12 @@ QComboBox#settingsSelect:focus, QLineEdit#settingsInput:focus, QSpinBox#settings
 QComboBox#settingsSelect:disabled, QLineEdit#settingsInput:disabled, QSpinBox#settingsNumber:disabled {
     background: #0c1928; border-color: #21364b; color: #8296ad; }
 QPushButton#settingsAction { background: #1e2947; border: 1px solid #404752; color: #e2effc;
-    border-radius: 999px; padding: 5px 12px; min-width: 54px; min-height: 23px; font-weight: 650; }
+    border-radius: 16px; padding: 5px 12px; min-width: 54px; min-height: 23px; font-weight: 650; }
 QPushButton#settingsAction:hover { background: #293452; border-color: #89919d; }
 QPushButton#settingsAction:focus { border-color: #00daf3; }
 QPushButton#settingsAction:pressed { background: #131e3c; }
 QPushButton#settingsAction[destructive="true"] { color: #ffb4c0; border-color: #6b3e53; }
-QPushButton#themeModeChip { background: #0a1836; color: #bfc7d4; border: 1px solid #404752; border-radius: 999px; padding: 5px 16px; min-height: 23px; font-weight: 650; }
+QPushButton#themeModeChip { background: #0a1836; color: #bfc7d4; border: 1px solid #404752; border-radius: 16px; padding: 5px 16px; min-height: 23px; font-weight: 650; }
 QPushButton#themeModeChip:hover { border-color: #89919d; color: #f1f8ff; }
 QPushButton#themeModeChip:checked { background: rgba(33,150,243,0.20); border-color: #2196f3; color: #eefeff; }
 QPushButton#themeModeChip:focus { border-color: #00daf3; }

@@ -330,17 +330,17 @@ class EngineDescriptor:
 
 
 ENGINE_RAIL_DESCRIPTORS: tuple[EngineDescriptor, ...] = (
-    EngineDescriptor("auto", "خودکار", "Auto",
-                     "بهترین موتور را خودش انتخاب می‌کند",
+    EngineDescriptor("auto", "Auto", "Auto",
+                     "خودکار · بهترین موتور",
                      "Picks the fastest engine for you", "orbit", "auto"),
     EngineDescriptor("xray", "Xray", "Xray",
-                     "کانفیگ‌های VLESS/Trojan با اسپوف SNI",
+                     "کانفیگ‌های VLESS/Trojan",
                      "VLESS/Trojan configs with SNI spoofing", "shield"),
     EngineDescriptor("geph", "Geph", "Geph",
-                     "عبور از فیلترینگ با شبکهٔ Geph",
+                     "شبکهٔ Geph",
                      "Censorship-resistant Geph network", "globe", "shortcut"),
     EngineDescriptor("direct", "TIP Direct", "TIP Direct",
-                     "وایرگارد روی HTTP/2 یا TLS مستقیم",
+                     "وایرگارد مستقیم",
                      "WireGuard over HTTP/2 or direct TLS", "route"),
     EngineDescriptor("panel", "TIP Panel", "TIP Panel",
                      "اشتراک پنل کلودفلر خودت",
@@ -351,8 +351,8 @@ ENGINE_RAIL_DESCRIPTORS: tuple[EngineDescriptor, ...] = (
     EngineDescriptor("pow", "TIP PoW", "TIP PoW",
                      "سایفون روی WARP",
                      "Psiphon over WARP", "zap"),
-    EngineDescriptor("tor", "Tor + WebTunnel", "Tor + WebTunnel",
-                     "شبکهٔ Tor با پل‌های WebTunnel",
+    EngineDescriptor("tor", "Tor", "Tor",
+                     "Tor + WebTunnel",
                      "Tor network via WebTunnel bridges", "onion", "shortcut"),
 )
 
@@ -653,6 +653,18 @@ class EngineRailButton(QPushButton):
             sub = self._sub_override[0] if rtl else self._sub_override[1]
         else:
             sub = desc.sub_fa if rtl else desc.sub_en
+        # Stitch rail rows carry icon + name only; the subtitle lives in
+        # the tooltip. Wide layouts keep the two-line anatomy.
+        if self.width() < 280:
+            title_font = _ui_font(13.5, 600, self._language)
+            painter.setFont(title_font)
+            painter.setPen(QColor(palette["text"]))
+            elided = QFontMetrics(title_font).elidedText(
+                title, Qt.ElideRight, int(text_rect.width()))
+            painter.drawText(QRectF(text_rect.x(), cy - 11, text_rect.width(), 22),
+                             align, elided)
+            painter.end()
+            return
         title_font = _ui_font(12.5, 500, self._language)
         sub_font = _ui_font(11, 400, self._language)
         painter.setFont(title_font)

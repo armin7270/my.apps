@@ -140,7 +140,8 @@ def test_fa_labels_on_chips_and_tools(window):
     window.language = "fa"
     window._refresh_log_labels()
     chip_texts = [btn.text() for _m, btn, _fa, _en in window._log_filter_chips]
-    assert "همه" in chip_texts and "خطاها" in chip_texts
+    assert any(x.startswith("همه") for x in chip_texts)
+    assert any(x.startswith("خطاها") for x in chip_texts)
     tips = [b.toolTip() for b, _fa, _en in window._log_tip_buttons]
     assert any("کپی همه" in t for t in tips)
     assert any("اشتراک" in t for t in tips)

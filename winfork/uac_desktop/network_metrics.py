@@ -269,10 +269,14 @@ class SharedNetworkMetrics(QFrame):
         self.ip.header_layout.addWidget(self.ip_refresh)
 
     def set_engine(self, engine):
-        if engine == self._engine:
+        light = theme.is_light()
+        if (engine, light) == self._engine:
             return
-        self._engine = engine
-        panel, top, bottom, border, tile, ink, text, muted = theme.NETWORK_METRICS[engine]
+        self._engine = (engine, light)
+        if light:
+            panel, top, bottom, border, tile, ink, text, muted = theme.NETWORK_METRICS_LIGHT
+        else:
+            panel, top, bottom, border, tile, ink, text, muted = theme.NETWORK_METRICS[engine]
         reading_color = fonts.dashboard_text_color(text).name()
         label_color = fonts.dashboard_text_color(muted)
         self.setStyleSheet(f"""

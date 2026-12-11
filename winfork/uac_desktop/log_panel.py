@@ -55,9 +55,9 @@ LOG_TOKENS = {
     },
     "light": {
         "bg": "#F6F8FB", "surface": "#FFFFFF", "text": "#0E1A2B",
-        "muted": "#5B718C", "accent": "#2196F3",
+        "muted": "#575F6A", "accent": "#2196F3",
         "success": "#16A34A", "warning": "#F59E0B", "danger": "#FF3344",
-        "muted_rgb": "91,113,140",
+        "muted_rgb": "87,95,106",
     },
 }
 
@@ -88,13 +88,13 @@ _HTML_RECOLOR = {
     },
     "light": {
         "#a9b6c4": "#0E1A2B",
-        "#738396": "#5B718C",
+        "#738396": "#575F6A",
         "#3cf0af": "#16A34A",
         "#f2b84b": "#B45309",   # warning text: #F59E0B is unreadable on white
         "#ff6b7d": "#D92D20",
-        "#8394a6": "#5B718C",
-        "#5b6b7d": "#5B718C", "#8a9aac": "#5B718C",
-        "#5f6f80": "#5B718C", "#7d8c9c": "#5B718C",
+        "#8394a6": "#575F6A",
+        "#5b6b7d": "#575F6A", "#8a9aac": "#575F6A",
+        "#5f6f80": "#575F6A", "#7d8c9c": "#575F6A",
         # dark event-row tints -> light tints
         "#0f2a24": "#E7F6EE", "#2e1419": "#FDECEA",
         "#2b2412": "#FEF3E2", "#17212d": "#EAF2FB",
@@ -235,7 +235,7 @@ class LogsPageMixin:
         header_trailing_layout.addWidget(self.log_copied_label); header_trailing_layout.addWidget(self.log_paused_pill)
         header_trailing_layout.addWidget(self.log_error_pill); header_trailing_layout.addWidget(self.log_warning_pill); header_trailing_layout.addWidget(self.log_count_label)
         self._log_header_trailing = header_trailing
-        root.addWidget(self._page_header("لاگ زنده", "Live Logs", "مرحله به مرحله: کلید، اسکن، تونل، سایفون و قطعی‌ها", "Step by step: key, scan, tunnel, Psiphon and drops", header_trailing))
+        root.addWidget(self._page_header("گزارش زنده سیستم", "Live System Logs", "رصد لحظه‌ای رویدادهای هسته تونل، مسیریابی و بررسی خطاها", "Real-time tunnel core, routing and error events", header_trailing))
         self._log_copied_timer = QTimer(self); self._log_copied_timer.setSingleShot(True)
         self._log_copied_timer.timeout.connect(self.log_copied_label.hide)
         root.addWidget(self._build_log_summary())
@@ -270,14 +270,14 @@ class LogsPageMixin:
         self.log_pause = ToggleSwitch(); self.log_pause.setAccessibleName("Pause live logs"); pause_label = self._bind_text(QLabel(), "توقف", "Pause")
         self.log_autoscroll = ToggleSwitch(); self.log_autoscroll.setChecked(True); self.log_autoscroll.setAccessibleName("Auto-scroll live logs"); auto_label = self._bind_text(QLabel(), "اسکرول خودکار", "Auto-scroll")
         self._log_tip_buttons = []
-        self.log_tools = QFrame(); self.log_tools.setObjectName("logToolGroup"); self.log_tools.setFixedHeight(30)
-        tools = QHBoxLayout(self.log_tools); tools.setContentsMargins(2, 0, 2, 0); tools.setSpacing(0)
+        self.log_tools = QFrame(); self.log_tools.setObjectName("logToolGroup"); self.log_tools.setFixedHeight(44)
+        tools = QHBoxLayout(self.log_tools); tools.setContentsMargins(2, 0, 2, 0); tools.setSpacing(8)
         self.log_jump = self._log_tool("رفتن به جدیدترین", "Jump to latest", "arrow-down")
         self._log_jump_divider = self._log_tool_divider()
-        copy = self._log_tool("کپی همه", "Copy all", "copy")
-        export = self._log_tool("ذخیره در فایل…", "Export to file…", "download")
-        share = self._log_tool("اشتراک‌گذاری / باز کردن پوشه", "Share / open folder", "upload")
-        clear = self._log_tool("پاک کردن", "Clear", "trash", danger=True)
+        copy = self._log_tool("کپی همه", "Copy all", "copy", action="copy")
+        export = self._log_tool("ذخیره فایل", "Save file", "download", action="save")
+        share = self._log_tool("اشتراک‌گذاری", "Share", "upload", action="share")
+        clear = self._log_tool("پاک کردن", "Clear", "trash", danger=True, action="clear")
         self._log_tool_buttons = [self.log_jump, copy, export, share, clear]
         for widget in (self.log_jump, self._log_jump_divider, copy, self._log_tool_divider(),
                        export, self._log_tool_divider(), share, self._log_tool_divider(), clear):
@@ -310,9 +310,17 @@ class LogsPageMixin:
         self._update_log_counters()
         return page
 
-    def _log_tool(self, persian, english, icon_name, danger=False):
+    def _log_tool(self, persian, english, icon_name, danger=False, action=""):
         button = LogToolButton(icon_name, danger)
         button.setToolTip(self.tr(persian, english)); button.setAccessibleName(english)
+        if action:
+            # Stitch: labelled pill actions, never icon-only.
+            button.setProperty("logAction", action)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setFixedHeight(40)
+            button.setMinimumWidth(0)
+            button.setMaximumWidth(16777215)
+            self._bind_text(button, persian, english)
         self._log_tip_buttons.append((button, persian, english))
         return button
 
@@ -378,12 +386,19 @@ class LogsPageMixin:
             QLineEdit#logFilter {{ background: {t['bg']}; color: {t['text']}; border: 1px solid {muted_a(0.35)};
                 border-radius: 15px; padding: 0 12px; selection-background-color: {t['accent']}; }}
             QLineEdit#logFilter:focus {{ border-color: {t['accent']}; }}
-            QFrame#logToolGroup {{ background: {t['bg']}; border: 1px solid {muted_a(0.28)}; border-radius: 10px; }}
-            QFrame#logToolDivider {{ background: {muted_a(0.25)}; border: none; }}
+            QFrame#logToolGroup {{ background: transparent; border: 0; }}
+            QFrame#logToolDivider {{ background: transparent; border: none; }}
             QToolButton#logToolButton, QToolButton#logToolButtonDanger {{
-                background: transparent; border: none; border-radius: 7px; padding: 0; margin: 0; }}
-            QToolButton#logToolButton:hover {{ background: {muted_a(0.16)}; }}
-            QToolButton#logToolButtonDanger:hover {{ background: rgba(255,51,68,0.14); }}
+                background: {t['surface']}; border: 1px solid {muted_a(0.35)};
+                border-radius: 19px; padding: 7px 16px; margin: 0;
+                color: {t['text']}; font-weight: 600; }}
+            QToolButton#logToolButton:hover {{ border-color: {t['accent']}; }}
+            QToolButton#logToolButton[logAction="copy"] {{
+                background: {t['accent']}; border-color: {t['accent']}; color: #FFFFFF; }}
+            QToolButton#logToolButtonDanger {{
+                background: rgba(255,51,68,0.14); border-color: rgba(255,51,68,0.45);
+                color: {t['danger']}; }}
+            QToolButton#logToolButtonDanger:hover {{ background: rgba(255,51,68,0.22); }}
             QTextEdit#logs {{ background: {t['bg']}; color: {t['text']}; border: 0; border-radius: 0;
                 padding: 18px; selection-background-color: {t['accent']}; selection-color: #FFFFFF;
                 font-family: "JetBrains Mono", "Vazirmatn UI FD", "Consolas"; font-size: 13px; }}
@@ -397,17 +412,17 @@ class LogsPageMixin:
         if hasattr(self, "_log_chips_row"):
             self._log_chips_row.setStyleSheet(f"""
                 QPushButton#logFilterChip {{ background: {t['surface']}; border: 1px solid {muted_a(0.35)};
-                    border-radius: 999px; padding: 5px 14px; color: {t['muted']}; font-weight: 600; }}
+                    border-radius: 17px; padding: 6px 16px; color: {t['muted']}; font-weight: 600; }}
                 QPushButton#logFilterChip:hover {{ border-color: {t['accent']}; color: {t['text']}; }}
-                QPushButton#logFilterChip:checked {{ background: rgba(33,150,243,0.18);
-                    border-color: {t['accent']}; color: {t['text']}; }}
+                QPushButton#logFilterChip:checked {{ background: {t['accent']};
+                    border-color: {t['accent']}; color: #FFFFFF; }}
                 QPushButton#logFilterChip:focus {{ border-color: {t['accent']}; }}
             """)
         if hasattr(self, "_log_header_trailing"):
             self._log_header_trailing.setStyleSheet(f"""
                 QLabel#summaryPill {{ min-height: 24px; min-width: 92px; padding: 6px 12px; color: {t['text']};
                     background: rgba(33,150,243,0.16); border: 1px solid rgba(33,150,243,0.45);
-                    border-radius: 999px; font-size: 11px; font-weight: 600; }}
+                    border-radius: 17px; font-size: 11px; font-weight: 600; }}
                 QLabel#summaryPill[level="error"] {{ color: {t['danger']}; border-color: {t['danger']}; }}
                 QLabel#summaryPill[level="warning"] {{ color: {t['warning']}; border-color: {t['warning']}; }}
             """)
@@ -493,6 +508,16 @@ class LogsPageMixin:
             error_pill.setText(self.tr(f"{errors} خطا", f"{errors} errors"))
         if warning_pill is not None:
             warning_pill.setText(self.tr(f"{warnings} هشدار", f"{warnings} warnings"))
+        chips = getattr(self, "_log_filter_chips", None)
+        if chips:
+            infos = sum(1 for entry in entries
+                        if entry.level in ("info", "success", "muted"))
+            counts = {"all": len(entries), "error": errors,
+                      "warning": warnings, "info": infos,
+                      "problems": errors + warnings, "core": len(entries)}
+            for mode, chip_button, fa, en in chips:
+                count = counts.get(mode, 0)
+                chip_button.setText(self.tr(f"{fa} ({count})", f"{en} ({count})"))
 
     def _filter_rows(self, rows):
         mode = getattr(self, "_log_filter_mode", "all")

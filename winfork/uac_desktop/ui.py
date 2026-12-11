@@ -287,7 +287,7 @@ def _accent_state_word(text: str) -> str:
     plain = _re.sub(r"<[^>]+>", "", text or "")
     connected = plain == "VPN is ON" or "متصل" in plain
     accent = _theme.orbital_state_color("connected" if connected else "disconnected")
-    words = ("ON", "متصل") if connected else ("OFF", "خاموش")
+    words = ("ON", "متصل") if connected else ("Not connected", "وصل نیست", "OFF", "خاموش")
     for word in words:
         if word in plain:
             marked = plain.replace(word, f"<span style='color:{accent}'>{word}</span>", 1)
@@ -1031,26 +1031,8 @@ class HeroCard(MotionFrame):
         glow.setColorAt(.48, QColor(33, 150, 243, 16 if not light else 10))
         glow.setColorAt(1, QColor(5, 11, 24, 0))
         painter.fillRect(self.rect(), glow)
-        # Glass sheen across the top, particle wave along the bottom.
-        sheen = QLinearGradient(0, 0, 0, height * .55)
-        sheen.setColorAt(0, QColor(255, 255, 255, 26 if not light else 90))
-        sheen.setColorAt(1, QColor(255, 255, 255, 0))
-        painter.setPen(Qt.NoPen); painter.setBrush(sheen)
-        painter.drawRoundedRect(QRectF(1, 1, width - 2, height * .55), 26, 26)
-        for index in range(90):
-            fx = (index * 0.6180339887) % 1.0
-            wave = math.sin(fx * 11.0) * .5 + math.sin(fx * 27.0 + 1.3) * .3
-            fy = .94 + wave * .035 - ((index * 29) % 9) * .004
-            dot = QColor(34, 197, 94) if index % 3 else QColor(66, 165, 245)
-            dot.setAlpha(30 + (index * 47) % 84 if not light else 24 + (index * 47) % 52)
-            painter.setBrush(dot)
-            r = .8 + (index % 3) * .5
-            painter.drawEllipse(QPointF(width * fx, height * fy), r, r)
-        # State-coloured hairline edge (premium state cue, Android tokens).
-        edge = QColor(state_color)
-        edge.setAlpha(150 if self._wave_state in ("connected", "connecting") else 52)
-        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(edge, 1.2))
-        painter.drawRoundedRect(QRectF(1, 1, width - 2, height - 2), 26, 26)
+        # Stitch hero: flat canvas + radial state glow only. The dotted
+        # particle wave is its own divider below the cards row.
         if self._velocity_flow is not None:
             self._velocity_flow.paint(painter)
 
@@ -1274,14 +1256,14 @@ class ToggleSwitch(QCheckBox):
             return
         light = _theme.is_light()
         if checked:
-            track = QColor("#2196F3")
+            track = _BaseQColor("#2196F3")
         elif light:
-            track = QColor("#D9E1EC")
+            track = _BaseQColor("#D9E1EC")
         else:
-            track = QColor("#293452")
+            track = _BaseQColor("#293452")
         if not enabled:
-            track = QColor("#E5E8EC" if light else "#131E3C")
-        painter.setPen(QPen(QColor("#9ECAFF" if checked else "#404752"), 1))
+            track = _BaseQColor("#E5E8EC" if light else "#131E3C")
+        painter.setPen(QPen(_BaseQColor("#9ECAFF" if checked else "#404752"), 1))
         painter.setBrush(track)
         painter.drawRoundedRect(QRectF(1, 2, 46, 22), 11, 11)
         position = self._thumb_position
@@ -3326,7 +3308,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         return wrapper
 
     def _build(self):
-        root = CyberRoot(); self.setCentralWidget(root); layout = QHBoxLayout(root); layout.setContentsMargins(12, 12, 12, 12); layout.setSpacing(12)
+        root = CyberRoot(); self.setCentralWidget(root); shell_layout = QVBoxLayout(root); self._shell_layout = shell_layout; shell_layout.setContentsMargins(16, 8, 16, 10); shell_layout.setSpacing(8)
+        self.top_bar = QFrame(); self.top_bar.setObjectName("topBar"); self.top_bar.setFixedHeight(58); shell_layout.addWidget(self.top_bar)
+        middle = QHBoxLayout(); self._middle_layout = middle; middle.setContentsMargins(0, 0, 0, 0); middle.setSpacing(14); shell_layout.addLayout(middle, 1); layout = middle
         sidebar = QFrame(); self.sidebar = sidebar; sidebar.setObjectName("sidebar"); sidebar.setAttribute(Qt.WA_StyledBackground, True); sidebar.setFixedWidth(286); side = QVBoxLayout(sidebar); self.sidebar_layout = side; side.setContentsMargins(18, 20, 18, 18); side.setSpacing(4)
         logo = _eswitch.EngineBrandCard(); self.logo_card = logo
         logo.setLayoutDirection(Qt.RightToLeft)
@@ -3451,6 +3435,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         activity_wrap.hide()
         content_layout.addWidget(activity_wrap)
         layout.addWidget(content_shell, 1)
+        bottom_wrap = QHBoxLayout(); bottom_wrap.setContentsMargins(0, 0, 0, 0); bottom_wrap.addStretch(1)
+        self.bottom_nav = QFrame(); self.bottom_nav.setObjectName("bottomNav"); self.bottom_nav.setAttribute(Qt.WA_StyledBackground, True); self.bottom_nav.setFixedHeight(66); bottom_wrap.addWidget(self.bottom_nav); bottom_wrap.addStretch(1)
+        shell_layout.addLayout(bottom_wrap)
         pages = [self._home_page(), self._configs_page(), self._sni_maker_page(), self._scanner_page(), self._logs_page(),
                  self._apps_page(), self._tools_page(), self._pow_page(), self._support_page()]
         self.global_settings_page = SharedGlobalSettings(self)
@@ -3500,7 +3487,162 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 (self.maker_add_country_btn, "makerAddCountryButton"),
                 (self.maker_add_all_btn, "makerAddAllButton")):
             widget.setObjectName(object_name)
+        self._stitch_shell()
         self.show_page(0)
+
+    # -- Stitch 2.7.0 shell -------------------------------------------------
+    # Google Stitch export anatomy (1280x860 RTL): centred brand top bar
+    # (version at the start edge, round theme/language toggles at the end
+    # edge), tall engine rail card on the start edge of Home only, and a
+    # centred bottom pill nav on every page. The legacy sidebar widgets
+    # stay alive (hidden) so engine/settings wiring is untouched; the
+    # engine rail itself moves into the sidebar frame as the rail card.
+
+    def _stitch_shell(self):
+        self._stitch_shell_done = True
+        for widget in (self.logo_card, self.rating_card, self.sidebar_footer,
+                       self.sidebar_compact_spacer, self.extra_nav_button):
+            widget.hide()
+        for button in self.nav:
+            button.hide()
+        self.sidebar.setFixedWidth(254)
+        self.sidebar_layout.setContentsMargins(10, 12, 10, 12)
+        self.sidebar_layout.setSpacing(0)
+        # Vertical engine rail in Stitch order.
+        rail = self.engine_rail
+        rail_layout = rail.layout()
+        for index in range(rail_layout.count()):
+            item = rail_layout.itemAt(index)
+            if item is not None and item.layout() is not None:
+                old_grid = item.layout()
+                while old_grid.count():
+                    old_grid.takeAt(0)
+                rail_layout.removeItem(item)
+                break
+        divider = getattr(rail, "_divider", None)
+        if divider is not None:
+            divider.hide()
+        rail._subtitle.hide()
+        rail_layout.setContentsMargins(4, 2, 4, 4)
+        rail_layout.setSpacing(12)
+        order = ("auto", "pow", "tor", "xray", "direct", "geph", "panel", "ssh")
+        keys = [key for key in order if key in rail.buttons]
+        keys += [key for key in rail.buttons if key not in keys]
+        for key in keys:
+            button = rail.buttons[key]
+            button.setFixedHeight(66)
+            button.setMinimumWidth(0)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            rail_layout.addWidget(button)
+        rail_layout.addStretch(1)
+        self.sidebar_layout.addWidget(rail, 1)
+        # Top bar: version (start) / brand (centre) / round toggles (end).
+        top = QHBoxLayout(self.top_bar)
+        top.setContentsMargins(6, 2, 6, 2)
+        top.setSpacing(10)
+        fa_version = __version__.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+        self.top_version_label = self._bind_text(
+            QLabel(), f"نسخه ویندوز {fa_version}", f"Windows v{__version__}")
+        self.top_version_label.setObjectName("topVersion")
+        version_box = QHBoxLayout(); version_box.addWidget(self.top_version_label)
+        version_box.addStretch(1)
+        top.addLayout(version_box, 1)
+        brand_widget = QWidget(); brand_widget.setLayoutDirection(Qt.LeftToRight)
+        brand_box = QVBoxLayout(brand_widget); brand_box.setContentsMargins(0, 0, 0, 0); brand_box.setSpacing(1)
+        brand_row = QHBoxLayout(); brand_row.setSpacing(8)
+        mark = QLabel(); mark.setObjectName("topBrandMark")
+        mark.setFixedSize(30, 30); mark.setAlignment(Qt.AlignCenter)
+        mark.setPixmap(_brand_peak_pixmap(30))
+        self.top_brand_mark = mark
+        brand = QLabel(); brand.setObjectName("topBrand")
+        brand.setTextFormat(Qt.RichText); brand.setLayoutDirection(Qt.LeftToRight)
+        self.top_brand_label = brand
+        brand_row.addStretch(1); brand_row.addWidget(mark)
+        brand_row.addWidget(brand); brand_row.addStretch(1)
+        caption = QLabel("AUTO ENGINE"); caption.setObjectName("topBrandCaption")
+        caption.setAlignment(Qt.AlignCenter)
+        caption.setLayoutDirection(Qt.LeftToRight)
+        underline = QFrame(); underline.setObjectName("topBrandUnderline")
+        underline.setFixedSize(190, 2)
+        brand_box.addLayout(brand_row); brand_box.addWidget(caption)
+        brand_box.addWidget(underline, 0, Qt.AlignCenter)
+        top.addWidget(brand_widget, 2)
+        toggle_box = QHBoxLayout(); toggle_box.setSpacing(10)
+        toggle_box.addStretch(1)
+        for button in (self.language_button, self.theme_button):
+            button.setParent(self.top_bar)
+            button.setFixedSize(44, 44)
+            button.show()
+            toggle_box.addWidget(button)
+        self.round_controls_label.hide(); self.theme_round_label.hide()
+        top.addLayout(toggle_box, 1)
+        self._refresh_top_brand()
+        # Bottom pill nav (Stitch): اتصال/کانفیگ‌ها/گزارش زنده/تنظیمات/پشتیبانی.
+        nav_layout = QHBoxLayout(self.bottom_nav)
+        nav_layout.setContentsMargins(6, 6, 6, 6)
+        nav_layout.setSpacing(4)
+        self.bottom_nav_buttons = {}
+        entries = (
+            (0, "shield", "اتصال", "Connect"),
+            (1, "file-cog", "کانفیگ‌ها", "Configs"),
+            (4, "activity", "گزارش زنده", "Live Logs"),
+            (self.GLOBAL_SETTINGS_PAGE, "settings", "تنظیمات", "Settings"),
+            (8, "headphones", "پشتیبانی", "Support"),
+        )
+        for page_index, icon_name, fa, en in entries:
+            button = self._bind_text(QPushButton(), fa, en)
+            button.setObjectName("bottomNavButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFixedHeight(54)
+            button.setMinimumWidth(118)
+            button.setProperty("iconName", icon_name)
+            button.setIcon(QIcon(_raw_cyber_pixmap(icon_name, "#8CA3BF", 19)))
+            button.setIconSize(QSize(19, 19))
+            button.clicked.connect(
+                lambda _checked=False, i=page_index: self.show_page(i))
+            self.bottom_nav_buttons[page_index] = button
+            nav_layout.addWidget(button)
+        self._sync_nav_selection(self.stack.currentIndex())
+        self._refresh_selected_row()
+
+    def _refresh_top_brand(self):
+        label = getattr(self, "top_brand_label", None)
+        if label is None:
+            return
+        light = _theme.is_light()
+        head = "#0E1A2B" if light else "#FFFFFF"
+        label.setText(
+            f"<span style='color:{head};font-weight:800'>TipsTop</span>"
+            "<span style='color:#2196F3;font-weight:800'>Network</span>")
+
+    def _refresh_selected_row(self):
+        label = getattr(self, "selected_row", None)
+        if label is None:
+            return
+        names = {
+            ENGINE_XRAY: "Xray", ENGINE_POW: "TIP PoW",
+            ENGINE_DIRECT: "TIP Direct",
+        }
+        engine = names.get(getattr(self, "engine_mode", ENGINE_XRAY), "Auto")
+        auto_on = bool(getattr(self, "auto_mode", None) is not None
+                       and self.auto_mode.isChecked())
+        country = ""
+        combo = getattr(self, "country_combo", None)
+        if combo is not None and combo.currentText():
+            country = combo.currentText().split("(")[0].strip()
+        if self.language == "en":
+            text = f"●  Selected {'Auto · ' if auto_on else ''}{engine}"
+            if country:
+                text += f" · {country}"
+        else:
+            text = f"●  انتخاب‌شده {'Auto · خودکار · ' if auto_on else ''}{engine}"
+            if country and not auto_on:
+                text += f" · {country}"
+            elif country and auto_on:
+                text = f"●  انتخاب‌شده Auto · خودکار · {country}"
+        label.setText(text)
+
 
     def _home_page(self):
         page, body = self._scroll_page()
@@ -3511,7 +3653,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         root.setAlignment(Qt.AlignTop)
         self.status_pill = StatusPill(self.language)
         self.wizard_restart_btn = None
-        self.home_header = self._page_header("کنترل اتصال", "Connection Center", f"{ltr_isolate('Xray')}، پروکسی ویندوز و فرگمنت {ltr_isolate('TLS')}", "Xray with Windows proxy and TLS fragmentation", self.status_pill); root.addWidget(self.home_header)
+        self.home_header = self._page_header("کنترل اتصال", "Connection Center", f"{ltr_isolate('Xray')}، پروکسی ویندوز و فرگمنت {ltr_isolate('TLS')}", "Xray with Windows proxy and TLS fragmentation", self.status_pill); root.addWidget(self.home_header); self.home_header.hide(); self.status_pill.hide()
         self._install_wizard_restart_button()
         # Android home hero, exact anatomy: centred premium power disc,
         # status 28sp SemiBold below it, hint, brand-blue connect button.
@@ -3526,6 +3668,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.hero_badge.setAlignment(Qt.AlignCenter | Qt.AlignVCenter)
         eyebrow.addStretch(1); eyebrow.addWidget(eyebrow_icon); eyebrow.addWidget(self.hero_badge); eyebrow.addStretch(1)
         hero_copy.addLayout(eyebrow)
+        eyebrow_icon.hide(); self.hero_badge.hide()
         hero_layout.addLayout(hero_copy)
         orb_shell = QFrame(); self.orb_shell = orb_shell; orb_shell.setObjectName("orbShell")
         orb_layout = QVBoxLayout(orb_shell); orb_layout.setContentsMargins(0, 2, 0, 0); orb_layout.setSpacing(0)
@@ -3534,12 +3677,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         orb_layout.addWidget(self.orb, 0, Qt.AlignCenter); orb_layout.addWidget(orb_caption)
         self.hero_card.orb = self.orb
         hero_layout.addWidget(orb_shell, 0, Qt.AlignCenter)
-        self.status = QLabel(f"{ltr_isolate('VPN')} خاموش است"); self.status.setObjectName("heroStatus"); self.status.setWordWrap(True)
+        self.status = QLabel("وصل نیست"); self.status.setObjectName("heroStatus"); self.status.setWordWrap(True)
         self.status.setAlignment(Qt.AlignCenter); hero_layout.addWidget(self.status)
-        self.connection_hint = QLabel("آماده اتصال"); self.connection_hint.setObjectName("heroHint"); self.connection_hint.setWordWrap(True)
+        self.connection_hint = QLabel("برای وصل شدن، دکمه رو بزن"); self.connection_hint.setObjectName("heroHint"); self.connection_hint.setWordWrap(True)
         self.connection_hint.setAlignment(Qt.AlignCenter); hero_layout.addWidget(self.connection_hint)
-        self.connect_button = GlowButton("اتصال"); self.connect_button.setObjectName("connectButton"); self.connect_button.setProperty("i18nFa", "اتصال"); self.connect_button.setProperty("i18nEn", "Connect"); self.connect_button.setProperty("state", "idle"); self.connect_button.setIcon(cyber_icon("power", "#FFFFFF", 20)); self.connect_button.setIconSize(QSize(20, 20)); self.connect_button.setFixedSize(260, 56); self.connect_button.setCursor(Qt.PointingHandCursor)
-        hero_layout.addWidget(self.connect_button, 0, Qt.AlignCenter)
+        # Stitch: «اتصال» lives inside the disc; the whole disc is the
+        # connect button (transparent overlay on the painted orb).
+        self.connect_button = GlowButton("اتصال", orb_shell); self.connect_button.setObjectName("connectButton"); self.connect_button.setProperty("i18nFa", "اتصال"); self.connect_button.setProperty("i18nEn", "Connect"); self.connect_button.setProperty("state", "idle"); self.connect_button.setCursor(Qt.PointingHandCursor); self.connect_button.setFlat(True)
+        self.selected_row = QLabel(); self.selected_row.setObjectName("selectedRow"); self.selected_row.setAlignment(Qt.AlignCenter); hero_layout.addWidget(self.selected_row)
         root.addWidget(hero)
 
         # Android-parity vertical engine rail (data-driven descriptors in
@@ -3553,15 +3698,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.engine_rail.shortcut_selected.connect(self._rail_shortcut_selected)
         self.engine_rail.pending_selected.connect(self._rail_pending_selected)
         self.engine_rail.set_selected(getattr(self, "engine_mode", ENGINE_XRAY))
-        self._compact_engine_grid()
-        root.addWidget(self.engine_rail)
+        # Rail is re-homed into the sidebar frame by _stitch_shell().
 
         self.country_card = QFrame(); self.country_card.setObjectName("countrySelectorCard"); self.country_card.setMinimumHeight(104)
         country_layout = QHBoxLayout(self.country_card); self.country_layout = country_layout; country_layout.setContentsMargins(16, 10, 16, 10); country_layout.setSpacing(12)
         country_icon = QLabel(); self.country_icon = country_icon; country_icon.setObjectName("countryIcon"); country_icon.setFixedSize(46, 46); country_icon.setAlignment(Qt.AlignCenter); country_icon.setPixmap(cyber_pixmap("globe", "#2196F3", 24)); country_layout.addWidget(country_icon, 0, Qt.AlignVCenter)
         country_copy = QVBoxLayout(); country_copy.setSpacing(3); country_copy.setAlignment(Qt.AlignVCenter)
         self.country_eyebrow = self._bind_text(QLabel(), "انتخاب هوشمند مسیر", "SMART ROUTE SELECTION"); self.country_eyebrow.setObjectName("countryEyebrow")
-        self.country_title = self._bind_text(QLabel(), "کشور خروجی", "Exit country"); self.country_title.setObjectName("countryTitle")
+        self.country_title = self._bind_text(QLabel(), "قفل کشور", "Country lock"); self.country_title.setObjectName("countryTitle")
         self.country_description = self._bind_text(QLabel(), "با انتخاب کشور، فقط کانفیگ‌های سالم همان کشور دوباره تست می‌شوند و بهترین مورد متصل می‌شود.", "Choose a country to retest its verified configs and connect the best route."); self.country_description.setObjectName("countryDescription"); self.country_description.setWordWrap(True)
         for label, height in zip((self.country_eyebrow, self.country_title, self.country_description), _layout.COUNTRY_TEXT_HEIGHTS):
             label.setFixedHeight(height)
@@ -3581,7 +3725,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
         from .pow_ui import PowExitSelector; self.pow_country_button = PowExitSelector(); self.pow_country_button.setAccessibleName("PoW exit country"); self.pow_country_button.clicked.connect(self._open_pow_country_picker); self.pow_country_button.setVisible(False)
         country_actions.addWidget(self.pow_country_button); country_layout.addWidget(self.country_actions_widget)
         self._refresh_country_selector()
-        root.addWidget(self.country_card)
+        self.country_eyebrow.hide(); self.country_description.hide()
+        self.route_source_tabs.hide(); self.country_count.hide()
+        # Stitch card anatomy: icon + «قفل کشور» title row, selector below
+        # at full card width (the PoW selector needs >=300px).
+        self.country_layout.setDirection(QBoxLayout.TopToBottom)
+        self.country_layout.setContentsMargins(16, 10, 16, 12)
+        self.country_layout.setSpacing(6)
+        self.country_icon.hide()
+        self.country_title.setFixedHeight(26)
+        self.country_actions_widget.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.pow_country_button.setMinimumWidth(0)
 
         self.network_metrics = SharedNetworkMetrics(self.tr, _animations_enabled)
         self.metric_cards = self.network_metrics.cards
@@ -3603,15 +3758,49 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.ip_button.clicked.connect(self.check_ip)
         from .ip_info import ClickableCard
         self._ip_click = ClickableCard(self.ip_card, self._open_ip_details)
-        root.addWidget(self.network_metrics)
+        # Metrics card is added below the action tiles (Stitch order).
 
         panels_row = QHBoxLayout(); panels_row.setSpacing(_layout.DASHBOARD_GAP)
         self.location_panel = LocationPanel(self)
         self.location_panel.set_provider(self._location_snapshot)
         self.latency_panel = LatencyPanel(self)
         self.latency_panel.set_ping_callback(self._probe_panel_latency)
-        panels_row.addWidget(self.location_panel, 5)
-        panels_row.addWidget(self.latency_panel, 3)
+        panels_row.addWidget(self.latency_panel, 1)
+        # Stitch two-card row: قفل کشور + لوکیشن من.
+        self.location_panel.tile_label.hide()
+        self.location_panel.coords_label.hide()
+        self.location_panel.engine_label.hide()
+        self.location_panel.layout().setContentsMargins(16, 10, 16, 10)
+        self.location_panel.layout().setSpacing(4)
+        self.location_panel.copy_button.setFixedHeight(28)
+        cards_row = QHBoxLayout(); cards_row.setSpacing(14)
+        cards_row.addWidget(self.country_card, 1)
+        cards_row.addWidget(self.location_panel, 1)
+        root.addLayout(cards_row)
+        wave = QLabel("•   •    •     •      •       •        •       •      •     •    •   •")
+        wave.setObjectName("waveDivider"); wave.setAlignment(Qt.AlignCenter)
+        wave.setLayoutDirection(Qt.LeftToRight); wave.setFixedHeight(30)
+        root.addWidget(wave)
+        # Stitch action tiles: کانفیگ‌ها/اسکن آی‌پی تمیز/تست سرعت/تنظیمات سریع.
+        tiles_row = QHBoxLayout(); tiles_row.setSpacing(14)
+        self.home_tiles = []
+        for icon_name, fa, en, page_index in (
+                ("file-cog", "کانفیگ‌ها", "Configs", 1),
+                ("search", "اسکن آی‌پی تمیز", "Clean IP Scan", 3),
+                ("gauge", "تست سرعت", "Speed Test", 6),
+                ("settings", "تنظیمات سریع", "Quick Settings", self.GLOBAL_SETTINGS_PAGE)):
+            tile = self._bind_text(QPushButton(), fa, en)
+            tile.setObjectName("homeTile")
+            tile.setCursor(Qt.PointingHandCursor)
+            tile.setFixedHeight(82)
+            tile.setIcon(QIcon(_raw_cyber_pixmap(icon_name, "#2196F3", 24)))
+            tile.setIconSize(QSize(24, 24))
+            tile.clicked.connect(
+                lambda _checked=False, i=page_index: self.show_page(i))
+            self.home_tiles.append(tile)
+            tiles_row.addWidget(tile, 1)
+        root.addLayout(tiles_row)
+        root.addWidget(self.network_metrics)
         root.addLayout(panels_row)
         self._panel_latency_busy = False
         self._panel_latency_generation = 0
@@ -3767,12 +3956,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.hero_layout.setContentsMargins(*(18, 12, 18, 14) if compact else (24, 18, 24, 20))
         self.hero_layout.setSpacing(4 if compact else 6)
         self.hero_copy_layout.setSpacing(3 if compact else 4)
-        # Android disc diameter: min(54% width, slot, 220dp).
-        disc = 176 if compact else 220
+        # Stitch disc: large centred power disc, label inside it.
+        disc = 188 if compact else 222
         self.orb.setFixedSize(disc, disc)
-        self.orb_shell.setMinimumWidth(disc)
-        self.orb_shell.setMaximumWidth(disc + 24)
-        self.connect_button.setFixedSize(232 if compact else 260, 56)
+        self.orb_shell.setFixedSize(disc, disc)
+        self.connect_button.setGeometry(0, 0, disc, disc)
+        self.connect_button.raise_()
         _restyle(self.hero_card)
 
     def _relayout_control_bar(self):
@@ -3861,17 +4050,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
         hint, caption = _layout.HERO_TEXT_HEIGHTS[language]
         self.connection_hint.setFixedHeight(hint)
         self.orb_caption.setFixedHeight(caption)
-        self.hero_card.setFixedHeight(404 if dense else 452)  # centred disc hero (Android)
+        self.hero_card.setFixedHeight(344 if dense else 376)  # Stitch disc hero
         self._layout_hero(dense or layout.hero < 250)
         self.country_card.setVisible(True)
-        self.country_card.setFixedHeight(layout.country)
+        self.country_card.setFixedHeight(112)
+        if hasattr(self, "location_panel"):
+            self.location_panel.setFixedHeight(112)
         self.country_card.setProperty("compact", dense)
-        self.country_layout.setContentsMargins(*(12, 7, 12, 7) if dense else (16, 10, 16, 10))
-        self.country_layout.setSpacing(9 if dense else 12)
-        self.country_icon.setFixedSize(*(40, 40) if dense else (46, 46))
-        self.country_actions_widget.setFixedWidth(340)
-        self.country_combo.setMinimumWidth(210 if dense else 280)
-        self.country_combo.setMaximumWidth(255 if dense else 340)
+        self.country_layout.setContentsMargins(16, 10, 16, 12)
+        self.country_layout.setSpacing(6)
+        self.country_icon.setFixedSize(36, 36)
+        self.country_combo.setMinimumWidth(0)
+        self.country_combo.setMaximumWidth(16777215)
         self.country_combo.setFixedHeight(38 if dense else 42)
         self.country_count.setMaximumHeight(38 if dense else 28)
         _restyle(self.country_card)
@@ -4790,6 +4980,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
         rail = getattr(self, "engine_rail", None)
         if rail is not None:
             rail.refresh_theme()
+        metrics = getattr(self, "network_metrics", None)
+        if metrics is not None:
+            metrics.set_engine(getattr(self, "engine_mode", ENGINE_XRAY))
+        self._refresh_top_brand()
+        try:
+            self._refresh_log_theme(force=True)
+        except Exception:
+            pass
         settings_page = getattr(self, "global_settings_page", None)
         if settings_page is not None:
             try:
@@ -5327,7 +5525,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
 
     def _nav_visible(self, icon: str) -> bool:
         engine = getattr(self, "engine_mode", ENGINE_XRAY)
-        if icon in ("home", "activity", "headphones", "shield", "settings"):
+        if icon in ("home", "activity", "headphones", "shield", "settings",
+                    "file-cog", "flask", "sparkles", "wrench"):
             return True
         if icon == "zap":
             return False
@@ -5339,9 +5538,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
 
     def _sync_engine_nav(self):
         for button in self.nav:
-            icon = button.property("iconName")
-            button.setVisible(self._nav_visible(icon))
-        self.sidebar_compact_spacer.setVisible(self.engine_mode == ENGINE_POW)
+            button.hide()
+        self.sidebar_compact_spacer.hide()
         self._sync_nav_selection(self.stack.currentIndex())
         try:
             self._fit_sidebar()
@@ -5352,10 +5550,26 @@ class MainWindow(LogsPageMixin, QMainWindow):
         if page_index == self.DIRECT_ROUTING_PAGE:
             page_index = self.GLOBAL_SETTINGS_PAGE
         for index, button in enumerate(self.nav):
-            active = index == page_index and not button.isHidden()
-            button.setChecked(active)
-            icon = self._nav_icon(button.property("iconName"))
-            button.setIcon(cyber_icon(icon, "#2196F3" if active else "#9fb4d8", _layout.NAV_ICON))
+            button.setChecked(index == page_index)
+        bottom = getattr(self, "bottom_nav_buttons", None)
+        if bottom:
+            # Engine sub-pages count as Settings; tools/SNI as Configs.
+            mapped = page_index
+            if page_index in (self.POW_SETTINGS_PAGE, self.DIRECT_SETTINGS_PAGE,
+                              self.XRAY_SETTINGS_PAGE, self.DIRECT_DNS_PAGE):
+                mapped = self.GLOBAL_SETTINGS_PAGE
+            elif page_index in (2, 3, 5, 6, 7):
+                mapped = 1
+            for index, button in bottom.items():
+                active = index == mapped
+                button.setChecked(active)
+                button.setIcon(QIcon(_raw_cyber_pixmap(
+                    button.property("iconName"),
+                    "#FFFFFF" if active else "#8CA3BF", 19)))
+        if getattr(self, "_stitch_shell_done", False):
+            # Engine rail card belongs to Home (Stitch); other pages are
+            # full width like the Stitch configs/logs/settings/support.
+            self.sidebar.setVisible(page_index == 0)
 
     def _pow_stack_index(self) -> int:
         for index, button in enumerate(self.nav):
@@ -6081,6 +6295,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
     # overlap. Nav rows shrink a little first, then the star card goes
     # compact (no sentence), then it is hidden.
     def _fit_sidebar(self):
+        if getattr(self, "_stitch_shell_done", False):
+            return
         sidebar = getattr(self, "sidebar", None)
         if sidebar is None or not hasattr(self, "rating_card"):
             return
@@ -12225,7 +12441,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
 
     def _set_connection_visual(self, state, *, direct_color_state=None):
         states = {
-            "disconnected": (f"{ltr_isolate('VPN')} خاموش است", "VPN is OFF", "اتصال امن فعال نیست", "Your connection is not active", "اتصال", "Connect", "play", "idle", True),
+            "disconnected": ("وصل نیست", "Not connected", "برای وصل شدن، دکمه رو بزن", "Tap the button to connect", "اتصال", "Connect", "power", "idle", True),
             "connecting": ("در حال اتصال…", "Connecting…", "در حال ایجاد مسیر امن…", "Establishing secure route…", "قطع اتصال", "Disconnect", "x-circle", "cancel", True),
             "connected": (f"{ltr_isolate('VPN')} متصل است", "VPN is ON", "تونل امن فعال است", "Secure tunnel is active", "قطع اتصال", "Disconnect", "power", "connected", True),
             "disconnecting": ("در حال قطع اتصال…", "Disconnecting…", "در حال بازگردانی پروکسی سیستم…", "Restoring system proxy…", "در حال قطع…", "Disconnecting…", "loader", "loading", False),
@@ -12252,7 +12468,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.connect_button.setProperty("directState", direct_color_state)
         self.status_pill.setProperty("directState", direct_color_state)
         icon_color = "#FFFFFF"
-        self.connect_button.setProperty("state", button_state); self.connect_button.setIcon(cyber_icon(icon_name, icon_color, 20)); _restyle(self.connect_button)
+        self.connect_button.setProperty("state", button_state); self.connect_button.setIcon(QIcon()); _restyle(self.connect_button)
+        self._refresh_selected_row()
         visual_state = "connecting" if state == "disconnecting" else state
         self.status_pill.set_state(visual_state)
         self.orb.set_state(visual_state, direct_color_state=direct_color_state)
@@ -13820,9 +14037,22 @@ class MainWindow(LogsPageMixin, QMainWindow):
     def _layout_sidebar_chrome(self):
         compact = self.width() < 1240
         dense_sidebar = self.height() < 790
-        self.sidebar.setFixedWidth(_layout.SIDEBAR_WIDTH[0 if compact else 1])
-        self.sidebar_layout.setContentsMargins(*_layout.SIDEBAR_MARGIN[0 if dense_sidebar else 1])
-        self.sidebar_layout.setSpacing(_layout.SIDEBAR_GAP)
+        if getattr(self, "_stitch_shell_done", False):
+            self.sidebar.setFixedWidth(254)
+            self.sidebar_layout.setContentsMargins(10, 12, 10, 12)
+            self.sidebar_layout.setSpacing(0)
+            # Rail rows shrink on short windows so all 8 engines stay
+            # visible (min window is 1024x640; Stitch frame is 1280x860).
+            rail = getattr(self, "engine_rail", None)
+            if rail is not None and rail.buttons:
+                available = self.height() - 58 - 66 - 140
+                row = max(42, min(66, available // 8 - 12))
+                for button in rail.buttons.values():
+                    button.setFixedHeight(row)
+        else:
+            self.sidebar.setFixedWidth(_layout.SIDEBAR_WIDTH[0 if compact else 1])
+            self.sidebar_layout.setContentsMargins(*_layout.SIDEBAR_MARGIN[0 if dense_sidebar else 1])
+            self.sidebar_layout.setSpacing(_layout.SIDEBAR_GAP)
         self.logo_root.setContentsMargins(*_layout.BRAND_MARGIN[0 if dense_sidebar else 1])
         self.logo_root.setSpacing(7 if dense_sidebar else 9)
         language = "en" if self.language == "en" else "fa"
@@ -14119,9 +14349,30 @@ QToolButton#helpDot { background: $chip; color: $accent; border: 1px solid $bord
 QToolButton#helpDot:hover, QToolButton#helpDot:focus { background: $selected; color: $text; border-color: $accent; }
 
 QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 28px; }
+/* Stitch 2.7.0 shell: top brand bar, bottom pill nav, home tiles. */
+QFrame#topBar { background: transparent; border: 0; }
+QLabel#topVersion { color: $muted; font-size: 12px; font-weight: 600; }
+QLabel#topBrand { font-size: 23px; font-weight: 800; }
+QLabel#topBrandCaption { color: $muted; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
+QFrame#topBrandUnderline { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 transparent,stop:0.25 rgba(33,150,243,0.95),stop:0.5 #FFFFFF,stop:0.75 rgba(33,150,243,0.95),stop:1 transparent); border: 0; border-radius: 1px; }
+QFrame#bottomNav { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 32px; }
+QPushButton#bottomNavButton { min-height: 0px; background: transparent; border: 1px solid transparent; border-radius: 26px; padding: 6px 18px; color: $muted; font-size: 14px; font-weight: 600; }
+QPushButton#bottomNavButton:hover { background: $chip; color: $text; }
+QPushButton#bottomNavButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2196F3,stop:1 rgba(33,150,243,0.82)); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.30); font-weight: 700; }
+QPushButton#homeTile { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 16px; color: $text; font-size: 15px; font-weight: 600; padding: 10px 6px; }
+QPushButton#homeTile:hover { border-color: $accent; background: $selected; }
+QLabel#waveDivider { color: rgba(33,150,243,0.55); font-size: 13px; }
+QLabel#selectedRow { color: $accent; font-size: 13px; font-weight: 600; }
+QFrame#heroCard { background: transparent; border: 0; }
+QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 20px; }
+QFrame#engineRailCard { background: transparent; border: 0; border-radius: 20px; }
+QFrame#pageHeader, QFrame#countrySelectorCard, QFrame#locationPanel, QFrame#latencyPanel, QFrame#quickControls { border-radius: 20px; }
+QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError { font-size: 30px; font-weight: 700; }
+QLabel#heroHint { font-size: 13.5px; }
+
 QFrame#sidebar[rtl="true"] { border: 1px solid $border; border-radius: 28px; }
 QLabel#version { color: $muted; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
-QPushButton#navButton { min-height: 0px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 8px 29px 8px 16px; color: $muted; font-size: 14px; font-weight: 600; }
+QPushButton#navButton { min-height: 0px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 14px; padding: 8px 29px 8px 16px; color: $muted; font-size: 14px; font-weight: 600; }
 QPushButton#navButton[rtl="true"] { text-align: left; padding: 8px 16px 8px 29px; }
 QPushButton#navButton:hover { background: $chip; border-color: $border; color: $text; }
 QPushButton#navButton:focus { border-color: $borderstrong; }
@@ -14129,7 +14380,7 @@ QPushButton#navButton:pressed { background: rgba(33,150,243,0.24); }
 QPushButton#navButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 $accent,stop:1 rgba(33,150,243,0.82)); color: #ffffff; border: 1px solid rgba(255,255,255,0.30); font-weight: 700; }
 QPushButton#navButton[rtl="true"]:checked { border: 1px solid rgba(255,255,255,0.30); }
 QFrame#sidebarFooter { background: $card; border: 1px solid $border; border-radius: 20px; }
-QPushButton#footerAction { min-height: 0px; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 6px 11px; color: $muted; text-align: left; font-weight: 600; }
+QPushButton#footerAction { min-height: 0px; background: transparent; border: 1px solid transparent; border-radius: 14px; padding: 6px 11px; color: $muted; text-align: left; font-weight: 600; }
 QPushButton#footerAction[rtl="true"] { text-align: right; }
 QPushButton#footerAction[rtl="false"] { text-align: left; }
 QPushButton#footerAction:hover { background: $chip; border-color: $border; color: $text; }
@@ -14144,7 +14395,7 @@ QLabel#pageHeaderIcon { background: rgba(33,150,243,0.11); border: 1px solid rgb
 QLabel#pageEyebrow { color: $accent; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
 QLabel#pageTitle { font-size: 24px; font-weight: 600; color: $text; }
 QLabel#pageSubtitle { color: $muted; font-size: 14px; font-weight: 400; }
-QLabel#summaryPill { min-height: 24px; min-width: 92px; padding: 6px 12px; color: $text; background: rgba(33,150,243,0.16); border: 1px solid rgba(33,150,243,0.45); border-radius: 999px; font-size: 11px; font-weight: 600; }
+QLabel#summaryPill { min-height: 24px; min-width: 92px; padding: 6px 12px; color: $text; background: rgba(33,150,243,0.16); border: 1px solid rgba(33,150,243,0.45); border-radius: 14px; font-size: 11px; font-weight: 600; }
 QLabel#summaryPill[level="error"] { color: $danger; border-color: $danger; }
 QLabel#summaryPill[level="warning"] { color: $warning; border-color: $warning; }
 
@@ -14170,8 +14421,8 @@ QLabel#extraEngineDesc, QLabel#extraEngineStatus { color: $muted; font-size: 12p
 QFrame#locationPanel, QFrame#latencyPanel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface,stop:1 $background); border: 1px solid $border; border-radius: 28px; }
 QFrame#locationPanel[state="verified"] { border: 1px solid $success; }
 QLabel#locationTitle, QLabel#latencyTitle { color: $text; font-size: 15px; font-weight: 700; }
-QLabel#locationProtectedPill { background: $selected; color: $success; border: 1px solid $success; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
-QLabel#locationLatencyPill { background: $chip; color: $text; border: 1px solid $border; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#locationProtectedPill { background: $selected; color: $success; border: 1px solid $success; border-radius: 14px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#locationLatencyPill { background: $chip; color: $text; border: 1px solid $border; border-radius: 14px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 QLabel#locationLatencyPill[quality="excellent"] { color: $success; border-color: $success; }
 QLabel#locationLatencyPill[quality="good"] { color: $warning; border-color: $warning; }
 QLabel#locationLatencyPill[quality="poor"] { color: $danger; border-color: $danger; }
@@ -14179,25 +14430,25 @@ QLabel#locationTile { background: $well; border: 1px solid $border; border-radiu
 QLabel#locationPlace { color: $text; font-size: 14px; font-weight: 650; }
 QLabel#locationCoords, QLabel#locationEngine { color: $muted; font-size: 12px; }
 QLabel#locationIp { color: $text; font-size: 13px; font-weight: 600; }
-QPushButton#locationCopyButton, QPushButton#latencyPingButton { background: $chip; border: 1px solid $border; border-radius: 999px; padding: 4px 12px; color: $text; font-weight: 650; }
+QPushButton#locationCopyButton, QPushButton#latencyPingButton { background: $chip; border: 1px solid $border; border-radius: 14px; padding: 4px 12px; color: $text; font-weight: 650; }
 QPushButton#locationCopyButton:hover, QPushButton#latencyPingButton:hover { border-color: $accent; }
-QPushButton#locationRefreshButton { background: $chip; border: 1px solid $border; border-radius: 999px; padding: 0; }
+QPushButton#locationRefreshButton { background: $chip; border: 1px solid $border; border-radius: 14px; padding: 0; }
 QPushButton#locationRefreshButton:hover { border-color: $accent; }
 QLabel#latencyValue { color: $text; font-size: 30px; font-weight: 700; }
 QLabel#latencyValue[quality="excellent"] { color: $success; }
 QLabel#latencyValue[quality="good"] { color: $warning; }
 QLabel#latencyValue[quality="poor"] { color: $danger; }
-QLabel#latencyQualityPill { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#latencyQualityPill { border-radius: 14px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 QLabel#latencyQualityPill[quality="excellent"] { background: $selected; color: $success; border: 1px solid $success; }
 QLabel#latencyQualityPill[quality="good"] { background: $chip; color: $warning; border: 1px solid $warning; }
 QLabel#latencyQualityPill[quality="poor"] { background: $chip; color: $danger; border: 1px solid $danger; }
 QLabel#latencyStat { color: $muted; font-size: 12px; font-weight: 600; }
 
-QPushButton#logFilterChip { background: $chip; border: 1px solid $border; border-radius: 999px; padding: 5px 14px; color: $muted; font-weight: 600; }
+QPushButton#logFilterChip { background: $chip; border: 1px solid $border; border-radius: 19px; padding: 5px 14px; color: $muted; font-weight: 600; }
 QPushButton#logFilterChip:hover { border-color: $accent; color: $text; }
 QPushButton#logFilterChip:checked { background: rgba(33,150,243,0.18); border-color: $accent; color: $text; }
 QPushButton#logFilterChip:focus { border-color: $accent; }
-QFrame#statusPill { background: rgba(33,150,243,0.16); border: 1px solid rgba(33,150,243,0.45); border-radius: 999px; }
+QFrame#statusPill { background: rgba(33,150,243,0.16); border: 1px solid rgba(33,150,243,0.45); border-radius: 14px; }
 QFrame#statusPill[state="connected"] { border-color: $success; background: rgba(34,197,94,0.16); }
 QFrame#statusPill[state="connecting"] { border-color: $warning; background: rgba(245,158,11,0.16); }
 QFrame#statusPill[state="error"] { border-color: $danger; background: rgba(255,51,68,0.16); }
@@ -14219,7 +14470,7 @@ QLabel#countryIcon { background: rgba(33,150,243,0.11); border: 1px solid rgba(3
 QLabel#countryEyebrow { color: $accent; font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
 QLabel#countryTitle { color: $text; font-size: 18px; font-weight: 500; }
 QLabel#countryDescription { color: $muted; font-size: 12px; }
-QLabel#countryCount { color: $accent; background: rgba(33,150,243,0.14); border: 1px solid rgba(33,150,243,0.40); border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 700; }
+QLabel#countryCount { color: $accent; background: rgba(33,150,243,0.14); border: 1px solid rgba(33,150,243,0.40); border-radius: 14px; padding: 4px 9px; font-size: 10px; font-weight: 700; }
 QComboBox#countryCombo { background: rgba(5,16,28,0.38); border: 1px solid rgba(255,255,255,0.13); border-radius: 12px; padding: 7px 15px; color: $text; font-size: 14px; font-weight: 500; }
 QLabel#originalConfigsLabel { background: rgba(5,16,28,0.38); border: 1px solid rgba(255,255,255,0.13); border-radius: 12px; padding: 7px 15px; color: $text; font-size: 14px; font-weight: 500; }
 QComboBox#countryCombo:hover, QComboBox#countryCombo:focus { border-color: rgba(33,150,243,0.85); }
@@ -14270,7 +14521,7 @@ QFrame#activityBar[state="error"] { border-color: rgba(255,92,124,0.52); }
 QLabel#activityTitle { color: #61dce9; font-size: 9px; font-weight: 900; letter-spacing: 1.5px; }
 QLabel#activityMessage { color: #d9e7f5; font-size: 12px; font-weight: 600; }
 
-QPushButton { min-height: 38px; background: rgba(30,41,71,0.70); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 8px 14px; color: #eaf4ff; font-weight: 700; }
+QPushButton { min-height: 38px; background: rgba(30,41,71,0.70); border: 1px solid rgba(255,255,255,0.16); border-radius: 14px; padding: 8px 14px; color: #eaf4ff; font-weight: 700; }
 QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(36,62,108,0.96),stop:1 rgba(24,48,88,0.96)); border-color: rgba(99,176,255,0.72); color: #ffffff; }
 QPushButton:focus { border: 1px solid $accent; }
 QPushButton:pressed { background: rgba(10,91,101,0.92); padding-top: 9px; padding-bottom: 7px; }
@@ -14324,7 +14575,7 @@ QFrame#makerResultsPanel { background: rgba(5,18,37,0.94); border: 1px solid rgb
 QFrame#makerResultToolbar { background: rgba(10,29,54,0.96); border: 0; border-bottom: 1px solid rgba(54,211,255,0.19); border-top-left-radius: 16px; border-top-right-radius: 16px; }
 QFrame#makerActionBar { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,38,58,0.93),stop:1 rgba(18,25,65,0.92)); border: 1px solid rgba(54,211,255,0.27); border-radius: 15px; }
 QLabel#makerStepTitle { color: #b9fff8; font-size: 12px; font-weight: 850; padding: 0 2px; }
-QLabel#makerChip { border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 800; background: rgba(120,160,200,0.10); border: 1px solid rgba(120,160,200,0.22); color: #afc5dc; }
+QLabel#makerChip { border-radius: 14px; padding: 3px 9px; font-size: 11px; font-weight: 800; background: rgba(120,160,200,0.10); border: 1px solid rgba(120,160,200,0.22); color: #afc5dc; }
 QLabel#makerChip[tone="ok"] { color: #45f3b4; background: rgba(69,243,180,0.10); border-color: rgba(69,243,180,0.35); }
 QLabel#makerChip[tone="bad"] { color: #ff8798; background: rgba(255,135,152,0.09); border-color: rgba(255,135,152,0.32); }
 QLabel#makerChip[tone="ech"] { color: #c4b5fd; background: rgba(196,181,253,0.11); border-color: rgba(196,181,253,0.38); }
@@ -14396,7 +14647,7 @@ QFrame#makerProgress { background: transparent; border: 0; }
 #sniMakerPage QLabel#makerFooterSummary { color: #7be8db; font-size: 11px; font-weight: 500; }
 QFrame#makerFooter QPushButton#quietButton { background: transparent; border-color: transparent; color: #76e8ed; }
 QFrame#makerFooter QPushButton#quietButton:hover { background: #143548; border-color: #285466; }
-QTabBar::tab { background: rgba(9,27,51,0.82); padding: 10px 23px; border: 1px solid transparent; border-radius: 999px; margin: 4px; color: $muted; font-weight: 650; }
+QTabBar::tab { background: rgba(9,27,51,0.82); padding: 10px 23px; border: 1px solid transparent; border-radius: 14px; margin: 4px; color: $muted; font-weight: 650; }
 QTabBar::tab:hover { background: rgba(18,53,80,0.82); color: $text; }
 QTabBar::tab:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(9,90,94,0.8),stop:1 rgba(13,52,76,0.82)); border-color: rgba(35,245,224,0.42); color: #bcfff8; font-weight: 850; }
 QTabBar::tab:focus { border-color: $accent; }
@@ -14489,7 +14740,7 @@ QLabel#scanStatus[state="warning"] { color: $warning; }
 QLabel#scanPercent { color: $accent; font-size: 15px; font-weight: 900; }
 QLabel#scanDomain { color: #829bb5; font-family: "JetBrains Mono", "Vazirmatn UI FD", "Consolas"; font-size: 11px; }
 QHeaderView::section { background: #0c203b; border: 0; border-bottom: 1px solid rgba(54,211,255,0.28); padding: 11px 10px; font-size: 11px; font-weight: 850; color: #a7eef4; }
-QLabel#statusBadge { border-radius: 999px; padding: 3px 8px; font-size: 10px; font-weight: 850; }
+QLabel#statusBadge { border-radius: 14px; padding: 3px 8px; font-size: 10px; font-weight: 850; }
 QLabel#statusBadge[kind="success"] { color: #8ff8bc; background: rgba(8,59,43,0.8); border: 1px solid rgba(35,245,166,0.32); }
 QLabel#statusBadge[kind="warning"] { color: #ffe09b; background: rgba(65,45,12,0.78); border: 1px solid rgba(255,209,102,0.35); }
 QLabel#statusBadge[kind="danger"] { color: #ffadbc; background: rgba(66,17,37,0.78); border: 1px solid rgba(255,92,124,0.38); }
@@ -14593,7 +14844,7 @@ QLabel#toolStatus { padding: 4px 8px; border-radius: 8px; color: #ffbdca; backgr
 QLabel#toolStatus[available="true"] { color: #8ff8bc; background: rgba(8,58,42,0.72); border-color: rgba(35,245,166,0.3); }
 QLabel#toolTitle, QLabel#supportTitle, QLabel#helpTitle { color: #f7fcff; font-size: 18px; font-weight: 880; }
 QLabel#toolDescription, QLabel#supportDescription, QLabel#helpText { color: #b4c7dc; font-size: 13px; font-weight: 500; }
-QLabel#versionChip { color: #9ffdf5; background: rgba(8,69,78,0.56); border: 1px solid rgba(72,236,225,0.28); border-radius: 999px; padding: 0px 6px; font-size: 10px; font-weight: 800; }
+QLabel#versionChip { color: #9ffdf5; background: rgba(8,69,78,0.56); border: 1px solid rgba(72,236,225,0.28); border-radius: 14px; padding: 0px 6px; font-size: 10px; font-weight: 800; }
 QPushButton#powExitSelector { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(12,40,70,0.98),stop:1 rgba(7,24,48,0.98)); border: 1px solid rgba(54,211,255,0.30); border-radius: 16px; padding: 0; text-align: left; }
 QPushButton#powExitSelector:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(15,56,88,0.99),stop:1 rgba(9,34,62,0.99)); border-color: rgba(103,255,240,0.75); }
 QPushButton#powExitSelector:pressed { background: rgba(6,22,42,0.99); border-color: #67fff0; }
@@ -14633,7 +14884,7 @@ QListWidget#powCountryList { background: #091c35; border: 1px solid rgba(54,211,
 QListWidget#powCountryList::item { padding: 4px 10px; margin: 1px; border-radius: 8px; }
 QListWidget#powCountryList::item:hover { background: rgba(22,83,102,0.86); }
 QListWidget#powCountryList::item:selected { background: rgba(14,105,111,0.92); color: #ffffff; }
-QLabel#powPickerCount { color: #9ffdf5; background: rgba(8,69,78,0.56); border: 1px solid rgba(72,236,225,0.25); border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 800; }
+QLabel#powPickerCount { color: #9ffdf5; background: rgba(8,69,78,0.56); border: 1px solid rgba(72,236,225,0.25); border-radius: 14px; padding: 2px 8px; font-size: 10px; font-weight: 800; }
 QFrame#supportHero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(8,42,62,0.92),stop:0.7 rgba(8,27,55,0.94),stop:1 rgba(32,18,75,0.82)); border: 1px solid rgba(54,211,255,0.32); border-radius: 21px; }
 QFrame#updateCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(19,30,60,0.68),stop:1 rgba(15,26,55,0.64)); border: 1px solid rgba(255,255,255,0.14); border-radius: 24px; }
 QFrame#updateCard[state="checking"] { border-color: rgba(44,199,255,0.56); }
@@ -14846,29 +15097,53 @@ def combined_app_style(language: str) -> str:
         # green connected, red error. Higher specificity than the
         # engine-scoped rules, appended last.
         connected = _theme.orbital_state_color("connected")
+        palette = _theme.aurora_palette()
         cached += f"""
-QMainWindow QPushButton#connectButton[directState][state="idle"],
-QMainWindow QPushButton#connectButton[state="idle"] {{
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42A5F5,stop:0.55 #2196F3,stop:1 #1565C0);
-    border: 1px solid rgba(255,255,255,0.30); color: #FFFFFF; }}
-QMainWindow QPushButton#connectButton[directState][state="idle"]:hover,
-QMainWindow QPushButton#connectButton[state="idle"]:hover {{
-    background: #42A5F5; border-color: rgba(255,255,255,0.30); color: #FFFFFF; }}
-QMainWindow QPushButton#connectButton[directState][state="cancel"],
-QMainWindow QPushButton#connectButton[state="cancel"] {{
-    background: #F59E0B; border-color: #F59E0B; color: #FFFFFF; }}
-QMainWindow QPushButton#connectButton[directState][state="connected"],
-QMainWindow QPushButton#connectButton[state="connected"] {{
-    background: {connected}; border-color: {connected}; color: #FFFFFF; }}
-QMainWindow QPushButton#connectButton[directState][state="loading"]:disabled,
-QMainWindow QPushButton#connectButton[state="loading"]:disabled {{
-    background: #1565C0; border-color: #1565C0; color: #FFFFFF; }}
-QMainWindow QPushButton#connectButton[directState][state="error"],
-QMainWindow QPushButton#connectButton[state="error"] {{
-    background: #FF3344; border-color: #FF3344; color: #FFFFFF; }}
-QMainWindow QFrame#statusPill[directState] QLabel#statusPillText {{ color: {_theme.aurora_palette()["text"]}; }}
-QMainWindow QFrame#heroCard {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {_theme.aurora_palette()["surface"]},stop:1 {_theme.aurora_palette()["background"]}); border: 1px solid {_theme.aurora_palette()["border"]}; border-radius: 28px; }}
-QMainWindow QFrame#orbShell {{ background: transparent; border: 0; }}
+QMainWindow[engine] QPushButton#connectButton, QMainWindow[engine] QPushButton#connectButton[state],
+QMainWindow[engine] QPushButton#connectButton[directState][state] {{
+    background: transparent; border: 0; border-radius: 110px;
+    color: {palette["text"]}; font-size: 17px; font-weight: 700;
+    padding-top: 86px; }}
+QMainWindow[engine] QPushButton#connectButton:hover {{ background: rgba(33,150,243,0.08); }}
+QMainWindow[engine] QPushButton#connectButton[state="connected"] {{ color: {connected}; }}
+QMainWindow[engine] QPushButton#connectButton[state="cancel"] {{ color: #F59E0B; }}
+QMainWindow[engine] QPushButton#connectButton[state="error"] {{ color: #FF3344; }}
+QMainWindow[engine] QPushButton#connectButton:disabled {{ background: transparent; color: {palette["muted"]}; }}
+QMainWindow[engine] QFrame#statusPill[directState] QLabel#statusPillText {{ color: {palette["text"]}; }}
+QMainWindow[engine] QFrame#heroCard {{ background: transparent; border: 0; }}
+QMainWindow[engine] QFrame#orbShell {{ background: transparent; border: 0; }}
+QMainWindow[engine] QFrame#sidebar {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {palette["surface"]},stop:1 {palette["background"]}); border: 1px solid {palette["border"]}; border-radius: 20px; }}
+QMainWindow[engine] QFrame#engineRailCard {{ background: transparent; border: 0; }}
+QMainWindow[engine] QFrame#bottomNav {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {palette["surface"]},stop:1 {palette["background"]}); border: 1px solid {palette["border"]}; border-radius: 32px; }}
+QMainWindow[engine] QPushButton#bottomNavButton {{ background: transparent; border: 1px solid transparent; border-radius: 26px; padding: 6px 18px; min-height: 0px; color: {palette["muted"]}; }}
+QMainWindow[engine] QPushButton#bottomNavButton:hover {{ background: rgba(33,150,243,0.12); color: {palette["text"]}; }}
+QMainWindow[engine] QPushButton#bottomNavButton:checked {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2196F3,stop:1 rgba(33,150,243,0.82)); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.30); border-radius: 26px; }}
+QMainWindow[engine] QPushButton#homeTile {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {palette["surface"]},stop:1 {palette["background"]}); border: 1px solid {palette["border"]}; border-radius: 16px; color: {palette["text"]}; }}
+QMainWindow[engine] QPushButton#homeTile:hover {{ border-color: #2196F3; }}
+QMainWindow[engine] QPushButton#navButton:checked {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2196F3,stop:1 rgba(33,150,243,0.82)); color: #FFFFFF; }}
+QMainWindow[engine] QLabel#heroStatus {{ color: #2196F3; }}
+QMainWindow[engine] QLabel#heroStatusOn {{ color: {connected}; }}
+QMainWindow[engine] QLabel#heroStatusError {{ color: #FF3344; }}
+QMainWindow[engine] QLabel#selectedRow {{ color: #2196F3; }}
+QMainWindow[engine] QLabel#topVersion, QMainWindow[engine] QLabel#topBrandCaption {{ color: {palette["muted"]}; }}
+QMainWindow[engine] QLabel#pageEyebrow, QMainWindow[engine] QLabel#heroBadge,
+QMainWindow[engine] QLabel#countryEyebrow, QMainWindow[engine] QLabel#sectionEyebrow {{ color: #2196F3; }}
+QMainWindow[engine] QPushButton#primaryAction, QMainWindow[engine] QPushButton#primaryButton,
+QMainWindow[engine] QPushButton#scanPrimaryButton, QMainWindow[engine] QPushButton#modalPrimary {{
+    background: #2196F3; border: 1px solid #2196F3; border-radius: 14px; color: #FFFFFF; }}
+QMainWindow[engine] QPushButton#primaryAction:hover, QMainWindow[engine] QPushButton#primaryButton:hover {{ background: #42A5F5; }}
+QMainWindow[engine] QPushButton#logFilterChip {{ background: {palette["surface"]}; border: 1px solid {palette["border"]};
+    border-radius: 17px; padding: 6px 16px; min-height: 0px; color: {palette["muted"]}; font-weight: 600; }}
+QMainWindow[engine] QPushButton#logFilterChip:hover {{ border-color: #2196F3; color: {palette["text"]}; }}
+QMainWindow[engine] QPushButton#logFilterChip:checked {{ background: #2196F3; border-color: #2196F3; color: #FFFFFF; }}
+QMainWindow[engine] QLabel#summaryPill {{ border-radius: 17px; padding: 6px 14px; min-height: 0px; }}
+QMainWindow[engine] QFrame#terminalCard {{ border-radius: 20px; }}
+QMainWindow[engine] QToolButton#logToolButton, QMainWindow[engine] QToolButton#logToolButtonDanger {{
+    background: {palette["surface"]}; border: 1px solid {palette["border"]}; border-radius: 19px;
+    padding: 7px 16px; color: {palette["text"]}; font-weight: 600; }}
+QMainWindow[engine] QToolButton#logToolButton:hover {{ border-color: #2196F3; }}
+QMainWindow[engine] QToolButton#logToolButton[logAction="copy"] {{ background: #2196F3; border-color: #2196F3; color: #FFFFFF; }}
+QMainWindow[engine] QToolButton#logToolButtonDanger {{ background: rgba(255,51,68,0.14); border-color: rgba(255,51,68,0.45); color: #FF3344; }}
 """
         _COMBINED_STYLE_CACHE[key] = cached
     return cached

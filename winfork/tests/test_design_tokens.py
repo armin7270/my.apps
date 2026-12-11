@@ -11,7 +11,7 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.6.0"
+    assert __version__ == "2.7.0"
 
 
 def test_dark_tokens_exact():
@@ -28,7 +28,7 @@ def test_light_tokens_exact():
     assert light["background"] == "#F6F8FB" and light["surface"] == "#FFFFFF"
     assert light["accent"] == "#2196F3" and light["success"] == "#16A34A"
     assert light["warning"] == "#F59E0B" and light["danger"] == "#FF3344"
-    assert light["text"] == "#0E1A2B" and light["muted"] == "#5B718C"
+    assert light["text"] == "#0E1A2B" and light["muted"] == "#575F6A"
     assert light["border"] == "rgba(14,26,43,0.08)"
 
 

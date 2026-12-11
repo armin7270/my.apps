@@ -41,13 +41,14 @@ def window(app, tmp_path_factory):
 
 
 def sidebar_overlaps(win):
-    """List of problems: overlapping or out-of-bounds sidebar blocks."""
+    """List of problems: overlapping or out-of-bounds rail-card blocks.
+
+    Stitch 2.7.0: the sidebar frame is the Home engine rail card; the
+    legacy logo/nav/rating/footer widgets stay hidden inside it.
+    """
     side = win.sidebar
-    blocks = [("logo", win.logo_card)]
-    blocks += [(b.text(), b) for b in win.nav if b.isVisible()]
-    if win.rating_card.isVisible():
-        blocks.append(("rating", win.rating_card))
-    blocks.append(("footer", win.sidebar_footer))
+    blocks = [(key, button) for key, button in win.engine_rail.buttons.items()
+              if button.isVisible()]
     rects = sorted(((name, w.geometry()) for name, w in blocks), key=lambda pair: pair[1].top())
     problems = []
     if side.layout().minimumSize().height() > side.height():
@@ -58,11 +59,6 @@ def sidebar_overlaps(win):
     for name, rect in rects:
         if rect.top() < 0 or rect.bottom() > side.height():
             problems.append(f"{name} outside sidebar ({rect.top()}..{rect.bottom()} of {side.height()})")
-    if win.rating_card.isVisible():
-        inner = win.rating_card
-        for child in (win.rating_title, win.rating_button):
-            if child.geometry().bottom() > inner.height():
-                problems.append("star card content clipped")
     return problems
 
 
@@ -82,31 +78,28 @@ def test_sidebar_never_overlaps(window, engine, language, size):
     assert window.sidebar.minimumSizeHint().height() <= window.sidebar.height()
     sidebar, content = window.sidebar.geometry(), window.content_shell.geometry()
     if language == "en":
-        assert sidebar.left() == 0 and sidebar.right() + 1 == content.left()
+        assert sidebar.left() < content.left()
+        assert content.left() - sidebar.right() >= 1
     else:
-        assert content.left() == 0 and content.right() + 1 == sidebar.left()
+        assert content.left() < sidebar.left()
+        assert sidebar.left() - content.right() >= 1
     assert sidebar_overlaps(window) == []
-    if engine == ENGINE_XRAY:
-        rows = sorted(
-            (button for button in window.nav if button.isVisible()),
-            key=lambda button: button.y(),
-        )
-        assert [row.property("iconName") for row in rows] == [
-            "home", "file-cog", "sparkles", "flask", "activity", "shield", "wrench",
-            "settings", "xray-settings", "headphones",
-        ]
-        assert all(row.size() == rows[0].size() and row.iconSize() == rows[0].iconSize() for row in rows)
-        assert len({bottom.y() - top.y() for top, bottom in zip(rows, rows[1:])}) == 1
-        assert all(row.menu() is None for row in rows)
+    # Stitch shell: vertical engine rail + bottom pill nav on every page.
+    rows = sorted(window.engine_rail.buttons.values(), key=lambda b: b.y())
+    assert [row.property("engine") for row in rows] == [
+        "auto", "pow", "tor", "xray", "direct", "geph", "panel", "ssh",
+    ]
+    assert set(window.bottom_nav_buttons) == {0, 1, 4, 8, window.GLOBAL_SETTINGS_PAGE}
+    assert window.bottom_nav.isVisible()
 
 
-def test_star_card_shows_when_there_is_room(window):
+def test_rail_card_and_bottom_nav_at_small_size(window):
     window.language = "en"; window._apply_language()
     window.engine_buttons[ENGINE_POW].click()
     window.resize(1920, 1040); window.show()
     for _ in range(5):
         QApplication.processEvents()
-    assert window.rating_card.isVisible() and window.rating_text.isVisible()
+    assert window.sidebar.isVisible() and window.bottom_nav.isVisible()
     window.resize(1080, 700)
     for _ in range(5):
         QApplication.processEvents()

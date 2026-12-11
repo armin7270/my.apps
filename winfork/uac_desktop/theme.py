@@ -187,7 +187,7 @@ ORBITAL_LIGHT = {
     "accent": "#2196F3", "accent2": "#22D3EE",
     "accent_violet": "#2196F3", "accent_cyan": "#22D3EE", "purple": "#2196F3",
     "success": "#16A34A", "warning": "#F59E0B", "danger": "#FF3344",
-    "muted": "#5B718C", "text": "#0E1A2B", "secondary": "#5B718C",
+    "muted": "#575F6A", "text": "#0E1A2B", "secondary": "#575F6A",
     "sidebar": "#FFFFFF", "card": "#FFFFFF",
     "card_raised": "#FFFFFF", "well": "#F6F8FB",
     "chip": "rgba(255,255,255,0.60)", "selected": "rgba(33,150,243,0.14)",
@@ -274,6 +274,12 @@ for _rail_engine in ("panel", "ssh", "geph", "tor", "auto"):
     IP_DETAILS_PALETTES[_rail_engine] = dict(IP_DETAILS_PALETTES["xray"],
                                              accent=ENGINE_ACCENTS[_rail_engine])
 del _rail_engine, _base
+
+#: Light-mode metrics skin (Stitch light tokens, every engine).
+NETWORK_METRICS_LIGHT = (
+    "#FFFFFF", "#FFFFFF", "#F6F8FB", "rgba(14,26,43,0.08)",
+    "rgba(33,150,243,0.11)", "#2196F3", "#0E1A2B", "#575F6A",
+)
 
 APP_ROUTING_PALETTES = {
     "xray": {
