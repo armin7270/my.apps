@@ -102,7 +102,8 @@ async function updatePanel(request: Request, env: Env): Promise<Response> {
         const denied = await requireOwner(request, env);
         if (denied) return denied;
 
-        const { deployType } = getGlobals();
+        const { deployType, apiToken } = getGlobals();
+        if (!apiToken) throw new Error('Panel update is done by redeploying from GitHub/dashboard in this install mode.');
         const script = await buildScript(true);
         if (deployType === 'pages') {
             await deployPages(script);
@@ -129,7 +130,8 @@ async function deletePanel(request: Request, env: Env): Promise<Response> {
         const denied = await requireOwner(request, env);
         if (denied) return denied;
 
-        const { deployType } = getGlobals();
+        const { deployType, apiToken } = getGlobals();
+        if (!apiToken) throw new Error('Delete this Worker from the Cloudflare dashboard in this install mode.');
         if (deployType === 'pages') {
             await deletePagesProject();
         } else {
@@ -206,7 +208,7 @@ async function updatePanelSettings(request: Request, env: Env): Promise<Response
 
         await Promise.all([
             updateDataset(env, newSettings),
-            updateMainSettings(newSettings)
+            updateMainSettings(newSettings, env)
         ]);
 
         const { securePath } = getGlobals();
@@ -235,7 +237,7 @@ async function resetPanelSettings(request: Request, env: Env): Promise<Response>
 
         const [kvSettings, mainSettings] = await Promise.all([
             updateDataset(env),
-            updateMainSettings(null)
+            updateMainSettings(null, env)
         ]);
 
         return respond(true, HttpStatus.OK, '', { ...kvSettings, ...mainSettings });
