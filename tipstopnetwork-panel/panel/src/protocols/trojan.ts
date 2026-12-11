@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { getGlobals } from '@settings';
 import { handleTCPOutBound, makeReadableWebSocketStream, safeCloseTcpSocket } from '@protocols/common';
+import { addUserUsage, findUsableUserByTrojanHash, PanelUser } from '@users';
 
-export async function TrOverWSHandler(request: Request): Promise<Response> {
+export async function TrOverWSHandler(request: Request, env: Env): Promise<Response> {
     const webSocketPair = new WebSocketPair();
     const [client, webSocket] = Object.values(webSocketPair);
     webSocket.accept();
@@ -19,10 +20,13 @@ export async function TrOverWSHandler(request: Request): Promise<Response> {
     const readableWebSocketStream = makeReadableWebSocketStream(webSocket, earlyDataHeader, log);
 
     let remoteSocketWapper: { value: any } = { value: null };
+    let panelUser: PanelUser | null = null;
+    const countBytes = (bytes: number) => { if (panelUser) addUserUsage(env, panelUser.id, bytes); };
     let udpStreamWrite: any = null;
 
     const writableStream = new WritableStream({
         async write(chunk, _controller) {
+            countBytes(chunk.byteLength ?? 0);
             if (udpStreamWrite) {
                 return udpStreamWrite(chunk);
             }
@@ -40,6 +44,7 @@ export async function TrOverWSHandler(request: Request): Promise<Response> {
                 portRemote = 443,
                 addressRemote = '',
                 rawClientData,
+                passwordHash = '',
             } = parseTrHeader(chunk);
 
             address = addressRemote;
@@ -49,6 +54,13 @@ export async function TrOverWSHandler(request: Request): Promise<Response> {
                 throw new Error(message);
             }
 
+            const { trPass } = getGlobals();
+            if (passwordHash !== createHash('sha224').update(trPass).digest('hex')) {
+                panelUser = await findUsableUserByTrojanHash(env, passwordHash);
+                if (!panelUser) throw new Error('invalid password');
+                countBytes(chunk.byteLength ?? 0);
+            }
+
             handleTCPOutBound(
                 remoteSocketWapper,
                 addressRemote,
@@ -56,7 +68,8 @@ export async function TrOverWSHandler(request: Request): Promise<Response> {
                 rawClientData,
                 webSocket,
                 null,
-                log
+                log,
+                countBytes
             );
         },
         close() {
@@ -99,14 +112,7 @@ function parseTrHeader(buffer: ArrayBuffer) {
         };
     }
 
-    const { trPass } = getGlobals();
-    const password = new TextDecoder().decode(buffer.slice(0, crLfIndex));
-    if (password !== createHash('sha224').update(trPass).digest('hex')) {
-        return {
-            hasError: true,
-            message: 'invalid password',
-        };
-    }
+    const passwordHash = new TextDecoder().decode(buffer.slice(0, crLfIndex));
 
     const socks5DataBuffer = buffer.slice(crLfIndex + 2);
     if (socks5DataBuffer.byteLength < 6) {
@@ -177,5 +183,6 @@ function parseTrHeader(buffer: ArrayBuffer) {
         addressRemote: address,
         portRemote,
         rawClientData: socks5DataBuffer.slice(portIndex + 4),
+        passwordHash,
     };
 }
