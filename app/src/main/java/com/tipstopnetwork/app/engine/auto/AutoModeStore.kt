@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * failure.
  */
 class AutoModeStore private constructor(private val appContext: Context) {
-    private val prefs = context.applicationContext
+    private val prefs = appContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val mutableEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
     val enabled: StateFlow<Boolean> = mutableEnabled.asStateFlow()
