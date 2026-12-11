@@ -13,7 +13,8 @@ export async function handleTCPOutBound(
     rawClientData: ArrayBuffer | undefined,
     webSocket: WebSocket,
     VLResponseHeader: Uint8Array<ArrayBuffer> | null,
-    log: Function
+    log: Function,
+    onBytes?: (bytes: number) => void
 ) {
     async function connectAndWrite(address: string, port: number): Promise<Socket> {
         // if (/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?).){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(address)) address = `${atob('d3d3Lg==')}${address}${atob('LnNzbGlwLmlv')}`;
@@ -58,7 +59,7 @@ export async function handleTCPOutBound(
                 .catch(error => console.log('retry TCP socket closed error', error))
                 .finally(() => safeCloseWebSocket(webSocket));
 
-            remoteSocketToWS(tcpSocket, webSocket, VLResponseHeader, null, log);
+            remoteSocketToWS(tcpSocket, webSocket, VLResponseHeader, null, log, onBytes);
         } catch (error) {
             console.error('Retry connection failed:', error);
             webSocket.close(1011, `Retry connection failed: ${safeError(error)}`);
@@ -67,7 +68,7 @@ export async function handleTCPOutBound(
 
     try {
         const tcpSocket = await connectAndWrite(addressRemote, portRemote);
-        remoteSocketToWS(tcpSocket, webSocket, VLResponseHeader, retry, log);
+        remoteSocketToWS(tcpSocket, webSocket, VLResponseHeader, retry, log, onBytes);
     } catch (error) {
         console.error(`Connection failed: ${error}`);
         webSocket.close(1011, `Connection failed: ${safeError(error)}`);
@@ -79,7 +80,8 @@ async function remoteSocketToWS(
     webSocket: WebSocket,
     VLResponseHeader: Uint8Array<ArrayBuffer> | null,
     retry: Function | null,
-    log: Function
+    log: Function,
+    onBytes?: (bytes: number) => void
 ) {
     let vlHeader = VLResponseHeader;
     let hasIncomingData = false;
@@ -88,6 +90,7 @@ async function remoteSocketToWS(
         start() { },
         async write(chunk, controller) {
             hasIncomingData = true;
+            if (onBytes) onBytes(chunk.byteLength ?? chunk.length ?? 0);
             if (webSocket.readyState !== WS_READY_STATE_OPEN) {
                 controller.error('webSocket.readyState is not open, maybe close');
             }
