@@ -81,6 +81,7 @@ class AutoConfigBootstrapper(context: Context) {
         snapshot: UnderlyingNetworkSnapshot,
         settings: AdvancedSettingsData,
         systemDns: List<InetAddress>,
+        lockCountry: String = "",
     ): List<AutoRankedEntry> {
         val fingerprint = snapshot.fingerprint
         val key = networkKey(snapshot)
@@ -106,9 +107,35 @@ class AutoConfigBootstrapper(context: Context) {
         // 2. List
         AutoBootstrapStore.stage(AutoStage.LIST, AutoStageState.RUNNING)
         val list = PatternihaFetcher(store, snapshot.network).load()
-        val parsed = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        val parsedAll = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        // Auto country lock: keep only candidates whose embedded
+        // country metadata is the locked country BEFORE any screening
+        // core starts; zero candidates fails instantly instead of
+        // screening 24 configs that can never satisfy the lock.
+        val lock = lockCountry.trim().uppercase()
+        val parsed = if (lock.isEmpty()) {
+            parsedAll
+        } else {
+            parsedAll.filter { candidate ->
+                runCatching {
+                    ProfileUriParser.parse(candidate.uri).country.countryCode
+                }.getOrNull()?.trim()?.uppercase() == lock
+            }.also { kept ->
+                log(
+                    "AUTO country lock $lock: ${kept.size} of " +
+                        "${parsedAll.size} Xray candidates in lock",
+                )
+            }
+        }
         if (parsed.isEmpty()) {
-            AutoBootstrapStore.fail("لیست کانفیگ دریافت نشد (GitHub/jsDelivr)", AutoStage.LIST)
+            AutoBootstrapStore.fail(
+                if (lock.isEmpty()) {
+                    "لیست کانفیگ دریافت نشد (GitHub/jsDelivr)"
+                } else {
+                    "کانفیگ Xray برای کشور قفل‌شده ($lock) پیدا نشد"
+                },
+                AutoStage.LIST,
+            )
             XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
             return emptyList()
         }

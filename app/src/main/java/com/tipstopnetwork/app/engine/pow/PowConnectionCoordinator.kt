@@ -123,6 +123,8 @@ class PowConnectionCoordinator(
     @Volatile private var regionPhase = false
     @Volatile private var regionPhaseTried = ""
     @Volatile private var regionPhaseBias = false
+    /** Auto country lock: never fall back to all countries. */
+    @Volatile private var lockStrictCountry = ""
     @Volatile private var ladderIndex = 0
     @Volatile private var ladderAttempts = 0
     @Volatile private var connectedSignal: CompletableDeferred<Unit>? = null
@@ -252,6 +254,17 @@ class PowConnectionCoordinator(
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
+        lockStrictCountry = lockCountry.trim().uppercase()
+        if (lockStrictCountry.isNotEmpty() &&
+            !PowRegions.hasEgress(lockStrictCountry, store.availableRegions())
+        ) {
+            // No Psiphon egress there at all (e.g. TR): fail instantly
+            // instead of burning the establish timeout and landing in
+            // another country the lock then rejects.
+            throw IllegalStateException(
+                "Psiphon has no exit in $lockStrictCountry",
+            )
+        }
         // Auto country lock: exit country exists only on the Psiphon leg,
         // so force the chain + region for this session; stored settings
         // stay untouched.
@@ -433,6 +446,16 @@ class PowConnectionCoordinator(
         settings: AdvancedSettingsData,
         lockCountry: String = "",
     ): AutoProbeOutcome? {
+        val lockPrecheck = lockCountry.trim().uppercase()
+        if (lockPrecheck.isNotEmpty() &&
+            !PowRegions.hasEgress(lockPrecheck, store.availableRegions())
+        ) {
+            AppLogRepository.info(
+                LogSource.POW,
+                "[POW] probe skipped: Psiphon has no exit in $lockPrecheck",
+            )
+            return null
+        }
         val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
         return try {
             connect(
@@ -1369,6 +1392,22 @@ class PowConnectionCoordinator(
             regionPhase = false
             val nearby = regionPhaseBias
             regionPhaseBias = false
+            if (lockStrictCountry.isNotEmpty()) {
+                // Under the Auto country lock «trying all countries»
+                // would only produce a wrong-country exit the lock
+                // rejects; fail now and let the race move on.
+                AppLogRepository.warning(
+                    LogSource.POW,
+                    "Psiphon could not exit in locked country " +
+                        "$lockStrictCountry; not trying other countries",
+                )
+                val error = IllegalStateException(
+                    "Psiphon could not exit in $lockStrictCountry",
+                )
+                connectedSignal?.completeExceptionally(error)
+                retuneSignal?.completeExceptionally(error)
+                return
+            }
             AppLogRepository.info(
                 LogSource.POW,
                 (if (nearby) "Nearby country " else "Preferred country ") +

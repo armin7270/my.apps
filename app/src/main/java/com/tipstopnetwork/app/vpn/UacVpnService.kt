@@ -30,6 +30,8 @@ import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.auto.AutoCountryLockException
+import com.tipstopnetwork.app.engine.auto.AutoLockCountries
+import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.engine.auto.AutoLastConnection
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
@@ -892,6 +894,12 @@ class UacVpnService : VpnService() {
         // Tell the PoW engine right away so a blocking native step (key race, certificate
         // renewal, address scan, MASQUE dial) aborts before we start joining jobs.
         if (activeEngine.isPow) runCatching { powCoordinator.signalStop() }
+        // Auto race probes may be inside any engine (Tor bootstrap
+        // blocked Armin's disconnect for 5s): signal them all now so
+        // blocking native steps abort before we join the connect job.
+        runCatching { powCoordinator.signalStop() }
+        runCatching { torCoordinator.stop() }
+        runCatching { gephCoordinator.stop() }
         val pendingConnect = connectJob
         val pendingHealth = healthJob
         val pendingStats = statsJob
@@ -902,7 +910,18 @@ class UacVpnService : VpnService() {
         val job = serviceScope.launch {
             try {
                 pendingRouteProbe?.cancelAndJoin()
-                pendingConnect?.cancelAndJoin()
+                pendingConnect?.cancel()
+                // Never let a stuck probe/connect hold disconnect
+                // hostage: 1.5s grace, then teardown proceeds and the
+                // hard-timeout force path cleans any remainder.
+                if (withTimeoutOrNull(1_500L) { pendingConnect?.join() } == null &&
+                    pendingConnect?.isActive == true
+                ) {
+                    AppLogRepository.warning(
+                        LogSource.SERVICE,
+                        "Connect job did not stop in 1.5s; continuing teardown",
+                    )
+                }
                 pendingHealth?.cancelAndJoin()
                 pendingStats?.cancelAndJoin()
                 pendingLatency?.cancelAndJoin()
@@ -949,6 +968,7 @@ class UacVpnService : VpnService() {
         if (activeEngine.isPow) runCatching { powCoordinator.forceRelease() }
         // Geph runs an external process holding its SOCKS port and cache DB; never leave it behind.
         runCatching { gephCoordinator.stop() }
+        runCatching { torCoordinator.stop() }
         runCatching { panelCoordinator.stop() }
         runCatching { sshCoordinator.stop() }
         connectJob?.cancel()
@@ -1344,7 +1364,7 @@ class UacVpnService : VpnService() {
         }
 
         cleanupRoute(holdVpn = true)
-        val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns)
+        val ranked = autoBootstrapper.bootstrap(snapshot, settings, systemDns, raceLock)
             .map(AutoRankedEntry::uri)
             .filter { it != failedUri }
             .countryLocked()
@@ -1818,25 +1838,66 @@ class UacVpnService : VpnService() {
         // with no imported config its probe fails fast and is skipped.
         // TIP SSH sits after Panel: a real foreign exit, but it depends on
         // the user's server; unconfigured, its probe returns null at once.
-        val order = listOf(
-            EngineMode.XRAY_CF,
-            EngineMode.GEPH,
-            EngineMode.UAC_DIRECT,
-            EngineMode.PANEL,
-            EngineMode.SSH,
-            EngineMode.UAC_POW,
-            EngineMode.TOR_WEBTUNNEL,
-        )
+        // Under a lock, fast-fail engines go first and engines that
+        // cannot deliver the locked country at all are skipped by
+        // pre-check (no budget burned); probes share SOCKS ports and
+        // native cores, so they stay sequential — the win is ordering
+        // plus instant skips, not unsafe parallelism.
+        val order = if (lock.isEmpty()) {
+            listOf(
+                EngineMode.XRAY_CF,
+                EngineMode.GEPH,
+                EngineMode.UAC_DIRECT,
+                EngineMode.PANEL,
+                EngineMode.SSH,
+                EngineMode.UAC_POW,
+                EngineMode.TOR_WEBTUNNEL,
+            )
+        } else {
+            listOf(
+                EngineMode.PANEL,
+                EngineMode.SSH,
+                EngineMode.GEPH,
+                EngineMode.XRAY_CF,
+                EngineMode.UAC_DIRECT,
+                EngineMode.UAC_POW,
+                EngineMode.TOR_WEBTUNNEL,
+            )
+        }
         AutoRaceStore.begin(order)
         val results = mutableListOf<Pair<EngineMode, Long>>()
         val probed = mutableSetOf<EngineMode>()
+        val failReasons = mutableListOf<String>()
         var earlyWinner: EngineMode? = null
+        val raceDeadlineMs = System.currentTimeMillis() +
+            if (lock.isEmpty()) AUTO_RACE_DEADLINE_MS else AUTO_LOCK_RACE_DEADLINE_MS
         for (engine in order) {
             coroutineContext.ensureActive()
             if (token != generation.get()) throw CancellationException("stale connect generation")
             probed += engine
+            val skipReason = autoLockSkipReason(engine, lock)
+            if (skipReason != null) {
+                AutoRaceStore.skipped(engine)
+                failReasons += "${autoEngineLabel(engine)}: $skipReason"
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "[AUTO] probe engine=${engine.id} skipped ($skipReason)",
+                )
+                continue
+            }
+            val remainingMs = raceDeadlineMs - System.currentTimeMillis()
+            if (remainingMs <= 0) {
+                AutoRaceStore.skipped(engine)
+                failReasons += "${autoEngineLabel(engine)}: " +
+                    "مهلت مسابقه تموم شد (race deadline)"
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] race deadline reached; skipping ${engine.id}",
+                )
+                continue
+            }
             AutoRaceStore.probing(engine)
-            val outcome = probeEngine(engine, settings, snapshot, lock)
+            val outcome = probeEngine(engine, settings, snapshot, lock, remainingMs)
             val ping = outcome?.pingMs
             if (outcome != null && ping != null) {
                 AutoRaceStore.done(engine, ping, outcome.exitCountry)
@@ -1856,6 +1917,8 @@ class UacVpnService : VpnService() {
                 }
             } else {
                 AutoRaceStore.failed(engine)
+                failReasons += "${autoEngineLabel(engine)}: " +
+                    "خروجی $lock تأیید نشد (no verified $lock exit)"
                 AppLogRepository.info(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} failed")
             }
         }
@@ -1873,11 +1936,22 @@ class UacVpnService : VpnService() {
                 listOf(fallbackEngine).filter { it !in ranked && lock.isEmpty() }
             else -> listOf(fallbackEngine)
         }
+        if (ranked.isEmpty() && earlyWinner == null && lock.isNotEmpty()) {
+            // Every engine just failed its probe under this lock;
+            // retrying the fallback would burn the same budgets again
+            // for the same answer. Fail honestly, with reasons.
+            AutoRaceStore.finish(null)
+            val detail = failReasons.joinToString("؛ ")
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] no engine could exit in locked country $lock: $detail",
+            )
+            throw AutoCountryLockException(lock, detail = detail)
+        }
         if (ranked.isEmpty() && earlyWinner == null) {
             AppLogRepository.warning(
                 LogSource.SERVICE,
-                "[AUTO] every probe failed; falling back to ${fallbackEngine.id}" +
-                    if (lock.isNotEmpty()) " under country lock $lock" else "",
+                "[AUTO] every probe failed; falling back to ${fallbackEngine.id}",
             )
         }
 
@@ -1930,7 +2004,7 @@ class UacVpnService : VpnService() {
                 "[AUTO] no engine could exit in locked country $lock: " +
                     lastError?.message.orEmpty().take(160),
             )
-            throw AutoCountryLockException(lock, lastError)
+            throw AutoCountryLockException(lock, lastError, failReasons.joinToString("؛ "))
         }
         throw lastError ?: IllegalStateException("Auto connect failed")
     }
@@ -2229,22 +2303,87 @@ class UacVpnService : VpnService() {
         return verified
     }
 
+    private fun autoEngineLabel(engine: EngineMode): String = when {
+        engine.isPow -> "TIP PoW"
+        engine.isDirect -> "TIP Direct"
+        engine.isGeph -> "Geph"
+        engine.isPanel -> "TIP Panel"
+        engine.isSsh -> "TIP SSH"
+        engine.isTor -> "Tor"
+        else -> "Xray"
+    }
+
+    /**
+     * Instant lock pre-check: a bilingual reason when [engine] cannot
+     * deliver [lock] at all, so its probe is skipped with zero budget
+     * burned (Armin's TR hang: Psiphon has no TR egress, Geph listed
+     * no TR exit, Tor has no usable TR exit). Null = worth probing.
+     * Xray/Panel/SSH depend on user configs, so they always probe
+     * (Xray candidates are pre-filtered inside the bootstrapper).
+     */
+    private fun autoLockSkipReason(engine: EngineMode, lock: String): String? {
+        if (lock.isEmpty()) return null
+        return when {
+            engine.isPow || engine.isDirect -> {
+                val cached = PowEngineStore.get(this).availableRegions()
+                if (PowRegions.hasEgress(lock, cached)) {
+                    null
+                } else {
+                    "سایفون خروجی $lock نداره (Psiphon has no $lock exit)"
+                }
+            }
+            engine.isTor ->
+                if (lock in AutoLockCountries.TOR_EXIT_COUNTRIES) {
+                    null
+                } else {
+                    "تور خروجی قابل‌استفاده $lock نداره (no usable Tor $lock exit)"
+                }
+            engine.isGeph -> {
+                val exits = GephStore.get(this).exits.value
+                when {
+                    exits.isEmpty() -> null // unknown yet; probe decides
+                    exits.any { it.country == lock } -> null
+                    else -> "Geph خروجی $lock نداره (Geph has no $lock exit)"
+                }
+            }
+            engine.isPanel ->
+                if (PanelStore.get(this).snapshot().configs.isEmpty()) {
+                    "کانفیگ پنلی وارد نشده (no panel config)"
+                } else {
+                    null
+                }
+            engine.isSsh ->
+                if (SshSettingsStore.get(this).snapshot().isConfigured) {
+                    null
+                } else {
+                    "سرور SSH تنظیم نشده (SSH not configured)"
+                }
+            else -> null
+        }
+    }
+
     /** One engine probe with its budget; null on failure/timeout. Always leaves the core stopped. */
     private suspend fun probeEngine(
         engine: EngineMode,
         settings: AdvancedSettingsData,
         snapshot: UnderlyingNetworkSnapshot?,
         lockCountry: String = "",
+        capMs: Long = Long.MAX_VALUE,
     ): AutoProbeOutcome? = coroutineScope {
-        val timeoutMs = when (engine) {
-            EngineMode.GEPH -> 20_000L
-            EngineMode.UAC_POW -> 45_000L
-            EngineMode.UAC_DIRECT -> 45_000L
-            EngineMode.XRAY_CF -> 30_000L
-            EngineMode.TOR_WEBTUNNEL -> 60_000L
-            EngineMode.PANEL -> 25_000L
-            EngineMode.SSH -> 25_000L
+        // Under a lock budgets shrink: a locked exit either comes up
+        // promptly or the country is simply not deliverable now, and
+        // the user must not stare at «در حال اتصال» for minutes.
+        val locked = lockCountry.isNotBlank()
+        val budgetMs = when (engine) {
+            EngineMode.GEPH -> if (locked) 15_000L else 20_000L
+            EngineMode.UAC_POW -> if (locked) 30_000L else 45_000L
+            EngineMode.UAC_DIRECT -> if (locked) 15_000L else 45_000L
+            EngineMode.XRAY_CF -> if (locked) 20_000L else 30_000L
+            EngineMode.TOR_WEBTUNNEL -> if (locked) 20_000L else 60_000L
+            EngineMode.PANEL -> if (locked) 15_000L else 25_000L
+            EngineMode.SSH -> if (locked) 15_000L else 25_000L
         }
+        val timeoutMs = minOf(budgetMs, capMs).coerceAtLeast(1_000L)
         val deferred = async {
             runCatching {
                 when (engine) {
@@ -2264,7 +2403,9 @@ class UacVpnService : VpnService() {
             // to unwind, then force the core down so the next probe starts
             // from a clean slate (several probes share the SOCKS port).
             deferred.cancel()
-            withTimeoutOrNull(10_000L) { deferred.join() }
+            // Short grace only: disconnect/race must move on promptly
+            // (<2s); the force-stop below unwinds blocking native work.
+            withTimeoutOrNull(1_500L) { deferred.join() }
             runCatching {
                 when (engine) {
                     EngineMode.GEPH -> gephCoordinator.stop()
@@ -2333,7 +2474,7 @@ class UacVpnService : VpnService() {
             snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
                 .filterIsInstance<java.net.Inet4Address>()
         }.getOrDefault(emptyList())
-        val ranked = runCatching { autoBootstrapper.bootstrap(snap, settings, systemDns) }
+        val ranked = runCatching { autoBootstrapper.bootstrap(snap, settings, systemDns, lock) }
             .getOrDefault(emptyList())
         AutoBootstrapStore.reset()
         return ranked.inLock().firstOrNull()
@@ -3838,7 +3979,7 @@ class UacVpnService : VpnService() {
     }
 
     companion object {
-        private const val DISCONNECT_HARD_TIMEOUT_MS = 5_000L
+        private const val DISCONNECT_HARD_TIMEOUT_MS = 2_500L
         const val ACTION_CONNECT = "com.tipstopnetwork.app.CONNECT"
         const val ACTION_DISCONNECT = "com.tipstopnetwork.app.DISCONNECT"
         const val ACTION_PAUSE_TOGGLE = "com.tipstopnetwork.app.PAUSE_TOGGLE"
@@ -3859,6 +4000,8 @@ class UacVpnService : VpnService() {
         private const val AUTO_FAILOVER_TRIES = 3
         /** Auto race: a probe at or under this ping wins immediately, no more probing. */
         private const val AUTO_EARLY_EXIT_PING_MS = 150L
+        private const val AUTO_RACE_DEADLINE_MS = 120_000L
+        private const val AUTO_LOCK_RACE_DEADLINE_MS = 75_000L
         /** Lets the first page loads finish before the background speed sample starts. */
         private const val AUTO_SPEED_DELAY_MS = 20_000L
         private const val NOTIFICATION_CHANNEL = "uac_mci_vpn"

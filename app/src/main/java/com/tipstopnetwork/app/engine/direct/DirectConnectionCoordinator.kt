@@ -65,6 +65,19 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         lockCountry: String = "",
         establishTun: () -> ParcelFileDescriptor?,
     ) {
+        val lock = lockCountry.trim().uppercase()
+        if (lock.isNotEmpty() &&
+            !PowRegions.hasEgress(
+                lock,
+                com.tipstopnetwork.app.engine.pow.PowEngineStore.get(context)
+                    .availableRegions(),
+            )
+        ) {
+            // Direct's locked exit rides the Psiphon chain; with no
+            // Psiphon egress there (e.g. TR) fail instantly instead of
+            // spending ~30s bringing Aether up for a rejected exit.
+            throw IllegalStateException("Psiphon has no exit in $lock")
+        }
         val stored = DirectEngineStore.get(context).snapshot()
         // Auto country lock: the exit country only exists on the
         // WireGuard+Psiphon chain, so force that chain and the region

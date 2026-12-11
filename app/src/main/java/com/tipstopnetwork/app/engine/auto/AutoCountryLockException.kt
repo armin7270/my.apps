@@ -9,9 +9,12 @@ package com.tipstopnetwork.app.engine.auto
 class AutoCountryLockException(
     val lockCountry: String,
     cause: Throwable? = null,
+    /** Per-engine failure reasons, already bilingual, e.g. "TIP PoW: …". */
+    val detail: String = "",
 ) : IllegalStateException(
     "هیچ موتوری نتونست از کشور قفل‌شده ($lockCountry) خارج بشه؛ " +
         "قفل کشور رو عوض کن یا برش دار. " +
-        "(No engine could exit in locked country $lockCountry)",
+        "(No engine could exit in locked country $lockCountry)" +
+        if (detail.isBlank()) "" else " — $detail",
     cause,
 )

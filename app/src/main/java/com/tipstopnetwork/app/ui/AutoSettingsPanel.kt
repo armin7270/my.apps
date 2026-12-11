@@ -46,6 +46,7 @@ import com.tipstopnetwork.app.auto.AutoConfigBootstrapper
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeChangeResult
 import com.tipstopnetwork.app.engine.auto.AutoLastConnection
+import com.tipstopnetwork.app.engine.auto.AutoLockCountries
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeState
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
@@ -122,6 +123,8 @@ internal fun AutoSettingsPanel() {
     var clearedNotice by remember { mutableStateOf(false) }
     var lastConnection by remember { mutableStateOf<AutoLastConnection?>(null) }
     var memoryClearedNotice by remember { mutableStateOf(false) }
+    var lockClearedCountry by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { lockClearedCountry = store.consumeLockClearedNotice() }
 
     LaunchedEffect(lockedCountry) {
         lastConnection = store.lastConnection()
@@ -205,6 +208,16 @@ internal fun AutoSettingsPanel() {
                 )
             }
 
+            lockClearedCountry?.let { cleared ->
+                PowHint(
+                    homeText(
+                        "Your $cleared country lock was removed: no engine " +
+                            "can exit there, so it is no longer offered.",
+                        "قفل کشور $cleared برداشته شد: هیچ موتوری خروجی " +
+                            "اونجا نداره و دیگه تو لیست نیست.",
+                    ),
+                )
+            }
             AutoCountryLockCard(
                 lockedCountry = lockedCountry,
                 onSelect = { store.setLockedCountry(it) },
@@ -525,10 +538,9 @@ internal fun AutoSettingsPanel() {
 }
 
 /** Countries offered first in the lock picker (nearby / well-provisioned). */
-private val AutoLockRecommended = listOf(
-    "DE", "NL", "US", "FR", "GB", "CA", "SE", "CH", "AT", "PL",
-    "FI", "ES", "IT", "SG", "JP", "AU", "TR", "AE",
-)
+// Picker countries come from AutoLockCountries: only countries an
+// engine can actually deliver (Psiphon/Tor/Geph), recommended first.
+// Unsupported countries (e.g. TR, AE) are not listed at all.
 
 /**
  * Country lock card (Armin's request, 2026-12-11): pick a country and the
@@ -544,10 +556,21 @@ private fun AutoCountryLockCard(
     val nameLocale = if (isPersian) Locale("fa") else Locale.ENGLISH
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val allCodes = remember {
-        (AutoLockRecommended + Locale.getISOCountries().toList())
-            .distinct()
-            .filter { it.length == 2 }
+    val context = LocalContext.current
+    val gephExits by remember(context) {
+        com.tipstopnetwork.app.engine.geph.GephStore.get(context).exits
+    }.collectAsStateWithLifecycle()
+    val psiphonCached = remember(context) {
+        runCatching {
+            com.tipstopnetwork.app.engine.pow.PowEngineStore.get(context)
+                .availableRegions()
+        }.getOrDefault(emptyList())
+    }
+    val gephCountries = remember(gephExits) {
+        gephExits.map { it.country }.distinct()
+    }
+    val allCodes = remember(psiphonCached, gephCountries) {
+        AutoLockCountries.pickerOrder(psiphonCached, gephCountries)
     }
     fun countryName(code: String): String =
         Locale("", code).getDisplayCountry(nameLocale).ifBlank { code }
@@ -623,6 +646,22 @@ private fun AutoCountryLockCard(
                     )
                 },
             )
+            if (lockedCountry.isNotEmpty()) {
+                val engines = AutoLockCountries.enginesFor(
+                    lockedCountry, psiphonCached, gephCountries,
+                )
+                if (engines.isNotEmpty()) {
+                    PowHint(
+                        homeText(
+                            "Can exit there: " + engines.joinToString(" · ") +
+                                " (Xray/Panel/SSH if your config exits there)",
+                            "موتورهایی که از اینجا خارج می‌شن: " +
+                                engines.joinToString(" · ") +
+                                " (Xray/Panel/SSH اگه کانفیگت خروجی‌ش اونجا باشه)",
+                        ),
+                    )
+                }
+            }
             PowButton(
                 text = if (expanded) {
                     homeText("Close country list", "بستن لیست کشورها")
@@ -682,7 +721,11 @@ private fun AutoCountryLockCard(
                             label = listOfNotNull(
                                 meta.flagEmoji,
                                 countryName(code),
-                            ).joinToString(" "),
+                            ).joinToString(" ") + AutoLockCountries.enginesFor(
+                                code, psiphonCached, gephCountries,
+                            ).takeIf { it.isNotEmpty() }
+                                ?.let { " · " + it.joinToString("/") }
+                                .orEmpty(),
                             selected = code == lockedCountry,
                         ) {
                             onSelect(code)

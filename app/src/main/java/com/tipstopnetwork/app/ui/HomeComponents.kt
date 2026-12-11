@@ -118,6 +118,7 @@ import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeChangeResult
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoProbeState
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.canChangeEngineMode
 import com.tipstopnetwork.app.engine.tor.TorStatusStore
@@ -808,6 +809,9 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
     val panelStatus by com.tipstopnetwork.app.engine.panel.PanelStatusStore.status.collectAsStateWithLifecycle()
     val sshStatus by com.tipstopnetwork.app.engine.ssh.SshStatusStore.status.collectAsStateWithLifecycle()
     val routeProgress by ConnectionStateStore.routeProgress.collectAsStateWithLifecycle()
+    val autoStore = remember(context) { AutoModeStore.get(context) }
+    val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
+    val race by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
     val killSwitchBlocking by NetworkGuardStore.blocking.collectAsStateWithLifecycle()
     var showRouteProgress by remember(state) { mutableStateOf(false) }
     LaunchedEffect(state) {
@@ -838,6 +842,34 @@ internal fun ConnectionStatus(state: ConnectionState, accent: Color) {
         }
     }
     val connectingHint = when {
+        // Auto race: name the engine being probed right now, never the
+        // fallback engine underneath (Armin saw «سرور SSH شما» while
+        // Auto was still racing).
+        autoEnabled -> {
+            val probing = race.entries
+                .firstOrNull { it.state == AutoProbeState.PROBING }?.engine
+            val label = when {
+                probing == null -> null
+                probing.isPow -> "TIP PoW"
+                probing.isDirect -> "TIP Direct"
+                probing.isGeph -> "Geph"
+                probing.isPanel -> "TIP Panel"
+                probing.isSsh -> "TIP SSH"
+                probing.isTor -> "Tor"
+                else -> "Xray"
+            }
+            if (label == null) {
+                homeText(
+                    "Finding the best engine…",
+                    "در حال پیدا کردن بهترین موتور…",
+                )
+            } else {
+                homeText(
+                    "Testing $label…",
+                    "در حال تست $label…",
+                )
+            }
+        }
         engineMode.isTor -> homeText(
             TorStatusCopy.connectingHint(
                 persian = false,

@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * on the same network goes straight to the winner and only re-races on
  * failure.
  */
-class AutoModeStore private constructor(context: Context) {
+class AutoModeStore private constructor(private val appContext: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val mutableEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
@@ -39,6 +39,40 @@ class AutoModeStore private constructor(context: Context) {
     )
     val lockedCountry: StateFlow<String> = mutableLockedCountry.asStateFlow()
 
+    init {
+        // Migration (Armin, 2026-12-11): the lock picker used to list
+        // every ISO country, including ones no engine can exit in
+        // (TR hung the race). A stored lock that is no longer
+        // deliverable is cleared once, with a notice for the UI.
+        val stored = mutableLockedCountry.value
+        if (stored.isNotEmpty() && !AutoLockCountries.isSupported(
+                stored,
+                psiphonCachedRegions = runCatching {
+                    com.tipstopnetwork.app.engine.pow.PowEngineStore
+                        .get(appContext).availableRegions()
+                }.getOrDefault(emptyList()),
+                gephCountries = runCatching {
+                    com.tipstopnetwork.app.engine.geph.GephStore
+                        .get(appContext).exits.value.map { it.country }
+                }.getOrDefault(emptyList()),
+            )
+        ) {
+            prefs.edit()
+                .remove(KEY_LOCKED_COUNTRY)
+                .putString(KEY_LOCK_CLEARED_NOTICE, stored)
+                .apply()
+            mutableLockedCountry.value = ""
+        }
+    }
+
+    /** Country whose stored lock was cleared as undeliverable, once. */
+    fun consumeLockClearedNotice(): String? {
+        val code = prefs.getString(KEY_LOCK_CLEARED_NOTICE, null)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        prefs.edit().remove(KEY_LOCK_CLEARED_NOTICE).apply()
+        return code
+    }
+
     fun snapshot(): Boolean = mutableEnabled.value
 
     fun lockedCountrySnapshot(): String = mutableLockedCountry.value
@@ -46,7 +80,19 @@ class AutoModeStore private constructor(context: Context) {
     /** Lock changes apply to the next connect; a live session is untouched. */
     @Synchronized
     fun setLockedCountry(code: String) {
-        val next = normalizeCountry(code)
+        val next = normalizeCountry(code).takeIf { candidate ->
+            AutoLockCountries.isSupported(
+                candidate,
+                psiphonCachedRegions = runCatching {
+                    com.tipstopnetwork.app.engine.pow.PowEngineStore
+                        .get(appContext).availableRegions()
+                }.getOrDefault(emptyList()),
+                gephCountries = runCatching {
+                    com.tipstopnetwork.app.engine.geph.GephStore
+                        .get(appContext).exits.value.map { it.country }
+                }.getOrDefault(emptyList()),
+            )
+        }.orEmpty()
         if (next == mutableLockedCountry.value) return
         prefs.edit().apply {
             if (next.isEmpty()) remove(KEY_LOCKED_COUNTRY)
@@ -215,6 +261,7 @@ class AutoModeStore private constructor(context: Context) {
         private const val PREFS = "auto_engine_v1"
         private const val KEY_ENABLED = "auto_enabled"
         private const val KEY_LOCKED_COUNTRY = "locked_country"
+        private const val KEY_LOCK_CLEARED_NOTICE = "lock_cleared_notice"
         private const val KEY_WINNER_PREFIX = "winner."
         private const val KEY_LAST_ENGINE = "last_engine"
         private const val KEY_LAST_IDENTITY = "last_identity"

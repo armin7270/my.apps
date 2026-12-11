@@ -24,6 +24,8 @@ object PowRegions {
         "IN" to "India",
         "IT" to "Italy",
         "JP" to "Japan",
+        "KR" to "South Korea",
+        "LT" to "Lithuania",
         "NL" to "Netherlands",
         "NO" to "Norway",
         "PL" to "Poland",
@@ -128,6 +130,20 @@ object PowRegions {
         val haystacks = listOf("auto", "automatic", "best", "pow", "psiphon", "خودکار", "اتوماتیک", "بهترین")
         return haystacks.any { it.contains(needle, ignoreCase = true) || needle.contains(it, ignoreCase = true) }
     }
+
+    /**
+     * Psiphon egress regions we know exist: the bundled list plus any
+     * region Psiphon advertised live (cached via [remember]). A country
+     * outside this set has NO Psiphon exit — asking for it burns the
+     * full establish timeout and then lands in another country, so
+     * callers (Auto country lock) must pre-check and skip instantly.
+     */
+    fun knownEgress(cached: Collection<String> = emptyList()): Set<String> =
+        BUNDLED.keys + cached.map { it.trim().uppercase(Locale.US) }
+            .filter(::isCode)
+
+    fun hasEgress(code: String, cached: Collection<String> = emptyList()): Boolean =
+        code.trim().uppercase(Locale.US) in knownEgress(cached)
 
     fun options(cached: Collection<String>): List<String> {
         val live = cached.map { it.trim().uppercase(Locale.US) }.filter(::isCode)
