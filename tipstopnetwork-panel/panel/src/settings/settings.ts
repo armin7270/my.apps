@@ -24,30 +24,60 @@ Object.assign(globalThis, {
     _public_proxy_ip_: atob('YnBiLnlvdXNlZi5pc2VnYXJvLmNvbQ=='),
 });
 
-export function init(request: Request, env: Env) {
+export async function init(request: Request, env: Env) {
     credentialOverride = null;
-    if(env.UUID || env.TR_PASS || typeof EMBEDED_SETTINGS === 'undefined') {
-        throw new Error('TipsTopNetwork Panel can only be installed using the TipsTopNetwork Installer Wizard file.');
-    }
-    
     const { pathname, origin, searchParams, hostname } = new URL(request.url);
+    const embedded = typeof EMBEDED_SETTINGS !== 'undefined' ? EMBEDED_SETTINGS : null;
+    // Env mode (Deploy to Cloudflare / manual dashboard install, v0.9):
+    // no API token is embedded; identity comes from Worker secrets
+    // PANEL_EMAIL / SECURE_PATH / UUID / TR_PASS, and main-settings
+    // changes are stored in KV instead of self-redeploying.
+    const envMode = !embedded || Boolean(env.UUID || env.TR_PASS || env.SECURE_PATH);
+    let base: EmbededSettings;
+    if (envMode) {
+        if (!env.UUID || !env.TR_PASS || !env.SECURE_PATH) {
+            throw new Error('Panel secrets are missing: set PANEL_EMAIL, SECURE_PATH, UUID and TR_PASS in Worker Settings > Variables and Secrets.');
+        }
+        base = {
+            accID: '',
+            accEmail: (env.PANEL_EMAIL || 'admin').toLowerCase(),
+            apiToken: '',
+            vlUUID: env.UUID,
+            trPass: env.TR_PASS,
+            securePath: env.SECURE_PATH,
+            proxyIpMode: 'proxyip',
+            proxyIPs: [],
+            prefixes: [],
+            mainDomain: hostname,
+            fallback: '',
+            dohUrl: 'https://cloudflare-dns.com/dns-query'
+        };
+        try {
+            const override = await env.kv.get('mainSettings', { type: 'json' }) as Partial<EmbededSettings> | null;
+            if (override) {
+                base = { ...base, ...override, accID: '', apiToken: '', accEmail: base.accEmail, mainDomain: hostname };
+            }
+        } catch { /* KV not bound yet: fall through, handlers will surface it */ }
+    } else {
+        base = embedded as EmbededSettings;
+    }
     globalSettings = {
-        accID: EMBEDED_SETTINGS.accID,
-        accEmail: EMBEDED_SETTINGS.accEmail.toLowerCase(),
-        apiToken: EMBEDED_SETTINGS.apiToken,
-        vlUUID: EMBEDED_SETTINGS.vlUUID,
-        trPass: EMBEDED_SETTINGS.trPass,
-        securePath: EMBEDED_SETTINGS.securePath,
-        proxyIpMode: EMBEDED_SETTINGS.proxyIpMode,
-        proxyIPs: EMBEDED_SETTINGS.proxyIPs.length ? EMBEDED_SETTINGS.proxyIPs : [_public_proxy_ip_],
-        prefixes: EMBEDED_SETTINGS.prefixes.length ? EMBEDED_SETTINGS.prefixes : [
+        accID: base.accID,
+        accEmail: base.accEmail.toLowerCase(),
+        apiToken: base.apiToken,
+        vlUUID: base.vlUUID,
+        trPass: base.trPass,
+        securePath: base.securePath,
+        proxyIpMode: base.proxyIpMode,
+        proxyIPs: base.proxyIPs?.length ? base.proxyIPs : [_public_proxy_ip_],
+        prefixes: base.prefixes?.length ? base.prefixes : [
             '[2a02:898:146:64::]',
             '[2602:fc59:b0:64::]',
             '[2602:fc59:11:64::]'
         ],
-        mainDomain: EMBEDED_SETTINGS.mainDomain,
-        fallback: EMBEDED_SETTINGS.fallback,
-        dohUrl: EMBEDED_SETTINGS.dohUrl || 'https://cloudflare-dns.com/dns-query',
+        mainDomain: base.mainDomain || hostname,
+        fallback: base.fallback,
+        dohUrl: base.dohUrl || 'https://cloudflare-dns.com/dns-query',
         deployType: env.CF_PAGES === '1' ? 'pages' : 'workers',
         httpPorts: [80, 8080, 2052, 2082, 2086, 2095, 8880],
         httpsPorts: [443, 8443, 2053, 2083, 2087, 2096],
@@ -69,7 +99,7 @@ export const getGlobals = (): EmbededSettings & ReqSettings => globalSettings;
 export const getWarpAccounts = (): WarpAccount[] => warpAccounts;
 export const getKvSettings = (): KvSettings => kvSettings;
 export function getMainSettings(): MainSettings {
-    const { accID, accEmail, apiToken, mainDomain, ...mainSettings } = EMBEDED_SETTINGS;
+    const { accID, accEmail, apiToken, mainDomain, deployType, httpPorts, httpsPorts, client, origin, searchParams, pathname, hostname, ...mainSettings } = globalSettings;
     return mainSettings;
 }
 
@@ -87,7 +117,7 @@ export function getSharedSettings(): SharedSettings {
         prefixes,
         fallback,
         dohUrl
-    } = EMBEDED_SETTINGS;
+    } = globalSettings;
 
     return {
         ...proxySettings,
