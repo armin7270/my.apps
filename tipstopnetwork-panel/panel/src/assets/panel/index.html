@@ -117,6 +117,8 @@
     </section>
     <nav class="pill-nav" aria-label="Panel sections">
         <a href="#sec-admin"><svg class="ttn-icon" data-icon="dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Admin</a>
+        <a href="#sec-users"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/></svg>Users</a>
+        <a href="#sec-admins" id="nav-admins" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Managers</a>
         <a href="#sec-proxy"><svg class="ttn-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Proxy Settings</a>
         <a href="#subscriptions"><svg class="ttn-icon" data-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Subscriptions</a>
         <a href="#sec-doh"><svg class="ttn-icon" data-icon="dns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>DNS over HTTPS</a>
@@ -988,6 +990,41 @@
         </form>
     </div>
 
+
+    <div class="form-container container" id="sec-users">
+        <h2><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/></svg> Users</h2>
+        <div class="container section">
+            <div class="ttn-grid">
+                <label class="ttn-field"><span>User name</span><input type="text" id="new-user-name" placeholder="e.g. Ali"></label>
+                <label class="ttn-field"><span>Duration (days)</span><input type="number" id="new-user-days" min="1" placeholder="30"></label>
+                <label class="ttn-field"><span>Volume quota (GB)</span><input type="number" id="new-user-quota" min="0" step="any" placeholder="Unlimited"></label>
+                <label class="ttn-field"><span>Note</span><input type="text" id="new-user-note"></label>
+            </div>
+            <button type="button" class="button ttn-primary" id="add-user-btn" onclick="createPanelUser(this)">Add User</button>
+            <p class="ttn-note">Each user gets their own subscription link. Empty duration or quota means unlimited. Traffic counting is approximate, not byte-exact.</p>
+        </div>
+        <div id="users-list" class="ttn-cards"></div>
+    </div>
+
+    <div class="form-container container" id="sec-admins" hidden>
+        <h2><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg> Managers</h2>
+        <div class="container section">
+            <div class="ttn-grid">
+                <label class="ttn-field"><span>Username</span><input type="text" id="new-admin-username" autocomplete="off"></label>
+                <label class="ttn-field"><span>Password</span><input type="password" id="new-admin-password" autocomplete="new-password"></label>
+                <label class="ttn-field"><span>Role</span>
+                    <select id="new-admin-role">
+                        <option value="manager">Manager</option>
+                        <option value="owner">Owner</option>
+                    </select>
+                </label>
+            </div>
+            <button type="button" class="button ttn-primary" id="add-admin-btn" onclick="createPanelAdmin(this)">Add Manager</button>
+            <p class="ttn-note">Managers can manage users and renewals only. Settings, passwords and managers stay owner-only.</p>
+        </div>
+        <div id="admins-list" class="ttn-cards"></div>
+    </div>
+
     <div id="subscriptions" class="form-container container">
         <h2><svg class="ttn-icon" data-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg> Subscriptions</h2>
     </div>
@@ -1161,6 +1198,36 @@
             "Language": "زبان",
             "Theme and language": "تم و زبان",
             "Admin": "مدیریت",
+            "Users": "کاربرها",
+            "Managers": "مدیرها",
+            "User name": "نام کاربر",
+            "Duration (days)": "مدت (روز)",
+            "Volume quota (GB)": "سقف حجم (گیگابایت)",
+            "Note": "یادداشت",
+            "Add User": "افزودن کاربر",
+            "Unlimited": "نامحدود",
+            "Each user gets their own subscription link. Empty duration or quota means unlimited. Traffic counting is approximate, not byte-exact.": "هر کاربر لینک اشتراک مخصوص خودش را دارد. خالی گذاشتن مدت یا حجم یعنی نامحدود. شمارش ترافیک تقریبی است و دقت بایتی ندارد.",
+            "Username": "نام کاربری",
+            "Password": "رمز عبور",
+            "Role": "نقش",
+            "Manager": "مدیر",
+            "Owner": "مالک",
+            "Add Manager": "افزودن مدیر",
+            "Managers can manage users and renewals only. Settings, passwords and managers stay owner-only.": "مدیرها فقط کاربرها و تمدیدها را مدیریت می‌کنند. تنظیمات، رمزها و مدیرها فقط دست مالک است.",
+            "Active": "فعال",
+            "Disabled": "غیرفعال",
+            "Expired": "منقضی‌شده",
+            "Quota finished": "حجم تمام شده",
+            "days left": "روز مانده",
+            "Renew +30 days": "تمدید +۳۰ روز",
+            "Copy link": "کپی لینک",
+            "Reset usage": "صفر کردن مصرف",
+            "Delete": "حذف",
+            "Enable": "فعال‌سازی",
+            "Disable": "غیرفعال‌سازی",
+            "No users yet": "هنوز کاربری نیست",
+            "No managers yet": "هنوز مدیری نیست",
+
             "Last 24h Requests": "درخواست‌های ۲۴ ساعت اخیر",
             "Total": "مجموع",
             "Settings": "تنظیمات",
