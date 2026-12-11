@@ -229,6 +229,11 @@ class LocationPanel(QFrame):
             return
         if self._busy and not force:
             return
+        if not self._connected:
+            # Honest loading state until the verified exit resolves.
+            self.tile_label.setPixmap(QPixmap())
+            self.tile_label.setText(self.window.tr(
+                "در حال بررسی لوکیشن…", "Checking location…"))
         self._busy = True
         self._generation += 1
         gen = self._generation
@@ -355,6 +360,10 @@ class LocationPanel(QFrame):
 
     def reset(self):
         self._tile_key = None
+        try:
+            ip_info.clear_verified_exit()
+        except Exception:
+            pass
         self._show_disconnected()
 
     # -- copy ---------------------------------------------------------------

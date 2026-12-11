@@ -45,7 +45,7 @@ def test_race_fallback_and_all_fail(tmp_path):
             raise RuntimeError("boom")
 
     probes = [
-        auto_mode.EngineProbe(engine="geph", probe=lambda _t, _lock='': 300),
+        auto_mode.EngineProbe(engine="geph", probe=lambda _t, _lock='': 400),
         auto_mode.EngineProbe(engine="tor", probe=lambda _t, _lock='': 500),
     ]
     racer = auto_mode.AutoRacer(
@@ -112,7 +112,7 @@ def test_lock_race_rejects_wrong_country_probe(tmp_path):
         # Unverifiable exit under lock: also rejected.
         auto_mode.EngineProbe(engine="geph", probe=lambda _t, _l="": 60),
         auto_mode.EngineProbe(engine="direct",
-                              probe=lambda _t, _l="": (300, "DE")),
+                              probe=lambda _t, _l="": (900, "DE")),
     ]
     racer = auto_mode.AutoRacer(
         connect=lambda e, _l="": connected.append(e), probes=probes,
@@ -141,9 +141,9 @@ def test_lock_total_failure_is_honest(tmp_path):
         raise AssertionError("expected AutoCountryLockError")
     except auto_mode.AutoCountryLockError as exc:
         assert "DE" in str(exc) and "آلمان" in str(exc)
-    # Previous engine was tried only with strict verification, then
-    # torn down — never left connected to the wrong country.
-    assert connected == ["tor"]
+    # Under a lock the unprobed previous engine is never tried (that
+    # was the SSH-labelled hang) — fail honestly, connect nothing.
+    assert connected == []
 
 
 def test_lock_post_connect_mismatch_tears_down(tmp_path):
@@ -151,9 +151,9 @@ def test_lock_post_connect_mismatch_tears_down(tmp_path):
     cleaned = []
     probes = [
         auto_mode.EngineProbe(engine="geph",
-                              probe=lambda _t, _l="": (300, "DE")),
+                              probe=lambda _t, _l="": (900, "DE")),
         auto_mode.EngineProbe(engine="tor",
-                              probe=lambda _t, _l="": (500, "DE")),
+                              probe=lambda _t, _l="": (950, "DE")),
     ]
     exits = {"geph": "NL", "tor": "DE"}  # geph lied/moved after probe
     racer = auto_mode.AutoRacer(

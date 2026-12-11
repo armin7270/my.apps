@@ -13,11 +13,16 @@ The race (Android ``connectAutoRace`` semantics):
 2. Otherwise engines are probed in order — Xray, Geph, Direct, Panel,
    SSH, PoW, Tor (cheapest/most-likely first, Tor's slow bootstrap last;
    Panel/SSH are feature-detected and skipped when the module is absent
-   or unconfigured). Probes are SOCKS-level *real* pings: one real HTTPS
-   request through the engine's SOCKS port, timed. A probe must leave its
-   core stopped and must never publish Connected.
-3. A ping ≤ 150 ms is good enough: early exit, remaining engines are
-   reported ``skipped``.
+   or unconfigured). Under a country lock the order is Panel, SSH, Geph,
+   Xray, PoW, Direct, Tor: PoW precedes Direct (both exit via Psiphon,
+   but PoW probes in ~0.5 s where Direct burned ~16 s on device).
+   Probes are SOCKS-level *real* pings: one real HTTPS request through
+   the engine's SOCKS port, timed. A probe must leave its core stopped
+   and must never publish Connected.
+3. Early exit: unlocked, a ping ≤ 300 ms is good enough; under a lock,
+   a verified exit in the locked country with ping ≤ 800 ms stops the
+   race at once (Tor is never probed). Remaining engines are reported
+   ``skipped``.
 4. Candidates are the ranked winners; the winner connects, and on failure
    exactly one fallback (next-best probed, else the previous engine) is
    tried before the error surfaces. All probes failing falls back to the
@@ -62,6 +67,9 @@ STORE_FILE = DATA_DIR / "auto-engine.json"
 #: Probe order (Android order minus Serverless, which Windows does not
 #: have; Direct precedes PoW as they share the Aether family).
 ENGINE_ORDER = ("xray", "geph", "direct", "panel", "ssh", "pow", "tor")
+#: Probe order under a country lock (Android parity): instant-skip
+#: engines first, PoW before Direct, Tor's slow bootstrap last.
+LOCK_ENGINE_ORDER = ("panel", "ssh", "geph", "xray", "pow", "direct", "tor")
 ENGINE_LABELS = {
     "xray": ("Xray", "Xray"),
     "geph": ("Geph", "Geph"),
@@ -84,7 +92,10 @@ LOCK_PROBE_TIMEOUTS = {
 }
 #: Overall locked-race probe deadline (seconds, memory/cache excluded).
 LOCK_RACE_DEADLINE_S = 90.0
-EARLY_EXIT_PING_MS = 150
+EARLY_EXIT_PING_MS = 300
+#: Under a lock, a verified locked-country exit at/under this ping wins
+#: immediately — probing the rest (esp. Tor) only burned ~20 s on device.
+LOCK_EARLY_EXIT_PING_MS = 800
 WINNER_TTL_SECONDS = 6 * 60 * 60  # a network's winner is trusted 6 hours
 
 #: Fast-reconnect memory: the last successful Auto connection is tried
@@ -1052,6 +1063,7 @@ class AutoResult:
     from_cache: bool = False
     probed: dict[str, int | None] = field(default_factory=dict)
     exit_country: str = ""
+    exit_ip: str = ""          # verified exit IP, when known (location seed)
     from_memory: bool = False   # fast-reconnect attempt won, no race ran
     config_ref: str = ""        # remembered config identity, when known
 
@@ -1231,9 +1243,11 @@ class AutoRacer:
         return country or self._lock
 
     def _record_success(self, engine: str, exit_country: str = "",
-                        fallback_config_ref: str = "") -> AutoMemoryRecord | None:
+                        fallback_config_ref: str = "",
+                        fallback_exit_ip: str = "") -> AutoMemoryRecord | None:
         """Remember this win for fast reconnect (never raises)."""
-        config_ref, exit_ip, info_country = fallback_config_ref, "", ""
+        config_ref = fallback_config_ref
+        exit_ip, info_country = fallback_exit_ip, ""
         if self._success_info is not None:
             try:
                 info = self._success_info(engine)
@@ -1266,7 +1280,8 @@ class AutoRacer:
         """
         if self._lock:
             self._log(f"[auto] country lock={self._lock}")
-        for engine in ENGINE_ORDER:
+        order = LOCK_ENGINE_ORDER if self._lock else ENGINE_ORDER
+        for engine in order:
             self._step(engine, "pending")
         race_record: dict[str, dict] = {}
 
@@ -1312,14 +1327,17 @@ class AutoRacer:
                     self._step(memory_record.engine, "winner",
                                exit_country=country)
                     self._store.record_last_real_engine(memory_record.engine)
-                    self._record_success(
+                    saved = self._record_success(
                         memory_record.engine, country,
-                        fallback_config_ref=memory_record.config_ref)
+                        fallback_config_ref=memory_record.config_ref,
+                        fallback_exit_ip=memory_record.exit_ip)
                     self._log(f"[auto] winner={memory_record.engine} (memory)")
-                    return AutoResult(winner=memory_record.engine,
-                                      exit_country=country,
-                                      from_memory=True,
-                                      config_ref=memory_record.config_ref)
+                    return AutoResult(
+                        winner=memory_record.engine, exit_country=country,
+                        exit_ip=(saved.exit_ip if saved else "")
+                        or memory_record.exit_ip,
+                        from_memory=True,
+                        config_ref=memory_record.config_ref)
 
         # Fast path: this network+lock already has a fresh winner
         # (skipped when it is the engine the memory attempt just failed).
@@ -1336,10 +1354,11 @@ class AutoRacer:
                 country = self._connect_checked(cached, strict=False)
                 self._step(cached, "winner", exit_country=country)
                 self._store.record_last_real_engine(cached)
-                self._record_success(cached, country)
+                saved = self._record_success(cached, country)
                 self._log(f"[auto] winner={cached} (cached)")
                 return AutoResult(winner=cached, from_cache=True,
-                                  exit_country=country)
+                                  exit_country=country,
+                                  exit_ip=saved.exit_ip if saved else "")
             except Exception as exc:
                 self._log(f"[auto] cached winner {cached} failed "
                           f"({type(exc).__name__}); racing")
@@ -1353,7 +1372,7 @@ class AutoRacer:
         early_winner: str | None = None
         deadline = (time.monotonic() + LOCK_RACE_DEADLINE_S
                     if self._lock else None)
-        for engine in ENGINE_ORDER:
+        for engine in order:
             if self._cancelled.is_set():
                 raise AutoRaceError("Auto race cancelled")
             probe = self._probes.get(engine)
@@ -1404,11 +1423,14 @@ class AutoRacer:
             self._log(f"[auto] probe engine={engine} ping={outcome.ping_ms}ms"
                       + (f" exit={outcome.exit_country}"
                          if outcome.exit_country else ""))
-            if outcome.ping_ms <= EARLY_EXIT_PING_MS:
+            early_bar = (LOCK_EARLY_EXIT_PING_MS if self._lock
+                         else EARLY_EXIT_PING_MS)
+            if outcome.ping_ms <= early_bar and (
+                    not self._lock or outcome.exit_country == self._lock):
                 early_winner = engine
                 self._log(f"[auto] early exit: {engine} at "
                           f"{outcome.ping_ms}ms is good enough")
-                for rest in ENGINE_ORDER:
+                for rest in order:
                     if rest not in probed:
                         probed[rest] = None
                         record(rest, "skipped")
@@ -1469,7 +1491,7 @@ class AutoRacer:
             # Only a probed or post-verified exit is remembered as
             # verified; an unprobed fallback under a lock with no
             # verifier records the lock alone, not a claimed exit.
-            self._record_success(
+            saved = self._record_success(
                 candidate,
                 (outcome.exit_country if outcome else "")
                 or (country if self._verify_exit is not None else ""))
@@ -1477,7 +1499,8 @@ class AutoRacer:
             self._log(f"[auto] connected via {candidate}"
                       + (f" (probe {ping}ms)" if ping else ""))
             return AutoResult(winner=candidate, ping_ms=ping, probed=probed,
-                              exit_country=country)
+                              exit_country=country,
+                              exit_ip=saved.exit_ip if saved else "")
         self._store.record_race(race_record, "", self._lock)
         if self._lock:
             for candidate in candidates[:2]:
@@ -1495,13 +1518,14 @@ def _safe_configured(probe: EngineProbe) -> bool:
 
 
 __all__ = [
-    "ENGINE_ORDER", "ENGINE_LABELS", "PROBE_TIMEOUTS", "COUNTRIES",
+    "ENGINE_ORDER", "LOCK_ENGINE_ORDER", "ENGINE_LABELS",
+    "PROBE_TIMEOUTS", "COUNTRIES",
     "LOCK_PROBE_TIMEOUTS", "LOCK_RACE_DEADLINE_S",
     "PSIPHON_EGRESS_COUNTRIES", "TOR_EXIT_COUNTRIES",
     "supported_lock_codes", "supported_countries", "is_supported_lock",
     "engine_lock_support", "geph_cached_exit_countries",
     "lock_reason_text", "ProbeSkip",
-    "EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
+    "EARLY_EXIT_PING_MS", "LOCK_EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
     "MEMORY_TTL_SECONDS", "MEMORY_MAX_STRIKES", "MEMORY_TIMEOUTS",
     "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",
     "AutoMemoryRecord", "FastReconnectPlan", "plan_fast_reconnect",

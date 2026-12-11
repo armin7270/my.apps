@@ -6288,6 +6288,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
                         self.connection_hint,
                         f"در حال اتصال با {name}…",
                         f"Connecting via {name}…")
+            elif action == "location_refresh":
+                panel = getattr(self, "location_panel", None)
+                if panel is not None:
+                    panel.refresh(force=True)
             elif action == "clear_extra":
                 page = getattr(self, "extra_engines_page", None)
                 if page is not None and page._active == engine:
@@ -6589,6 +6593,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     info["exit_country"] = info["exit_country"] or country
         except Exception:
             pass
+        try:
+            from .ip_info import seed_verified_exit
+            seed_verified_exit(engine, info["exit_ip"],
+                               info["exit_country"])
+        except Exception:
+            pass
         return info
 
     def _auto_memory_connect(self, record, timeout_s):
@@ -6828,6 +6838,15 @@ class MainWindow(LogsPageMixin, QMainWindow):
         def work():
             try:
                 result = racer.run()
+                try:
+                    from .ip_info import seed_verified_exit
+                    seed_verified_exit(result.winner, result.exit_ip,
+                                       result.exit_country)
+                except Exception:
+                    pass
+                self.bridge.auto_gui_request.emit(
+                    {"action": "location_refresh", "engine": result.winner,
+                     "done": None})
                 self.bridge.log.emit(
                     f"[auto] connected via {result.winner}"
                     + (" (cached)" if result.from_cache else "")
@@ -12307,27 +12326,79 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.network_metrics.set_latency(milliseconds, detail)
 
     # ---------------------------------------------------------- home panels
+    def _active_location_engine(self):
+        """Engine actually carrying traffic right now (Auto winner wins
+        over the stored selection), or "" when nothing is connected."""
+        page = getattr(self, "extra_engines_page", None)
+        if page is not None and getattr(page, "_active", None):
+            coord = page._coordinators[page._active]
+            card = page._cards[page._active]
+            if getattr(coord, "connected", False) \
+                    and card.phase == "connected":
+                return page._active
+        mode = getattr(self, "engine_mode", ENGINE_XRAY)
+        if mode == ENGINE_POW:
+            coordinator = self.pow_controller.coordinator
+            return ENGINE_POW if coordinator.running \
+                and coordinator.exit_info.get("ip") else ""
+        if mode == ENGINE_DIRECT:
+            status = self.direct_controller.coordinator.status
+            return ENGINE_DIRECT if status.phase in ("connected", "paused") \
+                and status.exit_ip else ""
+        if getattr(self.engine, "running", False) and not self.connecting:
+            return ENGINE_XRAY
+        return ""
+
     def _location_snapshot(self):
         """Blocking geo lookup for the Home Location panel (runs off-thread).
 
         Returns {"connected": bool, "info": {...}, "engine": name}, or None
         on a transient failure (the panel then keeps its last display).
-        Location data is produced only for a verified-connected engine:
-        Xray core running, PoW coordinator with a verified exit, Direct in
-        its connected phase, or an extra engine whose real-traffic check
-        passed (coordinator.connected).
+        Location data is produced only for a verified-connected engine.
+        A fresh verified-exit seed from the Auto race / memory (active
+        engine only) fills the card directly — never a re-lookup through
+        a stored/fallback engine. Lookup failures back off 30 s and log
+        at most once a minute per engine.
         """
-        from .ip_info import cache_get, cache_put, fetch_details, fetch_fast, fetch_ip_geo
+        from .ip_info import (cache_get, cache_put, fetch_details,
+                              fetch_fast, fetch_ip_geo, lookup_backoff_active,
+                              note_lookup_failure, note_lookup_success,
+                              verified_exit)
+        active = ""
         try:
+            active = self._active_location_engine()
+            if not active:
+                return {"connected": False}
+            from .auto_mode import engine_label
+            name = engine_label(active, "en")
+            seed = verified_exit(active)
+            if seed:
+                info = cache_get(("details", seed["ip"]))
+                if not info:
+                    try:
+                        info = fetch_ip_geo(seed["ip"])
+                        cache_put(("details", seed["ip"]), info)
+                    except Exception:
+                        info = dict(seed)  # flag/country/IP still show
+                if seed["country"]:
+                    info = dict(info, ip=seed["ip"],
+                                country=seed["country"])
+                note_lookup_success(active)
+                return {"connected": True, "info": info, "engine": name}
+            if lookup_backoff_active(active):
+                return None  # keep last display; retry after backoff
             page = getattr(self, "extra_engines_page", None)
-            if page is not None and getattr(page, "_active", None):
-                coord = page._coordinators[page._active]
-                card = page._cards[page._active]
-                if getattr(coord, "connected", False) and card.phase == "connected":
+            if page is not None and active in ("tor", "geph", "panel", "ssh"):
+                coord = page._coordinators[active]
+                known_ip = str(getattr(coord, "exit_ip", "") or "")
+                if known_ip:
+                    info = cache_get(("details", known_ip)) \
+                        or fetch_ip_geo(known_ip)
+                    cache_put(("details", known_ip), info)
+                else:
                     info = fetch_details(getattr(coord, "http_port", None))
-                    names = {"tor": "Tor + WebTunnel", "geph": "Geph"}
-                    return {"connected": True, "info": info,
-                            "engine": names.get(page._active, page._active)}
+                note_lookup_success(active)
+                return {"connected": True, "info": info, "engine": name}
             mode = getattr(self, "engine_mode", ENGINE_XRAY)
             if mode == ENGINE_POW:
                 coordinator = self.pow_controller.coordinator
@@ -12340,6 +12411,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     port = int(getattr(coordinator, "forward_http_port", 0) or FORWARD_HTTP_PORT)
                     info = fetch_details(port)
                     cache_put(("details", ip), info)
+                note_lookup_success(active)
                 return {"connected": True, "info": info, "engine": "TIP PoW"}
             if mode == ENGINE_DIRECT:
                 status = self.direct_controller.coordinator.status
@@ -12348,6 +12420,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     if not info:
                         info = fetch_ip_geo(status.exit_ip)
                         cache_put(("details", status.exit_ip), info)
+                    note_lookup_success(active)
                     return {"connected": True, "info": info, "engine": "TIP Direct"}
                 return {"connected": False}
             if getattr(self.engine, "running", False) and not self.connecting:
@@ -12362,9 +12435,16 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     if info and info.get("ip"):
                         cache_put(("details", info["ip"]), info)
                 if info and info.get("ip"):
+                    note_lookup_success(active)
                     return {"connected": True, "info": dict(info), "engine": "Xray"}
             return {"connected": False}
-        except Exception:
+        except Exception as exc:
+            if active and note_lookup_failure(active):
+                try:
+                    self.bridge.log.emit(
+                        f"[location] exit lookup via {active} failed: {exc}")
+                except Exception:
+                    pass
             return None
 
     def _panel_latency_port(self):

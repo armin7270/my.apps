@@ -138,6 +138,74 @@ def cache_put(key, info):
         _CACHE[key] = (_t.time(), dict(info))
 
 
+# -- verified-exit seed (Android ExitIpInfoRepository parity) -------------
+# The Auto race / fast-reconnect memory already verified the real exit
+# IP+country through the ACTIVE engine. Seeding it here lets the Home
+# location card show flag/country/IP immediately instead of re-looking
+# up through whatever engine happens to be stored (the SSH-labelled
+# failure spam on Android). A seed is only ever read back for the same
+# engine and only while fresh.
+_VERIFIED_EXIT: dict = {}
+VERIFIED_EXIT_MAX_AGE_S = 600.0
+# Failure backoff: after a failed lookup for an engine, do not retry
+# (or re-log) on every 20 s panel refresh.
+_LOOKUP_FAILURES: dict = {}
+LOOKUP_BACKOFF_S = 30.0
+LOOKUP_LOG_THROTTLE_S = 60.0
+
+
+def seed_verified_exit(engine, ip, country) -> None:
+    """Remember a verified exit for *engine* (no-op without an IP)."""
+    import time as _t
+    ip = str(ip or "").strip()
+    if not engine or not ip:
+        return
+    _VERIFIED_EXIT[str(engine)] = {
+        "ip": ip, "country": str(country or "").strip().upper(),
+        "at": _t.time()}
+    _LOOKUP_FAILURES.pop(str(engine), None)
+
+
+def verified_exit(engine, max_age: float = VERIFIED_EXIT_MAX_AGE_S):
+    """Fresh seeded {ip, country} for *engine*, else None."""
+    import time as _t
+    seed = _VERIFIED_EXIT.get(str(engine or ""))
+    if not seed or _t.time() - seed["at"] > max_age:
+        return None
+    return {"ip": seed["ip"], "country": seed["country"]}
+
+
+def clear_verified_exit(engine=None) -> None:
+    if engine is None:
+        _VERIFIED_EXIT.clear()
+    else:
+        _VERIFIED_EXIT.pop(str(engine), None)
+
+
+def note_lookup_failure(engine) -> bool:
+    """Record a failed location lookup; True when it may be logged
+    (at most once per LOOKUP_LOG_THROTTLE_S per engine)."""
+    import time as _t
+    now = _t.time()
+    entry = _LOOKUP_FAILURES.get(str(engine or ""), {})
+    may_log = now - entry.get("logged_at", 0.0) >= LOOKUP_LOG_THROTTLE_S
+    _LOOKUP_FAILURES[str(engine or "")] = {
+        "failed_at": now,
+        "logged_at": now if may_log else entry.get("logged_at", 0.0)}
+    return may_log
+
+
+def lookup_backoff_active(engine) -> bool:
+    """True while a recent failure for *engine* should not be retried."""
+    import time as _t
+    entry = _LOOKUP_FAILURES.get(str(engine or ""))
+    return bool(entry) and _t.time() - entry["failed_at"] < LOOKUP_BACKOFF_S
+
+
+def note_lookup_success(engine) -> None:
+    _LOOKUP_FAILURES.pop(str(engine or ""), None)
+
+
 def _sources(include_ipinfo=True):
     import time as _t
     for url, norm in DETAIL_SOURCES:

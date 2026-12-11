@@ -110,7 +110,7 @@ def test_locked_probe_budgets_and_deadline(tmp_path, monkeypatch):
                    lock="DE")
     with pytest.raises(auto_mode.AutoCountryLockError) as excinfo:
         racer.run()
-    assert budgets["xray"] <= auto_mode.LOCK_PROBE_TIMEOUTS["xray"]
+    assert budgets["panel"] <= auto_mode.LOCK_PROBE_TIMEOUTS["panel"]
     assert "deadline" in excinfo.value.reasons.values()
 
 
