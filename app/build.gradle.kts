@@ -100,7 +100,7 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
         }
         release {
@@ -108,7 +108,7 @@ android {
             isShrinkResources = true
             signingConfig = signingConfigs.findByName("fixed") ?: signingConfigs.findByName("release")
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -167,7 +167,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = true
         }
     }
@@ -311,7 +311,6 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
               app-release.apk Ù‡Ù…ÛŒÙ† ÙØ§ÛŒÙ„ Ø§Ø³Øª.
 
             TipsTopNetwork-$version-x86_64.apk
-            TipsTopNetwork-$version-x86.apk
               Ø§Ù…ÙˆÙ„Ø§ØªÙˆØ± / Ø´Ø¨ÛŒÙ‡â€ŒØ³Ø§Ø². Ø¨Ø±Ø§ÛŒ Ú¯ÙˆØ´ÛŒ ÙˆØ§Ù‚Ø¹ÛŒ Ù†ÛŒØ³Øª.
               Emulators only, not real phones.
 
