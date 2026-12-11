@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 48%27%3E%3Cpath d=%27M6 44 L26 10 L42 44 Z%27 fill=%27%232196F3%27 opacity=%270.5%27/%3E%3Cpath d=%27M22 44 L40 6 L58 44 Z%27 fill=%27%232196F3%27/%3E%3C/svg%3E">
 <title>نصب پنل TipsTopNetwork</title>
 <style>
 :root{--bg:#0B1220;--surface:rgba(19,28,46,.72);--text:#E8EEF7;--muted:#8CA3BF;--accent:#2196F3;--cyan:#22D3EE;--green:#22C55E;--amber:#F59E0B;--border:rgba(140,163,191,.35)}
@@ -11,7 +12,7 @@ html[data-theme=light]{--bg:#F6F8FB;--surface:rgba(255,255,255,.82);--text:#0E1A
 .wrap{max-width:760px;margin:0 auto;padding:28px 16px 60px}
 .card{background:var(--surface);backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--border);border-radius:22px;padding:22px;margin:16px 0;box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.25)}
 h1{margin:0;font-size:30px;letter-spacing:.5px}h2{margin:0 0 10px;font-size:20px}.sub{color:var(--muted)}
-.peak{color:var(--accent)}
+.brand-peak{width:44px;height:33px;vertical-align:-6px;filter:drop-shadow(0 6px 14px rgba(33,150,243,.45))}
 .deploy{display:block;text-align:center;background:linear-gradient(90deg,var(--accent),var(--cyan));color:#fff;text-decoration:none;font-weight:bold;font-size:19px;padding:16px;border-radius:999px;margin:14px 0;box-shadow:0 10px 26px rgba(33,150,243,.45)}
 button{background:linear-gradient(90deg,var(--accent),var(--cyan));color:#fff;border:0;border-radius:999px;padding:10px 20px;font:inherit;cursor:pointer}
 button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:4px 14px;font-size:14px}
@@ -29,7 +30,7 @@ ol{padding-right:22px}li{margin:8px 0}
 <button class="theme" onclick="toggleTheme()" aria-label="تم">◐</button>
 <div class="wrap">
 <div class="card">
-<h1>TipsTopNetwork <span class="peak">▲</span></h1>
+<h1><svg class="brand-peak" viewBox="0 0 64 48" role="img" aria-label="TipsTopNetwork Logo"><path d="M6 44 L26 10 L42 44 Z" fill="#2196F3" opacity="0.5"/><path d="M22 44 L40 6 L58 44 Z" fill="#2196F3"/></svg> TipsTopNetwork</h1>
 <p class="sub">نصب پنل نسخه ۰٫۹ روی اکانت کلودفلر <b>خودتان</b> — بدون توکن API، بدون سرور واسط. کاربر، تاریخ انقضا، مدیر پنل و سقف حجم دارد.</p>
 <p>روش قبلی (وارد کردن توکن در صفحه) به‌خاطر محدودیت امنیتی مرورگر (CORS) کار نمی‌کرد؛ حالا نصب با دکمه رسمی خود کلودفلر انجام می‌شود.</p>
 </div>
