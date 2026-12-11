@@ -26,6 +26,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +64,36 @@ class PublicBuild:
     digest: str  # "sha256:<hex>" or ""
 
 
+def parse_release_payload(payload: dict) -> PublicBuild | None:
+    """Parse the windows-latest release JSON; None when it does not match
+    the feed contract (title carries the build number, exactly one
+    *-Setup.exe asset with a SHA-256 digest). Pure; unit-tested."""
+    if not isinstance(payload, dict):
+        return None
+    match = _NAME_RE.search(str(payload.get("name") or ""))
+    if not match:
+        return None
+    setups = [a for a in payload.get("assets", [])
+              if isinstance(a, dict)
+              and str(a.get("name", "")).endswith("-Setup.exe")]
+    if len(setups) != 1:
+        return None
+    asset = setups[0]
+    digest = str(asset.get("digest") or "")
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+        # No published digest = nothing to verify the download against;
+        # refuse rather than install an unverifiable package.
+        return None
+    return PublicBuild(
+        build_number=int(match.group(1)),
+        release_name=str(payload["name"]),
+        asset_name=str(asset["name"]),
+        download_url=str(asset.get("browser_download_url") or ""),
+        size=int(asset.get("size") or 0),
+        digest=digest.lower(),
+    )
+
+
 def fetch_latest(timeout: float = 12.0) -> PublicBuild | None:
     """Latest public Windows build, or None when the feed has no match."""
     response = requests.get(
@@ -72,23 +103,7 @@ def fetch_latest(timeout: float = 12.0) -> PublicBuild | None:
         timeout=timeout,
     )
     response.raise_for_status()
-    payload = response.json()
-    match = _NAME_RE.search(str(payload.get("name") or ""))
-    if not match:
-        return None
-    setups = [a for a in payload.get("assets", [])
-              if str(a.get("name", "")).endswith("-Setup.exe")]
-    if len(setups) != 1:
-        return None
-    asset = setups[0]
-    return PublicBuild(
-        build_number=int(match.group(1)),
-        release_name=str(payload["name"]),
-        asset_name=str(asset["name"]),
-        download_url=str(asset["browser_download_url"]),
-        size=int(asset.get("size") or 0),
-        digest=str(asset.get("digest") or ""),
-    )
+    return parse_release_payload(response.json())
 
 
 def is_newer(latest: PublicBuild) -> bool:
@@ -123,8 +138,9 @@ def download_setup(build: PublicBuild, cancel: threading.Event, progress) -> Pat
                     progress(received, build.size)
         if received != build.size:
             raise ValueError("Update download size does not match the release")
-        if build.digest.startswith("sha256:") and \
-                digest.hexdigest() != build.digest[7:].lower():
+        if not build.digest.startswith("sha256:"):
+            raise ValueError("Release publishes no SHA-256 digest; refusing to install")
+        if digest.hexdigest() != build.digest[7:].lower():
             raise ValueError("Update download SHA-256 does not match the release")
         os.replace(partial, destination)
         return destination
@@ -143,3 +159,28 @@ def launch_setup(setup_path: Path) -> None:
         [str(setup_path), "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"],
         close_fds=True,
     )
+
+
+# -- "Later" snooze -------------------------------------------------------
+# Stored in the app settings dict by ui.py; a snooze applies to one build
+# number only, so a newer build still prompts. Manual checks ignore it.
+
+SNOOZE_SECONDS = 24 * 3600
+
+
+def snooze_until(build_number: int, now: float | None = None) -> dict:
+    return {
+        "update_snooze_build": int(build_number),
+        "update_snooze_until": (time.time() if now is None else now) + SNOOZE_SECONDS,
+    }
+
+
+def is_snoozed(settings: dict, build_number: int,
+               now: float | None = None) -> bool:
+    try:
+        if int(settings.get("update_snooze_build") or 0) != int(build_number):
+            return False
+        until = float(settings.get("update_snooze_until") or 0)
+    except (TypeError, ValueError):
+        return False
+    return until > (time.time() if now is None else now)

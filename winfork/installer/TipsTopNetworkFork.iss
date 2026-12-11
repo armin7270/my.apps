@@ -6,6 +6,9 @@
 ;   ISCC.exe /DDistDir="C:\path\to\dist\TipsTopNetwork" installer\TipsTopNetworkFork.iss
 ; Output: installer\Output\TipsTopNetwork-2.0.0-Setup.exe
 
+; AppVersion is passed by CI from the single source of truth
+; (uac_desktop/__init__.py __version__); the fallback only covers local
+; manual ISCC runs.
 #ifndef AppVersion
   #define AppVersion "2.0.0"
 #endif
@@ -48,7 +51,18 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+CloseApplicationsFilter=*.exe
 RestartApplications=no
+; In-place upgrade contract: same AppId (above) + previous dir/tasks, so
+; the in-app updater's silent /SILENT install lands over the old version
+; and %APPDATA%\TipsTopNetwork settings survive.
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
+UsePreviousLanguage=yes
+DisableDirPage=auto
+VersionInfoVersion={#AppVersion}
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription={#AppName} Setup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

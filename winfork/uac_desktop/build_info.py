@@ -8,3 +8,4 @@ which the updater treats as older than any published build.
 
 BUILD_NUMBER = 0
 BUILD_DATE = ""
+APP_VERSION = ""  # stamped from uac_desktop.__version__ by CI

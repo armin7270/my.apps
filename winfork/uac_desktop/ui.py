@@ -4444,7 +4444,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         update_copy.addWidget(update_title); update_copy.addWidget(self.update_status); update_copy.addWidget(self.update_versions); update_layout.addLayout(update_copy, 1)
         update_actions = QVBoxLayout(); update_actions.setSpacing(7)
         self.update_check_button = self._action_button("بررسی دوباره", "Check Again", "refresh", "secondaryAction"); self.update_check_button.clicked.connect(lambda: self._check_build_update(manual=True))
-        self.update_download_button = self._action_button("دریافت بروزرسانی", "Download Update", "download", "primaryAction"); self.update_download_button.setEnabled(False); self.update_download_button.clicked.connect(self._open_latest_update)
+        self.update_download_button = self._action_button("دریافت بروزرسانی", "Download Update", "download", "primaryAction"); self.update_download_button.setEnabled(False); self.update_download_button.clicked.connect(self._on_update_card_download)
         update_actions.addWidget(self.update_check_button); update_actions.addWidget(self.update_download_button); update_layout.addLayout(update_actions); root.addWidget(self.update_card)
         info_grid = QGridLayout(); info_grid.setSpacing(14)
         support_cards = [
@@ -12905,7 +12905,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 if manual:
                     self.bridge.build_update_note.emit(("برنامه به‌روز است", "The app is up to date", "success"))
                 return
-            self.bridge.build_update_available.emit(latest)
+            self.bridge.build_update_available.emit((latest, manual))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -12913,17 +12913,69 @@ class MainWindow(LogsPageMixin, QMainWindow):
         fa, en, kind = note
         self.show_toast(self.tr(fa, en), kind)
 
-    def _on_build_update_available(self, build):
+    def _vpn_active_for_update(self):
+        """True while any engine is connected/connecting (update install
+        closes the app, which would drop the tunnel mid-flight)."""
+        if getattr(self, "_ui_running", False) or getattr(self, "connecting", False):
+            return True
+        if getattr(getattr(self, "engine", None), "running", False):
+            return True
+        for name in ("pow_controller", "direct_controller"):
+            controller = getattr(self, name, None)
+            try:
+                if controller is not None and controller.coordinator.running:
+                    return True
+            except Exception:
+                pass
+        page = getattr(self, "extra_engines_page", None)
+        return getattr(page, "_active", None) is not None
+
+    def _on_build_update_available(self, payload):
+        build, manual = payload if isinstance(payload, tuple) else (payload, True)
         self._build_update_info = build
         size_mb = build.size / (1024 * 1024)
+        # Update card mirrors the offer so it stays reachable after snooze.
+        self.update_status.setText(self.tr(
+            f"بروزرسانی جدید آماده است: ساخت {ltr_isolate(str(build.build_number))}",
+            f"A new update is ready: build {build.build_number}"))
+        self.update_versions.setText(self.tr(
+            f"نصب‌شده: {ltr_isolate(__version__)} (ساخت {ltr_isolate(str(_build_update.current_build_number()))})  •  آخرین نسخه: ساخت {ltr_isolate(str(build.build_number))}",
+            f"Installed: {__version__} (build {_build_update.current_build_number()})  •  Latest: build {build.build_number}"))
+        self.update_download_button.setEnabled(True)
+        self.update_card.setProperty("state", "available"); _restyle(self.update_card)
+        if not manual and _build_update.is_snoozed(
+                self.storage.settings, build.build_number):
+            return
+        vpn_active = self._vpn_active_for_update()
         message = self.tr(
             f"نسخه جدید آماده است: {ltr_isolate(build.release_name)} (نصب فعلی: ساخت {ltr_isolate(str(_build_update.current_build_number()))}).\nحجم دانلود: {size_mb:.0f} مگابایت\n\nالان دانلود و نصب شود؟ برنامه برای تکمیل نصب بسته می‌شود.",
             f"A new version is available: {build.release_name} (installed: build {_build_update.current_build_number()}).\nDownload size: {size_mb:.0f} MB\n\nDownload and install now? The app will close to finish installing.")
-        answer = QMessageBox.question(
-            self, self.tr("بروزرسانی جدید", "Update available"), message,
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if answer == QMessageBox.Yes:
+        if vpn_active:
+            message += self.tr(
+                "\n\n⚠️ الان به VPN وصل هستی؛ نصب بروزرسانی اتصال را قطع می‌کند. اول قطع کن یا «بعداً» را بزن.",
+                "\n\n⚠️ You are connected to the VPN; installing the update will drop the connection. Disconnect first or choose Later.")
+        box = QMessageBox(self)
+        box.setWindowTitle(self.tr("بروزرسانی جدید", "Update available"))
+        box.setText(message)
+        install_button = box.addButton(
+            self.tr("دانلود و نصب", "Download and install"), QMessageBox.AcceptRole)
+        later_button = box.addButton(
+            self.tr("بعداً", "Later"), QMessageBox.RejectRole)
+        box.setDefaultButton(later_button if vpn_active else install_button)
+        box.exec()
+        if box.clickedButton() is install_button:
+            if self._vpn_active_for_update():
+                # Confirmed despite the warning: disconnect cleanly first
+                # so TUN/proxy state is restored before the installer runs.
+                try:
+                    self.toggle_connection()
+                except Exception:
+                    pass
             self._start_build_update_download(build)
+        else:
+            self.storage.settings.update(
+                _build_update.snooze_until(build.build_number))
+            self.storage.save_settings()
 
     def _start_build_update_download(self, build):
         dialog = QProgressDialog(
@@ -12979,6 +13031,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
             "running", False)
         self._force_quit = True
         QApplication.quit()
+
+    def _on_update_card_download(self):
+        if self._build_update_info is not None:
+            self._on_build_update_available((self._build_update_info, True))
+        else:
+            self._check_build_update(manual=True)
 
     def _open_latest_update(self):
         url = self._latest_update.release_url if self._latest_update else str(self.storage.settings.get("latest_release_url", ""))
