@@ -4,6 +4,10 @@
 روی **اکانت کلودفلر خودتان** نصب می‌کند. به هیچ سرور یا دامنه دیگری وصل نیست؛
 همه‌چیز داخل مرورگر خودتان انجام می‌شود و پنل روی ساب‌دامین `workers.dev` خودتان بالا می‌آید.
 
+**لینک نصب آنلاین (کلیک کنید و نصب کنید):** https://armin7270.github.io/my.apps/
+
+**دانلود فایل نصب‌کننده:** https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/wizard/TipsTopNetwork-Panel-Installer-v0.5.html
+
 ## قدم‌ها
 
 1. **اکانت جدا بسازید:** در [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up)
