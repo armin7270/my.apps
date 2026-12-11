@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/geph-out
-          key: geph5-client-cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35-rust1.100.1-ndk26.3-api24-v3-x86_64
+          key: geph5-client-cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35-rust1.100.1-ndk26.3-api24-v4-x86_64
 
       - name: Install Rust for Geph
         if: steps.geph-cache.outputs.cache-hit != 'true'
@@ -63,11 +63,41 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 build --release --locked -p geph5-client --bin geph5-client
-          # x86_64 separately: vendored OpenSSL asm (SHA-NI vsm3rnds2 etc.)
-          # fails to assemble with the NDK clang for this target (run 270);
-          # no-asm C fallback is fine for Geph. Env scoped to this
-          # invocation only, so arm builds keep their fast asm path.
-          OPENSSL_NO_ASM=1 cargo ndk -t x86_64 --platform 24 build --release --locked -p geph5-client --bin geph5-client
+          # x86_64 separately: vendored OpenSSL asm uses vsm3rnds2
+          # (SM3/SHA512 extension, Arrow Lake era). NDK 26.3 clang 17's
+          # integrated assembler does not know that mnemonic at all
+          # (SM3 support landed in LLVM 18), so -march/-msm3 flags cannot
+          # save it, and openssl-src ignores OPENSSL_NO_ASM (run 271).
+          # Force the real Configure switch instead: patch the fetched
+          # openssl-src crate to also pass "no-asm" next to its existing
+          # Android "no-stdio" arg. Done AFTER the arm build above, so
+          # arm64/armv7 keep their fast asm path; x86_64 gets the C
+          # fallback, which is fine for Geph. Fail loudly if the pattern
+          # is not found (openssl-src changed upstream).
+          cargo fetch --locked
+          python3 - <<'PYEOF'
+          import glob, os, pathlib, sys
+          hits = sorted(glob.glob(os.path.expanduser(
+              "~/.cargo/registry/src/*/openssl-src-*/src/lib.rs")))
+          if not hits:
+              sys.exit("openssl-src crate source not found after cargo fetch")
+          for path in hits:
+              p = pathlib.Path(path)
+              text = p.read_text()
+              old = 'configure.arg("no-stdio");'
+              if old not in text:
+                  sys.exit(f"no-stdio pattern not found in {path}")
+              if 'configure.arg("no-asm");' not in text:
+                  p.write_text(text.replace(
+                      old, old + '\n            configure.arg("no-asm");', 1))
+              print(f"patched {path}: OpenSSL no-asm for x86_64 Geph build")
+          PYEOF
+          # Belt and braces if any asm slips through: let the assembler
+          # accept AVX-512 encodings. ASMFLAGS only, NOT CFLAGS, so C code
+          # is not compiled for x86-64-v4 (would SIGILL on older CPUs;
+          # OpenSSL runtime CPUID dispatch guards its own asm paths).
+          ASMFLAGS_x86_64_linux_android="-march=x86-64-v4" \
+          cargo ndk -t x86_64 --platform 24 build --release --locked -p geph5-client --bin geph5-client
           strip="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           mkdir -p "$RUNNER_TEMP/geph-out/arm64-v8a" "$RUNNER_TEMP/geph-out/armeabi-v7a" "$RUNNER_TEMP/geph-out/x86_64"
           cp target/aarch64-linux-android/release/geph5-client "$RUNNER_TEMP/geph-out/arm64-v8a/libgeph.so"
