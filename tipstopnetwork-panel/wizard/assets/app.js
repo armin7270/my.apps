@@ -1,7 +1,8 @@
 'use strict';
 /*
- * TipsTopNetwork Installer Wizard v0.5 — static, client-side only.
- * (v0.5 = installs OUR TipsTopNetwork Panel v0.5, bundled below as
+ * TipsTopNetwork Installer Wizard v0.6 — static, client-side only.
+ * (v0.6 = trial/simulator mode removed for commercial use; installs OUR
+ *  TipsTopNetwork Panel v0.5, bundled below as
  *  PANEL_SCRIPT_B64 — zero external fetch of panel code; previously
  *  it downloaded BPB's worker.js from GitHub Releases.)
  * (v0.4 = light theme + fa/en language in a round circular popup;
@@ -39,7 +40,7 @@ const TOKEN_PERMISSIONS = [
 ];
 
 const state = {
-  dryRun: true,
+  accountName: '',
   token: '',          // memory only — never persisted
   email: '',
   accounts: [],
@@ -57,8 +58,6 @@ const state = {
 
 /* ---------- small helpers ---------- */
 const $ = (id) => document.getElementById(id);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const randDelay = () => 600 + Math.random() * 600;
 
 function randString(charset, minLen, maxLen) {
   const len = minLen + Math.floor(Math.random() * (maxLen - minLen + 1));
@@ -189,25 +188,7 @@ async function buildPanelScript() {
   ].join('\n');
 }
 
-/* ---------- Dry-Run simulator (default ON) ---------- */
-const FakeCF = {
-  async verifyToken() { await sleep(randDelay()); return { status: 'active' }; },
-  async listAccounts() {
-    await sleep(randDelay());
-    return [{ id: 'dryrun-account-0001', name: 'DryRun Personal Account' }];
-  },
-  async getUser() { await sleep(randDelay()); return { email: 'you@example.com' }; },
-  async createKvNamespace() { await sleep(randDelay()); return { id: 'dryrun-kv-0001' }; },
-  async getWorkersDevSubdomain() { await sleep(randDelay()); return { subdomain: 'dryrun-user' }; },
-  async uploadWorkerScript() { await sleep(randDelay() + 400); return { id: state.workerName }; },
-  async enableWorkerSubdomain() { await sleep(randDelay()); return { enabled: true }; },
-  async buildScript() {
-    await sleep(randDelay());
-    state.securePath = randString('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', 12, 16);
-    return '// dry-run: script not really built';
-  },
-};
-const api = () => (state.dryRun ? FakeCF : CFClient);
+const api = () => CFClient;
 
 /* ---------- v0.4: theme + language (fa/en) ----------
  * Only theme+language preferences are persisted (localStorage key below).
@@ -216,7 +197,7 @@ const I18N = {
   fa: {
     title: 'ویزارد نصب TipsTopNetwork',
     subtitle: 'نصب پنل TipsTopNetwork نسخه ۰.۵ روی اکانت کلودفلر خودتان — سریع و خودکار',
-    version: 'نسخه ۰.۵',
+    version: 'نصب‌کننده نسخه ۰.۶',
     stepsAria: 'مراحل نصب',
     pill1: 'خوش‌آمد', pill2: 'توکن', pill3: 'اکانت', pill4: 'تنظیمات', pill5: 'نصب', pill6: 'پایان',
     guide1: '<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">یک اکانت کلودفلر <b>جدا</b> بسازید</a> و ایمیلش را تأیید کنید (نه اکانت اصلی سایت یا سرویس‌های دیگرتان).',
@@ -225,9 +206,6 @@ const I18N = {
     guide4: 'در پایان، <b>لینک پنل</b> و <b>لینک اشتراک</b> را می‌گیرید و در اپ وارد می‌کنید.',
     lead: 'توکن شما فقط در حافظه همین صفحه می‌ماند و مستقیم به <span dir="ltr">api.cloudflare.com</span> فرستاده می‌شود — هیچ سرور واسطی وجود ندارد. ساخت KV، ساخت ورکر و فعال‌سازی آدرس، همه خودکار انجام می‌شود.',
     hint2fa: 'پیش‌نیاز: تأیید دومرحله‌ای (2FA) اکانت جدید فعال باشد.',
-    dryTitle: 'حالت آزمایشی (Dry-Run)',
-    dryDesc: 'کل فرایند بدون اکانت واقعی شبیه‌سازی می‌شود.',
-    dryHint: 'برای نصب واقعی باید این کلید را خاموش کنید و تأییدیه بگیرید.',
     start: 'شروع',
     tokenTitle: 'توکن API کلودفلر',
     tokenPlaceholder: 'Cloudflare API Token',
@@ -246,7 +224,8 @@ const I18N = {
     pagesSoon: 'Cloudflare Pages (به‌زودی)',
     passwordInfo: '<b>پسورد پنل:</b> در این ویزارد ساخته نمی‌شود. در اولین ورود به پنل، خودتان یک پسورد قوی و یکتا (حداقل ۱۶ کاراکتر) تعیین می‌کنید؛ نام کاربری همان ایمیل اکانت است.',
     tokenWarning: '<b>⚠️ هشدار شفاف درباره توکن:</b> پنل برای ذخیره تنظیمات اصلی (مثل تعویض UUID) خودش را دوباره دیپلوی می‌کند و برای این کار، توکن شما داخل اسکریپت نصب‌شده قرار می‌گیرد. به همین دلیل نصب فقط روی <b>اکانت جدا و خالی</b> انجام شود. حذف کامل این رفتار در فاز سخت‌سازی (Hardening) برنامه‌ریزی شده است.',
-    realConfirm: 'می‌دانم این یک <b>نصب واقعی</b> روی اکانت من انجام می‌دهد.',
+    installTarget: 'اکانت مقصد نصب: <b>{account}</b> — {email}',
+    realConfirm: 'تأیید می‌کنم پنل روی <b>همین اکانت انتخاب‌شده</b> نصب شود.',
     install: 'نصب',
     installingTitle: 'در حال نصب…',
     retry: 'تلاش مجدد همین قدم',
@@ -266,7 +245,7 @@ const I18N = {
     qrHint: 'QR نمایشی لینک اشتراک است.',
     saveLinksNotice: 'لینک‌ها را همین حالا در مدیر پسوردتان ذخیره کنید؛ این صفحه چیزی را ذخیره نمی‌کند.',
     check1: 'اولین ورود به پنل و تعیین پسورد قوی.',
-    check2: 'تست کانفیگ‌ها طبق چک‌لیست فاز ۱ (ایرانسل و اینترنت خانه).',
+    check2: 'تست کانفیگ‌ها با اینترنت موبایل و اینترنت خانه.',
     check3: 'لینک پنل و اشتراک را در چت یا اسکرین‌شات نفرستید.',
     wipe: 'پاک‌کردن همه‌چیز و شروع دوباره',
     footer: 'بر پایه BPB Panel / BPB Wizard (bia-pain-bache) — تحت لایسنس GPL-3.0. جزئیات در NOTICE.md همین پروژه.',
@@ -274,7 +253,7 @@ const I18N = {
     themeLabel: 'تم', themeDark: 'تیره', themeLight: 'روشن', langLabel: 'زبان',
     alertToken: 'توکن را وارد کنید.',
     alertWorkerName: 'نام ورکر معتبر نیست.',
-    alertRealConfirm: 'برای نصب واقعی، تأییدیه قدم تنظیمات را بزنید.',
+    alertRealConfirm: 'برای ادامه نصب، تأیید اکانت مقصد را در قدم تنظیمات بزنید.',
     verifying: 'در حال تأیید توکن…',
     tokenStatus: 'وضعیت توکن: {status}',
     noAccount: 'هیچ اکانتی برای این توکن پیدا نشد.',
@@ -290,12 +269,11 @@ const I18N = {
     panelInstalledLog: '✓ Panel successfully installed!',
     panelUrlLog: 'Panel URL: ',
     scriptDownloadFail: 'اسکریپت داخلی پنل TipsTopNetwork نسخه ۰.۵ خوانده نشد',
-    drySubdomainMissing: 'شبیه‌سازی: ساب‌دامنه پیدا نشد',
   },
   en: {
     title: 'TipsTopNetwork Installer Wizard',
     subtitle: 'Install TipsTopNetwork Panel v0.5 on your own Cloudflare account — fast and automatic',
-    version: 'Version 0.5',
+    version: 'Installer v0.6',
     stepsAria: 'Installation steps',
     pill1: 'Welcome', pill2: 'Token', pill3: 'Account', pill4: 'Settings', pill5: 'Install', pill6: 'Done',
     guide1: '<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Create a <b>separate</b> Cloudflare account</a> and verify its email (not the main account behind your site or other services).',
@@ -304,9 +282,6 @@ const I18N = {
     guide4: 'When it finishes, you get a <b>panel link</b> and a <b>subscription link</b> to import into the app.',
     lead: 'Your token stays only in this page\u2019s memory and goes straight to <span dir="ltr">api.cloudflare.com</span> — there is no middleman server. Creating the KV namespace, deploying the Worker and enabling its address all happen automatically.',
     hint2fa: 'Prerequisite: two-factor authentication (2FA) is enabled on the new account.',
-    dryTitle: 'Dry-Run mode',
-    dryDesc: 'The whole flow is simulated without a real account.',
-    dryHint: 'For a real installation, turn this off and confirm when asked.',
     start: 'Start',
     tokenTitle: 'Cloudflare API Token',
     tokenPlaceholder: 'Cloudflare API Token',
@@ -325,7 +300,8 @@ const I18N = {
     pagesSoon: 'Cloudflare Pages (coming soon)',
     passwordInfo: '<b>Panel password:</b> it is not created in this wizard. On your first sign-in to the panel you set a strong, unique password yourself (at least 16 characters); the username is your account email.',
     tokenWarning: '<b>⚠️ A transparent warning about the token:</b> to save its main settings (such as rotating the UUID), the panel re-deploys itself, and for that your token is embedded in the installed script. That is why you should only install on a <b>separate, empty account</b>. Removing this behavior entirely is planned for the hardening phase.',
-    realConfirm: 'I understand this performs a <b>real installation</b> on my account.',
+    installTarget: 'Installation target account: <b>{account}</b> — {email}',
+    realConfirm: 'I confirm the panel will be installed on <b>this selected account</b>.',
     install: 'Install',
     installingTitle: 'Installing…',
     retry: 'Retry this step',
@@ -345,7 +321,7 @@ const I18N = {
     qrHint: 'Demo QR of the subscription link.',
     saveLinksNotice: 'Save these links in your password manager now; this page stores nothing.',
     check1: 'Sign in to the panel for the first time and set a strong password.',
-    check2: 'Test the configs following the Phase 1 checklist (mobile data and home internet).',
+    check2: 'Test the configs on mobile data and home internet.',
     check3: 'Never send the panel or subscription link in chat or screenshots.',
     wipe: 'Wipe everything and start over',
     footer: 'Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0 licensed. See NOTICE.md in this project for details.',
@@ -353,7 +329,7 @@ const I18N = {
     themeLabel: 'Theme', themeDark: 'Dark', themeLight: 'Light', langLabel: 'Language',
     alertToken: 'Please enter the token.',
     alertWorkerName: 'That Worker name is not valid.',
-    alertRealConfirm: 'For a real installation, tick the confirmation in the settings step.',
+    alertRealConfirm: 'To continue, tick the target-account confirmation in the settings step.',
     verifying: 'Verifying token…',
     tokenStatus: 'Token status: {status}',
     noAccount: 'No account was found for this token.',
@@ -369,7 +345,6 @@ const I18N = {
     panelInstalledLog: '✓ Panel successfully installed!',
     panelUrlLog: 'Panel URL: ',
     scriptDownloadFail: 'The bundled TipsTopNetwork Panel v0.5 script could not be read',
-    drySubdomainMissing: 'Simulation: subdomain not found',
   },
 };
 const prefs = { theme: 'dark', lang: 'fa' };
@@ -430,6 +405,7 @@ function applyLanguage(lang, save = true) {
       label: t(INSTALL_STEPS[failedStepIdx].labelKey), msg: state.installError || '',
     });
   }
+  updateInstallTarget();
   renderTerm();
   if (save) savePrefs();
   updatePrefsUI();
@@ -479,10 +455,6 @@ document.querySelectorAll('[data-back]').forEach((b) =>
   url.searchParams.set('name', 'TipsTopNetwork-Installer');
   $('tokenTemplate').href = url.href;
 })();
-$('dryRunToggle').addEventListener('change', (e) => {
-  state.dryRun = e.target.checked;
-  $('realConfirmRow').classList.toggle('hidden', state.dryRun);
-});
 
 /* ---------- step 2 ---------- */
 $('toggleToken').addEventListener('click', () => {
@@ -493,8 +465,7 @@ $('toggleToken').addEventListener('click', () => {
 });
 $('toStep3').addEventListener('click', async () => {
   state.token = $('apiToken').value.trim();
-  if (!state.dryRun && !state.token) { alert(t('alertToken')); return; }
-  if (state.dryRun && !state.token) state.token = 'dry-run-token';
+  if (!state.token) { alert(t('alertToken')); return; }
   showStep(3);
   await verifyAndLoadAccounts();
 });
@@ -519,7 +490,13 @@ async function verifyAndLoadAccounts() {
       sel.appendChild(opt);
     });
     state.accountId = sel.value;
-    sel.onchange = () => { state.accountId = sel.value; };
+    state.accountName = (accounts.find((a) => a.id === sel.value) || {}).name || sel.value;
+    sel.onchange = () => {
+      state.accountId = sel.value;
+      state.accountName = (accounts.find((a) => a.id === sel.value) || {}).name || sel.value;
+      updateInstallTarget();
+    };
+    updateInstallTarget();
     state.verifyState = 'ok';
     box.textContent = t('verifyOk', { email: state.email });
     $('toStep4').disabled = false;
@@ -533,11 +510,19 @@ async function verifyAndLoadAccounts() {
 $('toStep4').addEventListener('click', () => {
   if (!state.workerName) { state.workerName = randWorkerName(); $('workerName').value = state.workerName; }
   updateWorkerPreview();
+  updateInstallTarget();
 });
 $('workerName').addEventListener('input', () => {
   state.workerName = $('workerName').value.trim();
   updateWorkerPreview();
 });
+function updateInstallTarget() {
+  const el = $('installTarget');
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  if (el) el.innerHTML = state.accountName
+    ? t('installTarget', { account: esc(state.accountName), email: esc(state.email || '') }) : '';
+}
 function updateWorkerPreview() {
   $('workerPreview').textContent = `https://${state.workerName || '{name}'}.{account-subdomain}.workers.dev`;
 }
@@ -545,7 +530,7 @@ const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 $('startInstall').addEventListener('click', async () => {
   state.workerName = $('workerName').value.trim() || randWorkerName();
   if (!NAME_RE.test(state.workerName)) { alert(t('alertWorkerName')); return; }
-  if (!state.dryRun && !$('realConfirm').checked) {
+  if (!$('realConfirm').checked) {
     alert(t('alertRealConfirm')); return;
   }
   showStep(5);
@@ -607,15 +592,13 @@ const INSTALL_STEPS = [
         const r = await api().getWorkersDevSubdomain();
         state.subdomain = `${r.subdomain}.workers.dev`;
       } catch {
-        if (state.dryRun) throw new Error(t('drySubdomainMissing'));
         const sub = randString('abcdefghijklmnopqrstuvwxyz0123456789-', 16, 24);
         const r = await CFClient.createWorkersDevSubdomain(sub);
         state.subdomain = `${r.subdomain}.workers.dev`;
       }
   } },
   { id: 'build', labelKey: 'stepBuild', run: async () => {
-      /* Dry-Run too: builds the real bundled script locally (never uploaded),
-         so the EMBEDED_SETTINGS embedding is exercised end-to-end. */
+      /* Build the real bundled script with EMBEDED_SETTINGS injected. */
       state._script = await buildPanelScript();
   } },
   { id: 'deploy', labelKey: 'stepDeploy', run: async () => {
@@ -712,6 +695,7 @@ $('wipeAll').addEventListener('click', () => {
   state.token = ''; state.email = ''; state.accountId = ''; state.namespaceId = '';
   state.securePath = ''; state.panelUrl = ''; state.subUrl = ''; state._script = '';
   $('apiToken').value = '';
+  $('realConfirm').checked = false;
   state.verifyState = ''; failedStepIdx = -1;
   termReset();
   showStep(1);
