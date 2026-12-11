@@ -6,6 +6,8 @@ declare global {
         readonly kv: KVNamespace;
         readonly UUID?: string;
         readonly TR_PASS?: string;
+        readonly SECURE_PATH?: string;
+        readonly PANEL_EMAIL?: string;
     }
 
     const SOURCE_CONTENT: string;
