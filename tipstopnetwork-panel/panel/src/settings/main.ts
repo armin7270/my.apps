@@ -5,7 +5,7 @@ import { getGlobals, getMainSettings, getSettings } from '@settings';
 import { createCNAME, listZones } from '@api/dns';
 import { decompressGzipBase64, safeError } from '@common';
 
-export async function updateMainSettings(newSettings: PanelSettings | null): Promise<Partial<EmbededSettings>> {
+export async function updateMainSettings(newSettings: PanelSettings | null, env?: Env): Promise<Partial<EmbededSettings>> {
     const { accID, accEmail, apiToken, mainDomain, vlUUID, trPass, securePath } = getGlobals();
     const settings: EmbededSettings = {
         accID,
@@ -25,6 +25,19 @@ export async function updateMainSettings(newSettings: PanelSettings | null): Pro
     if (newSettings) {
         const same = compareMainSettings(settings);
         if (same) return {};
+    }
+
+    // Env mode (no embedded API token): persist main settings in KV;
+    // init() reads them back on every request. No self-redeploy needed.
+    if (!apiToken) {
+        if (!env) throw new Error('KV binding is required to save main settings.');
+        const { accID: _a, accEmail: _e, apiToken: _t, mainDomain: _m, ...stored } = settings;
+        if (newSettings) {
+            await env.kv.put('mainSettings', JSON.stringify(stored));
+        } else {
+            await env.kv.delete('mainSettings');
+        }
+        return settings;
     }
 
     try {
@@ -60,6 +73,9 @@ function compareMainSettings(settings: MainSettings): boolean {
 
 export async function setCustomDomain(customDomain: string) {
     if (!customDomain) return;
+    if (!getGlobals().apiToken) {
+        throw new Error('Custom domain must be added manually in Cloudflare dashboard (Worker > Settings > Domains & Routes) in this install mode.');
+    }
     const { deployType } = getGlobals();
 
     try {
