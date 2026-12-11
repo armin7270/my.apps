@@ -115,7 +115,7 @@ internal fun ChangelogScreen(
                     onClick = onMenuClick,
                     modifier = Modifier.openDrawerOnDpadLeft(onMenuClick),
                 ) {
-                    Icon(Icons.Rounded.Menu, "Open navigation menu", tint = Color.White)
+                    Icon(Icons.Rounded.Menu, "Open navigation menu", tint = UacColors.TextPrimary)
                 }
             }
             Text(

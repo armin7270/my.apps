@@ -142,8 +142,8 @@ internal fun ToolPageHeader(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(Color(0x99101C29), CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                .background(UacColors.Surface, CircleShape)
+                .border(1.dp, UacColors.CardBorder, CircleShape)
                 .clickable(onClick = onMenuClick)
                 .openDrawerOnDpadLeft(onMenuClick),
             contentAlignment = Alignment.Center,
@@ -168,7 +168,7 @@ internal fun ToolPageHeader(
             Text(
                 text = title,
                 color = UacColors.TextPrimary,
-                fontSize = 21.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Start,
             )
@@ -199,9 +199,15 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 internal val ToolCardShape = RoundedCornerShape(20.dp)
-private val DefaultToolCardBrush = Brush.linearGradient(listOf(Color(0xE6142231), Color(0xD90B1724)))
+// FlatPanel recipe from the UI skill: surface -> background vertical
+// gradient from palette tokens, so tool cards follow dark AND light
+// (the old hardcoded dark-navy gradient broke every light-theme card).
 internal val ToolCardBrush: Brush
     get() {
         val custom = UacColors.SurfaceOverride
-        return if (custom.isSpecified) SolidColor(custom) else DefaultToolCardBrush
+        return if (custom.isSpecified) {
+            SolidColor(custom)
+        } else {
+            Brush.verticalGradient(listOf(UacColors.Surface, UacColors.BackgroundTop))
+        }
     }

@@ -1141,7 +1141,7 @@ private fun ManualDirectDomainsSettingsRow(showDivider: Boolean) {
                     }
                 }
                 error?.let {
-                    Text(it, color = Color(0xFFFF8A95), fontSize = 11.sp)
+                    Text(it, color = UacColors.ErrorRed, fontSize = 11.sp)
                 }
             }
         },

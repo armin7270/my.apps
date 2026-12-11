@@ -636,21 +636,21 @@ private fun ConfigsTopBar(
             onClick = if (selectionMode) onCancelSelection else onMenuClick,
             modifier = Modifier
                 .size(46.dp)
-                .background(Color(0x99101C29), CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                .background(UacColors.Surface, CircleShape)
+                .border(1.dp, UacColors.CardBorder, CircleShape)
                 .then(if (selectionMode) Modifier else Modifier.openDrawerOnDpadLeft(onMenuClick)),
         ) {
             Icon(
                 if (selectionMode) Icons.Outlined.Close else Icons.Outlined.Menu,
                 if (selectionMode) homeText("Cancel selection", "لغو انتخاب") else homeText("Open navigation", "بازکردن منو"),
-                tint = Color.White,
+                tint = UacColors.TextPrimary,
             )
         }
         Column(Modifier.weight(1f)) {
             Text(
                 if (selectionMode) homeText("$selectedCount selected", "$selectedCount انتخاب‌شده") else homeText("Configs", "کانفیگ‌ها"),
-                color = Color.White,
-                fontSize = 22.sp,
+                color = UacColors.TextPrimary,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = if (isPersian) TextAlign.Right else TextAlign.Start,
                 style = LocalTextStyle.current.copy(
@@ -686,13 +686,13 @@ private fun ConfigsTopBar(
                     .size(40.dp)
                     .background(
                         if (selectedCount > 0) UacColors.ConnectedGreen.copy(alpha = 0.12f)
-                        else Color.White.copy(alpha = 0.035f),
+                        else UacColors.TextPrimary.copy(alpha = 0.04f),
                         RoundedCornerShape(12.dp),
                     )
                     .border(
                         1.dp,
                         if (selectedCount > 0) UacColors.ConnectedGreen.copy(alpha = 0.38f)
-                        else Color.White.copy(alpha = 0.06f),
+                        else UacColors.CardBorder,
                         RoundedCornerShape(12.dp),
                     ),
             ) {
@@ -708,7 +708,7 @@ private fun ConfigsTopBar(
                 Icon(
                     Icons.Outlined.DeleteOutline,
                     homeText("Delete selected", "حذف موارد انتخابی"),
-                    tint = if (selectedCount > 0) Color(0xFFFF7483) else UacColors.TextSecondary.copy(alpha = 0.35f),
+                    tint = if (selectedCount > 0) UacColors.ErrorRed else UacColors.TextSecondary.copy(alpha = 0.35f),
                 )
             }
         } else {
@@ -894,7 +894,7 @@ private fun ProfileRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (selected) accent.copy(alpha = 0.075f) else Color(0xC9101C29),
+                if (selected) accent.copy(alpha = 0.075f) else UacColors.Surface,
                 RoundedCornerShape(16.dp),
             )
             .border(
@@ -952,7 +952,7 @@ private fun ProfileRow(
                     Spacer(Modifier.weight(1f))
                     when (delayState) {
                         DelayUiState.Testing -> Text(homeText("testing…", "در حال تست…"), color = UacColors.TextSecondary, fontSize = 9.sp)
-                        DelayUiState.Failed -> Text(homeText("Timeout", "مهلت تمام شد"), color = Color(0xFFFF7483), fontSize = 9.sp)
+                        DelayUiState.Failed -> Text(homeText("Timeout", "مهلت تمام شد"), color = UacColors.ErrorRed, fontSize = 9.sp)
                         is DelayUiState.Ready -> Text("${delayState.millis} ms", color = UacColors.ConnectedGreen, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                         null -> Unit
                     }
@@ -998,8 +998,8 @@ private fun ProfileRow(
                         onClick = { menuExpanded = false; onEdit() },
                     )
                     DropdownMenuItem(
-                        text = { Text(homeText("Delete", "حذف"), color = Color(0xFFFF7A88)) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF7A88)) },
+                        text = { Text(homeText("Delete", "حذف"), color = UacColors.ErrorRed) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = UacColors.ErrorRed) },
                         onClick = { menuExpanded = false; onDelete() },
                     )
                 }
@@ -1047,7 +1047,7 @@ private fun EmptyProfileHint() {
         modifier = Modifier.fillMaxWidth().padding(top = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(homeText("No custom profiles", "هنوز کانفیگ شخصی اضافه نشده"), color = Color(0xFFB8C5D5), fontSize = 13.sp)
+        Text(homeText("No custom profiles", "هنوز کانفیگ شخصی اضافه نشده"), color = UacColors.TextSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         Text(
             homeText(
@@ -1194,7 +1194,7 @@ private fun ProfileEditorSheet(
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
                 isError = error != null,
                 supportingText = error?.let { message ->
-                    { Text(if (LocalHomePersian.current) localizedConfigError(message) else message, color = Color(0xFFFF7A88)) }
+                    { Text(if (LocalHomePersian.current) localizedConfigError(message) else message, color = UacColors.ErrorRed) }
                 },
             )
             Text(

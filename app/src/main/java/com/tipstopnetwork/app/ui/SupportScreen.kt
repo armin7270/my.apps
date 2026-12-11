@@ -65,7 +65,8 @@ import com.tipstopnetwork.app.update.AppRelease
 import com.tipstopnetwork.app.update.AppUpdateManager
 import com.tipstopnetwork.app.update.UpdateUiState
 
-private val SupportPurple = Color(0xFF9A72FF)
+// Brand accent (UI/brand skills): no violet anywhere in the single design.
+private val SupportPurple: Color get() = UacColors.DisconnectedBlue
 private val TelegramBlue = Color(0xFF37AEE2)
 
 @Composable
@@ -107,7 +108,7 @@ internal fun SupportScreen(
                         title = homeText("Telegram Group", "گروه ${supportLtr("Telegram")}"),
                         address = "t.me/TipsTopNetworkGroup",
                         icon = Icons.Outlined.Forum,
-                        accent = Color(0xFF6EC8FF),
+                        accent = Color(0xFF35B6E9),
                         onClick = { openExternalLink(context, TELEGRAM_GROUP_URL) },
                     )
                 }
@@ -122,7 +123,7 @@ internal fun SupportScreen(
                 item {
                     SupportLinkCard(
                         title = homeText("GitHub Project", "پروژه ${supportLtr("GitHub")}"),
-                        address = "Floxu1/UAC-SNI-Spoofer-Android",
+                        address = "armin7270/my.apps",
                         icon = Icons.Outlined.NewReleases,
                         accent = SupportPurple,
                         onClick = { openExternalLink(context, AppUpdateManager.REPOSITORY_URL) },
@@ -135,12 +136,12 @@ internal fun SupportScreen(
 
 @Composable
 private fun SupportIntroCard() {
-    val shape = RoundedCornerShape(23.dp)
+    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                Brush.horizontalGradient(listOf(Color(0xFF241D50), Color(0xFF121C35))),
+                Brush.horizontalGradient(listOf(Color(0xFF0B2A5B), Color(0xFF071A3A))),
                 shape,
             )
             .border(1.dp, SupportPurple.copy(alpha = 0.34f), shape)
@@ -158,14 +159,14 @@ private fun SupportIntroCard() {
         }
         Spacer(Modifier.size(13.dp))
         Column(Modifier.weight(1f)) {
-            Text(homeText("We're here to help", "اینجاییم تا کمکت کنیم"), color = UacColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(homeText("We're here to help", "اینجاییم تا کمکت کنیم"), color = Color(0xFFE8EEF7), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(3.dp))
             Text(
                 homeText(
-                    "Follow releases, ask questions and join the UAC community.",
-                    "خبر نسخه‌های جدید رو دنبال کن، سؤال‌هات رو بپرس و با جامعه ${supportLtr("UAC")} در ارتباط باش.",
+                    "Follow releases, ask questions and join the TipsTopNetwork community.",
+                    "خبر نسخه‌های جدید رو دنبال کن، سؤال‌هات رو بپرس و با جامعه ${supportLtr("TipsTopNetwork")} در ارتباط باش.",
                 ),
-                color = UacColors.TextSecondary,
+                color = Color(0xFF8CA3BF),
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
             )
@@ -248,12 +249,12 @@ private fun VersionAndUpdateCard(
         is UpdateUiState.Error -> UacColors.ErrorRed
         else -> UacColors.TextSecondary
     }
-    val shape = RoundedCornerShape(21.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(ToolCardBrush, shape)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+            .border(1.dp, UacColors.CardBorder, shape)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -287,9 +288,9 @@ private fun VersionAndUpdateCard(
         Button(
             onClick = { if (availableRelease != null) onUpdate(availableRelease) else onCheckForUpdate() },
             enabled = state !is UpdateUiState.Downloading && state != UpdateUiState.Checking,
-            modifier = Modifier.fillMaxWidth().height(43.dp),
-            shape = RoundedCornerShape(13.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6B49C7), contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth().height(47.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = UacColors.DisconnectedBlue, contentColor = Color.White),
         ) {
             Icon(
                 if (availableRelease != null) Icons.Outlined.Download else Icons.Outlined.NewReleases,
@@ -358,7 +359,7 @@ internal fun AppUpdateDialog(
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 410.dp),
                 shape = RoundedCornerShape(28.dp),
-                color = Color(0xFF0B1625),
+                color = Color(0xFF101C29),
                 border = BorderStroke(1.dp, SupportPurple.copy(alpha = 0.38f)),
                 shadowElevation = 22.dp,
             ) {
@@ -376,7 +377,7 @@ internal fun AppUpdateDialog(
                         Icon(
                             if (downloading) Icons.Outlined.Download else Icons.Outlined.NewReleases,
                             null,
-                            tint = Color(0xFFC7B4FF),
+                            tint = Color(0xFF9BE7FB),
                             modifier = Modifier.size(29.dp),
                         )
                     }
@@ -394,7 +395,7 @@ internal fun AppUpdateDialog(
                     Surface(color = SupportPurple.copy(alpha = 0.10f), shape = RoundedCornerShape(12.dp)) {
                         Text(
                             "v${BuildConfig.VERSION_NAME}  →  v${release.version}",
-                            color = Color(0xFFD7CAFF),
+                            color = Color(0xFFE8EEF7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
@@ -417,7 +418,7 @@ internal fun AppUpdateDialog(
                             )
                         }
                         Spacer(Modifier.height(7.dp))
-                        Text("${state.progress ?: 0}%", color = Color(0xFFD7CAFF), fontSize = 10.5.sp)
+                        Text("${state.progress ?: 0}%", color = Color(0xFFE8EEF7), fontSize = 10.5.sp)
                     } else {
                         Spacer(Modifier.height(18.dp))
                         if (state !is UpdateUiState.Ready) {
@@ -425,7 +426,7 @@ internal fun AppUpdateDialog(
                                 onClick = { onUpdate(release) },
                                 modifier = Modifier.fillMaxWidth().height(47.dp),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7652D5), contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = UacColors.DisconnectedBlue, contentColor = Color.White),
                             ) {
                                 Icon(Icons.Outlined.Download, null, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.size(8.dp))

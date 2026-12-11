@@ -76,9 +76,10 @@ private val CoreLogSources = setOf(
     LogSource.TUN,
 )
 
-private val LogSurface = Color(0xD90A1623)
-private val LogBorder = Color(0x4036516D)
-private val LogBlue = Color(0xFF299EFF)
+// UI-skill tokens (getters: palette flips with dark/light).
+private val LogSurface: Color get() = UacColors.Surface
+private val LogBorder: Color get() = UacColors.CardBorder
+private val LogBlue: Color get() = UacColors.DisconnectedBlue
 
 @Composable
 internal fun LiveLogsScreen(onMenuClick: () -> Unit) {
@@ -241,16 +242,16 @@ private fun LogsHeader(onMenuClick: () -> Unit) {
             onClick = onMenuClick,
             modifier = Modifier.openDrawerOnDpadLeft(onMenuClick),
         ) {
-            Icon(Icons.Rounded.Menu, "Open navigation menu", tint = Color.White)
+            Icon(Icons.Rounded.Menu, "Open navigation menu", tint = UacColors.TextPrimary)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .background(Color(0xFF25F58A), CircleShape),
+                    .background(UacColors.ConnectedGreen, CircleShape),
             )
             Spacer(Modifier.size(7.dp))
-            Text("LIVE", color = Color(0xFF25F58A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("LIVE", color = UacColors.ConnectedGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -268,7 +269,7 @@ private fun LogSummaryBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0D1B2A))
+            .background(UacColors.Surface)
             .border(1.dp, LogBorder, RoundedCornerShape(16.dp))
             .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -300,7 +301,7 @@ private fun LogActionButton(
         Icon(
             icon,
             description,
-            tint = if (active) LogBlue else Color(0xFF9EB1C7),
+            tint = if (active) LogBlue else UacColors.TextSecondary,
             modifier = Modifier.size(19.dp),
         )
     }
@@ -325,7 +326,7 @@ private fun LogFilterChip(label: String, selected: Boolean, onClick: () -> Unit,
         onClick = onClick,
         modifier = modifier.height(30.dp),
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) LogBlue.copy(alpha = 0.18f) else Color(0xFF0A1522),
+        color = if (selected) LogBlue.copy(alpha = 0.18f) else UacColors.Surface,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             if (selected) LogBlue.copy(alpha = 0.65f) else LogBorder,
@@ -334,7 +335,7 @@ private fun LogFilterChip(label: String, selected: Boolean, onClick: () -> Unit,
         Box(contentAlignment = Alignment.Center) {
             Text(
                 label,
-                color = if (selected) Color(0xFF9ED4FF) else UacColors.TextSecondary,
+                color = if (selected) LogBlue else UacColors.TextSecondary,
                 fontSize = 9.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -346,16 +347,16 @@ private fun LogFilterChip(label: String, selected: Boolean, onClick: () -> Unit,
 @Composable
 private fun LogRow(entry: AppLogEntry) {
     val levelColor = when (entry.level) {
-        LogLevel.DEBUG -> Color(0xFF8295AA)
-        LogLevel.INFO -> Color(0xFF45B7FF)
-        LogLevel.SUCCESS -> Color(0xFF25E49A)
-        LogLevel.WARNING -> Color(0xFFFFC857)
-        LogLevel.ERROR -> Color(0xFFFF5261)
+        LogLevel.DEBUG -> UacColors.TextSecondary
+        LogLevel.INFO -> UacColors.DisconnectedBlue
+        LogLevel.SUCCESS -> UacColors.ConnectedGreen
+        LogLevel.WARNING -> UacColors.ConnectingCyan
+        LogLevel.ERROR -> UacColors.ErrorRed
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White.copy(alpha = 0.022f), RoundedCornerShape(8.dp))
+            .background(UacColors.TextPrimary.copy(alpha = 0.03f), RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -385,7 +386,7 @@ private fun LogRow(entry: AppLogEntry) {
             }
             Text(
                 entry.message,
-                color = Color(0xFFD7E1ED),
+                color = UacColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.5.sp,
                 lineHeight = 15.sp,
@@ -451,14 +452,14 @@ private fun LogStatCards(
                 label = homeText("ERRORS", "خطاها"),
                 value = errorCount.toString(),
                 detail = homeText("in buffer", "در بافر"),
-                valueColor = if (errorCount > 0) Color(0xFFFF5261) else UacColors.TextPrimary,
+                valueColor = if (errorCount > 0) UacColors.ErrorRed else UacColors.TextPrimary,
                 modifier = Modifier.weight(1f),
             )
             LogStatCard(
                 label = homeText("WARNINGS", "هشدارها"),
                 value = warningCount.toString(),
                 detail = homeText("in buffer", "در بافر"),
-                valueColor = if (warningCount > 0) Color(0xFFFFC857) else UacColors.TextPrimary,
+                valueColor = if (warningCount > 0) UacColors.ConnectingCyan else UacColors.TextPrimary,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -476,7 +477,7 @@ private fun LogStatCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0D1B2A))
+            .background(UacColors.Surface)
             .border(1.dp, LogBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
@@ -522,7 +523,7 @@ private fun LogSearchField(query: String, onQueryChange: (String) -> Unit) {
             .fillMaxWidth()
             .height(38.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0A1522))
+            .background(UacColors.Surface)
             .border(1.dp, LogBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

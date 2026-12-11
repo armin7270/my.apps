@@ -84,7 +84,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -468,9 +471,12 @@ private fun DrawerHeader(
                 modifier = Modifier.size(if (compact) 22.dp else 27.dp),
             )
             Text(
-                // Brand always; the engine name must not replace it here either.
-                text = "TipsTopNetwork",
-                color = Color.White,
+                // Brand always (wordmark C: TipsTop white, Network blue);
+                // the engine name must not replace it here either.
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White)) { append("TipsTop") }
+                    withStyle(SpanStyle(color = Color(0xFF2196F3))) { append("Network") }
+                },
                 fontSize = if (compact) 16.sp else 19.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.3).sp,
