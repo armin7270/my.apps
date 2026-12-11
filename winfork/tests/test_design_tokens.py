@@ -11,7 +11,7 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.4.0"
+    assert __version__ == "2.4.1"
 
 
 def test_dark_tokens_exact():
@@ -75,3 +75,18 @@ def test_brand_peak_intact():
     text = (ROOT / "uac_desktop" / "ui.py").read_text(encoding="utf-8")
     for needle in ("#9BE7FB", "#35B6E9", "#FFFFFF", "#C9EFFF", "#38BDF8"):
         assert needle in text, needle
+
+
+def test_fonts_qss_fstring_braces_escaped():
+    # Regression (2.4.0 crash): QLabel#brand rule inside the FONT_QSS
+    # f-string had single braces, so Python evaluated
+    # { font-family: ... } as an expression -> NameError: 'font'.
+    # Evaluate the assignment in isolation (no Qt import needed).
+    import ast
+    src = (ROOT / "uac_desktop" / "fonts.py").read_text(encoding="utf-8")
+    ns = {"HEADING_STACK_EN": "H", "MONO_STACK": "M", "UI_STACK_EN": "U"}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "FONT_QSS":
+            exec(compile(ast.Module(body=[node], type_ignores=[]), "fonts.py", "exec"), ns)
+            break
+    assert 'QLabel#brand { font-family: "Rubik"' in ns["FONT_QSS"]

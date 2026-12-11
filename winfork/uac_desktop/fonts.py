@@ -198,7 +198,7 @@ QLabel#modalTitle, QLabel#settingsTitle, QLabel#toolTitle, QLabel#supportTitle, 
 QLabel#powCardTitle, QLabel#powState, QLabel#brand, QLabel#globalSettingsHeading,
 QLabel#gatewayPopupTitle, QLabel#closeChoiceTitle, QLabel#updateTitle, QLabel#updateNotificationTitle,
 QLabel#powDialogTitle {{ font-family: {HEADING_STACK_EN}; }}
-QLabel#brand { font-family: "Rubik", "Vazirmatn UI FD", "Segoe UI"; font-weight: 700; font-size: 19px; letter-spacing: 0.2px; }
+QLabel#brand {{ font-family: "Rubik", "Vazirmatn UI FD", "Segoe UI"; font-weight: 700; font-size: 19px; letter-spacing: 0.2px; }}
 QLabel#metricLabel, QLabel#fieldLabel, QLabel#pageSubtitle, QLabel#powExitSubtitle,
 QLabel#powDialogSubtitle, QLabel#gatewayPopupSubtitle, QLabel#powRowDesc {{ font-weight: 500; }}
 QLabel#metricValue[numeric="true"] {{ font-family: {MONO_STACK}; font-weight: 500; font-size: 18px; }}
