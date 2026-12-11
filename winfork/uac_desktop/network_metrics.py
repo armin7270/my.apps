@@ -276,9 +276,11 @@ class SharedNetworkMetrics(QFrame):
         reading_color = fonts.dashboard_text_color(text).name()
         label_color = fonts.dashboard_text_color(muted)
         self.setStyleSheet(f"""
-            QFrame#networkMetrics {{ background: {panel}; border-radius: {layout.METRIC_PANEL_RADIUS}px; }}
-            QFrame#hudCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {top},stop:1 {bottom});
+            QFrame#networkMetrics {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {top},stop:1 {panel});
+                             border: 1px solid {border}; border-radius: {layout.METRIC_PANEL_RADIUS}px; }}
+            QFrame#hudCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {top},stop:0.55 {bottom},stop:1 {panel});
                              border: 1px solid {border}; border-radius: {layout.METRIC_RADIUS}px; }}
+            QFrame#hudCard:hover {{ border-color: {ink}; }}
             QFrame#hudCard[ipHot="true"] {{ border-color: {tile}; }}
             QLabel#hudIcon {{ background: {tile}; border-radius: {layout.METRIC_ICON_RADIUS}px; }}
             QLabel#hudTitle {{ color: {label_color.name()}; {fonts.DASHBOARD_LABEL_QSS} }}

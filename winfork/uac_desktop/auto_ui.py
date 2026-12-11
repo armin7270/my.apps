@@ -1,10 +1,13 @@
 """Auto settings widget (Windows parity with Android AutoSettingsPanel).
 
-Race explanation + order with last probe results, cached winner for the
-current network+lock (age + clear), Auto toggle synced with the rail,
-and the country lock picker (any country by default; searchable
-flag/name/code list, FA/EN). Persisted via ``uac_desktop.auto_mode``;
-changes apply on the next Auto connect.
+Race explanation + order with last probe results, fast-reconnect memory
+(last successful Auto connection: engine, verified exit, age + clear),
+cached winner for the current network+lock (age + clear), Auto toggle
+synced with the rail, and the country lock picker (any country by
+default; searchable flag/name/code list, FA/EN). Persisted via
+``uac_desktop.auto_mode``; changes apply on the next Auto connect. The
+memory section shows an empty state until a success is recorded, so it
+is safe before the connect flow wires ``record_success``.
 """
 from __future__ import annotations
 
@@ -45,7 +48,10 @@ def _age_text(age_s: float, language: str) -> str:
     if minutes < 60:
         return f"{minutes} min ago" if language == "en" else f"{minutes} دقیقه پیش"
     hours = minutes // 60
-    return f"{hours} h ago" if language == "en" else f"{hours} ساعت پیش"
+    if hours < 24:
+        return f"{hours} h ago" if language == "en" else f"{hours} ساعت پیش"
+    days = hours // 24
+    return f"{days} d ago" if language == "en" else f"{days} روز پیش"
 
 
 if _HAS_QT:
@@ -66,6 +72,8 @@ if _HAS_QT:
             self._on_lock_changed = on_lock_changed
             self._is_busy = is_busy or (lambda: False)
             self._labels: list[tuple[object, str, str]] = []
+            self.setLayoutDirection(
+                Qt.LeftToRight if self._language == "en" else Qt.RightToLeft)
             self._build()
             self.refresh()
 
@@ -97,10 +105,13 @@ if _HAS_QT:
             root.addWidget(self._label(
                 "حالت خودکار موتورها را با درخواست واقعی می‌سنجد و سریع‌ترین را وصل می‌کند؛ "
                 "پینگ زیر ۱۵۰ میلی‌ثانیه همان‌جا انتخاب می‌شود، پنل/SSH تنظیم‌نشده رد می‌شوند و "
-                "برندهٔ هر شبکه ۶ ساعت به یاد می‌ماند.",
+                "برندهٔ هر شبکه ۶ ساعت به یاد می‌ماند. آخرین اتصال موفق هم ۷ روز ذخیره می‌شود و "
+                "دفعهٔ بعد اول همان امتحان می‌شود تا مسابقه از اول شروع نشود.",
                 "Auto probes engines with a real request and connects the fastest; "
                 "a ping under 150 ms wins immediately, unconfigured Panel/SSH are "
-                "skipped, and each network's winner is remembered for 6 hours.",
+                "skipped, and each network's winner is remembered for 6 hours. The "
+                "last successful connection is kept for 7 days and tried first next "
+                "time, so the race does not restart from scratch.",
                 "autoHint"))
 
             self.toggle = QCheckBox(self.tr(
@@ -152,6 +163,34 @@ if _HAS_QT:
                 "No race yet this session.", "autoHint")
             root.addWidget(self.race_empty)
 
+            # Fast-reconnect memory (last successful Auto connection)
+            root.addWidget(self._label(
+                "وصل‌شدن سریع (آخرین اتصال موفق)",
+                "Fast reconnect (last successful connection)",
+                "autoSection"))
+            root.addWidget(self._label(
+                "اتصال بعدی اول همین را با یک تلاش کوتاه و بررسی‌شده امتحان می‌کند؛ "
+                "اگر جواب نداد مسابقهٔ موتورها شروع می‌شود و بعد از دو بار جواب‌ندادن "
+                "پشت سر هم، این حافظه پاک می‌شود.",
+                "The next connect tries this first with one short verified "
+                "attempt; if it does not answer, the engine race runs, and "
+                "after two failures in a row this memory is forgotten.",
+                "autoHint"))
+            self.memory_label = QLabel()
+            self.memory_label.setObjectName("autoRaceRow")
+            self.memory_label.setWordWrap(True)
+            root.addWidget(self.memory_label)
+            memory_clear_row = QHBoxLayout()
+            self.clear_memory_btn = QPushButton(self.tr(
+                "پاک‌کردن حافظهٔ وصل‌شدن سریع", "Clear fast-reconnect memory"))
+            self._labels.append((self.clear_memory_btn,
+                                 "پاک‌کردن حافظهٔ وصل‌شدن سریع",
+                                 "Clear fast-reconnect memory"))
+            self.clear_memory_btn.clicked.connect(self._clear_memory)
+            memory_clear_row.addWidget(self.clear_memory_btn)
+            memory_clear_row.addStretch(1)
+            root.addLayout(memory_clear_row)
+
             # Cached winner
             root.addWidget(self._label(
                 "برندهٔ ذخیره‌شدهٔ این شبکه", "Cached winner for this network",
@@ -184,6 +223,7 @@ if _HAS_QT:
                 f"Current lock: {auto_mode.country_label(lock, 'en')}"))
             self._fill_countries(self.lock_search.text())
             self._refresh_race()
+            self._refresh_memory()
             self._refresh_winner()
 
         def _fill_countries(self, query: str = "") -> None:
@@ -235,6 +275,42 @@ if _HAS_QT:
                     text += self.tr(" · برنده", " · winner")
                 row.setText(text)
 
+        def _refresh_memory(self) -> None:
+            # Tolerate a store without memory support / nothing recorded
+            # yet (connect flow may not wire record_success yet).
+            info = None
+            getter = getattr(self._store, "memory_info", None)
+            if callable(getter):
+                try:
+                    info = getter()
+                except Exception:
+                    info = None
+            if not info:
+                self.memory_label.setText(self.tr(
+                    "هنوز اتصال موفق Auto برای وصل‌شدن سریع ذخیره نشده؛ "
+                    "بعد از اولین اتصال موفق اینجا دیده می‌شود.",
+                    "No successful Auto connection saved for fast reconnect "
+                    "yet; it will appear here after the first one."))
+                self.clear_memory_btn.setEnabled(False)
+                return
+            name = auto_mode.engine_label(info["engine"], self._language)
+            parts = [name]
+            exit_country = info.get("exit_country") or ""
+            if exit_country:
+                parts.append(auto_mode.country_label(exit_country,
+                                                     self._language))
+            if info.get("exit_ip"):
+                parts.append(str(info["exit_ip"]))
+            parts.append(_age_text(info.get("age_s") or 0, self._language))
+            if info.get("expired"):
+                parts.append(self.tr("منقضی شده", "expired"))
+            elif info.get("strikes"):
+                strikes = int(info["strikes"])
+                parts.append(self.tr(f"{strikes} تلاش ناموفق",
+                                     f"{strikes} failed attempt"))
+            self.memory_label.setText(" · ".join(parts))
+            self.clear_memory_btn.setEnabled(True)
+
         def _refresh_winner(self) -> None:
             try:
                 network_key = auto_mode.network_fingerprint()
@@ -276,6 +352,15 @@ if _HAS_QT:
             self._store.set_locked_country(code)
             if self._on_lock_changed is not None:
                 self._on_lock_changed(code)
+            self.refresh()
+
+        def _clear_memory(self) -> None:
+            clearer = getattr(self._store, "clear_memory", None)
+            if callable(clearer):
+                try:
+                    clearer()
+                except Exception:
+                    pass
             self.refresh()
 
         def _clear_winner(self) -> None:

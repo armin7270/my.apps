@@ -28,7 +28,9 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
     QRadialGradient, QRegion,
 )
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+)
 
 from . import theme as _theme
 from .desktop_layout import (
@@ -539,20 +541,46 @@ class EngineRailButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        light = _theme.is_light()
+        # Glass body: diagonal gradient, never a flat fill.
+        body = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if active:
-            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            gradient.setColorAt(0.0, _alpha(accent, 52))
-            gradient.setColorAt(1.0, _alpha(accent, 22))
-            painter.setBrush(gradient)
-            painter.setPen(QPen(_alpha(accent, 190), 1.0))
+            body.setColorAt(0.0, _alpha(accent, 66 if not light else 46))
+            body.setColorAt(0.55, _alpha(accent, 34 if not light else 26))
+            body.setColorAt(1.0, _alpha(accent, 18 if not light else 14))
+            edge = _alpha(accent, 215)
         elif self._hover or self.hasFocus():
-            painter.setBrush(QColor(palette["chip"]))
-            painter.setPen(QPen(QColor(palette["borderstrong"]) if self.hasFocus()
-                                else QColor(palette["border"]), 1.0))
+            body.setColorAt(0.0, QColor(255, 255, 255, 26 if not light else 150))
+            body.setColorAt(1.0, _alpha(accent, 22 if not light else 18))
+            edge = QColor(palette["borderstrong"]) if self.hasFocus() else _alpha(accent, 130)
         else:
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(palette["border"]), 1.0))
+            body.setColorAt(0.0, QColor(255, 255, 255, 14 if not light else 120))
+            body.setColorAt(1.0, QColor(255, 255, 255, 4 if not light else 60))
+            edge = QColor(palette["border"])
+        if active:  # outer glow passes
+            for grow, alpha in ((3.0, 26), (1.6, 44)):
+                glow_rect = rect.adjusted(-grow, -grow, grow, grow)
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(_alpha(accent, alpha), 1.6))
+                painter.drawRoundedRect(glow_rect, RAIL_ITEM_RADIUS + grow,
+                                        RAIL_ITEM_RADIUS + grow)
+        painter.setBrush(body)
+        painter.setPen(QPen(edge, 1.1 if active else 1.0))
         painter.drawRoundedRect(rect, RAIL_ITEM_RADIUS, RAIL_ITEM_RADIUS)
+        # Top sheen + accent bar on the leading edge when active.
+        sheen = QLinearGradient(rect.topLeft(), QPointF(rect.x(), rect.center().y()))
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 30 if not light else 90))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.NoPen); painter.setBrush(sheen)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -rect.height() / 2),
+                                RAIL_ITEM_RADIUS, RAIL_ITEM_RADIUS)
+        if active:
+            bar_x = rect.right() - 3.4 if rtl else rect.left() + 1.2
+            bar = QLinearGradient(0, rect.top(), 0, rect.bottom())
+            bar.setColorAt(0.0, accent.lighter(130)); bar.setColorAt(1.0, accent.darker(108))
+            painter.setBrush(bar)
+            painter.drawRoundedRect(
+                QRectF(bar_x, rect.top() + 9, 2.6, rect.height() - 18), 1.3, 1.3)
 
         pad = 8.0
         tile = float(RAIL_ICON_TILE)
@@ -567,8 +595,11 @@ class EngineRailButton(QPushButton):
             painter.setPen(QPen(_alpha(QColor("#FFFFFF"), 70), 1.0))
             glyph_color = QColor("#FFFFFF")
         else:
-            painter.setBrush(QColor(palette["surface2"]))
-            painter.setPen(QPen(QColor(palette["border"]), 1.0))
+            tile_grad = QLinearGradient(tile_rect.topLeft(), tile_rect.bottomRight())
+            tile_grad.setColorAt(0.0, _alpha(accent, 44 if not light else 34))
+            tile_grad.setColorAt(1.0, _alpha(accent, 14 if not light else 12))
+            painter.setBrush(tile_grad)
+            painter.setPen(QPen(_alpha(accent, 88), 1.0))
             glyph_color = accent
         painter.drawRoundedRect(tile_rect, 11, 11)
         glyph = float(RAIL_ICON_GLYPH)
@@ -656,7 +687,7 @@ class EngineRail(QFrame):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*RAIL_CARD_MARGINS)
-        layout.setSpacing(RAIL_ITEM_GAP)
+        layout.setSpacing(RAIL_ITEM_GAP + 4)
         header = QHBoxLayout()
         header.setContentsMargins(4, 0, 4, 0)
         header.setSpacing(8)
@@ -670,17 +701,32 @@ class EngineRail(QFrame):
         header_widget.setFixedHeight(RAIL_HEADER_HEIGHT)
         header_widget.setLayout(header)
         layout.addWidget(header_widget)
+        # Android rail anatomy on desktop: glass pill cards in two columns
+        # (Auto spans the full width), never full-width empty rows.
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(RAIL_ITEM_GAP + 4)
+        grid.setVerticalSpacing(RAIL_ITEM_GAP + 4)
+        grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
+        row = 0
+        engine_index = 0
         for descriptor in descriptors:
             button = EngineRailButton(descriptor, language)
             button.clicked.connect(lambda _c=False, d=descriptor: self._clicked(d))
             self.buttons[descriptor.key] = button
-            layout.addWidget(button)
             if descriptor.role == "auto":
+                grid.addWidget(button, row, 0, 1, 2); row += 1
                 divider = QFrame()
                 divider.setObjectName("engineRailDivider")
                 divider.setFixedHeight(1)
                 self._divider = divider
-                layout.addWidget(divider)
+                grid.addWidget(divider, row, 0, 1, 2); row += 1
+            else:
+                grid.addWidget(button, row, engine_index % 2)
+                engine_index += 1
+                if engine_index % 2 == 0:
+                    row += 1
+        layout.addLayout(grid)
         self.set_language(language)
         self.refresh_theme()
 
@@ -766,12 +812,25 @@ class EngineRail(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        light = _theme.is_light()
         gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
         gradient.setColorAt(0.0, QColor(palette["card_raised"]))
-        gradient.setColorAt(1.0, QColor(palette["card"]))
+        gradient.setColorAt(0.55, QColor(palette["card"]))
+        gradient.setColorAt(1.0, QColor(33, 150, 243, 26 if not light else 16))
         painter.setBrush(gradient)
         painter.setPen(QPen(QColor(palette["border"]), 1.0))
         painter.drawRoundedRect(rect, RAIL_CARD_RADIUS, RAIL_CARD_RADIUS)
+        glow = QRadialGradient(QPointF(rect.width() * 0.86, 0), rect.width() * 0.55)
+        glow.setColorAt(0.0, QColor(33, 150, 243, 34 if not light else 20))
+        glow.setColorAt(1.0, QColor(33, 150, 243, 0))
+        painter.setPen(Qt.NoPen); painter.setBrush(glow)
+        painter.drawRoundedRect(rect, RAIL_CARD_RADIUS, RAIL_CARD_RADIUS)
+        sheen = QLinearGradient(rect.topLeft(), QPointF(rect.x(), rect.y() + 64))
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 22 if not light else 80))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setBrush(sheen)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -rect.height() + 64),
+                                RAIL_CARD_RADIUS, RAIL_CARD_RADIUS)
         painter.end()
 
 

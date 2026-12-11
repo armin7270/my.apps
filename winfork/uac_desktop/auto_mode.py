@@ -23,6 +23,17 @@ The race (Android ``connectAutoRace`` semantics):
    tried before the error surfaces. All probes failing falls back to the
    previous engine instead of dead-ending.
 
+Fast-reconnect memory: the last *successful* Auto connection (engine,
+opaque ``config_ref``, locked country, verified exit IP/country,
+timestamp, network fingerprint) is persisted for 7 days. The next Auto
+connect tries that exact connection first — one bounded, verified
+attempt — and only falls back to the cached winner / full race when it
+fails. Two consecutive fast-reconnect failures forget it. See
+``AutoStore.record_success`` / ``memory_candidate`` / ``record_failure``
+and ``plan_fast_reconnect``; ``AutoRacer`` runs the memory attempt when
+the parent supplies ``memory_connect`` (it owns config selection and
+must enforce the timeout budget it is handed).
+
 This module is UI-independent. The parent registers one probe callable
 per engine it can start SOCKS-only (``EngineProbe``) and one
 ``connect(engine_id)`` callable that runs the existing per-engine connect
@@ -35,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import ipaddress
 import json
 import socket
 import threading
@@ -66,6 +78,27 @@ PROBE_TIMEOUTS = {
 }
 EARLY_EXIT_PING_MS = 150
 WINNER_TTL_SECONDS = 6 * 60 * 60  # a network's winner is trusted 6 hours
+
+#: Fast-reconnect memory: the last successful Auto connection is tried
+#: first for 7 days; 2 consecutive failed fast attempts forget it.
+MEMORY_TTL_SECONDS = 7 * 24 * 60 * 60
+MEMORY_MAX_STRIKES = 2
+#: Bounded budget for the single memory attempt, per engine. Deliberately
+#: below the probe budgets (a known-good connection should come up fast;
+#: Tor/PoW/Direct bootstraps are inherently slower). The parent's
+#: ``memory_connect`` must raise by this deadline — the racer never
+#: abandons a connect thread, which could still be mutating engine state
+#: while the race probes.
+MEMORY_TIMEOUTS = {
+    "xray": 20.0, "geph": 20.0, "direct": 30.0, "panel": 20.0,
+    "ssh": 20.0, "pow": 30.0, "tor": 45.0,
+}
+MEMORY_DEFAULT_TIMEOUT = 20.0
+
+
+def memory_timeout_s(engine: str) -> float:
+    """Bounded fast-reconnect budget (seconds) for one engine."""
+    return MEMORY_TIMEOUTS.get(engine, MEMORY_DEFAULT_TIMEOUT)
 
 ProbeFn = Callable[[float, str], "ProbeOutcome | tuple | int | None"]
 # (timeout_s, lock_country) -> outcome | (ping_ms, exit_country) | ping | None
@@ -173,6 +206,106 @@ def engine_label(engine: str, language: str = "fa") -> str:
 
 
 # --------------------------------------------------------------------------
+# Fast-reconnect memory record
+# --------------------------------------------------------------------------
+
+def _clean_exit_ip(value) -> str:
+    text = str(value or "").strip()
+    try:
+        return str(ipaddress.ip_address(text)) if text else ""
+    except ValueError:
+        return ""  # a bogus IP never sinks the whole record
+
+
+@dataclass(frozen=True)
+class AutoMemoryRecord:
+    """Last successful Auto connection, persisted for fast reconnect.
+
+    ``config_ref`` is opaque to this module: the caller stores whatever
+    identity it needs to restore the exact config (e.g. an Xray profile
+    id or a Panel config id) and interprets it on the memory attempt.
+    ``locked_country`` is the lock in force at success time ("" = none);
+    ``exit_ip``/``exit_country`` are the *verified* exit ("" = unknown).
+    """
+
+    engine: str
+    at: float
+    config_ref: str = ""
+    locked_country: str = ""
+    exit_ip: str = ""
+    exit_country: str = ""
+    network_key: str = ""
+    strikes: int = 0
+
+    def age_s(self, now: float | None = None) -> float:
+        return max(0.0, (time.time() if now is None else now) - self.at)
+
+    def is_expired(self, now: float | None = None) -> bool:
+        return self.age_s(now) > MEMORY_TTL_SECONDS
+
+    def to_dict(self) -> dict:
+        return {"engine": self.engine, "at": self.at,
+                "config_ref": self.config_ref,
+                "locked_country": self.locked_country,
+                "exit_ip": self.exit_ip, "exit_country": self.exit_country,
+                "network_key": self.network_key, "strikes": self.strikes}
+
+    @classmethod
+    def from_dict(cls, raw, now: float | None = None) -> "AutoMemoryRecord | None":
+        """Tolerant parse: corrupted/partial records yield None or a
+        record with the unusable fields blanked, never an exception."""
+        if not isinstance(raw, dict):
+            return None
+        engine = str(raw.get("engine") or "")
+        at = raw.get("at")
+        if engine not in ENGINE_ORDER or isinstance(at, bool) \
+                or not isinstance(at, (int, float)) or float(at) <= 0:
+            return None
+        at = float(at)
+        # Small clock skew is clamped by age_s(); a far-future stamp is
+        # corruption, not a memory that would stay fresh for years.
+        # (Checked only against an explicit ``now`` so strike/clear can
+        # always reach the stored record; candidate/info resolve it.)
+        if now is not None and at - now > 300:
+            return None
+        try:
+            strikes = max(0, int(raw.get("strikes") or 0))
+        except (TypeError, ValueError):
+            strikes = 0
+        return cls(
+            engine=engine, at=at,
+            config_ref=str(raw.get("config_ref") or "")[:512],
+            locked_country=normalize_lock(str(raw.get("locked_country") or "")),
+            exit_ip=_clean_exit_ip(raw.get("exit_ip")),
+            exit_country=normalize_lock(str(raw.get("exit_country") or "")),
+            network_key=str(raw.get("network_key") or "")[:128],
+            strikes=strikes)
+
+
+@dataclass(frozen=True)
+class FastReconnectPlan:
+    """Ordered Auto connect plan: memory attempt first, then the race.
+
+    ``attempts`` is ``("memory", "race")`` when a usable memory record
+    exists, else ``("race",)`` ("race" includes the cached-winner fast
+    path). ``memory_timeout_s`` is the bounded budget for the memory
+    attempt (0 when there is none).
+    """
+
+    memory: AutoMemoryRecord | None
+    lock: str = ""
+    network_key: str = ""
+
+    @property
+    def attempts(self) -> tuple[str, ...]:
+        return ("memory", "race") if self.memory is not None else ("race",)
+
+    @property
+    def memory_timeout_s(self) -> float:
+        return memory_timeout_s(self.memory.engine) if self.memory else 0.0
+
+
+# --------------------------------------------------------------------------
 # Store: enabled flag + last real engine + per-network winners
 # --------------------------------------------------------------------------
 
@@ -184,7 +317,7 @@ class AutoStore:
         self._lock = threading.Lock()
         self._data: dict = {"enabled": False, "last_real_engine": "",
                             "locked_country": "", "winners": {},
-                            "last_race": {}}
+                            "last_race": {}, "last_success": {}}
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
@@ -298,6 +431,130 @@ class AutoStore:
             self._data["winners"] = {}
             self._save_locked()
 
+    # -- Fast-reconnect memory (last successful Auto connection) --------
+    def record_success(self, engine: str, *, config_ref: str = "",
+                       locked_country: str | None = None,
+                       exit_ip: str = "", exit_country: str = "",
+                       network_key: str | None = None,
+                       now: float | None = None) -> AutoMemoryRecord | None:
+        """Remember a verified successful Auto connection.
+
+        Call only once the connection is verified up. ``locked_country``
+        None means the store's current lock; ``network_key`` None means
+        fingerprint the current network ("" stores unknown). A success
+        resets the failure strikes. Returns the stored record, or None
+        (nothing stored, previous memory kept) for an unknown engine or
+        a verified exit that contradicts the lock.
+        """
+        if engine not in ENGINE_ORDER:
+            return None
+        lock = (self.locked_country if locked_country is None
+                else normalize_lock(locked_country))
+        exit_cc = normalize_lock(exit_country)
+        if lock and exit_cc and exit_cc != lock:
+            return None
+        if network_key is None:
+            try:
+                network_key = network_fingerprint()
+            except Exception:
+                network_key = ""
+        record = AutoMemoryRecord(
+            engine=engine, at=float(time.time() if now is None else now),
+            config_ref=str(config_ref or "")[:512], locked_country=lock,
+            exit_ip=_clean_exit_ip(exit_ip), exit_country=exit_cc,
+            network_key=str(network_key or "")[:128], strikes=0)
+        with self._lock:
+            self._data["last_success"] = record.to_dict()
+            self._save_locked()
+        return record
+
+    def _memory_record(self, now: float | None = None) -> AutoMemoryRecord | None:
+        return AutoMemoryRecord.from_dict(self._data.get("last_success"), now)
+
+    def memory_candidate(self, network_key: str | None = None,
+                         lock: str | None = None,
+                         now: float | None = None) -> AutoMemoryRecord | None:
+        """The memory record to try first, or None to go straight to race.
+
+        Policy: fresh within ``MEMORY_TTL_SECONDS`` (7 days) and under
+        ``MEMORY_MAX_STRIKES`` failures. Network must match, unless
+        either side is unknown ("") — a fingerprint failure must not
+        lose the fast path; the attempt is verified and strike-bounded.
+        Lock: no current lock always matches; under a lock the record
+        must prove that country — verified ``exit_country`` equal to the
+        lock, or (exit unknown) it was recorded under that same lock.
+        ``network_key``/``lock`` None mean current fingerprint / store
+        lock; pass "" explicitly for unknown network / no lock.
+        """
+        now = time.time() if now is None else now
+        record = self._memory_record(now)
+        if record is None or record.is_expired(now) \
+                or record.strikes >= MEMORY_MAX_STRIKES:
+            return None
+        if network_key is None:
+            try:
+                network_key = network_fingerprint()
+            except Exception:
+                network_key = ""
+        if network_key and record.network_key \
+                and network_key != record.network_key:
+            return None
+        current_lock = self._resolve_lock(lock)
+        if current_lock and record.exit_country != current_lock \
+                and not (not record.exit_country
+                         and record.locked_country == current_lock):
+            return None
+        return record
+
+    def record_failure(self, *, expected_at: float | None = None) -> bool:
+        """Count one failed fast-reconnect attempt against the memory.
+
+        Invalidates (clears) the record at ``MEMORY_MAX_STRIKES``
+        consecutive failures; returns True when it was invalidated.
+        Pass the attempted record's ``at`` as ``expected_at`` so a newer
+        success recorded meanwhile is never struck. A success resets
+        the count, so strikes are consecutive by construction.
+        """
+        with self._lock:
+            record = self._memory_record()
+            if record is None:
+                return False
+            if expected_at is not None and record.at != float(expected_at):
+                return False
+            strikes = record.strikes + 1
+            if strikes >= MEMORY_MAX_STRIKES:
+                self._data["last_success"] = {}
+                self._save_locked()
+                return True
+            self._data["last_success"] = {
+                **record.to_dict(), "strikes": strikes}
+            self._save_locked()
+            return False
+
+    def clear_memory(self) -> bool:
+        """Forget the remembered connection. True if one was stored."""
+        with self._lock:
+            existed = self._memory_record() is not None
+            self._data["last_success"] = {}
+            self._save_locked()
+            return existed
+
+    def memory_info(self, now: float | None = None) -> dict | None:
+        """Stored memory for the settings UI (no network/lock filtering),
+        or None when nothing usable is stored. Includes ``age_s``,
+        ``expired`` and ``usable`` so the UI can show stale state."""
+        now = time.time() if now is None else now
+        record = self._memory_record(now)
+        if record is None:
+            return None
+        expired = record.is_expired(now)
+        return {**record.to_dict(), "age_s": record.age_s(now),
+                "expired": expired,
+                "usable": not expired
+                and record.strikes < MEMORY_MAX_STRIKES,
+                "ttl_s": MEMORY_TTL_SECONDS,
+                "max_strikes": MEMORY_MAX_STRIKES}
+
     # Last race snapshot for the Auto settings page.
     def record_race(self, results: dict, winner: str, lock: str) -> None:
         with self._lock:
@@ -358,6 +615,32 @@ def network_fingerprint() -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+def plan_fast_reconnect(store: AutoStore | None = None,
+                        network_key: str | None = None,
+                        lock: str | None = None,
+                        now: float | None = None) -> FastReconnectPlan:
+    """Ordered attempts for the next Auto connect: [memory, race].
+
+    ``network_key``/``lock`` None mean current fingerprint / store lock
+    ("" = unknown network / no lock). The caller runs the memory attempt
+    (``plan.memory``) bounded by ``plan.memory_timeout_s``, verifies it,
+    calls ``store.record_failure(expected_at=plan.memory.at)`` on
+    failure, then falls back to the race. ``AutoRacer`` does exactly
+    this when given ``memory_connect``.
+    """
+    store = store or get_store()
+    if network_key is None:
+        try:
+            network_key = network_fingerprint()
+        except Exception:
+            network_key = ""
+    current_lock = store.locked_country if lock is None \
+        else normalize_lock(lock)
+    return FastReconnectPlan(
+        memory=store.memory_candidate(network_key, current_lock, now),
+        lock=current_lock, network_key=network_key)
+
+
 # --------------------------------------------------------------------------
 # SOCKS-level real ping + feature-detected default probes
 # --------------------------------------------------------------------------
@@ -375,17 +658,29 @@ def socks_ping_ms(socks_port: int, timeout: float = 10.0) -> int | None:
     return max(1, int((time.perf_counter() - started) * 1000))
 
 
+def exit_info_through_socks(socks_port: int,
+                            timeout: float = 8.0) -> tuple[str, str]:
+    """Verified (exit_ip, exit_country) through a SOCKS port.
+
+    Either element is "" when unknown. This is what the parent feeds
+    ``record_success`` / the racer's ``success_info`` after a connect.
+    """
+    try:
+        from .extra.common import exit_info_through_socks as _exit_info
+        info = _exit_info(socks_port, timeout=timeout)
+    except Exception:
+        return "", ""
+    if not info:
+        return "", ""
+    ip = _clean_exit_ip(info[0] if len(info) > 0 else "")
+    country = normalize_lock(str(info[1] if len(info) > 1 else ""))
+    return ip, country
+
+
 def exit_country_through_socks(socks_port: int,
                                timeout: float = 8.0) -> str:
     """Verified exit country code through a SOCKS port, '' if unknown."""
-    try:
-        from .extra.common import exit_info_through_socks
-        info = exit_info_through_socks(socks_port, timeout=timeout)
-    except Exception:
-        return ""
-    if not info:
-        return ""
-    return normalize_lock(str(info[1] if len(info) > 1 else ""))
+    return exit_info_through_socks(socks_port, timeout=timeout)[1]
 
 
 def probe_outcome(socks_port: int, ping_ms: int | None,
@@ -572,8 +867,9 @@ class AutoStep:
     """One visible race step for the connect overlay.
 
     ``state``: pending | probing | done | failed | skipped | cached |
-    winner | fallback. There is deliberately no "connected" state: the
-    race never publishes Connected — the winner's real connect path does.
+    memory | memory_failed | winner | fallback. There is deliberately
+    no "connected" state: the race never publishes Connected — the
+    winner's real connect path does.
     """
 
     engine: str
@@ -597,6 +893,14 @@ class AutoStep:
         if self.state == "cached":
             return (f"{name} (برنده قبلی این شبکه)" if language != "en"
                     else f"{name} (cached winner for this network)")
+        if self.state == "memory":
+            return (f"وصل‌شدن سریع با {name} (اتصال موفق قبلی)…"
+                    if language != "en"
+                    else f"Fast reconnect via {name} (last successful)…")
+        if self.state == "memory_failed":
+            return (f"{name} این بار جواب نداد؛ مسابقهٔ موتورها شروع می‌شود"
+                    if language != "en"
+                    else f"{name} did not answer this time; racing engines")
         if self.state == "winner":
             return (f"انتخاب خودکار: {name}" if language != "en"
                     else f"Auto picked {name}")
@@ -613,6 +917,8 @@ class AutoResult:
     from_cache: bool = False
     probed: dict[str, int | None] = field(default_factory=dict)
     exit_country: str = ""
+    from_memory: bool = False   # fast-reconnect attempt won, no race ran
+    config_ref: str = ""        # remembered config identity, when known
 
 
 class AutoRaceError(RuntimeError):
@@ -645,7 +951,17 @@ class AutoRacer:
                  network_key: str | None = None,
                  cleanup: Callable[[], None] | None = None,
                  lock_country: str | None = None,
-                 verify_exit: Callable[[str], str] | None = None) -> None:
+                 verify_exit: Callable[[str], str] | None = None,
+                 memory_connect: Callable[[AutoMemoryRecord, float],
+                                          None] | None = None,
+                 success_info: Callable[[str], object] | None = None) -> None:
+        # memory_connect(record, timeout_s): restore record.config_ref
+        # on record.engine and connect, verified, raising on failure or
+        # by the timeout deadline. Without it the memory attempt is
+        # skipped (successes are still remembered). success_info(engine)
+        # -> {"config_ref", "exit_ip", "exit_country"} dict or
+        # (config_ref, exit_ip, exit_country) tuple, read after a win so
+        # the memory record carries the exact config + verified exit.
         self._connect = connect
         self._probes = {p.engine: p for p in (probes or default_probes())}
         self._store = store or get_store()
@@ -662,6 +978,8 @@ class AutoRacer:
         self._lock = (self._store.locked_country if lock_country is None
                       else normalize_lock(lock_country))
         self._verify_exit = verify_exit
+        self._memory_connect = memory_connect
+        self._success_info = success_info
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -717,6 +1035,10 @@ class AutoRacer:
         Returns the verified exit country ("" when unknown/no lock).
         """
         self._connect(engine, self._lock)
+        return self._verify_connected(engine, strict=strict)
+
+    def _verify_connected(self, engine: str, *, strict: bool) -> str:
+        """Post-connect lock check shared by race/cache/memory wins."""
         if not self._lock or self._verify_exit is None:
             return self._lock
         try:
@@ -734,6 +1056,33 @@ class AutoRacer:
             self._cleanup()
             raise AutoCountryLockError(self._lock)
         return country or self._lock
+
+    def _record_success(self, engine: str, exit_country: str = "",
+                        fallback_config_ref: str = "") -> AutoMemoryRecord | None:
+        """Remember this win for fast reconnect (never raises)."""
+        config_ref, exit_ip, info_country = fallback_config_ref, "", ""
+        if self._success_info is not None:
+            try:
+                info = self._success_info(engine)
+            except Exception:
+                info = None
+            if isinstance(info, dict):
+                config_ref = str(info.get("config_ref") or "") or config_ref
+                exit_ip = str(info.get("exit_ip") or "")
+                info_country = str(info.get("exit_country") or "")
+            elif isinstance(info, (tuple, list)):
+                values = [str(v or "") for v in info[:3]]
+                values += [""] * (3 - len(values))
+                config_ref = values[0] or config_ref
+                exit_ip, info_country = values[1], values[2]
+        try:
+            return self._store.record_success(
+                engine, config_ref=config_ref, locked_country=self._lock,
+                exit_ip=exit_ip,
+                exit_country=info_country or exit_country,
+                network_key=self._network_key)
+        except Exception:
+            return None
 
     def run(self) -> AutoResult:
         """Race, connect the winner (one fallback), return the result.
@@ -756,8 +1105,56 @@ class AutoRacer:
                 "exit_country": outcome.exit_country if outcome else "",
             }
 
-        # Fast path: this network+lock already has a fresh winner.
+        # Fastest path: last successful Auto connection, one bounded
+        # verified attempt, then cached winner / full race on failure.
+        memory_failed_engine = ""
+        if self._memory_connect is not None \
+                and not self._cancelled.is_set():
+            plan = plan_fast_reconnect(self._store, self._network_key,
+                                       self._lock)
+            memory_record = plan.memory
+            if memory_record is not None:
+                self._log(f"[auto] fast reconnect via {memory_record.engine}"
+                          + (f" exit={memory_record.exit_country}"
+                             if memory_record.exit_country else "")
+                          + f" (budget {plan.memory_timeout_s:.0f}s)")
+                self._step(memory_record.engine, "memory",
+                           exit_country=memory_record.exit_country)
+                try:
+                    self._memory_connect(memory_record, plan.memory_timeout_s)
+                    country = self._verify_connected(memory_record.engine,
+                                                     strict=False)
+                except Exception as exc:
+                    memory_failed_engine = memory_record.engine
+                    invalidated = self._store.record_failure(
+                        expected_at=memory_record.at)
+                    self._log(f"[auto] fast reconnect {memory_record.engine} "
+                              f"failed ({type(exc).__name__}); "
+                              + ("memory forgotten" if invalidated
+                                 else "strike recorded")
+                              + "; racing")
+                    self._step(memory_record.engine, "memory_failed")
+                    self._cleanup()
+                else:
+                    self._step(memory_record.engine, "winner",
+                               exit_country=country)
+                    self._store.record_last_real_engine(memory_record.engine)
+                    self._record_success(
+                        memory_record.engine, country,
+                        fallback_config_ref=memory_record.config_ref)
+                    self._log(f"[auto] winner={memory_record.engine} (memory)")
+                    return AutoResult(winner=memory_record.engine,
+                                      exit_country=country,
+                                      from_memory=True,
+                                      config_ref=memory_record.config_ref)
+
+        # Fast path: this network+lock already has a fresh winner
+        # (skipped when it is the engine the memory attempt just failed).
         cached = self._store.cached_winner(self._network_key, self._lock)
+        if cached and cached == memory_failed_engine:
+            self._log(f"[auto] cached winner {cached} just failed as "
+                      f"memory; racing")
+            cached = None
         if cached and not self._cancelled.is_set():
             self._log(f"[auto] cached winner={cached} for this network")
             self._step(cached, "cached")
@@ -766,6 +1163,7 @@ class AutoRacer:
                 country = self._connect_checked(cached, strict=False)
                 self._step(cached, "winner", exit_country=country)
                 self._store.record_last_real_engine(cached)
+                self._record_success(cached, country)
                 self._log(f"[auto] winner={cached} (cached)")
                 return AutoResult(winner=cached, from_cache=True,
                                   exit_country=country)
@@ -863,6 +1261,13 @@ class AutoRacer:
             self._store.record_winner(self._network_key, candidate, ping,
                                       self._lock)
             self._store.record_last_real_engine(candidate)
+            # Only a probed or post-verified exit is remembered as
+            # verified; an unprobed fallback under a lock with no
+            # verifier records the lock alone, not a claimed exit.
+            self._record_success(
+                candidate,
+                (outcome.exit_country if outcome else "")
+                or (country if self._verify_exit is not None else ""))
             self._store.record_race(race_record, candidate, self._lock)
             self._log(f"[auto] connected via {candidate}"
                       + (f" (probe {ping}ms)" if ping else ""))
@@ -885,11 +1290,14 @@ def _safe_configured(probe: EngineProbe) -> bool:
 __all__ = [
     "ENGINE_ORDER", "ENGINE_LABELS", "PROBE_TIMEOUTS", "COUNTRIES",
     "EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
+    "MEMORY_TTL_SECONDS", "MEMORY_MAX_STRIKES", "MEMORY_TIMEOUTS",
+    "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",
+    "AutoMemoryRecord", "FastReconnectPlan", "plan_fast_reconnect",
     "AutoStore", "AutoRacer", "AutoResult", "AutoStep", "AutoRaceError",
     "AutoCountryLockError", "ProbeOutcome", "normalize_outcome",
     "normalize_lock", "country_flag", "country_name", "country_label",
     "EngineProbe", "default_probes", "socks_ping_ms", "probe_outcome",
-    "exit_country_through_socks",
+    "exit_country_through_socks", "exit_info_through_socks",
     "get_store", "is_auto_enabled", "set_auto_enabled",
     "network_fingerprint", "engine_label",
 ]

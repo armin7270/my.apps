@@ -936,8 +936,10 @@ class PanelConfigsPage(QWidget):
             QLabel#panelRed {{ color: {p["red"]}; font-size: 12px; }}
             QLabel#panelSubUrl {{ font-size: 12px; }}
             QFrame#panelCard {{
-                background: {p["surface"]}; border: 1px solid {p["border"]};
-                border-radius: 16px;
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 {p["surface"]}, stop:1 {p["bg"]});
+                border: 1px solid {p["border"]};
+                border-radius: 22px;
             }}
             QLabel#panelBanner_info, QLabel#panelBanner_amber,
             QLabel#panelBanner_green, QLabel#panelBanner_red {{

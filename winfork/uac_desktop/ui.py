@@ -640,13 +640,13 @@ class MotionFrame(QFrame):
         radius = max(90.0, self.width() * .42)
         anchor_x = self.width() * (.82 if self.layoutDirection() == Qt.LeftToRight else .18)
         glow = QRadialGradient(QPointF(anchor_x, self.height() * .08), radius)
-        glow.setColorAt(0, QColor(74, 255, 235, int(27 * self._glow)))
-        glow.setColorAt(.46, QColor(44, 199, 255, int(11 * self._glow)))
+        glow.setColorAt(0, QColor(66, 165, 245, int(34 * self._glow)))
+        glow.setColorAt(.46, QColor(33, 150, 243, int(14 * self._glow)))
         glow.setColorAt(1, QColor(44, 199, 255, 0))
         painter.setPen(Qt.NoPen)
         painter.setBrush(glow)
         painter.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 18, 18)
-        edge = QColor(111, 255, 242, int(52 * self._glow))
+        edge = QColor(99, 176, 255, int(64 * self._glow))
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(edge, 1.0))
         painter.drawRoundedRect(QRectF(1.5, 1.5, self.width() - 3, self.height() - 3), 18, 18)
@@ -798,52 +798,79 @@ def _aurora_pixmap(mode: str, width: int, height: int):
 
 
 class CyberRoot(QWidget):
-    """Window background: the pre-rendered Aurora mesh (grid/glow fallback)."""
+    """Window background: Android deep gradient, ambient glows, particle wave.
+
+    Painted (cached per size/mode) instead of the flat aurora wash: bg
+    #0B1220 -> #0E1B33 diagonal, brand-blue glow top-trailing, green/blue
+    particle wave along the bottom like the Android home. Light mode mirrors
+    with #F6F8FB glass tones.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("windowRoot")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self._phase = 0.0
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
+        self._cache_key = None
+        self._cache = None
 
-
-
-
-    def _tick(self):
-        self._phase = (self._phase + 0.45) % 48
-        self.update()
+    def _render(self, width, height):
+        from PySide6.QtGui import QPixmap as _Pixmap
+        light = _theme.is_light()
+        pixmap = _Pixmap(width, height)
+        painter = QPainter(pixmap)
+        _set_high_quality_rendering(painter)
+        base = QLinearGradient(0, 0, width, height)
+        if light:
+            base.setColorAt(0, QColor("#F6F8FB")); base.setColorAt(0.55, QColor("#EDF3FA"))
+            base.setColorAt(1, QColor("#E2EDF8"))
+        else:
+            base.setColorAt(0, QColor("#0B1220")); base.setColorAt(0.52, QColor("#0D1830"))
+            base.setColorAt(1, QColor("#0A1428"))
+        painter.fillRect(0, 0, width, height, base)
+        # Aurora mesh kept as a faint texture under the gradient glows.
+        mesh = _aurora_pixmap(_theme.effective_mode(), width, height)
+        if mesh is not None:
+            painter.setOpacity(0.30 if not light else 0.22)
+            painter.drawPixmap((width - mesh.width()) // 2,
+                               (height - mesh.height()) // 2, mesh)
+            painter.setOpacity(1.0)
+        for cx, cy, radius, color, alpha in (
+                (0.82, 0.02, 0.52, (33, 150, 243), 52),
+                (0.08, 0.30, 0.40, (30, 136, 229), 30),
+                (0.55, 1.05, 0.58, (34, 197, 94), 26)):
+            glow = QRadialGradient(QPointF(width * cx, height * cy),
+                                   max(240.0, width * radius))
+            glow.setColorAt(0, QColor(*color, alpha if not light else alpha // 2))
+            glow.setColorAt(0.55, QColor(*color, (alpha // 3) if not light else alpha // 5))
+            glow.setColorAt(1, QColor(*color, 0))
+            painter.fillRect(0, 0, width, height, glow)
+        # Particle wave along the bottom (Android home motif), deterministic.
+        import math as _math
+        painter.setPen(Qt.NoPen)
+        for index in range(240):
+            fx = (index * 0.6180339887) % 1.0
+            wave = _math.sin(fx * 9.4) * 0.5 + _math.sin(fx * 23.0 + 1.7) * 0.28
+            fy = 0.965 + wave * 0.028 - ((index * 37) % 13) * 0.0016
+            green = index % 3 != 0
+            color = QColor(34, 197, 94) if green else QColor(66, 165, 245)
+            color.setAlpha(38 + (index * 53) % 110 if not light else 30 + (index * 53) % 70)
+            painter.setBrush(color)
+            r = 0.8 + (index % 4) * 0.55
+            painter.drawEllipse(QPointF(width * fx, height * fy), r, r)
+        painter.end()
+        return pixmap
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         width, height = self.width(), self.height()
-        pixmap = _aurora_pixmap(_theme.effective_mode(), width, height)
-        if pixmap is None and _theme.is_direct():
+        if width <= 0 or height <= 0:
             return
+        key = (width, height, _theme.effective_mode())
+        if key != self._cache_key:
+            self._cache = self._render(width, height)
+            self._cache_key = key
         painter = QPainter(self)
-        _set_high_quality_rendering(painter)
-        if pixmap is not None:
-            painter.drawPixmap((width - pixmap.width()) // 2, (height - pixmap.height()) // 2, pixmap)
-            return
-
-        cyan = QRadialGradient(QPointF(width * .72, height * .12), max(280, width * .42))
-        cyan.setColorAt(0, QColor(35, 245, 224, 23))
-        cyan.setColorAt(.45, QColor(44, 199, 255, 10))
-        cyan.setColorAt(1, QColor(5, 11, 24, 0))
-        painter.fillRect(self.rect(), cyan)
-
-        purple = QRadialGradient(QPointF(width * .94, height * .82), max(240, width * .33))
-        purple.setColorAt(0, QColor(124, 60, 255, 18))
-        purple.setColorAt(1, QColor(5, 11, 24, 0))
-        painter.fillRect(self.rect(), purple)
-
-        painter.setPen(QPen(QColor(44, 199, 255, 10), 1))
-        offset = int(self._phase) if MOTION_ENABLED else 0
-        for x in range(-48 + offset, width + 48, 48):
-            painter.drawLine(x, 0, x, height)
-        for y in range(-48 + offset, height + 48, 48):
-            painter.drawLine(0, y, width, y)
+        painter.drawPixmap(0, 0, self._cache)
+        painter.end()
 
 
 class HeroCard(MotionFrame):
@@ -955,12 +982,36 @@ class HeroCard(MotionFrame):
             _direct_theme.paint_connection_edge(painter, QRectF(self.rect()), *self._edge_colors)
             return
         width, height = self.width(), self.height()
-
-        glow = QRadialGradient(QPointF(width * .74, height * .47), max(130, height * .92))
-        glow.setColorAt(0, QColor(35, 245, 224, 24))
-        glow.setColorAt(.48, QColor(44, 199, 255, 9))
+        light = _theme.is_light()
+        state_color = QColor(_theme.orbital_state_color(
+            "connected" if self._wave_state == "paused" else self._wave_state))
+        # Ambient state glow behind the disc + brand glow opposite.
+        glow = QRadialGradient(QPointF(width * .78, height * .46), max(150, height * 1.02))
+        glow.setColorAt(0, QColor(state_color.red(), state_color.green(),
+                                  state_color.blue(), 44 if not light else 26))
+        glow.setColorAt(.48, QColor(33, 150, 243, 16 if not light else 10))
         glow.setColorAt(1, QColor(5, 11, 24, 0))
         painter.fillRect(self.rect(), glow)
+        # Glass sheen across the top, particle wave along the bottom.
+        sheen = QLinearGradient(0, 0, 0, height * .55)
+        sheen.setColorAt(0, QColor(255, 255, 255, 26 if not light else 90))
+        sheen.setColorAt(1, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.NoPen); painter.setBrush(sheen)
+        painter.drawRoundedRect(QRectF(1, 1, width - 2, height * .55), 26, 26)
+        for index in range(90):
+            fx = (index * 0.6180339887) % 1.0
+            wave = math.sin(fx * 11.0) * .5 + math.sin(fx * 27.0 + 1.3) * .3
+            fy = .94 + wave * .035 - ((index * 29) % 9) * .004
+            dot = QColor(34, 197, 94) if index % 3 else QColor(66, 165, 245)
+            dot.setAlpha(30 + (index * 47) % 84 if not light else 24 + (index * 47) % 52)
+            painter.setBrush(dot)
+            r = .8 + (index % 3) * .5
+            painter.drawEllipse(QPointF(width * fx, height * fy), r, r)
+        # State-coloured hairline edge (premium state cue, Android tokens).
+        edge = QColor(state_color)
+        edge.setAlpha(150 if self._wave_state in ("connected", "connecting") else 52)
+        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(edge, 1.2))
+        painter.drawRoundedRect(QRectF(1, 1, width - 2, height - 2), 26, 26)
         if self._velocity_flow is not None:
             self._velocity_flow.paint(painter)
 
@@ -6422,9 +6473,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     self._auto_gui_request("clear_extra", engine)
         self._auto_gui_request("disconnect_main")
 
-    def _auto_verify_exit(self, engine):
-        """Real exit country of a just-connected engine ('' unknown)."""
-        from .auto_mode import exit_country_through_socks
+    def _auto_socks_port(self, engine):
         port = 0
         try:
             if engine in ("geph", "panel", "ssh", "tor"):
@@ -6441,9 +6490,73 @@ class MainWindow(LogsPageMixin, QMainWindow):
                            or getattr(self.engine, "socks_port", 0) or 0)
         except Exception:
             port = 0
+        return port
+
+    def _auto_verify_exit(self, engine):
+        """Real exit country of a just-connected engine ('' unknown)."""
+        from .auto_mode import exit_country_through_socks
+        port = self._auto_socks_port(engine)
         return exit_country_through_socks(port) if port else ""
 
-    def _auto_connect_engine(self, engine, lock=""):
+    def _auto_success_info(self, engine):
+        """Memory enrichment after a verified Auto win (race thread)."""
+        from .auto_mode import exit_info_through_socks
+        info = {"config_ref": getattr(self, "_auto_connected_config_ref", "") or "",
+                "exit_ip": "", "exit_country": ""}
+        try:
+            if engine == "panel":
+                page = getattr(self, "extra_engines_page", None)
+                coordinator = page._coordinators["panel"] if page else None
+                active = getattr(coordinator, "active_config", None)
+                if active is not None:
+                    info["config_ref"] = f"panel:{active.id}"
+                info["exit_ip"] = str(getattr(coordinator, "exit_ip", "") or "")
+                info["exit_country"] = str(
+                    getattr(coordinator, "exit_country", "") or "")
+            if not info["exit_ip"] or not info["exit_country"]:
+                port = self._auto_socks_port(engine)
+                if port:
+                    ip, country = exit_info_through_socks(port)
+                    info["exit_ip"] = info["exit_ip"] or ip
+                    info["exit_country"] = info["exit_country"] or country
+        except Exception:
+            pass
+        return info
+
+    def _auto_memory_connect(self, record, timeout_s):
+        """Fast-reconnect attempt: restore remembered config, connect
+        verified within the budget, raise on any failure (race thread)."""
+        engine = record.engine
+        lock = ""
+        try:
+            from .auto_mode import get_store
+            lock = get_store().locked_country or ""
+        except Exception:
+            pass
+        ref = str(record.config_ref or "")
+        if engine == ENGINE_XRAY and ref.startswith("xray:"):
+            profile_id = ref.split(":", 1)[1]
+            match = next((c for c in self.storage.profiles
+                          if str(getattr(c, "id", "")) == profile_id), None)
+            if match is None:
+                raise RuntimeError("remembered Xray profile is gone")
+            self.storage.selected_id = match.id
+        elif engine == "panel" and ref.startswith("panel:"):
+            from .panel_engine import select_config
+            page = getattr(self, "extra_engines_page", None)
+            coordinator = page._coordinators["panel"] if page else None
+            if coordinator is None or not select_config(
+                    coordinator.store, ref.split(":", 1)[1]):
+                raise RuntimeError("remembered Panel config is gone")
+            # No lock passed: Panel start(lock) would override the
+            # remembered selection; the racer post-verifies exit country.
+            lock = ""
+        self.bridge.log.emit(
+            f"[auto] fast reconnect via remembered {engine}"
+            + (f" exit={record.exit_ip}" if record.exit_ip else ""))
+        return self._auto_connect_engine(engine, lock, timeout_s=timeout_s)
+
+    def _auto_connect_engine(self, engine, lock="", timeout_s=None):
         """Synchronous connect for the racer: returns only once the
         engine's own verified-Connected state is reached, raises on
         failure/timeout. Runs on the race thread."""
@@ -6455,17 +6568,42 @@ class MainWindow(LogsPageMixin, QMainWindow):
             coordinator = page._coordinators[engine]
             self._auto_gui_request("prepare_extra", engine)
             try:
-                coordinator.start(page._emit(engine), lock)
+                if timeout_s:
+                    import threading as _threading
+                    errors = []
+                    def _start():
+                        try:
+                            coordinator.start(page._emit(engine), lock)
+                        except Exception as exc:
+                            errors.append(exc)
+                    thread = _threading.Thread(target=_start, daemon=True)
+                    thread.start(); thread.join(timeout_s)
+                    if thread.is_alive():
+                        raise RuntimeError(
+                            f"{engine} fast reconnect timed out")
+                    if errors:
+                        raise errors[0]
+                else:
+                    coordinator.start(page._emit(engine), lock)
             except Exception:
                 self._auto_gui_request("clear_extra", engine)
                 raise
             if not coordinator.connected:
                 self._auto_gui_request("clear_extra", engine)
                 raise RuntimeError(f"{engine} did not reach Connected")
+            active = getattr(coordinator, "active_config", None)
+            self._auto_connected_config_ref = (
+                f"panel:{active.id}" if engine == "panel" and active else "")
             return
         restore = self._auto_apply_lock_settings(engine, lock)
         try:
-            return self._auto_connect_main(engine, lock)
+            if engine == ENGINE_XRAY:
+                selected = self.storage.selected()
+                self._auto_connected_config_ref = (
+                    f"xray:{selected.id}" if selected is not None else "")
+            else:
+                self._auto_connected_config_ref = ""
+            return self._auto_connect_main(engine, lock, timeout_s=timeout_s)
         finally:
             if restore is not None:
                 restore()
@@ -6529,10 +6667,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
             return None
         return None
 
-    def _auto_connect_main(self, engine, lock=""):
+    def _auto_connect_main(self, engine, lock="", timeout_s=None):
         import time as _time
         self._auto_gui_request("connect_main", engine)
-        deadline = _time.monotonic() + 180
+        deadline = _time.monotonic() + min(180.0, timeout_s or 180.0)
         grace_until = _time.monotonic() + 10
         while _time.monotonic() < deadline:
             racer = getattr(self, "_auto_racer", None)
@@ -6597,7 +6735,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
             previous_engine=previous,
             cleanup=self._auto_cleanup,
             lock_country=store.locked_country,
-            verify_exit=self._auto_verify_exit)
+            verify_exit=self._auto_verify_exit,
+            memory_connect=self._auto_memory_connect,
+            success_info=self._auto_success_info)
         self._auto_racer = racer
 
         def work():
@@ -6605,7 +6745,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 result = racer.run()
                 self.bridge.log.emit(
                     f"[auto] connected via {result.winner}"
-                    + (" (cached)" if result.from_cache else ""))
+                    + (" (cached)" if result.from_cache else "")
+                    + (" (remembered)" if getattr(result, "from_memory", False)
+                       else ""))
                 self.bridge.activity.emit(
                     self.tr("حالت خودکار وصل شد.", "Auto mode connected."),
                     "success", False)
@@ -13677,7 +13819,7 @@ _ICON_TOKENS = {
 COLOR_TOKENS = {**_theme.ORBITAL_DARK, **_ICON_TOKENS}
 
 _STYLE_TEMPLATE = """
-* { font-family: "Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"; font-size: 13px; color: $text; outline: 0; }
+* { font-family: "Rubik", "Plus Jakarta Sans", "Vazirmatn UI FD", "Segoe UI"; font-size: 13px; color: $text; outline: 0; }
 QWidget { background: transparent; }
 QMainWindow, QWidget#windowRoot { background: $background; }
 QWidget#page, QWidget#pageBody, QStackedWidget#content, QFrame#contentShell, QFrame#activityWrap { background: transparent; }
@@ -13688,7 +13830,7 @@ QToolTip { background: #102441; color: #eafaff; border: 1px solid #326789; borde
 QToolButton#helpDot { background: rgba(16,52,80,0.88); color: #78eefa; border: 1px solid rgba(54,211,255,0.36); border-radius: 12px; font-size: 13px; font-weight: 900; padding: 0; }
 QToolButton#helpDot:hover, QToolButton#helpDot:focus { background: rgba(22,91,110,0.95); color: #ffffff; border-color: #23f5e0; }
 
-QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(15,26,55,0.78),stop:0.5 rgba(10,20,45,0.82),stop:1 rgba(6,18,47,0.86)); border: 1px solid $border; border-radius: 24px; }
+QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(24,40,72,0.82),stop:0.5 rgba(16,28,52,0.86),stop:1 rgba(11,22,44,0.90)); border: 1px solid rgba(99,176,255,0.28); border-radius: 28px; }
 QFrame#sidebar[rtl="true"] { border: 1px solid $border; border-radius: 24px; }
 QLabel#version { color: #59e9f0; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
 QPushButton#navButton { min-height: 0px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 8px 29px 8px 16px; color: #b3c5dc; font-size: 14px; font-weight: 650; }
@@ -13696,7 +13838,7 @@ QPushButton#navButton[rtl="true"] { text-align: left; padding: 8px 16px 8px 29px
 QPushButton#navButton:hover { background: rgba(30,41,71,0.70); border-color: rgba(255,255,255,0.16); color: #f7fcff; }
 QPushButton#navButton:focus { border-color: $borderstrong; }
 QPushButton#navButton:pressed { background: rgba(33,150,243,0.24); }
-QPushButton#navButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(33,150,243,0.22),stop:0.55 rgba(87,27,193,0.18),stop:1 rgba(0,160,187,0.16)); color: #eaf4ff; border: 1px solid rgba(33,150,243,0.55); font-weight: 850; }
+QPushButton#navButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(33,150,243,0.42),stop:0.6 rgba(30,136,229,0.30),stop:1 rgba(21,101,192,0.24)); color: #ffffff; border: 1px solid rgba(99,176,255,0.72); font-weight: 850; }
 QPushButton#navButton[rtl="true"]:checked { border: 1px solid rgba(33,150,243,0.55); }
 QFrame#sidebarFooter { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
 QPushButton#footerAction { min-height: 0px; background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 6px 11px; color: #b3c7dc; text-align: left; font-weight: 600; }
@@ -13709,7 +13851,7 @@ QLabel#ratingText { font-size: 11px; color: #b7addc; }
 QPushButton#ratingButton { min-height: 30px; background: rgba(76,42,146,0.34); border: 1px solid rgba(158,115,255,0.42); color: #e5dbff; padding: 5px 9px; }
 QPushButton#ratingButton:hover { background: rgba(106,57,200,0.52); border-color: #a88aff; }
 
-QFrame#pageHeader { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(19,30,60,0.66),stop:0.52 rgba(15,26,55,0.60),stop:1 rgba(27,32,74,0.62)); border: 1px solid rgba(255,255,255,0.14); border-radius: 24px; }
+QFrame#pageHeader { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(28,46,82,0.72),stop:0.52 rgba(19,32,60,0.66),stop:1 rgba(16,38,72,0.68)); border: 1px solid rgba(99,176,255,0.26); border-radius: 26px; }
 QLabel#pageHeaderIcon { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(18,91,103,0.76),stop:1 rgba(17,45,83,0.88)); border: 1px solid rgba(81,249,235,0.38); border-radius: 17px; qproperty-alignment: AlignCenter; }
 QLabel#pageEyebrow { color: #6ee9ef; font-size: 9px; font-weight: 900; letter-spacing: 1.8px; }
 QLabel#pageTitle { font-size: 29px; font-weight: 900; color: #f8fcff; }
@@ -13732,7 +13874,12 @@ QPushButton#roundChoiceButton[rtl="true"] { background: transparent; border: 0; 
 QLabel#roundControlsLabel { color: $secondary; font-size: 12px; font-weight: 650; }
 QLabel#roundControlsLabel[rtl="true"] { color: $secondary; font-size: 12px; font-weight: 650; }
 
-QFrame#locationPanel, QFrame#latencyPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 $card_raised,stop:1 $card); border: 1px solid $border; border-radius: 28px; }
+QFrame#extraEngineCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(28,46,82,0.74),stop:0.55 rgba(19,32,60,0.72),stop:1 rgba(16,40,76,0.74)); border: 1px solid rgba(99,176,255,0.26); border-radius: 26px; }
+QFrame#extraEngineCard[rtl="true"] { border: 1px solid rgba(99,176,255,0.26); border-radius: 26px; }
+QFrame#extraEngineCard[rtl="false"] { border: 1px solid rgba(99,176,255,0.26); border-radius: 26px; }
+QLabel#extraEngineTitle { color: $text; font-size: 16px; font-weight: 800; }
+QLabel#extraEngineDesc, QLabel#extraEngineStatus { color: $muted; font-size: 12px; }
+QFrame#locationPanel, QFrame#latencyPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(30,50,88,0.78),stop:0.55 rgba(20,36,68,0.76),stop:1 rgba(14,38,74,0.78)); border: 1px solid rgba(99,176,255,0.28); border-radius: 28px; }
 QFrame#locationPanel[state="verified"] { border: 1px solid $success; }
 QLabel#locationTitle, QLabel#latencyTitle { color: $text; font-size: 15px; font-weight: 700; }
 QLabel#locationProtectedPill { background: $selected; color: $success; border: 1px solid $success; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
@@ -13768,8 +13915,8 @@ QFrame#statusPill[state="connecting"] { border-color: rgba(255,209,102,0.45); }
 QFrame#statusPill[state="error"] { border-color: rgba(255,92,124,0.55); background: rgba(55,14,37,0.66); }
 QLabel#statusPillText { color: #d4e2f5; font-size: 12px; font-weight: 700; }
 
-QFrame#heroCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(19,30,60,0.78),stop:0.55 rgba(15,26,55,0.72),stop:1 rgba(10,42,61,0.75)); border: 1px solid rgba(255,255,255,0.16); border-radius: 26px; }
-QFrame#orbShell { background: rgba(19,30,60,0.35); border: 1px solid rgba(255,255,255,0.10); border-radius: 30px; }
+QFrame#heroCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(30,50,88,0.82),stop:0.5 rgba(20,36,68,0.80),stop:1 rgba(14,34,66,0.84)); border: 1px solid rgba(99,176,255,0.30); border-radius: 28px; }
+QFrame#orbShell { background: qradialgradient(cx:0.5,cy:0.42,radius:0.85,stop:0 rgba(33,150,243,0.16),stop:0.6 rgba(19,32,60,0.30),stop:1 rgba(11,22,44,0.42)); border: 1px solid rgba(99,176,255,0.22); border-radius: 32px; }
 QLabel#orbCaption { color: #6ea2bd; font-size: 9px; font-weight: 850; letter-spacing: 2.4px; }
 QLabel#heroBadge, QLabel#sectionEyebrow { color: $accent; font-size: 10px; font-weight: 900; letter-spacing: 1.8px; }
 QLabel#heroStatus, QLabel#heroStatusOn, QLabel#heroStatusError { color: #f8fbff; font-size: 38px; font-weight: 900; }
@@ -13777,8 +13924,8 @@ QLabel#heroStatusOn { color: #cffff9; }
 QLabel#heroStatusError { color: #ffd9e2; }
 QLabel#heroHint { color: #adc0dc; font-size: 15px; }
 
-QFrame#countrySelectorCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(7,48,67,0.92),stop:0.48 rgba(8,31,61,0.94),stop:1 rgba(26,24,72,0.91)); border: 1px solid rgba(65,240,226,0.38); border-radius: 24px; }
-QFrame#countrySelectorCard:hover { border-color: rgba(91,255,239,0.68); background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,60,77,0.95),stop:0.48 rgba(9,38,70,0.96),stop:1 rgba(33,29,86,0.94)); }
+QFrame#countrySelectorCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(26,46,84,0.86),stop:0.52 rgba(18,34,64,0.88),stop:1 rgba(14,40,78,0.88)); border: 1px solid rgba(99,176,255,0.34); border-radius: 26px; }
+QFrame#countrySelectorCard:hover { border-color: rgba(99,176,255,0.66); background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(32,56,100,0.90),stop:0.52 rgba(22,42,78,0.90),stop:1 rgba(18,50,94,0.90)); }
 QFrame#countrySelectorCard[mode="manual"] { border-color: rgba(111,145,181,0.3); background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(13,34,52,0.9),stop:1 rgba(25,25,58,0.9)); }
 QLabel#countryIcon { background: qradialgradient(cx:0.42,cy:0.35,radius:0.8,stop:0 rgba(45,222,218,0.4),stop:1 rgba(11,63,83,0.78)); border: 1px solid rgba(105,255,241,0.42); border-radius: 16px; }
 QLabel#countryEyebrow { color: #63eee7; font-size: 9px; font-weight: 900; letter-spacing: 1.5px; }
@@ -13795,7 +13942,7 @@ QComboBox#countryCombo QAbstractItemView::item:hover { background: rgba(22,83,10
 QComboBox#countryCombo QAbstractItemView::item:selected { background: rgba(14,105,111,0.92); color: #ffffff; }
 
 QLabel#fieldLabel { color: #a9bdd7; font-size: 11px; font-weight: 750; }
-QFrame#quickControls { background: rgba(19,30,60,0.62); border: 1px solid rgba(255,255,255,0.16); border-radius: 24px; }
+QFrame#quickControls { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(26,44,80,0.72),stop:1 rgba(16,30,58,0.74)); border: 1px solid rgba(99,176,255,0.24); border-radius: 26px; }
 QFrame#toggleOption, QFrame#proxyModeOption, QFrame#tunModeOption, QFrame#gatewayModeOption, QFrame#carrierControl { background: rgba(8,24,47,0.74); border: 1px solid rgba(54,211,255,0.13); border-radius: 12px; }
 QFrame#toggleOption:hover, QFrame#proxyModeOption:hover, QFrame#tunModeOption:hover, QFrame#gatewayModeOption:hover, QFrame#carrierControl:hover { border-color: rgba(54,211,255,0.35); background: rgba(12,36,61,0.82); }
 QFrame#proxyModeOption[active="true"] { border-color: rgba(35,245,224,0.38); background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(8,55,64,0.84),stop:1 rgba(10,35,63,0.82)); }
@@ -13836,15 +13983,15 @@ QLabel#activityTitle { color: #61dce9; font-size: 9px; font-weight: 900; letter-
 QLabel#activityMessage { color: #d9e7f5; font-size: 12px; font-weight: 600; }
 
 QPushButton { min-height: 38px; background: rgba(30,41,71,0.70); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 8px 14px; color: #eaf4ff; font-weight: 700; }
-QPushButton:hover { background: rgba(24,59,95,0.96); border-color: rgba(35,245,224,0.72); color: #ffffff; }
+QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(36,62,108,0.96),stop:1 rgba(24,48,88,0.96)); border-color: rgba(99,176,255,0.72); color: #ffffff; }
 QPushButton:focus { border: 1px solid $accent; }
 QPushButton:pressed { background: rgba(10,91,101,0.92); padding-top: 9px; padding-bottom: 7px; }
 QPushButton:disabled { background: rgba(9,20,37,0.78); border-color: rgba(65,91,121,0.34); color: #536b86; }
 QPushButton#connectButton, QPushButton#primaryButton, QPushButton#scanPrimaryButton, QPushButton#primaryAction, QPushButton#modalPrimary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 $accent,stop:1 $accent2); border: 1px solid rgba(199,255,250,0.86); color: #031422; font-size: 14px; font-weight: 900; }
 QPushButton#primaryButton:disabled, QPushButton#scanPrimaryButton:disabled, QPushButton#primaryAction:disabled, QPushButton#modalPrimary:disabled { background: rgba(9,20,37,0.82); border-color: rgba(65,91,121,0.34); color: #536b86; }
 QPushButton#connectButton { border-radius: 999px; font-size: 17px; }
-QPushButton#connectButton:hover, QPushButton#scanPrimaryButton:hover, QPushButton#primaryAction:hover, QPushButton#modalPrimary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #5ffbe9,stop:1 #61dcff); border-color: #e3ffff; }
-QPushButton#connectButton[state="connected"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #0c877d,stop:1 #12b99f); color: #effffd; }
+QPushButton#connectButton:hover, QPushButton#scanPrimaryButton:hover, QPushButton#primaryAction:hover, QPushButton#modalPrimary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #42a5f5,stop:1 #1e88e5); border-color: #bbdefb; color: #ffffff; }
+QPushButton#connectButton[state="connected"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #22c55e,stop:1 #16a34a); border-color: rgba(134,239,172,0.85); color: #ffffff; }
 QPushButton#connectButton[state="cancel"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #82502f,stop:1 #9f3150); border-color: #ffc56f; color: #fffaf2; }
 QPushButton#connectButton[state="cancel"]:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #9c6037,stop:1 #bd3b60); border-color: #ffe1a3; color: #ffffff; }
 QPushButton#connectButton[state="loading"]:disabled { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #295168,stop:1 #1e6874); border-color: #4d9aa3; color: #d5fffb; }

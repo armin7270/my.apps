@@ -1,7 +1,8 @@
 """Bundled UI fonts.
 
-* Plus Jakarta Sans (OFL) for English/Latin body text and Outfit (OFL) for
-  Latin headings — the Aurora design system fonts,
+* Rubik (OFL, same files as the Android build) for Latin/heading text —
+  the Android design language typeface; Plus Jakarta Sans / Outfit (OFL)
+  stay registered as fallbacks,
 * Inter (OFL) kept registered for legacy painters that still ask for it,
 * Vazirmatn UI FD (OFL, same files as the Android build) for Persian,
 * JetBrains Mono (OFL) for numbers: IP, ping, speed, stats and counters.
@@ -20,13 +21,15 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from .paths import ASSETS
 
-LATIN = "Plus Jakarta Sans"
-HEADING = "Outfit"
+LATIN = "Rubik"
+HEADING = "Rubik"
 INTER = "Inter"
 PERSIAN = "Vazirmatn UI FD"
 MONO = "JetBrains Mono"
 
 FONT_FILES = (
+    "Rubik-Regular.ttf", "Rubik-Medium.ttf", "Rubik-SemiBold.ttf",
+    "Rubik-Bold.ttf",
     "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Medium.ttf", "PlusJakartaSans-SemiBold.ttf",
     "Outfit-SemiBold.ttf", "Outfit-Bold.ttf",
     "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
@@ -43,6 +46,8 @@ FONT_FILES = (
 # but the sibling is present, the font is registered from the decoded bytes
 # so the family names ("Outfit", "Plus Jakarta Sans") resolve identically.
 B64_FALLBACK_FILES = frozenset({
+    "Rubik-Regular.ttf", "Rubik-Medium.ttf", "Rubik-SemiBold.ttf",
+    "Rubik-Bold.ttf",
     "PlusJakartaSans-Regular.ttf", "PlusJakartaSans-Medium.ttf",
     "PlusJakartaSans-SemiBold.ttf",
     "Outfit-SemiBold.ttf", "Outfit-Bold.ttf",
