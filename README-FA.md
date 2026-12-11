@@ -1,12 +1,12 @@
 # نصب پنل TipsTopNetwork — راهنمای قدم‌به‌قدم
 
-این فایل نصب‌کننده (`TipsTopNetwork-Panel-Installer-v0.5.html`) پنل **TipsTopNetwork نسخه ۰.۵** را
+این فایل نصب‌کننده (`TipsTopNetwork-Panel-Installer-v0.6.html`) پنل **TipsTopNetwork نسخه ۰.۵** را
 روی **اکانت کلودفلر خودتان** نصب می‌کند. به هیچ سرور یا دامنه دیگری وصل نیست؛
 همه‌چیز داخل مرورگر خودتان انجام می‌شود و پنل روی ساب‌دامین `workers.dev` خودتان بالا می‌آید.
 
 **لینک نصب آنلاین (کلیک کنید و نصب کنید):** https://armin7270.github.io/my.apps/
 
-**دانلود فایل نصب‌کننده:** https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/wizard/TipsTopNetwork-Panel-Installer-v0.5.html
+**دانلود فایل نصب‌کننده:** https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/wizard/TipsTopNetwork-Panel-Installer-v0.6.html
 
 ## قدم‌ها
 
@@ -17,8 +17,9 @@
    دسترسی‌ها خودکار پر شده‌اند (Workers Scripts: Edit، ‏Workers KV Storage: Edit،
    ‏Cloudflare Pages: Edit، ‏DNS: Edit، ‏User Details: Read) — فقط
    **Continue to summary** و **Create Token** را بزنید و توکن را کپی کنید.
-3. **نصب کنید:** توکن را در فایل نصب‌کننده وارد کنید، اکانت را تأیید کنید،
-   حالت آزمایشی (Dry-Run) را خاموش و تأییدیه نصب واقعی را تیک بزنید و «نصب» را بزنید.
+3. **نصب کنید:** توکن را در فایل نصب‌کننده وارد کنید، اکانت مقصد را انتخاب و
+   تأیید کنید، در قدم تنظیمات نام اکانت مقصد را بررسی و تیک تأیید نصب روی
+   همان اکانت را بزنید و «نصب» را بزنید.
 4. **لینک‌ها را ذخیره کنید:** در پایان، **لینک پنل** و **لینک اشتراک خام**
    (`.../sub/raw?app=xray`) را می‌گیرید؛ همان لحظه در مدیر پسوردتان ذخیره کنید.
 5. **اولین ورود:** لینک پنل را باز کنید، با ایمیل اکانت وارد شوید و یک **پسورد قوی و یکتا**
