@@ -1,7 +1,7 @@
 import { HttpStatus, respond, safeError } from '@common';
 import { clients, getGlobals, subscriptions } from '@settings';
 import { getCfWorkerUsage } from './usage';
-import { authenticate } from '@auth';
+import { getSession } from '@auth';
 import { TelegramBot } from '#types/settings';
 
 export async function setupTelegramWebhook(request: Request, env: Env): Promise<Response> {
@@ -10,9 +10,12 @@ export async function setupTelegramWebhook(request: Request, env: Env): Promise<
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
+        const session = await getSession(request, env);
+        if (!session) {
             return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
+        }
+        if (session.role !== 'owner') {
+            return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can do this.');
         }
 
         const { telegramBotToken, telegramUserId } = await request.json() as any;
@@ -79,9 +82,12 @@ export async function removeTelegramBot(request: Request, env: Env) {
     }
 
     try {
-        const auth = await authenticate(request, env);
-        if (!auth) {
+        const session = await getSession(request, env);
+        if (!session) {
             return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
+        }
+        if (session.role !== 'owner') {
+            return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can do this.');
         }
 
         const { telegramBotToken } = await env.kv.get('telegramBot', { type: 'json' }) as any;
