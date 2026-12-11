@@ -216,7 +216,7 @@ select:disabled{opacity:.75;cursor:default}
 .btn-danger-soft{border-color:rgba(255,51,68,.55);color:var(--danger-text)}
 .btn-danger-soft:hover{background:rgba(255,51,68,.12)!important;border-color:var(--error);color:var(--danger-hover-text)}
 
-/* ---------- switch (Dry-Run / real-confirm) -------------------------------- */
+/* ---------- switch (target-account confirmation) -------------------------------- */
 .switch-row{position:relative;display:flex;justify-content:space-between;align-items:center;
   gap:1rem;margin-top:1.25rem;padding:.9rem 1rem;border-radius:var(--radius-ui);
   cursor:pointer;background:var(--input-bg);box-shadow:var(--shadow-input);
