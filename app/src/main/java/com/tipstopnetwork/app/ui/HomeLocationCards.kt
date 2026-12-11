@@ -123,20 +123,27 @@ internal fun HomeLocationDashboard(
     val autoStore = remember(context) { AutoModeStore.get(context) }
     val autoEnabled by autoStore.enabled.collectAsStateWithLifecycle()
     val autoRace by AutoRaceStore.snapshot.collectAsStateWithLifecycle()
+    // Location must follow the ACTIVE engine: under Auto that is the
+    // race winner, not the stored fallback selection (SSH label bug).
+    val effectiveEngine = if (autoEnabled && state == ConnectionState.CONNECTED) {
+        autoRace.winner ?: engineMode
+    } else {
+        engineMode
+    }
     val lookupId = ExitIpInfoRepository.lookupId(
         profile.id,
-        torEngine = engineMode.isTor,
+        torEngine = effectiveEngine.isTor,
         exitCountryCode = when {
-            engineMode.isTor -> torSettings.exitCountryCode
-            engineMode.isPow && powWarpOnly -> ""
-            engineMode.isPow -> powSettings.exitCountryCode
+            effectiveEngine.isTor -> torSettings.exitCountryCode
+            effectiveEngine.isPow && powWarpOnly -> ""
+            effectiveEngine.isPow -> powSettings.exitCountryCode
             else -> ""
         },
-        powEngine = engineMode.isPow,
-        powWarpOnly = engineMode.isPow && powWarpOnly,
-        directModeKey = directStatus.exitLookupKey.takeIf { engineMode.isDirect },
-        panelEngine = engineMode.isPanel,
-        sshEngine = engineMode.isSsh,
+        powEngine = effectiveEngine.isPow,
+        powWarpOnly = effectiveEngine.isPow && powWarpOnly,
+        directModeKey = directStatus.exitLookupKey.takeIf { effectiveEngine.isDirect },
+        panelEngine = effectiveEngine.isPanel,
+        sshEngine = effectiveEngine.isSsh,
     )
     val exitState = if (rawExitState.profileId == lookupId) {
         rawExitState

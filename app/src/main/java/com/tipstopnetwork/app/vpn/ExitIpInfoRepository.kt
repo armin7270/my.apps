@@ -3,7 +3,10 @@ package com.tipstopnetwork.app.vpn
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
 
 import android.content.Context
+import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
+import com.tipstopnetwork.app.engine.auto.AutoModeStore
+import com.tipstopnetwork.app.engine.auto.AutoRaceStore
 import com.tipstopnetwork.app.engine.pow.PowCoreConfig
 import com.tipstopnetwork.app.engine.pow.PowEngineStore
 import com.tipstopnetwork.app.engine.pow.PowLiveExit
@@ -62,13 +65,37 @@ class ExitIpInfoRepository private constructor(context: Context) {
     private val torEngineStore = TorEngineStore.get(appContext)
     private val powEngineStore = PowEngineStore.get(appContext)
     private val refreshMutex = Mutex()
+    @Volatile private var seededEngine: EngineMode? = null
+    @Volatile private var seededInfo: ExitIpInfo? = null
+    @Volatile private var lastFailureAtMs = 0L
+    @Volatile private var lastFailureLogMs = 0L
+
+    /**
+     * The service already verified this exit through the active tunnel
+     * (Auto lock verification); reuse it for the location card instead
+     * of a second lookup that can fail or hit the wrong SOCKS port.
+     */
+    fun seedVerifiedExit(engine: EngineMode, info: ExitIpInfo) {
+        seededEngine = engine
+        seededInfo = info
+    }
+
+    /** Auto winner when Auto is on, else the stored engine selection. */
+    private fun activeEngine(): EngineMode {
+        val stored = engineModeStore.snapshot()
+        return if (AutoModeStore.get(appContext).snapshot()) {
+            AutoRaceStore.snapshot.value.winner ?: stored
+        } else {
+            stored
+        }
+    }
     private val mutableState = MutableStateFlow(ExitIpInfoState())
 
     val state: StateFlow<ExitIpInfoState> = mutableState.asStateFlow()
 
     suspend fun refresh(profileId: String, force: Boolean = false) {
         refreshMutex.withLock {
-            val engine = engineModeStore.snapshot()
+            val engine = activeEngine()
             val powWarpOnly = engine.isPow && PowLiveExit.warpOnly
             val exitCountry = when {
                 engine.isTor -> torEngineStore.snapshot().exitCountryCode
@@ -96,6 +123,23 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 return
             }
 
+            val seeded = seededInfo?.takeIf {
+                seededEngine == engine &&
+                    now - it.fetchedAtMs <= CACHE_TTL_MS
+            }
+            if (seeded != null) {
+                writeCache(lookupId, seeded)
+                mutableState.value = ExitIpInfoState(profileId = lookupId, info = seeded)
+                return
+            }
+            if (!force && now - lastFailureAtMs < FAILURE_BACKOFF_MS) {
+                mutableState.value = ExitIpInfoState(
+                    profileId = lookupId,
+                    info = cachedInfo,
+                    errorMessage = mutableState.value.errorMessage,
+                )
+                return
+            }
             mutableState.value = ExitIpInfoState(
                 profileId = lookupId,
                 info = cachedInfo,
@@ -155,7 +199,11 @@ class ExitIpInfoRepository private constructor(context: Context) {
                     info = cachedInfo,
                     errorMessage = message,
                 )
-                AppLogRepository.warning(LogSource.APP, "Exit IP lookup through $via failed", error)
+                lastFailureAtMs = System.currentTimeMillis()
+                if (lastFailureAtMs - lastFailureLogMs >= FAILURE_LOG_THROTTLE_MS) {
+                    lastFailureLogMs = lastFailureAtMs
+                    AppLogRepository.warning(LogSource.APP, "Exit IP lookup through $via failed", error)
+                }
             }
         }
     }
@@ -407,6 +455,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
         private const val TOR_LOOKUP_TIMEOUT_MS = 15_000
         private const val MAX_RESPONSE_BYTES = 128 * 1_024
         private const val CACHE_TTL_MS = 10L * 60L * 1_000L
+        private const val FAILURE_BACKOFF_MS = 30_000L
+        private const val FAILURE_LOG_THROTTLE_MS = 60_000L
         const val TOR_LOOKUP_ID = "engine:tor_webtunnel"
         const val POW_LOOKUP_ID = "engine:uac_pow"
 

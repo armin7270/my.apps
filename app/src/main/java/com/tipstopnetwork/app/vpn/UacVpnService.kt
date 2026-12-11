@@ -1811,6 +1811,7 @@ class UacVpnService : VpnService() {
                 connectEngineByMode(cached, token, settings, lock)
                 val verifiedExit = verifyAutoExitCountry(cached, settings, lock, strict = false)
                 recordAutoMemory(autoStore, cached, settings, lock, networkKey, 0L, verifiedExit)
+                verifiedExit?.let { ExitIpInfoRepository.get(this).seedVerifiedExit(cached, it) }
                 AutoRaceStore.done(cached, 0L, lock.ifEmpty { null })
                 AutoRaceStore.finish(cached)
                 AppLogRepository.success(LogSource.SERVICE, "[AUTO] winner=${cached.id} (cached)")
@@ -1859,8 +1860,12 @@ class UacVpnService : VpnService() {
                 EngineMode.SSH,
                 EngineMode.GEPH,
                 EngineMode.XRAY_CF,
-                EngineMode.UAC_DIRECT,
+                // PoW before Direct under a lock: both exit through
+                // Psiphon, but PoW probes in ~0.5s while Direct's
+                // WireGuard+Psiphon chain took ~16s to fail (2026-12-11
+                // NL log). Direct only runs if PoW fails.
                 EngineMode.UAC_POW,
+                EngineMode.UAC_DIRECT,
                 EngineMode.TOR_WEBTUNNEL,
             )
         }
@@ -1907,7 +1912,14 @@ class UacVpnService : VpnService() {
                     "[AUTO] probe engine=${engine.id} ping=${ping}ms" +
                         (outcome.exitCountry?.let { " exit=$it" } ?: ""),
                 )
-                if (ping <= AUTO_EARLY_EXIT_PING_MS) {
+                val earlyExitMs = if (lock.isEmpty()) {
+                    AUTO_EARLY_EXIT_PING_MS
+                } else {
+                    AUTO_LOCK_EARLY_EXIT_PING_MS
+                }
+                val lockVerified = lock.isEmpty() ||
+                    outcome.exitCountry?.trim()?.uppercase() == lock
+                if (lockVerified && ping <= earlyExitMs) {
                     earlyWinner = engine
                     AppLogRepository.info(
                         LogSource.SERVICE,
@@ -1975,6 +1987,7 @@ class UacVpnService : VpnService() {
                 val ping = results.firstOrNull { it.first == candidate }?.second ?: 0L
                 autoStore.recordWinner(networkKey, candidate, ping, lock)
                 recordAutoMemory(autoStore, candidate, settings, lock, networkKey, ping, verifiedExit)
+                verifiedExit?.let { ExitIpInfoRepository.get(this).seedVerifiedExit(candidate, it) }
                 AutoRaceStore.finish(candidate)
                 AppLogRepository.success(
                     LogSource.SERVICE,
@@ -2149,6 +2162,14 @@ class UacVpnService : VpnService() {
                 fallbackExitIp = memory.exitIp,
                 fallbackExitCountry = memory.exitCountry,
             )
+            val seedExit = verifiedExit ?: memory.exitIp.takeIf { it.isNotBlank() }?.let { ip ->
+                ExitIpInfo(
+                    ipAddress = ip, isp = "", city = "", region = "",
+                    country = "", countryCode = memory.exitCountry,
+                    provider = "auto-memory", fetchedAtMs = System.currentTimeMillis(),
+                )
+            }
+            seedExit?.let { ExitIpInfoRepository.get(this).seedVerifiedExit(engine, it) }
             AutoRaceStore.done(engine, memory.pingMs, lock.ifEmpty { null })
             AutoRaceStore.finish(engine)
             AppLogRepository.success(
@@ -3999,7 +4020,9 @@ class UacVpnService : VpnService() {
         /** Auto failover: cached configs tried before re-bootstrapping. */
         private const val AUTO_FAILOVER_TRIES = 3
         /** Auto race: a probe at or under this ping wins immediately, no more probing. */
-        private const val AUTO_EARLY_EXIT_PING_MS = 150L
+        private const val AUTO_EARLY_EXIT_PING_MS = 300L
+        /** Under a lock, a verified locked exit at/under this ping wins at once (skips Tor). */
+        private const val AUTO_LOCK_EARLY_EXIT_PING_MS = 800L
         private const val AUTO_RACE_DEADLINE_MS = 120_000L
         private const val AUTO_LOCK_RACE_DEADLINE_MS = 75_000L
         /** Lets the first page loads finish before the background speed sample starts. */
