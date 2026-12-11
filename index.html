@@ -58,6 +58,96 @@ html[data-theme="light"] .ttn-wordmark .wm-a{color:#0B2A5B}
 .header h1{text-transform:none}
 
 h1{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+
+/* ===== TipsTopNetwork UI skill (tipstopnetwork_ui, extracted from Android
+   Compose 2026-12-11) — exact tokens/components translated dp->px 1:1.
+   Liquid Glass frost = surface finish only, over the same solid tokens. */
+:root{--accent:#2196F3;--cyan:#22D3EE;--connecting:#F59E0B;--error:#FF3344;
+ --blue:#2196F3;--red:#FF3344;--amber:#F59E0B;--radius:20px;--radius-lg:20px;
+ --ease:cubic-bezier(.2,0,0,1);--spring:cubic-bezier(.34,1.4,.64,1)}
+html[data-theme="dark"]{--bg:#0B1220;--bg-2:#0B1220;--surface:#131C2E;--surface-2:#131C2E;
+ --text:#E8EEF7;--muted:#8CA3BF;--green:#22C55E;--connected:#22C55E;
+ --border:rgba(255,255,255,.10);--border-strong:rgba(255,255,255,.16);
+ --divider:rgba(255,255,255,.08);--glass-fill:rgba(255,255,255,.10);
+ --input-bg:rgba(5,16,28,.38);--nav-bg:rgba(11,18,32,.92);
+ --card-shadow:0 12px 32px rgba(0,0,0,.30),0 4px 12px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.10);
+ --shadow:0 20px 48px rgba(0,0,0,.38),0 6px 16px rgba(0,0,0,.28);
+ --shadow-sm:0 12px 32px rgba(0,0,0,.30),0 4px 12px rgba(0,0,0,.22);
+ --chip-bg:rgba(33,150,243,.14);--chip-fg:#7CC0F8;--chip-border:rgba(33,150,243,.40);color-scheme:dark}
+html[data-theme="light"]{--bg:#F6F8FB;--bg-2:#F6F8FB;--surface:#FFFFFF;--surface-2:#FFFFFF;
+ --text:#0E1A2B;--muted:#5B718C;--green:#16A34A;--connected:#16A34A;
+ --border:rgba(14,26,43,.08);--border-strong:rgba(14,26,43,.14);
+ --divider:rgba(14,26,43,.06);--glass-fill:rgba(255,255,255,.60);
+ --input-bg:#FFFFFF;--nav-bg:rgba(246,248,251,.94);
+ --card-shadow:0 12px 32px rgba(14,26,43,.08),0 4px 12px rgba(14,26,43,.06),inset 0 1px 0 rgba(255,255,255,.8);
+ --shadow:0 20px 48px rgba(14,26,43,.10),0 6px 16px rgba(14,26,43,.07);
+ --shadow-sm:0 12px 32px rgba(14,26,43,.08),0 4px 12px rgba(14,26,43,.06);
+ --chip-bg:rgba(33,150,243,.10);--chip-fg:#1565C0;--chip-border:rgba(33,150,243,.40);color-scheme:light}
+body{background:var(--bg);color:var(--text);font-family:'Vazirmatn',system-ui,sans-serif;
+ font-size:15px;line-height:1.75;transition:background .35s var(--ease),color .35s var(--ease)}
+html[lang="en"] body{font-family:'Rubik',system-ui,sans-serif}
+body::before{background:radial-gradient(85% 60% at 50% 40%,rgba(33,150,243,.13),rgba(33,150,243,.045) 55%,transparent 78%)}
+/* FlatPanel card: radius 20, surface->bg gradient, hairline, shadow 12, pad 16 */
+.form-container,.card,.dashboard-info,.accordion-item details{
+ background:linear-gradient(180deg,var(--surface),var(--bg));
+ border:1px solid var(--border);border-radius:20px;box-shadow:var(--card-shadow)}
+.form-container{padding:20px}
+.app-hero{border-radius:28px}
+.stat-card{border-radius:28px;background:linear-gradient(180deg,var(--surface),var(--bg));
+ border:1px solid var(--border);box-shadow:var(--card-shadow)}
+.stat-icon{width:36px;height:36px;border-radius:50%;background:rgba(33,150,243,.11);
+ border:1px solid rgba(33,150,243,.24);color:var(--accent)}
+.stat-value{font-family:'Rubik',system-ui,sans-serif;font-size:21px;font-weight:700;color:var(--accent)}
+.stat-label{font-size:11px;font-weight:600;letter-spacing:.44px;color:var(--muted)}
+/* hero type: app title 23 ExtraBold ls-.3, subtitle 10.5 SemiBold ls1.2 */
+.hero-brand{font-size:clamp(26px,6vw,40px);line-height:1.15}
+.hero-sub{font-size:10.5px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+.hero-line{width:154px;height:2px;background:linear-gradient(90deg,transparent,rgba(34,197,94,.95),#fff,rgba(34,197,94,.95),transparent)}
+h2{font-family:'Rubik','Vazirmatn',sans-serif;font-size:20px;font-weight:600;letter-spacing:-.2px}
+html[dir="rtl"] h2{letter-spacing:0}
+/* pill nav: bar radius 33, sliding active pill radius 27 accent gradient */
+.pill-nav{border-radius:33px;border:1px solid var(--border);background:var(--surface);
+ box-shadow:0 20px 40px rgba(0,0,0,.28),0 6px 16px rgba(0,0,0,.20);
+ backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%)}
+html[data-theme="light"] .pill-nav{box-shadow:0 20px 40px rgba(14,26,43,.10),0 6px 16px rgba(14,26,43,.07)}
+.pill-nav a{border-radius:27px;border:1px solid transparent;background:transparent;color:var(--muted);
+ font-size:12px;font-weight:600;transition:all .3s var(--ease)}
+.pill-nav a:hover{color:var(--accent);border-color:rgba(33,150,243,.40);background:rgba(33,150,243,.14)}
+.pill-nav a.active,.pill-nav a[aria-current]{background:linear-gradient(180deg,var(--accent),rgba(33,150,243,.82));
+ color:#fff;border-color:rgba(255,255,255,.30)}
+/* chips / status pills */
+.ttn-badge,.panel-version,.eyebrow{border-radius:999px;font-size:11px;font-weight:600;
+ background:rgba(33,150,243,.16);border:1px solid rgba(33,150,243,.45)}
+.ttn-badge.ok{color:var(--connected);border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.16)}
+/* buttons: primary accent radius 14, height 47-50 */
+.button,button.deploy{min-height:48px;border-radius:14px;background:var(--accent);color:#fff;
+ font-weight:600;box-shadow:0 6px 16px rgba(33,150,243,.35);transition:transform .18s var(--spring),box-shadow .3s var(--ease)}
+.button:active{transform:scale(.96)}
+.button.delete{background:#D94B5B;border-color:#D94B5B;color:#fff}
+/* inputs: outlined only, focus accent .85, container #05101C .38, cursor accent */
+input,select,textarea{background:var(--input-bg);border:1px solid rgba(255,255,255,.13);
+ border-radius:14px;caret-color:var(--accent);color:var(--text)}
+html[data-theme="light"] input,html[data-theme="light"] select,html[data-theme="light"] textarea{border-color:rgba(14,26,43,.16)}
+input:focus,select:focus,textarea:focus{border-color:rgba(33,150,243,.85);outline:none;
+ box-shadow:0 0 0 3px rgba(33,150,243,.16)}
+input[type="checkbox"],input[type="radio"]{accent-color:var(--connected)}
+/* switches/checkbox pills: checked green */
+.checkbox-container input:checked+span,.checkbox-wrapper input:checked+span{color:var(--connected)}
+/* dialogs/sheets: container #101C29 both themes, radius 28, scrim .70 */
+.modal{background:rgba(0,0,0,.70)}
+.modal-content{background:#101C29;color:#E8EEF7;border:1px solid rgba(255,255,255,.10);
+ border-radius:28px;max-width:410px;box-shadow:var(--shadow)}
+.modal-content .modal-title{color:#E8EEF7}
+/* round popup theme/lang: gradient blue, amber hairline, white icon */
+.prefs-fab,.pop>button{background:linear-gradient(180deg,#2196F3,rgba(33,150,243,.70));
+ border:1px solid rgba(245,158,11,.55);color:#fff;border-radius:50%;
+ box-shadow:0 8px 20px rgba(4,9,26,.45)}
+.prefs-popup,.popmenu{background:#142231;color:#E8EEF7;border:1px solid rgba(255,255,255,.10);border-radius:18px}
+/* technical numbers mono + LTR */
+code,.mono,.stat-value .num{direction:ltr;unicode-bidi:isolate;
+ font-family:ui-monospace,'Reddit Mono',monospace}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+
 </style>
 </head>
 <body>
