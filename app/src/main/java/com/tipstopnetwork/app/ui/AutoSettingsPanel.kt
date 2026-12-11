@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tipstopnetwork.app.auto.AutoConfigBootstrapper
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeChangeResult
+import com.tipstopnetwork.app.engine.auto.AutoLastConnection
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeState
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
@@ -119,6 +120,12 @@ internal fun AutoSettingsPanel() {
     var winnerInfo by remember { mutableStateOf<AutoWinnerInfo?>(null) }
     var winnerChecked by remember { mutableStateOf(false) }
     var clearedNotice by remember { mutableStateOf(false) }
+    var lastConnection by remember { mutableStateOf<AutoLastConnection?>(null) }
+    var memoryClearedNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(lockedCountry) {
+        lastConnection = store.lastConnection()
+    }
 
     // The cached winner is keyed by the current network fingerprint, the
     // same key the service races with; resolve it once when the page opens.
@@ -148,15 +155,16 @@ internal fun AutoSettingsPanel() {
                             "engine answering under 150 ms wins at once; " +
                             "unconfigured Panel/SSH are skipped. If every " +
                             "probe fails, your last selected engine is tried. " +
-                            "The winner is remembered for this network for " +
-                            "6 hours, so the next connect goes straight to it.",
+                            "The last successful connection is remembered " +
+                            "for a week, so the next connect retries it " +
+                            "directly first and only races if it fails.",
                         "حالت خودکار همه موتورها رو با یه درخواست واقعی می‌سنجه و " +
                             "با سریع‌ترین موتوری که جواب بده وصل می‌شه. موتوری که " +
                             "زیر ۱۵۰ میلی‌ثانیه جواب بده همون لحظه برنده‌ست؛ پنل و " +
                             "SSH تنظیم‌نشده رد می‌شن. اگه همه سنجش‌ها fail بشن، " +
-                            "آخرین موتوری که انتخاب کرده بودی امتحان می‌شه. برنده " +
-                            "برای این شبکه ۶ ساعت یادش می‌مونه تا اتصال بعدی " +
-                            "مستقیم با همون وصل بشه.",
+                            "آخرین موتوری که انتخاب کرده بودی امتحان می‌شه. آخرین " +
+                            "اتصال موفق یه هفته یادش می‌مونه تا دفعه بعد اول " +
+                            "مستقیم با همون وصل بشه و فقط اگه نشد مسابقه بده.",
                     ),
                 )
                 if (blockedNotice) {
@@ -281,6 +289,113 @@ internal fun AutoSettingsPanel() {
                             ),
                             color = UacColors.ConnectedGreen,
                         )
+                    }
+                }
+            }
+
+            PowCard {
+                Column(
+                    modifier = Modifier.padding(horizontal = PowPad, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PowIconTile(Icons.Outlined.Speed, AutoAccent)
+                        Text(
+                            homeText(
+                                "Remembered connection",
+                                "اتصال به‌یادمونده",
+                            ),
+                            color = UacColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    val memory = lastConnection
+                    if (memory != null) {
+                        val ageMinutes =
+                            ((System.currentTimeMillis() - memory.recordedAt) / 60_000L)
+                                .coerceAtLeast(0L)
+                        val ageText = when {
+                            ageMinutes < 60L -> homeText(
+                                "$ageMinutes min ago",
+                                "$ageMinutes دقیقه پیش",
+                            )
+                            ageMinutes < 24L * 60L -> homeText(
+                                "${ageMinutes / 60L} h ago",
+                                "${ageMinutes / 60L} ساعت پیش",
+                            )
+                            else -> homeText(
+                                "${ageMinutes / (24L * 60L)} d ago",
+                                "${ageMinutes / (24L * 60L)} روز پیش",
+                            )
+                        }
+                        val exitText = listOf(
+                            memory.exitIp,
+                            memory.exitCountry,
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                        PowHint(
+                            homeText(
+                                "${autoEngineName(memory.engine)}" +
+                                    (if (exitText.isNotBlank()) " · exit $exitText" else "") +
+                                    " · $ageText. The next Auto connect " +
+                                    "retries this first, without racing.",
+                                "${autoEngineName(memory.engine)}" +
+                                    (if (exitText.isNotBlank()) " · خروجی $exitText" else "") +
+                                    " · $ageText. اتصال خودکار بعدی اول همین " +
+                                    "رو بدون مسابقه امتحان می‌کنه.",
+                            ),
+                        )
+                        if (memory.lockCountry != lockedCountry) {
+                            PowHint(
+                                homeText(
+                                    "Recorded under a different country " +
+                                        "lock, so it is skipped until the " +
+                                        "lock matches again.",
+                                    "با یه قفل کشور دیگه ثبت شده، برای همین " +
+                                        "تا وقتی قفل به همون برنگرده رد می‌شه.",
+                                ),
+                                color = Color(0xFFF59E0B),
+                            )
+                        }
+                    } else {
+                        PowHint(
+                            homeText(
+                                "None yet — after the next successful Auto " +
+                                    "connect it is remembered here for a " +
+                                    "week, even across app restarts.",
+                                "هنوز چیزی نیست؛ بعد از اتصال خودکار موفق " +
+                                    "بعدی، یه هفته اینجا یادش می‌مونه، حتی " +
+                                    "اگه برنامه بسته و باز بشه.",
+                            ),
+                        )
+                    }
+                    if (memoryClearedNotice) {
+                        PowHint(
+                            homeText(
+                                "Remembered connection cleared — the next " +
+                                    "Auto connect races again.",
+                                "اتصال به‌یادمونده پاک شد؛ اتصال خودکار " +
+                                    "بعدی دوباره مسابقه می‌ده.",
+                            ),
+                            color = UacColors.ConnectedGreen,
+                        )
+                    }
+                    PowButton(
+                        text = homeText(
+                            "Clear remembered connection",
+                            "پاک کردن اتصال به‌یادمونده",
+                        ),
+                        enabled = lastConnection != null,
+                        accent = AutoAccent,
+                        filled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        store.clearLastConnection()
+                        lastConnection = null
+                        memoryClearedNotice = true
                     }
                 }
             }

@@ -30,6 +30,7 @@ import com.tipstopnetwork.app.core.ConnectionStateStore
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.auto.AutoCountryLockException
+import com.tipstopnetwork.app.engine.auto.AutoLastConnection
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.auto.AutoRaceStore
@@ -40,11 +41,14 @@ import com.tipstopnetwork.app.engine.geph.GephConnectionCoordinator
 import com.tipstopnetwork.app.engine.geph.GephMissingException
 import com.tipstopnetwork.app.engine.geph.GephPhase
 import com.tipstopnetwork.app.engine.geph.GephStatusStore
+import com.tipstopnetwork.app.engine.geph.GephStore
 import com.tipstopnetwork.app.engine.panel.PanelConnectionCoordinator
 import com.tipstopnetwork.app.engine.panel.PanelPhase
 import com.tipstopnetwork.app.engine.panel.PanelStatusStore
+import com.tipstopnetwork.app.engine.panel.PanelStore
 import com.tipstopnetwork.app.engine.ssh.SshConnectionCoordinator
 import com.tipstopnetwork.app.engine.ssh.SshPhase
+import com.tipstopnetwork.app.engine.ssh.SshSettingsStore
 import com.tipstopnetwork.app.engine.ssh.SshStatusStore
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
 import com.tipstopnetwork.app.engine.direct.DirectPhase
@@ -1760,6 +1764,22 @@ class UacVpnService : VpnService() {
         val snapshot = runCatching { fingerprintResolver.captureAdaptiveContext() }.getOrNull()
         val networkKey = snapshot?.let { autoBootstrapper.networkKey(it) }.orEmpty()
 
+        // Fast reconnect (Armin's request, 2026-12-11): the last verified
+        // Auto connection is remembered across restarts; try it directly
+        // first — no race — with a bounded budget and the same exit
+        // verification. Any failure falls through to the winner cache /
+        // race below and counts as a strike against the memory.
+        val memory = autoStore.lastConnection()
+        if (memory != null && autoMemoryStillValid(memory, lock)) {
+            if (tryAutoFastReconnect(memory, token, settings, lock, networkKey)) return
+        } else if (memory != null) {
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] remembered connection ignored " +
+                    "(lock or configuration changed since it was recorded)",
+            )
+        }
+
         // Fast path: this network already has a fresh winner (recorded
         // under the same country lock — the cache key includes it).
         val cached = autoStore.cachedWinner(networkKey, lock)
@@ -1769,7 +1789,8 @@ class UacVpnService : VpnService() {
             AutoRaceStore.probing(cached)
             try {
                 connectEngineByMode(cached, token, settings, lock)
-                verifyAutoExitCountry(cached, settings, lock, strict = false)
+                val verifiedExit = verifyAutoExitCountry(cached, settings, lock, strict = false)
+                recordAutoMemory(autoStore, cached, settings, lock, networkKey, 0L, verifiedExit)
                 AutoRaceStore.done(cached, 0L, lock.ifEmpty { null })
                 AutoRaceStore.finish(cached)
                 AppLogRepository.success(LogSource.SERVICE, "[AUTO] winner=${cached.id} (cached)")
@@ -1871,7 +1892,7 @@ class UacVpnService : VpnService() {
                 // Safety net: a probed winner was already verified, so an
                 // unverifiable lookup only logs; the unprobed fallback
                 // must prove the locked country or fail honestly.
-                verifyAutoExitCountry(
+                val verifiedExit = verifyAutoExitCountry(
                     candidate,
                     settings,
                     lock,
@@ -1879,6 +1900,7 @@ class UacVpnService : VpnService() {
                 )
                 val ping = results.firstOrNull { it.first == candidate }?.second ?: 0L
                 autoStore.recordWinner(networkKey, candidate, ping, lock)
+                recordAutoMemory(autoStore, candidate, settings, lock, networkKey, ping, verifiedExit)
                 AutoRaceStore.finish(candidate)
                 AppLogRepository.success(
                     LogSource.SERVICE,
@@ -1914,6 +1936,237 @@ class UacVpnService : VpnService() {
     }
 
     /**
+     * Opaque fingerprint of the configuration [engine] would connect
+     * with right now, stored in the last-connection memory so the fast
+     * reconnect only runs while that exact configuration still exists
+     * and is still selected. Never contains credentials: the SSH
+     * endpoint is hashed, Panel/Xray use their config/profile ids.
+     */
+    private fun autoConfigIdentity(engine: EngineMode): String = when {
+        engine.isPanel -> {
+            val state = PanelStore.get(this).snapshot()
+            "panel:" + (state.selectedConfig?.id ?: "")
+        }
+        engine.isSsh -> {
+            val ssh = SshSettingsStore.get(this).snapshot()
+            if (!ssh.isConfigured) {
+                "ssh:unconfigured"
+            } else {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest("${ssh.host}:${ssh.port}:${ssh.username}".toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+                "ssh:$digest"
+            }
+        }
+        engine.isGeph -> {
+            val geph = GephStore.get(this).snapshot()
+            "geph:${geph.countryCode}:${geph.city}"
+        }
+        engine.isDirect -> {
+            val direct = DirectEngineStore.get(this).snapshot().validated()
+            "direct:${direct.exitCountryCode}:${direct.wireGuardOverDirect}:${direct.scanMode.id}"
+        }
+        engine.isPow -> {
+            val pow = PowEngineStore.get(this).snapshot().validated()
+            "pow:${pow.exitCountryCode}:${pow.exitMode}"
+        }
+        engine.isTor -> {
+            val tor = TorEngineStore.get(this).snapshot().validated()
+            "tor:${tor.exitCountryCode}:${tor.fastExit}"
+        }
+        else -> {
+            // Xray: the selected profile, plus the endpoint that actually
+            // connected last time when the Auto profile picked a candidate.
+            val profile = profileStore.selectedProfile()
+            val endpoint = profileStore.activeEndpoint()
+            if (profile.isAuto && endpoint != null) {
+                "xray:${profile.id}:${endpoint.host}:${endpoint.port}"
+            } else {
+                "xray:${profile.id}:${profile.serverHost}:${profile.serverPort}"
+            }
+        }
+    }
+
+    /**
+     * The remembered connection may be retried only under the same
+     * country lock it was recorded with and while its configuration is
+     * still the selected one (a deleted Panel config, a changed SSH
+     * server or a different Xray profile all change the identity).
+     */
+    private fun autoMemoryStillValid(memory: AutoLastConnection, lock: String): Boolean {
+        if (memory.lockCountry != lock) return false
+        if (memory.configIdentity.isBlank()) return false
+        if (memory.engine.isPanel) {
+            val configId = memory.configIdentity.removePrefix("panel:")
+            val exists = PanelStore.get(this).snapshot().configs.any { it.id == configId }
+            if (!exists) return false
+        }
+        if (memory.engine.isSsh && !SshSettingsStore.get(this).snapshot().isConfigured) {
+            return false
+        }
+        return autoConfigIdentity(memory.engine) == memory.configIdentity
+    }
+
+    /**
+     * Bounded budget for one fast-reconnect attempt. Cheap engines get
+     * 12 s; the Aether family and Tor legitimately need longer to bring
+     * their tunnels up even on the remembered path, so their cap is
+     * higher — the saving versus a race is skipping every other
+     * engine's probe, not rushing the winner's own startup.
+     */
+    private fun autoFastBudgetMs(engine: EngineMode): Long = when (engine) {
+        EngineMode.XRAY_CF, EngineMode.PANEL, EngineMode.SSH -> 12_000L
+        EngineMode.GEPH -> 15_000L
+        EngineMode.UAC_DIRECT, EngineMode.UAC_POW -> 30_000L
+        EngineMode.TOR_WEBTUNNEL -> 45_000L
+    }
+
+    /**
+     * Try the remembered connection directly. Returns true when it
+     * connected and verified; false after cleaning up so the caller
+     * falls through to the winner cache / race. Connected is only ever
+     * published by the engine connect path itself after real traffic,
+     * and a verified wrong-country exit under a lock tears it down.
+     */
+    private suspend fun tryAutoFastReconnect(
+        memory: AutoLastConnection,
+        token: Long,
+        settings: AdvancedSettingsData,
+        lock: String,
+        networkKey: String,
+    ): Boolean {
+        val engine = memory.engine
+        val budgetMs = autoFastBudgetMs(engine)
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[AUTO] fast reconnect via ${engine.id} " +
+                "(remembered exit ${memory.exitIp.ifBlank { "?" }}" +
+                (memory.exitCountry.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "") +
+                ", budget ${budgetMs / 1000}s)",
+        )
+        AutoRaceStore.begin(listOf(engine))
+        AutoRaceStore.probing(engine)
+        val startedAt = System.currentTimeMillis()
+        return try {
+            // Holder so a null verified exit (no lock / Geph /
+            // unverifiable) is not mistaken for a timeout.
+            var verifiedExit: ExitIpInfo? = null
+            val finished = withTimeoutOrNull(budgetMs) {
+                connectEngineByMode(engine, token, settings, lock)
+                // The memory was recorded under this same lock with a
+                // verified exit, so an unverifiable lookup only logs;
+                // a verified mismatch still tears the attempt down.
+                verifiedExit = verifyAutoExitCountry(engine, settings, lock, strict = false)
+                true
+            }
+            if (finished != true) {
+                throw IllegalStateException(
+                    "fast reconnect timed out after ${budgetMs / 1000}s",
+                )
+            }
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            // No extra exit lookup here: the fast path stays inside
+            // its budget and keeps the remembered exit when the
+            // verification lookup did not produce a fresh one.
+            recordAutoMemory(
+                AutoModeStore.get(this), engine, settings, lock, networkKey,
+                memory.pingMs, verifiedExit,
+                captureIfMissing = false,
+                fallbackExitIp = memory.exitIp,
+                fallbackExitCountry = memory.exitCountry,
+            )
+            AutoRaceStore.done(engine, memory.pingMs, lock.ifEmpty { null })
+            AutoRaceStore.finish(engine)
+            AppLogRepository.success(
+                LogSource.SERVICE,
+                "[AUTO] fast reconnect connected via ${engine.id} in ${elapsedMs}ms",
+            )
+            true
+        } catch (cancelled: CancellationException) {
+            AutoRaceStore.reset()
+            throw cancelled
+        } catch (error: Throwable) {
+            val strikes = AutoModeStore.get(this).recordLastConnectionFailure()
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] fast reconnect via ${engine.id} failed " +
+                    "(${error.message.orEmpty().take(120)}); strike $strikes" +
+                    if (strikes >= AutoModeStore.LAST_CONNECTION_MAX_FAILURES) {
+                        ", memory dropped"
+                    } else {
+                        ""
+                    } + "; racing",
+            )
+            runCatching { cleanupRoute() }
+            ConnectionStateStore.markConnecting()
+            false
+        }
+    }
+
+    /**
+     * Best-effort exit capture for the memory record. Geph is skipped:
+     * IP sites mis-geolocate its exits and its broker country is the
+     * ground truth, so only the country is remembered for it.
+     */
+    private suspend fun captureAutoExit(
+        engine: EngineMode,
+        settings: AdvancedSettingsData,
+    ): ExitIpInfo? {
+        if (engine.isGeph) return null
+        val port = when {
+            engine.isPanel -> panelCoordinator.socksPort()
+            engine.isSsh -> sshCoordinator.socksPort()
+            engine.isTor -> torCoordinator.publicSocksPort()
+            engine.isPow -> powCoordinator.socksPort()
+            else -> settings.socksPort
+        }
+        if (port <= 0) return null
+        return withTimeoutOrNull(6_000L) {
+            withContext(Dispatchers.IO) {
+                ExitIpInfoRepository.get(this@UacVpnService).lookupViaBlocking(port)
+            }
+        }
+    }
+
+    /** Persist a verified Auto success as the new last-connection memory. */
+    private suspend fun recordAutoMemory(
+        autoStore: AutoModeStore,
+        engine: EngineMode,
+        settings: AdvancedSettingsData,
+        lock: String,
+        networkKey: String,
+        pingMs: Long,
+        verifiedExit: ExitIpInfo?,
+        captureIfMissing: Boolean = true,
+        fallbackExitIp: String = "",
+        fallbackExitCountry: String = "",
+    ) {
+        val exit = verifiedExit
+            ?: if (captureIfMissing) captureAutoExit(engine, settings) else null
+        val exitCountry = when {
+            exit != null -> exit.countryCode.trim().uppercase()
+            fallbackExitCountry.isNotEmpty() -> fallbackExitCountry
+            engine.isGeph -> lock.ifEmpty { GephStore.get(this).snapshot().countryCode }
+            else -> lock
+        }
+        autoStore.recordLastConnection(
+            engine = engine,
+            configIdentity = autoConfigIdentity(engine),
+            lockCountry = lock,
+            exitIp = exit?.ipAddress?.ifBlank { fallbackExitIp } ?: fallbackExitIp,
+            exitCountry = exitCountry,
+            pingMs = pingMs,
+            networkKey = networkKey,
+        )
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[AUTO] remembered connection engine=${engine.id} " +
+                "exit=${exit?.ipAddress?.ifBlank { "?" } ?: "?"}" +
+                (exitCountry.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""),
+        )
+    }
+
+    /**
      * Post-connect exit check for the Auto country lock. A verified
      * mismatch always tears the candidate down (the caller tries the next
      * one); an unverifiable lookup only fails when [strict] — the
@@ -1927,8 +2180,8 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
         lock: String,
         strict: Boolean,
-    ) {
-        if (lock.isEmpty() || engine.isGeph) return
+    ): ExitIpInfo? {
+        if (lock.isEmpty() || engine.isGeph) return null
         val port = when {
             engine.isPanel -> panelCoordinator.socksPort()
             engine.isSsh -> sshCoordinator.socksPort()
@@ -1943,7 +2196,7 @@ class UacVpnService : VpnService() {
                 "[AUTO] exit country unverifiable for ${engine.id} (no SOCKS port); " +
                     "probe had verified lock $lock",
             )
-            return
+            return null
         }
         val verified = withContext(Dispatchers.IO) {
             ExitIpInfoRepository.get(this@UacVpnService).lookupViaBlocking(port)
@@ -1973,6 +2226,7 @@ class UacVpnService : VpnService() {
                 "[AUTO] exit country unverifiable via ${engine.id}; probe had verified lock $lock",
             )
         }
+        return verified
     }
 
     /** One engine probe with its budget; null on failure/timeout. Always leaves the core stopped. */
