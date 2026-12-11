@@ -1,0 +1,14 @@
+# TipsTopNetwork Panel — Deploy
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/armin7270/my.apps/tree/main/tipstopnetwork-panel/deploy)
+
+Persian step-by-step guide + secret generator:
+https://armin7270.github.io/my.apps/
+
+Panel v0.9 (users, expiry, managers, approximate volume quota) runs on
+your own Cloudflare account. No API token is needed: identity comes
+from Worker secrets `PANEL_EMAIL`, `SECURE_PATH`, `UUID`, `TR_PASS`
+(prompted during deploy from `.dev.vars.example`), storage is the
+auto-provisioned KV namespace bound as `kv`.
+
+Based on BPB Panel by bia-pain-bache — GPL-3.0 (see LICENSE/NOTICE.md).
