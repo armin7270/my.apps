@@ -546,9 +546,9 @@ class EngineRailButton(QPushButton):
         # Glass body: diagonal gradient, never a flat fill.
         body = QLinearGradient(rect.topLeft(), rect.bottomRight())
         if active:
-            body.setColorAt(0.0, _alpha(accent, 66 if not light else 46))
-            body.setColorAt(0.55, _alpha(accent, 34 if not light else 26))
-            body.setColorAt(1.0, _alpha(accent, 18 if not light else 14))
+            # Android rail indicator: accent alpha 0.22 -> 0.10.
+            body.setColorAt(0.0, _alpha(accent, 56))
+            body.setColorAt(1.0, _alpha(accent, 26))
             edge = _alpha(accent, 215)
         elif self._hover or self.hasFocus():
             body.setColorAt(0.0, QColor(255, 255, 255, 26 if not light else 150))
@@ -581,7 +581,7 @@ class EngineRailButton(QPushButton):
             bar.setColorAt(0.0, accent.lighter(130)); bar.setColorAt(1.0, accent.darker(108))
             painter.setBrush(bar)
             painter.drawRoundedRect(
-                QRectF(bar_x, rect.top() + 9, 2.6, rect.height() - 18), 1.3, 1.3)
+                QRectF(bar_x, rect.top() + 9, 3.0, rect.height() - 18), 1.5, 1.5)  # 3dp leading bar
 
         pad = 8.0
         tile = float(RAIL_ICON_TILE)
@@ -602,7 +602,7 @@ class EngineRailButton(QPushButton):
             painter.setBrush(tile_grad)
             painter.setPen(QPen(_alpha(accent, 88), 1.0))
             glyph_color = accent
-        painter.drawRoundedRect(tile_rect, 11, 11)
+        painter.drawRoundedRect(tile_rect, 14, 14)  # icon tile radius 14
         glyph = float(RAIL_ICON_GLYPH)
         draw_glyph(painter, desc.icon,
                    QRectF(tile_rect.center().x() - glyph / 2,
@@ -653,8 +653,8 @@ class EngineRailButton(QPushButton):
             sub = self._sub_override[0] if rtl else self._sub_override[1]
         else:
             sub = desc.sub_fa if rtl else desc.sub_en
-        title_font = _ui_font(10.5, 600, self._language)
-        sub_font = _ui_font(8.5, 400, self._language)
+        title_font = _ui_font(12.5, 500, self._language)
+        sub_font = _ui_font(11, 400, self._language)
         painter.setFont(title_font)
         painter.setPen(QColor(palette["text"]))
         elided = QFontMetrics(title_font).elidedText(title, Qt.ElideRight, int(text_rect.width()))
@@ -869,13 +869,13 @@ class _ChoiceRow(QPushButton):
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         if self._current:
-            painter.setBrush(_alpha(accent, 40))
-            painter.setPen(QPen(_alpha(accent, 160), 1.0))
-            painter.drawRoundedRect(rect, 14, 14)
+            painter.setBrush(_alpha(accent, 31))
+            painter.setPen(QPen(_alpha(accent, 140), 1.0))
+            painter.drawRoundedRect(rect, 12, 12)
         elif self._hover:
             painter.setBrush(QColor(palette["chip"]))
             painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(rect, 14, 14)
+            painter.drawRoundedRect(rect, 12, 12)
         cy = self.height() / 2.0
         badge_x = self.width() - 12 - 30 if rtl else 12
         badge = QRectF(badge_x, cy - 15, 30, 30)
@@ -967,14 +967,14 @@ class ChoicePopup(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         # Opaque-enough glass: a popup over other windows cannot rely on
         # the app sheet, so paint the Orbital surface directly.
-        surface = QColor(palette["surface"])
+        surface = QColor("#101C29")  # Android sheet container, both themes
         surface.setAlpha(248)
         gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
         gradient.setColorAt(0.0, surface.lighter(112))
         gradient.setColorAt(1.0, surface)
         painter.setBrush(gradient)
         painter.setPen(QPen(QColor(palette["borderstrong"]), 1.0))
-        painter.drawRoundedRect(rect, 20, 20)
+        painter.drawRoundedRect(rect, 18, 18)
         painter.end()
 
 
@@ -1026,29 +1026,25 @@ class RoundChoiceButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        if self._kind == "language":
-            stops = ("#42A5F5", "#1565C0")
-        elif _theme.effective_mode() == "light":
-            stops = ("#FFB300", "#F57C00")       # sun
-        else:
-            stops = ("#5C6BC0", "#1565C0")       # moon
+        # Android round popup button: gradient blue -> blue alpha 0.70,
+        # 1px amber border alpha 0.55, white icon / fa-EN bold.
         gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0.0, QColor(stops[0]))
-        gradient.setColorAt(1.0, QColor(stops[1]))
+        gradient.setColorAt(0.0, QColor(33, 150, 243, 255))
+        gradient.setColorAt(1.0, QColor(33, 150, 243, 179))
         painter.setBrush(gradient)
-        painter.setPen(QPen(_alpha(QColor("#FFFFFF"), 110 if self._hover else 60), 1.0))
+        painter.setPen(QPen(QColor(245, 158, 11, 170 if self._hover else 140), 1.0))
         painter.drawEllipse(rect)
         if self.hasFocus():
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor(_theme.BRAND_ACCENT), 2.0))
             painter.drawEllipse(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
         if self._kind == "language":
-            painter.setFont(_ui_font(11, 700, self._language))
+            painter.setFont(_ui_font(14, 700, self._language))
             painter.setPen(QColor("#FFFFFF"))
             painter.drawText(rect, Qt.AlignCenter, "فا" if self._state != "en" else "EN")
         else:
             glyph = "sun" if _theme.effective_mode() == "light" else "moon"
-            box = rect.adjusted(10, 10, -10, -10)
+            box = rect.adjusted(13, 13, -13, -13)
             draw_glyph(painter, glyph, box, QColor("#FFFFFF"), stroke=2.0)
             if self._state == "system":
                 painter.setBrush(QColor("#FFFFFF"))

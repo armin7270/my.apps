@@ -41,13 +41,13 @@ QUICK_PANEL_HEIGHT = (QUICK_HEADER_HEIGHT + 2 * (QUICK_GRID_GAP + QUICK_TILE_HEI
 METRIC_HEIGHT = 91
 METRIC_GAP = 8
 METRIC_PANEL_PADDING = 8
-METRIC_PANEL_RADIUS = 24
-METRIC_RADIUS = 18
+METRIC_PANEL_RADIUS = 28  # traffic card radius 28
+METRIC_RADIUS = 12  # stat chip radius 12
 METRIC_WEIGHTS = (3, 2, 2, 2, 3)
 METRIC_MARGINS = (11, 8, 11, 8)
 METRIC_HEADER = 24
 METRIC_ICON = 15
-METRIC_ICON_RADIUS = 9
+METRIC_ICON_RADIUS = 10  # icon well radius 10
 METRIC_HEADER_GAP = 6
 METRIC_REFRESH_SIZE = 20
 METRIC_REFRESH_ICON = 12
@@ -63,7 +63,7 @@ METRIC_UNIT_FONT = 10
 # Android-parity engine rail (home, replaces the engine chips row) and the
 # round FA/EN + theme popup buttons (sidebar footer). Fixed dp-like sizes:
 # no local Qt rendering to verify against, so geometry stays conservative.
-RAIL_CARD_RADIUS = 24
+RAIL_CARD_RADIUS = 20  # FlatPanel radius 20
 RAIL_CARD_MARGINS = (14, 12, 14, 14)
 RAIL_HEADER_HEIGHT = 30
 RAIL_ITEM_HEIGHT = 56
@@ -71,7 +71,7 @@ RAIL_ITEM_GAP = 4
 RAIL_ITEM_RADIUS = 18
 RAIL_ICON_TILE = 38
 RAIL_ICON_GLYPH = 20
-ROUND_BUTTON_SIZE = 44
+ROUND_BUTTON_SIZE = 52  # Android 62 settings / 38 drawer; sidebar compromise
 ROUND_POPUP_WIDTH = 224
 ROUND_POPUP_ROW_HEIGHT = 44
 LOCATION_TILE_HEIGHT = 150

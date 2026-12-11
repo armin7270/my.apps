@@ -1,10 +1,12 @@
-"""Orbital Glass connect orb — the Home connect button from Stitch Concept A.
+"""Android power disc (UI skill, VPN-only) — exact tokens/motion.
 
-A QPainter widget: frosted-glass disc, power glyph, a status light dot and a
-state-coloured glowing ring. While CONNECTING a gradient arc
-(#2196F3 -> #5203D5 -> #00DAF3) rotates around the disc (~1.6 s/rev) and the
-amber status light pulses; while CONNECTED the ring is a steady #00E0B4 and
-the session timer (fed by the window) is drawn under the glyph.
+Radial core->rim disc (idle dark #1B2438->#35445F, light #F4F7FA->#C3CFDE;
+active dark #26334F->#4A5F8A, light #FFFFFF->#D9E4F2), 1.5px rim gradient
+border (white a0.55 -> accent a0.45 -> white a0.14), glyph 30% diameter.
+Connecting: rotating arc 1350ms, sweep 265deg, gradient
+#2196F3 -> #22D3EE -> white. Connected: breathe scale 1->1.03 over
+2000ms, pulse rings 2600ms stroke 2 green a0.24->0, rim orbit arc
+7000ms stroke 2.5. State colours from theme.ORBITAL_STATE_COLORS.
 
 Interface-compatible with the legacy ConnectionOrb call sites in ui.py:
 set_state / set_direct_appearance / set_direct_motion / set_direct_frame /
@@ -27,8 +29,8 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme as _theme
 
-_GRADIENT_STOPS = ("#2196F3", "#5203D5", "#00DAF3", "#2196F3")
-_REV_SECONDS = 1.6
+_GRADIENT_STOPS = ("#2196F3", "#22D3EE", "#FFFFFF")
+_REV_SECONDS = 1.35  # connecting arc, Android 1350ms
 
 
 class OrbitalOrb(QWidget):
@@ -97,8 +99,8 @@ class OrbitalOrb(QWidget):
             self._pulse = (self._pulse + elapsed / 0.8) % 1.0
             self.update()
         elif self.state == "connected":
-            self._pulse = (self._pulse + elapsed / 2.4) % 1.0
-            self._phase = (self._phase + elapsed * 0.35) % (2 * math.pi)
+            self._pulse = (self._pulse + elapsed / 2.0) % 1.0
+            self._phase = (self._phase + elapsed * 2 * math.pi / 7.0) % (2 * math.pi)
             self.update()
         else:
             self._phase = (self._phase + elapsed * 0.18) % (2 * math.pi)
@@ -135,7 +137,7 @@ class OrbitalOrb(QWidget):
         color = self._state_color()
         pulse = 0.5 + 0.5 * math.sin(self._pulse * 2 * math.pi)
         connected = self.state in ("connected", "paused")
-        breathe = 1.0 + (0.018 * pulse if connected else 0.0)
+        breathe = 1.0 + (0.03 * pulse if connected else 0.0)
 
         # Layered ambient halo in the state colour (Android hero glow).
         for radius, alpha in ((110, 16), (96, 26), (84, 40)):
@@ -151,35 +153,22 @@ class OrbitalOrb(QWidget):
             painter.setBrush(halo)
             painter.drawEllipse(center, radius * breathe, radius * breathe)
 
-        # Particle halo: deterministic dots on two slow orbits.
-        painter.setPen(Qt.NoPen)
-        for index in range(26):
-            orbit = 100.0 if index % 2 else 90.0
-            angle = index * 2.399963 + self._phase * (0.22 if index % 2 else -0.16)
-            wobble = 2.2 * math.sin(index * 1.7 + self._pulse * 2 * math.pi)
-            point = QPointF(center.x() + math.cos(angle) * (orbit + wobble),
-                            center.y() + math.sin(angle) * (orbit + wobble))
-            dot = QColor(color)
-            dot.setAlpha(46 + (index * 37) % 90 if connected or self.state == "connecting" else 30)
-            painter.setBrush(dot)
-            r = 1.1 + (index % 3) * 0.55
-            painter.drawEllipse(point, r, r)
-
-        # Pearl disc (Android hero): bright glass face, soft inner shadow.
+        # Disc face: radial core->rim, exact Android tokens.
         disc_r = 80.0 * breathe
         disc_rect = QRectF(112 - disc_r, 112 - disc_r, disc_r * 2, disc_r * 2)
-        face = QLinearGradient(112, 112 - disc_r, 112, 112 + disc_r)
-        if light:
-            face.setColorAt(0, QColor(255, 255, 255, 255))
-            face.setColorAt(0.55, QColor(240, 246, 252, 255))
-            face.setColorAt(1, QColor(219, 232, 246, 255))
+        if connected or self.state == "connecting":
+            core, rim_c = ("#FFFFFF", "#D9E4F2") if light else ("#26334F", "#4A5F8A")
         else:
-            face.setColorAt(0, QColor(38, 58, 92, 235))
-            face.setColorAt(0.55, QColor(24, 40, 68, 238))
-            face.setColorAt(1, QColor(15, 27, 48, 242))
+            core, rim_c = ("#F4F7FA", "#C3CFDE") if light else ("#1B2438", "#35445F")
+        face = QRadialGradient(center, disc_r)
+        face.setColorAt(0, QColor(core))
+        face.setColorAt(1, QColor(rim_c))
         painter.setBrush(face)
-        rim = QColor(color); rim.setAlpha(120 if connected else 74)
-        painter.setPen(QPen(rim, 1.4))
+        rim_grad = QLinearGradient(112, 112 - disc_r, 112, 112 + disc_r)
+        rim_grad.setColorAt(0, QColor(255, 255, 255, 140))
+        rim_grad.setColorAt(0.5, QColor(33, 150, 243, 115))
+        rim_grad.setColorAt(1, QColor(255, 255, 255, 36))
+        painter.setPen(QPen(QBrush(rim_grad), 1.5))
         painter.drawEllipse(disc_rect)
         # Specular sheen + bottom inner shade for depth.
         sheen = QRadialGradient(QPointF(112, 112 - disc_r * 0.72), disc_r * 1.15)
@@ -193,7 +182,7 @@ class OrbitalOrb(QWidget):
         painter.setBrush(shade)
         painter.drawEllipse(disc_rect)
 
-        # State ring: rotating gradient arc while connecting, steady glow else.
+        # State ring: connecting sweep arc; connected pulse + orbit.
         ring_rect = QRectF(112 - 92 * breathe, 112 - 92 * breathe,
                            184 * breathe, 184 * breathe)
         painter.setBrush(Qt.NoBrush)
@@ -204,9 +193,28 @@ class OrbitalOrb(QWidget):
             for index, stop in enumerate(_GRADIENT_STOPS):
                 gradient.setColorAt(index / (len(_GRADIENT_STOPS) - 1), QColor(stop))
             pen = QPen(QBrush(gradient), 4.5); pen.setCapStyle(Qt.RoundCap)
-            painter.setPen(pen); painter.drawEllipse(ring_rect)
+            painter.setPen(pen)
+            painter.drawArc(ring_rect, int(-math.degrees(self._phase) * 16),
+                            int(265 * 16))
+        elif connected:
+            # Pulse rings 2600ms: expanding ring, green alpha 0.24 -> 0.
+            ring_phase = (time.monotonic() % 2.6) / 2.6
+            pr = 92 + ring_phase * 16
+            pulse_ring = QColor(color)
+            pulse_ring.setAlpha(int(61 * (1.0 - ring_phase)))
+            painter.setPen(QPen(pulse_ring, 2.0))
+            painter.drawEllipse(QRectF(112 - pr, 112 - pr, pr * 2, pr * 2))
+            for width, alpha in ((9.0, 26), (5.0, 52), (3.0, 235)):
+                ring = QColor(color); ring.setAlpha(alpha)
+                painter.setPen(QPen(ring, width)); painter.drawEllipse(ring_rect)
+            # Rim orbit arc 7000ms, stroke 2.5.
+            orbit = QColor(color); orbit.setAlpha(200)
+            pen = QPen(orbit, 2.5); pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+            painter.drawArc(ring_rect, int(-math.degrees(self._phase) * 16),
+                            int(70 * 16))
         else:
-            for width, alpha in ((9.0, 26), (5.0, 52), (3.0, 235 if connected else 150)):
+            for width, alpha in ((9.0, 26), (5.0, 52), (3.0, 150)):
                 ring = QColor(color); ring.setAlpha(alpha)
                 painter.setPen(QPen(ring, width)); painter.drawEllipse(ring_rect)
 
@@ -223,8 +231,7 @@ class OrbitalOrb(QWidget):
         painter.drawEllipse(QPointF(dot_center.x() - 1.6, dot_center.y() - 1.6), 1.7, 1.7)
 
         # Power glyph in the state colour, soft shadow beneath.
-        glyph_color = color if self.state != "disconnected" else QColor(
-            _theme.BRAND_ACCENT if not light else "#1565C0")
+        glyph_color = color  # disconnected = accent #2196F3 both themes
         for dy, alpha in ((2.0, 60), (0.0, 255)):
             gc = QColor(glyph_color); gc.setAlpha(alpha)
             pen = QPen(gc, 8.0); pen.setCapStyle(Qt.RoundCap)
@@ -240,7 +247,7 @@ class OrbitalOrb(QWidget):
             minutes, seconds = divmod(remainder, 60)
             session_text = f"{hours:02}:{minutes:02}:{seconds:02}"
         if connected and session_text:
-            font = QFont("Rubik"); font.setPixelSize(16); font.setBold(True)
+            font = QFont("JetBrains Mono"); font.setPixelSize(16); font.setBold(True)  # telemetry mono
             painter.setFont(font)
             painter.setPen(QColor(_theme.aurora_palette()["secondary"]))
             painter.drawText(QRectF(32, 148, 160, 24), Qt.AlignCenter, session_text)

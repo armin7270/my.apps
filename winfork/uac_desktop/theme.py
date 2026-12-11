@@ -16,8 +16,8 @@ import colorsys
 import re
 from functools import lru_cache
 
-XRAY_BLUE = "#2cc7ff"
-XRAY_HUD_BLUE = "#79B5FF"
+XRAY_BLUE = "#7EE4FF"
+XRAY_HUD_BLUE = "#2196F3"
 
 #: TipsTopNetwork brand accent (Android parity; Panel/SSH accents below are
 #: the Android engine-rail values, verbatim).
@@ -28,13 +28,13 @@ BRAND_ACCENT = "#2196F3"
 #: Serverless is deliberately absent (removed by user order).
 ENGINE_ACCENTS = {
     "auto": BRAND_ACCENT,
-    "xray": "#35B6FF",
-    "geph": "#00ACC1",
-    "direct": "#38E1FF",
+    "xray": "#7EE4FF",
+    "geph": "#29B6F6",
+    "direct": "#64B5F6",
     "panel": "#1E88E5",
     "ssh": "#1565C0",
-    "pow": "#00DAF3",
-    "tor": "#7C4DFF",
+    "pow": "#4FC3F7",
+    "tor": "#90CAF9",
 }
 
 
@@ -42,70 +42,70 @@ def engine_accent(engine: str) -> str:
     return ENGINE_ACCENTS.get(engine, BRAND_ACCENT)
 ENGINE_BRAND_PALETTES = {
     "xray": {
-        "accent": "#35B6FF", "surface": "#0A1836", "tint": "#12315E",
-        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "accent": "#7EE4FF", "surface": "#131C2E", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#0B1220", "glass": "#155E8A",
         "pill_light": "#9ECAFF", "pill_dark": "#2196F3",
     },
     "pow": {
-        "accent": "#00DAF3", "surface": "#0A1836", "tint": "#10324A",
-        "edge": "#1C5568", "tray": "#081226", "glass": "#0F5E6B",
+        "accent": "#4FC3F7", "surface": "#131C2E", "tint": "#10324A",
+        "edge": "#1C5568", "tray": "#0B1220", "glass": "#0F5E6B",
         "pill_light": "#9CF0FF", "pill_dark": "#00A0BB",
     },
     "direct": {
-        "accent": "#38E1FF", "surface": "#0A1836", "tint": "#1B2B52",
-        "edge": "#37477A", "tray": "#081226", "glass": "#2A3F6E",
-        "pill_light": "#CDBDFF", "pill_dark": "#7C4DFF",
+        "accent": "#64B5F6", "surface": "#131C2E", "tint": "#1B2B52",
+        "edge": "#37477A", "tray": "#0B1220", "glass": "#2A3F6E",
+        "pill_light": "#90CAF9", "pill_dark": "#1565C0",
     },
     # Rail engines whose backends land separately (Panel/SSH) or live on
     # the More Engines page (Geph/Tor): brand-card palettes so brand_style()
     # and _sync_brand never KeyError when a parent sets engine_mode to them.
     "panel": {
-        "accent": "#1E88E5", "surface": "#0A1836", "tint": "#12315E",
-        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "accent": "#1E88E5", "surface": "#131C2E", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#0B1220", "glass": "#155E8A",
         "pill_light": "#90CAF9", "pill_dark": "#1565C0",
     },
     "ssh": {
-        "accent": "#1565C0", "surface": "#0A1836", "tint": "#10294D",
-        "edge": "#1B4066", "tray": "#081226", "glass": "#14456E",
+        "accent": "#1565C0", "surface": "#131C2E", "tint": "#10294D",
+        "edge": "#1B4066", "tray": "#0B1220", "glass": "#14456E",
         "pill_light": "#90CAF9", "pill_dark": "#0D47A1",
     },
     "geph": {
-        "accent": "#00ACC1", "surface": "#0A1836", "tint": "#0F3049",
-        "edge": "#1C5568", "tray": "#081226", "glass": "#0F5E6B",
+        "accent": "#29B6F6", "surface": "#131C2E", "tint": "#0F3049",
+        "edge": "#1C5568", "tray": "#0B1220", "glass": "#0F5E6B",
         "pill_light": "#80DEEA", "pill_dark": "#00838F",
     },
     "tor": {
-        "accent": "#7C4DFF", "surface": "#0A1836", "tint": "#1B2B52",
-        "edge": "#37477A", "tray": "#081226", "glass": "#2A3F6E",
-        "pill_light": "#B39DDB", "pill_dark": "#5E35B1",
+        "accent": "#90CAF9", "surface": "#131C2E", "tint": "#1B2B52",
+        "edge": "#37477A", "tray": "#0B1220", "glass": "#2A3F6E",
+        "pill_light": "#90CAF9", "pill_dark": "#1565C0",
     },
     "auto": {
-        "accent": "#2196F3", "surface": "#0A1836", "tint": "#12315E",
-        "edge": "#1E4E79", "tray": "#081226", "glass": "#155E8A",
+        "accent": "#2196F3", "surface": "#131C2E", "tint": "#12315E",
+        "edge": "#1E4E79", "tray": "#0B1220", "glass": "#155E8A",
         "pill_light": "#90CAF9", "pill_dark": "#1565C0",
     },
 }
 
 XRAY_DASHBOARD = {
-    "surface": "#0F1A37",
-    "gradient": "#131E3C",
-    "border": "#293452",
-    "accent": "#00DAF3",
-    "secondary": "#BFC7D4",
-    "icon_tile": "#1E2947",
+    "surface": "#131C2E",
+    "gradient": "#0B1220",
+    "border": "rgba(255,255,255,0.10)",
+    "accent": "#2196F3",
+    "secondary": "#8CA3BF",
+    "icon_tile": "#131C2E",
     "active_track": "#2196F3",
 }
 
 # Single source of truth for the TIP PoW look. Change values here, or call
 # set_palette(...), to retune the whole PoW UI. Aurora retarget: the navy
 # surface family stays; accents move from mint to the Aurora cyan/violet
-# pair (#00DAF3 / #7C4DFF) so PoW reads as the cyan-violet engine tint.
+# pair (brand blue) so PoW reads as the cyan-violet engine tint.
 POW_PALETTE: dict = {
-    # Accents (Aurora: Connect gradient #2196F3..#00DAF3, eyebrows cyan,
+    # Accents (Aurora: Connect gradient #2196F3, eyebrows cyan,
     # status dot cyan, brand "PoW" violet).
-    "accent": "#00daf3",
+    "accent": "#4fc3f7",
     "accent2": "#2196f3",
-    "brand_accent": "#7c4dff",
+    "brand_accent": "#2196f3",
     "accent_hue": 192.0,        # cyan-side accents -> Aurora cyan-blue
     "accent_hue_alt": 258.0,    # blue-side accents -> violet (2nd gradient stop)
     "accent_sat": 0.95,         # saturation multiplier for accents
@@ -119,13 +119,13 @@ POW_PALETTE: dict = {
     "tint_sat": 0.70,
     # Hairline borders / low-alpha accent strokes (mockup card edge #1d2e3c):
     # neutral blue-grey instead of tinted green.
-    "hairline": "#8aa3bf",
+    "hairline": "#8ca3bf",
     "hairline_alpha_max": 0.60,  # translucent accents -> neutral, never green
     # Brand cube faces.
-    "cube_top": "#9cf0ff",
-    "cube_left": "#00a0bb",
-    "cube_right": "#2196f3",
-    "cube_hole": "#0a2a3d",
+    "cube_top": "#ffffff",
+    "cube_left": "#35b6e9",
+    "cube_right": "#c9efff",
+    "cube_hole": "#071a3a",
 }
 
 # Aurora token sets (Stitch DESIGN.md). Keys match what the stylesheet
@@ -137,7 +137,7 @@ AURORA_DARK = {
     "surface": "#0F1A37", "surface2": "#131E3C",
     "border": "rgba(255,255,255,0.16)", "borderstrong": "rgba(158,202,255,0.55)",
     "accent": "#2196F3", "accent2": "#00A0BB",
-    "accent_violet": "#7C4DFF", "accent_cyan": "#00DAF3", "purple": "#7C4DFF",
+    "accent_violet": "#2196F3", "accent_cyan": "#22D3EE", "purple": "#2196F3",
     "success": "#3CF0AF", "warning": "#FFD166", "danger": "#FFB4AB",
     "muted": "#89919D", "text": "#DAE2FF", "secondary": "#BFC7D4",
     "sidebar": "rgba(15,26,55,0.72)", "card": "rgba(19,30,60,0.62)",
@@ -152,7 +152,7 @@ AURORA_LIGHT = {
     "surface": "#FFFFFF", "surface2": "#F1F4F8",
     "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(0,97,164,0.55)",
     "accent": "#0061A4", "accent2": "#00A48D",
-    "accent_violet": "#7C4DFF", "accent_cyan": "#00A1B4", "purple": "#7C4DFF",
+    "accent_violet": "#2196F3", "accent_cyan": "#22D3EE", "purple": "#2196F3",
     "success": "#0E9F6E", "warning": "#B45309", "danger": "#BA1A1A",
     "muted": "#707883", "text": "#0F172A", "secondary": "#475569",
     "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.62)",
@@ -166,41 +166,43 @@ AURORA_LIGHT = {
 # design Android ships as AppTheme.ORBITAL). Same keys as AURORA_*; these are
 # now the default skin for both theme modes (see aurora_palette()).
 ORBITAL_DARK = {
-    "background": "#0B1220", "bgsoft": "#101A2E",
-    "surface": "#131C2E", "surface2": "#1A2740",
-    "border": "rgba(255,255,255,0.14)", "borderstrong": "rgba(99,176,255,0.55)",
-    "accent": "#2196F3", "accent2": "#42A5F5",
-    "accent_violet": "#7C6CF0", "accent_cyan": "#42A5F5", "purple": "#7C6CF0",
+    "background": "#0B1220", "bgsoft": "#0B1220",
+    "surface": "#131C2E", "surface2": "#131C2E",
+    "border": "rgba(255,255,255,0.10)", "borderstrong": "rgba(33,150,243,0.55)",
+    "accent": "#2196F3", "accent2": "#22D3EE",
+    "accent_violet": "#2196F3", "accent_cyan": "#22D3EE", "purple": "#2196F3",
     "success": "#22C55E", "warning": "#F59E0B", "danger": "#FF3344",
-    "muted": "#8CA3BF", "text": "#E8EEF7", "secondary": "#B9C9DE",
-    "sidebar": "rgba(19,28,46,0.72)", "card": "rgba(19,28,46,0.62)",
-    "card_raised": "rgba(24,36,58,0.70)", "well": "rgba(24,36,58,0.75)",
-    "chip": "rgba(255,255,255,0.08)", "selected": "rgba(33,150,243,0.18)",
-    "on_accent": "#FFFFFF", "hairline": "#2A3A55",
+    "muted": "#8CA3BF", "text": "#E8EEF7", "secondary": "#8CA3BF",
+    "sidebar": "#131C2E", "card": "#131C2E",
+    "card_raised": "#131C2E", "well": "#0B1220",
+    "chip": "rgba(255,255,255,0.10)", "selected": "rgba(33,150,243,0.18)",
+    "on_accent": "#FFFFFF", "hairline": "rgba(255,255,255,0.08)",
     "aurora_image": "aurora-dark.png",
 }
 
 ORBITAL_LIGHT = {
-    "background": "#F6F8FB", "bgsoft": "#FFFFFF",
-    "surface": "#FFFFFF", "surface2": "#EFF3F8",
-    "border": "rgba(15,23,42,0.10)", "borderstrong": "rgba(33,150,243,0.55)",
-    "accent": "#2196F3", "accent2": "#42A5F5",
-    "accent_violet": "#5B6FE0", "accent_cyan": "#42A5F5", "purple": "#5B6FE0",
-    "success": "#16A34A", "warning": "#D97706", "danger": "#E11D48",
-    "muted": "#5B718C", "text": "#0E1A2B", "secondary": "#3D5875",
-    "sidebar": "rgba(255,255,255,0.65)", "card": "rgba(255,255,255,0.62)",
-    "card_raised": "rgba(255,255,255,0.85)", "well": "rgba(255,255,255,0.45)",
-    "chip": "rgba(15,23,42,0.05)", "selected": "rgba(33,150,243,0.14)",
-    "on_accent": "#FFFFFF", "hairline": "#C9D4E2",
+    "background": "#F6F8FB", "bgsoft": "#F6F8FB",
+    "surface": "#FFFFFF", "surface2": "#FFFFFF",
+    "border": "rgba(14,26,43,0.08)", "borderstrong": "rgba(33,150,243,0.55)",
+    "accent": "#2196F3", "accent2": "#22D3EE",
+    "accent_violet": "#2196F3", "accent_cyan": "#22D3EE", "purple": "#2196F3",
+    "success": "#16A34A", "warning": "#F59E0B", "danger": "#FF3344",
+    "muted": "#5B718C", "text": "#0E1A2B", "secondary": "#5B718C",
+    "sidebar": "#FFFFFF", "card": "#FFFFFF",
+    "card_raised": "#FFFFFF", "well": "#F6F8FB",
+    "chip": "rgba(255,255,255,0.60)", "selected": "rgba(33,150,243,0.14)",
+    "on_accent": "#FFFFFF", "hairline": "rgba(14,26,43,0.06)",
     "aurora_image": "aurora-light.png",
 }
 
-#: Orbital connection-state colours (design system verbatim).
+#: Connection-state colours (Android UacTheme.colorsFor, verbatim).
 ORBITAL_STATE_COLORS = {
     "dark": {"connected": "#22C55E", "connecting": "#F59E0B",
-             "disconnected": "#8CA3BF", "error": "#FF3344"},
-    "light": {"connected": "#16A34A", "connecting": "#D97706",
-              "disconnected": "#5B718C", "error": "#E11D48"},
+             "disconnecting": "#FBBF24", "disconnected": "#2196F3",
+             "error": "#FF3344"},
+    "light": {"connected": "#16A34A", "connecting": "#F59E0B",
+              "disconnecting": "#D97706", "disconnected": "#2196F3",
+              "error": "#FF3344"},
 }
 
 
@@ -210,34 +212,34 @@ def orbital_state_color(state: str, mode: str | None = None) -> str:
 
 
 DIRECT_PALETTE = {
-    "background": "#06122F",
-    "surface": "#131E3C",
-    "border": "#293452",
+    "background": "#0B1220",
+    "surface": "#131C2E",
+    "border": "rgba(255,255,255,0.10)",
     "primary": "#2196F3",
-    "accent": "#00DAF3",
-    "text": "#DAE2FF",
-    "secondary": "#BFC7D4",
-    "sidebar": "#0F1A37",
-    "raised": "#1E2947",
-    "selected": "#1B2B52",
-    "ember_border": "#3D5A80",
-    "steel": "#89919D",
-    "orb_shell": "rgba(19,30,60,0.35)",
+    "accent": "#64B5F6",
+    "text": "#E8EEF7",
+    "secondary": "#8CA3BF",
+    "sidebar": "#131C2E",
+    "raised": "#131C2E",
+    "selected": "rgba(33,150,243,0.18)",
+    "ember_border": "rgba(33,150,243,0.55)",
+    "steel": "#8CA3BF",
+    "orb_shell": "rgba(19,28,46,0.35)",
 }
 
 DIRECT_PALETTE_LIGHT = {
-    "background": "#F7FAFE",
-    "surface": "rgba(255,255,255,0.62)",
-    "border": "rgba(15,23,42,0.10)",
-    "primary": "#0061A4",
-    "accent": "#00A48D",
-    "text": "#0F172A",
-    "secondary": "#475569",
-    "sidebar": "rgba(255,255,255,0.65)",
-    "raised": "rgba(255,255,255,0.78)",
+    "background": "#F6F8FB",
+    "surface": "#FFFFFF",
+    "border": "rgba(14,26,43,0.08)",
+    "primary": "#2196F3",
+    "accent": "#64B5F6",
+    "text": "#0E1A2B",
+    "secondary": "#5B718C",
+    "sidebar": "#FFFFFF",
+    "raised": "#FFFFFF",
     "selected": "rgba(33,150,243,0.14)",
-    "ember_border": "rgba(0,97,164,0.35)",
-    "steel": "#707883",
+    "ember_border": "rgba(33,150,243,0.55)",
+    "steel": "#5B718C",
     "orb_shell": "rgba(255,255,255,0.45)",
 }
 
@@ -546,10 +548,10 @@ def aurora_rgba(r: int, g: int, b: int, a: int = 255, mode: str = "dark") -> tup
     hue = h * 360.0
     if max(r, g, b) - min(r, g, b) <= 26:  # near-neutral: greys, tinted whites/blacks
         if l >= 0.85:
-            return _hex_rgb("#0F172A")
+            return _hex_rgb("#0E1A2B")
         if l <= 0.30:
-            return _hex_rgb("#F7FAFE")
-        return _hex_rgb("#475569")
+            return _hex_rgb("#F6F8FB")
+        return _hex_rgb("#5B718C")
     if l >= 0.88:  # saturated pale tints (accent text) -> deepen, keep hue
         nh, nl, ns = hue, 0.36, min(1.0, s)
     elif l <= 0.30:  # dark fills
