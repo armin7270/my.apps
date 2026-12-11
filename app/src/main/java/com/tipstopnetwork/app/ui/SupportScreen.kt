@@ -29,7 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.Button
@@ -48,7 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -112,6 +119,37 @@ internal fun SupportScreen(
                         onClick = { openExternalLink(context, TELEGRAM_GROUP_URL) },
                     )
                 }
+                item { SectionLabel(homeText("TipsTopNetwork", "تیپس‌تاپ نتورک")) }
+                item {
+                    SupportLinkCard(
+                        title = homeText("Telegram Bot — Buy & Support", "ربات ${supportLtr("Telegram")} — خرید و پشتیبانی"),
+                        address = "@TipsTopNetwork_bot",
+                        icon = Icons.Outlined.Send,
+                        accent = TelegramBlue,
+                        onClick = { openExternalLink(context, TELEGRAM_BOT_URL) },
+                    )
+                }
+                item {
+                    SupportLinkCard(
+                        title = homeText("Official Website", "وب‌سایت رسمی"),
+                        address = "tipstopnetwork.ir",
+                        icon = Icons.Outlined.Language,
+                        accent = SupportPurple,
+                        onClick = { openExternalLink(context, WEBSITE_URL) },
+                    )
+                }
+                if (INSTAGRAM_URL.isNotBlank()) {
+                    item {
+                        SupportLinkCard(
+                            title = homeText("Instagram", "اینستاگرام"),
+                            address = INSTAGRAM_URL.removePrefix("https://"),
+                            icon = Icons.Outlined.OpenInNew,
+                            accent = Color(0xFFE1306C),
+                            onClick = { openExternalLink(context, INSTAGRAM_URL) },
+                        )
+                    }
+                }
+                item { ShareAppCard() }
                 item { SectionLabel(homeText("Application", "برنامه")) }
                 item {
                     VersionAndUpdateCard(
@@ -488,5 +526,76 @@ internal fun openExternalLink(context: Context, url: String) {
     }
 }
 
+
+@Composable
+private fun ShareAppCard() {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().background(ToolCardBrush, shape)
+            .border(1.dp, SupportPurple.copy(alpha = 0.30f), shape).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(homeText("Share TipsTopNetwork with friends", "تیپس‌تاپ نتورک رو به دوستات معرفی کن"),
+            color = UacColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(homeText("Scan the QR code to download Android & Windows — fast from Google Drive.",
+                "با اسکن کد ${supportLtr("QR")} نسخه اندروید و ویندوز رو سریع از گوگل درایو دانلود کن."),
+            color = UacColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 16.sp,
+            textAlign = TextAlign.Center)
+        Spacer(Modifier.height(14.dp))
+        val qrBitmap = remember {
+            runCatching {
+                val matrix = com.google.zxing.MultiFormatWriter().encode(
+                    DRIVE_DOWNLOAD_URL, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+                android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                    for (x in 0 until 512) for (y in 0 until 512)
+                        setPixel(x, y, if (matrix[x, y]) android.graphics.Color.rgb(11, 42, 91) else android.graphics.Color.WHITE)
+                }
+            }.getOrNull()
+        }
+        if (qrBitmap != null) {
+            Box(Modifier.background(Color.White, RoundedCornerShape(16.dp)).padding(12.dp)) {
+                Image(qrBitmap.asImageBitmap(), homeText("Download QR code", "کد QR دانلود"),
+                    modifier = Modifier.size(190.dp))
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "TipsTopNetwork")
+                        putExtra(Intent.EXTRA_TEXT,
+                            "TipsTopNetwork — Android & Windows\n$DRIVE_DOWNLOAD_URL\n@TipsTopNetwork_bot\ntipstopnetwork.ir")
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(send, "TipsTopNetwork")) }
+                },
+                modifier = Modifier.weight(1f).height(47.dp), shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = UacColors.DisconnectedBlue, contentColor = Color.White),
+            ) {
+                Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(7.dp))
+                Text(homeText("Share", "اشتراک‌گذاری"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = { clipboard.setText(AnnotatedString(DRIVE_DOWNLOAD_URL)) },
+                modifier = Modifier.weight(1f).height(47.dp), shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SupportPurple.copy(alpha = 0.16f), contentColor = UacColors.TextPrimary),
+            ) {
+                Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(7.dp))
+                Text(homeText("Copy link", "کپی لینک"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/TipsTopNetwork"
 private const val TELEGRAM_GROUP_URL = "https://t.me/TipsTopNetworkGroup"
+private const val TELEGRAM_BOT_URL = "https://t.me/TipsTopNetwork_bot"
+private const val WEBSITE_URL = "https://tipstopnetwork.ir"
+private const val DRIVE_DOWNLOAD_URL =
+    "https://drive.google.com/drive/folders/108h4ijIZ_hw4uvhRLm9nEL-XwDXSN9mJ"
+// TODO(Armin): set Instagram (and confirm channel) handle; card stays hidden while blank.
+private const val INSTAGRAM_URL = ""
