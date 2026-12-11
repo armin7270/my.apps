@@ -13,7 +13,7 @@ import { init, getGlobals } from '@settings';
 export default {
 	async fetch(request: Request, env: Env) {
 		try {
-			init(request, env);
+			await init(request, env);
 			if (request.headers.get('Upgrade') === 'websocket') return handleWebsocket(request, env);
 			const { securePath, pathname } = getGlobals();
 			const path = pathname.split('/').splice(0, 3).join('/');
