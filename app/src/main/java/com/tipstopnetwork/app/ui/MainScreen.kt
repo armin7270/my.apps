@@ -234,13 +234,17 @@ fun MainScreen(
         }
     }
 
-    suspend fun performUpdateCheck() {
+    suspend fun performUpdateCheck(manual: Boolean) {
         updateState = UpdateUiState.Checking
         updateState = try {
             when (val result = updateManager.checkForUpdate()) {
                 UpdateCheckResult.Current -> UpdateUiState.UpToDate
                 is UpdateCheckResult.Available -> {
-                    updateDialogVisible = true
+                    // Auto-check respects «بعداً» snooze for this build;
+                    // a manual «بررسی» always shows the dialog.
+                    if (manual || !updateManager.isSnoozed(result.release)) {
+                        updateDialogVisible = true
+                    }
                     UpdateUiState.Available(result.release)
                 }
             }
@@ -255,13 +259,17 @@ fun MainScreen(
         }
     }
     LaunchedEffect(updateManager) {
-        performUpdateCheck()
+        // Auto-check on start, throttled to once per 6 hours.
+        if (updateManager.shouldAutoCheck()) {
+            updateManager.markAutoChecked()
+            performUpdateCheck(manual = false)
+        }
     }
     val openDrawer: () -> Unit = { drawerScope.launch { drawerState.open() } }
     val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
     val checkForUpdates: () -> Unit = {
         if (updateState != UpdateUiState.Checking && updateState !is UpdateUiState.Downloading) {
-            drawerScope.launch { performUpdateCheck() }
+            drawerScope.launch { performUpdateCheck(manual = true) }
         }
     }
     val beginUpdate: (AppRelease) -> Unit = { release ->
@@ -815,7 +823,13 @@ fun MainScreen(
                 AppUpdateDialog(
                     state = updateState,
                     onUpdate = beginUpdate,
-                    onDismiss = { updateDialogVisible = false },
+                    onDismiss = {
+                        // «بعداً»: don't nag about this same build for 24h.
+                        (updateState as? UpdateUiState.Available)?.let {
+                            updateManager.snooze(it.release)
+                        }
+                        updateDialogVisible = false
+                    },
                 )
             }
             if (!drawerOpen && selectedDestination.showsBottomNav()) {

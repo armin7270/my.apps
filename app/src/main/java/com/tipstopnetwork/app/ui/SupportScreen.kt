@@ -466,6 +466,8 @@ private fun localizedUpdateMessage(message: String): String {
         message.startsWith("Download failed (code ") ->
             "دانلود انجام نشد ${supportLtr(message.substringAfter("Download failed "))}"
         message == "Download stopped unexpectedly" -> "دانلود ناگهان متوقف شد"
+        message == "Downloaded APK failed SHA-256 verification" ->
+            "فایل دانلودشده سالم نیست و نصب نشد؛ دوباره تلاش کن"
         message == "The downloaded APK could not be opened" -> "فایل ${supportLtr("APK")} دانلودشده باز نشد"
         message == "Downloaded APK URI is unavailable" -> "آدرس فایل ${supportLtr("APK")} دانلودشده در دسترس نیست"
         message == "The latest release has no readable version" -> "نسخه ${supportLtr("Release")} جدید قابل تشخیص نیست"

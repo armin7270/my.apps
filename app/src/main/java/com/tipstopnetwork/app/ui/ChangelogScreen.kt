@@ -42,6 +42,7 @@ import com.tipstopnetwork.app.BuildConfig
 import com.tipstopnetwork.app.ui.theme.GlassSurface
 import com.tipstopnetwork.app.ui.theme.UacColors
 import com.tipstopnetwork.app.update.UpdateUiState
+import com.tipstopnetwork.app.update.cleanJsonString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -177,15 +178,19 @@ internal fun ChangelogScreen(
                                             )
                                         }
                                     }
-                                    if (entry.body.isNotBlank()) {
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            text = entry.body,
-                                            color = UacColors.TextSecondary,
-                                            fontSize = 12.5.sp,
-                                            lineHeight = 18.sp,
-                                        )
-                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = entry.body.ifBlank {
+                                                homeText(
+                                                    "No release notes for this build.",
+                                                    "برای این بیلد یادداشتی ثبت نشده.",
+                                                )
+                                        },
+                                        color = UacColors.TextSecondary,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                        fontFamily = homeLocalizedFont(),
+                                    )
                                 }
                             }
                         }
@@ -309,10 +314,30 @@ private fun fetchReleaseEntries(): List<ChangelogEntry> {
         return buildList {
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
-                val tag = item.optString("tag_name")
-                val name = item.optString("name").ifBlank { tag }
-                val date = item.optString("published_at").take(10)
-                val body = item.optString("body").trim()
+                val tag = cleanJsonString(item.optString("tag_name"))
+                // Android builds only: windows-latest / companion-latest
+                // releases of the same repo are not this app's changelog.
+                if (tag != "latest") continue
+                val name = cleanJsonString(item.optString("name")).ifBlank { tag }
+                // The `latest` release was created long ago; the APK asset's
+                // updated_at is the actual build date.
+                val assets = item.optJSONArray("assets")
+                var assetDate = ""
+                if (assets != null) {
+                    for (a in 0 until assets.length()) {
+                        val asset = assets.getJSONObject(a)
+                        if (cleanJsonString(asset.optString("name"))
+                                .endsWith(".apk", ignoreCase = true)
+                        ) {
+                            assetDate = cleanJsonString(asset.optString("updated_at")).take(10)
+                            break
+                        }
+                    }
+                }
+                val date = assetDate.ifBlank {
+                    cleanJsonString(item.optString("published_at")).take(10)
+                }
+                val body = cleanJsonString(item.optString("body"))
                 add(ChangelogEntry(title = name, date = date, body = body))
             }
         }

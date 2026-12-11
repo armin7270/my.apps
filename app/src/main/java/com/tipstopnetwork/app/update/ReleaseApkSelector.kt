@@ -6,6 +6,8 @@ internal data class ReleaseApkAsset(
     val name: String,
     val url: String,
     val updatedAtMs: Long = 0L,
+    val sizeBytes: Long = 0L,
+    val digestSha256: String = "",
 )
 
 internal const val APK_VARIANT_ARM64 = "arm64-v8a"

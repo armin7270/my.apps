@@ -13,7 +13,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.io.File
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.max
 
 internal data class AppRelease(
@@ -26,6 +28,9 @@ internal data class AppRelease(
     val releaseUrl: String,
     /** Asset upload time; the `latest` tag has no version, so this is the update signal. */
     val apkUpdatedAtMs: Long = 0L,
+    val apkSizeBytes: Long = 0L,
+    /** GitHub asset digest (hex SHA-256, no prefix); empty when the API omits it. */
+    val apkDigestSha256: String = "",
 )
 
 internal sealed interface UpdateCheckResult {
@@ -71,7 +76,14 @@ internal class AppUpdateManager(context: Context) {
             val installed = runCatching {
                 appContext.packageManager.getPackageInfo(appContext.packageName, 0)
             }.getOrNull()
-            val newerByAsset = installed != null && release.apkUpdatedAtMs > installed.lastUpdateTime
+            // The `latest` release name carries no version number, so the
+            // signal is: asset published after this install AND not the very
+            // file already installed (digest compare kills false prompts
+            // when the same build is re-uploaded).
+            val newerByAsset = installed != null &&
+                release.apkUpdatedAtMs > installed.lastUpdateTime + ASSET_TIME_GRACE_MS &&
+                (release.apkDigestSha256.isBlank() ||
+                    release.apkDigestSha256 != installedApkDigest(installed.lastUpdateTime))
             if (isVersionNewer(release.version, BuildConfig.VERSION_NAME) || newerByAsset) {
                 UpdateCheckResult.Available(release)
             } else {
@@ -110,6 +122,7 @@ internal class AppUpdateManager(context: Context) {
             val snapshot = queryDownload(downloadManager, downloadId)
             when (snapshot.status) {
                 DownloadManager.STATUS_SUCCESSFUL -> {
+                    verifyDownloadedApk(release, fileName)
                     launchInstaller(downloadManager, downloadId)
                     return
                 }
@@ -125,6 +138,73 @@ internal class AppUpdateManager(context: Context) {
                 else -> error("Download stopped unexpectedly")
             }
             delay(DOWNLOAD_POLL_MS)
+        }
+    }
+
+    /** SHA-256 of the installed APK, cached per install time. */
+    private fun installedApkDigest(lastUpdateTime: Long): String {
+        val cachedAt = preferences.getLong(KEY_INSTALLED_DIGEST_AT, 0L)
+        val cached = preferences.getString(KEY_INSTALLED_DIGEST, null)
+        if (cached != null && cachedAt == lastUpdateTime) return cached
+        val digest = runCatching { sha256Hex(File(appContext.applicationInfo.sourceDir)) }
+            .getOrDefault("")
+        if (digest.isNotBlank()) {
+            preferences.edit()
+                .putLong(KEY_INSTALLED_DIGEST_AT, lastUpdateTime)
+                .putString(KEY_INSTALLED_DIGEST, digest)
+                .apply()
+        }
+        return digest
+    }
+
+    private fun verifyDownloadedApk(release: AppRelease, fileName: String) {
+        if (release.apkDigestSha256.isBlank()) return
+        val dir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: error("Downloaded APK could not be verified")
+        val file = File(dir, fileName)
+        if (!file.isFile || sha256Hex(file) != release.apkDigestSha256) {
+            runCatching { file.delete() }
+            error("Downloaded APK failed SHA-256 verification")
+        }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    // --- Auto-check throttle + snooze (manual check always runs) ---
+
+    fun shouldAutoCheck(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs - preferences.getLong(KEY_LAST_AUTO_CHECK_MS, 0L) >= AUTO_CHECK_INTERVAL_MS
+
+    fun markAutoChecked(nowMs: Long = System.currentTimeMillis()) {
+        preferences.edit().putLong(KEY_LAST_AUTO_CHECK_MS, nowMs).apply()
+    }
+
+    fun snooze(release: AppRelease, nowMs: Long = System.currentTimeMillis()) {
+        preferences.edit()
+            .putLong(KEY_SNOOZED_UNTIL_MS, nowMs + SNOOZE_MS)
+            .putString(KEY_SNOOZED_DIGEST, release.apkDigestSha256)
+            .putLong(KEY_SNOOZED_ASSET_MS, release.apkUpdatedAtMs)
+            .apply()
+    }
+
+    fun isSnoozed(release: AppRelease, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (nowMs >= preferences.getLong(KEY_SNOOZED_UNTIL_MS, 0L)) return false
+        val digest = preferences.getString(KEY_SNOOZED_DIGEST, null)
+        return if (!digest.isNullOrBlank() && release.apkDigestSha256.isNotBlank()) {
+            digest == release.apkDigestSha256
+        } else {
+            preferences.getLong(KEY_SNOOZED_ASSET_MS, 0L) == release.apkUpdatedAtMs
         }
     }
 
@@ -164,8 +244,8 @@ internal class AppUpdateManager(context: Context) {
         val root = JSONObject(jsonText)
         val tagName = root.getString("tag_name")
         val version = extractVersion(tagName)
-            ?: extractVersion(root.optString("name"))
-            ?: tagName
+            ?: extractVersion(cleanJsonString(root.optString("name")))
+            ?: extractVersion(cleanJsonString(root.optString("body")))
         val assets = root.getJSONArray("assets")
         val apkAssets = buildList {
             for (index in 0 until assets.length()) {
@@ -177,21 +257,32 @@ internal class AppUpdateManager(context: Context) {
                         name = name,
                         url = asset.getString("browser_download_url"),
                         updatedAtMs = parseGitHubTime(asset.optString("updated_at")),
+                        sizeBytes = asset.optLong("size", 0L),
+                        digestSha256 = cleanJsonString(asset.optString("digest"))
+                            .removePrefix("sha256:").lowercase(),
                     ),
                 )
             }
         }
         val apk = selectReleaseApk(apkAssets, installedVariant)
             ?: error("Release $tagName does not include a signed APK for $installedVariant")
+        // No version in the `latest` release name: label it by build date
+        // instead of showing the raw tag ("latest") as a version.
+        val displayVersion = version ?: java.text.SimpleDateFormat(
+            "yyyy-MM-dd", java.util.Locale.US,
+        ).format(java.util.Date(apk.updatedAtMs))
         return AppRelease(
-            version = version,
+            version = displayVersion,
             tagName = tagName,
-            title = root.optString("name").ifBlank { "TipsTopNetwork $version" },
-            notes = root.optString("body"),
+            title = cleanJsonString(root.optString("name"))
+                .ifBlank { "TipsTopNetwork $displayVersion" },
+            notes = cleanJsonString(root.optString("body")),
             apkName = apk.name,
             apkUrl = apk.url,
             releaseUrl = root.getString("html_url"),
             apkUpdatedAtMs = apk.updatedAtMs,
+            apkSizeBytes = apk.sizeBytes,
+            apkDigestSha256 = apk.digestSha256,
         )
     }
 
@@ -221,18 +312,28 @@ internal class AppUpdateManager(context: Context) {
         internal const val REPOSITORY_URL = "https://github.com/Floxu1/UAC-SNI-Spoofer-Android"
         internal const val RELEASES_URL = "$REPOSITORY_URL/releases"
 
-        // TipsTopNetwork release repository: Armin's own repo, where the
-        // cloud build publishes every build under the fixed `latest` tag.
-        // NOTE: the repo is private, so unauthenticated API calls answer
-        // 404 until it (or a release mirror) becomes public — no credential
-        // is ever embedded in the app.
-        internal const val UPDATE_REPO = "armin7270/tipstopnetwork-releases"
+        // Single update source: the repo the cloud build itself publishes
+        // every Android build to, under the fixed `latest` tag (asset
+        // app-arm64-v8a-debug.apk). The old tipstopnetwork-releases mirror
+        // was updated by hand and lagged, so the app falsely reported
+        // «به‌روز هستی». No fallback to it: a stale fallback is exactly
+        // that bug; failures surface as an honest error instead.
+        internal const val UPDATE_REPO = "armin7270/my.apps"
         internal const val UPDATE_CHECK_ENABLED = true
         private const val LATEST_RELEASE_API =
             "https://api.github.com/repos/$UPDATE_REPO/releases/tags/latest"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val PREFERENCES_NAME = "app_update_state"
         private const val KEY_INSTALLED_APK_VARIANT = "installed_apk_variant"
+        private const val KEY_INSTALLED_DIGEST = "installed_apk_sha256"
+        private const val KEY_INSTALLED_DIGEST_AT = "installed_apk_sha256_at"
+        private const val KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms"
+        private const val KEY_SNOOZED_UNTIL_MS = "update_snoozed_until_ms"
+        private const val KEY_SNOOZED_DIGEST = "update_snoozed_digest"
+        private const val KEY_SNOOZED_ASSET_MS = "update_snoozed_asset_ms"
+        private const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+        private const val SNOOZE_MS = 24L * 60L * 60L * 1000L
+        private const val ASSET_TIME_GRACE_MS = 60_000L
         private const val NETWORK_TIMEOUT_MS = 12_000
         private const val DOWNLOAD_POLL_MS = 450L
 
@@ -256,3 +357,7 @@ private fun versionParts(raw: String): List<Int> =
 
 private fun extractVersion(raw: String): String? =
     Regex("\\d+(?:\\.\\d+)+").find(raw)?.value
+
+/** org.json renders JSON null as the literal string "null"; never show it. */
+internal fun cleanJsonString(raw: String?): String =
+    raw?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
