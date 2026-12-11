@@ -51,8 +51,9 @@ QFrame#logoCard {
     border: 1px solid $edge; border-radius: ${card_radius}px;
 }
 QLabel#logoMark {
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 $glass,stop:1 $surface);
-    border: 1px solid $edge; border-top-color: $accent; border-radius: 14px;
+    /* Official brand dark blue behind the ice-blue peak (model C). */
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #0B2A5B,stop:1 #071A3A);
+    border: 1px solid rgba(56,189,248,0.45); border-radius: 14px;
 }
 QLabel#brand { color: #F4F7FA; font-size: 18px; font-weight: 600; }
 QLabel#brandEdition, QLabel#engineBadge { color: #AFBED0; font-size: 11px; font-weight: 500; }

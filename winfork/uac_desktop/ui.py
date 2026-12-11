@@ -217,31 +217,53 @@ def _cube_pixmap(size: int = 46) -> QPixmap:
 
 
 def _brand_peak_pixmap(size=46):
-    """Unified TipsTopNetwork logo: blue double peak (brand law 2026-12-11)."""
+    """Official TipsTopNetwork logo (brand law 2026-12-11, model C
+    white/blue premium): small cyan peak + big ice-white peak with a soft
+    cyan glow, exactly as ~/workspace/brand/svg/logo-peak.svg. Colours go
+    through _BaseQColor so engine themes never remap the brand."""
     ratio = 2.0
     art = QPixmap(int(size * ratio), int(size * ratio))
     art.setDevicePixelRatio(ratio)
     art.fill(Qt.transparent)
     painter = QPainter(art)
     painter.setRenderHint(QPainter.Antialiasing, True)
-    # Brand polygons (viewBox coords from ~/workspace/brand), normalised.
+    # Brand polygons (512 viewBox coords from logo-peak.svg).
     polys = [
-        ([(70.0,235.0),(124.6,145.6),(160.9,207.3),(139.1,235.0)], "#0A7BD6"),
-        ([(124.6,145.6),(160.9,80.9),(160.9,207.3)], "#0768C4"),
-        ([(160.9,80.9),(251.9,235.0),(182.7,235.0),(160.9,207.3)], "#065FB8"),
+        ([(83.5, 406.0), (187.0, 226.0), (269.8, 406.0)],
+         ("#9BE7FB", "#35B6E9")),
+        ([(200.8, 406.0), (283.6, 106.0), (428.5, 406.0)],
+         ("#FFFFFF", "#C9EFFF")),
     ]
-    x0, x1, y0, y1 = 70.0, 251.9, 80.9, 235.0
-    scale = (size * 0.92) / max(x1 - x0, y1 - y0)
+    x0, x1, y0, y1 = 83.5, 428.5, 106.0, 406.0
+    scale = (size * 0.88) / max(x1 - x0, y1 - y0)
     ox = (size - (x1 - x0) * scale) / 2.0
     oy = (size - (y1 - y0) * scale) / 2.0
-    painter.setPen(Qt.NoPen)
-    for points, color in polys:
+
+    def _path(points, grow=0.0):
+        cx = sum(p[0] for p in points) / len(points)
+        cy = sum(p[1] for p in points) / len(points)
         path = QPainterPath()
         for i, (x, y) in enumerate(points):
-            pt = QPointF(ox + (x - x0) * scale, oy + (y - y0) * scale)
+            gx = cx + (x - cx) * (1.0 + grow)
+            gy = cy + (y - cy) * (1.0 + grow)
+            pt = QPointF(ox + (gx - x0) * scale, oy + (gy - y0) * scale)
             path.moveTo(pt) if i == 0 else path.lineTo(pt)
         path.closeSubpath()
-        painter.fillPath(path, QColor(color))
+        return path
+
+    painter.setPen(Qt.NoPen)
+    # Soft cyan glow: widening translucent copies behind the peaks.
+    for grow, alpha in ((0.16, 26), (0.10, 40), (0.05, 58)):
+        glow = _BaseQColor("#38BDF8")
+        glow.setAlpha(alpha)
+        for points, _colors in polys:
+            painter.fillPath(_path(points, grow), glow)
+    for points, (top, bottom) in polys:
+        gradient = QLinearGradient(
+            QPointF(0, oy), QPointF(0, oy + (y1 - y0) * scale))
+        gradient.setColorAt(0.0, _BaseQColor(top))
+        gradient.setColorAt(1.0, _BaseQColor(bottom))
+        painter.fillPath(_path(points), gradient)
     painter.end()
     return art
 
@@ -4879,7 +4901,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
             "tor": ("Tor", "TOR ENGINE"),
             "auto": ("Auto", "AUTO MODE"),
         }.get(mode, ("Xray", "XRAY ENGINE"))
-        brand.setText("Tips<span style='color:#FF2E3E'>Top</span>Network")
+        # Model C white/blue premium: white TipsTop, brand-blue Network.
+        brand.setText(
+            "TipsTop<span style='color:#2196F3'>Network</span>")
         self.engine_badge.setText(f"<span style='color:{accent}'>\u25cf</span>&nbsp;&nbsp;{badge}")
         self.logo_card.set_engine(mode)
         self.logo_mark.setPixmap(_brand_peak_pixmap(46))
