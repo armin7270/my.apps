@@ -1,4 +1,5 @@
 import { getGlobals } from '@settings';
+import { addUserUsage, findUsableUserByUuid, PanelUser } from '@users';
 import { isValidUUID } from '@common';
 import {
     safeCloseTcpSocket,
@@ -7,7 +8,7 @@ import {
     WS_READY_STATE_OPEN
 } from '@protocols/common';
 
-export async function VlOverWSHandler(request: Request): Promise<Response> {
+export async function VlOverWSHandler(request: Request, env: Env): Promise<Response> {
     const { vlUUID } = getGlobals();
     const webSocketPair = new WebSocketPair();
     const [client, webSocket] = Object.values(webSocketPair);
@@ -25,11 +26,14 @@ export async function VlOverWSHandler(request: Request): Promise<Response> {
     const readableWebSocketStream = makeReadableWebSocketStream(webSocket, earlyDataHeader, log);
 
     let remoteSocketWapper: { value: Socket | null } = { value: null };
+    let panelUser: PanelUser | null = null;
+    const countBytes = (bytes: number) => { if (panelUser) addUserUsage(env, panelUser.id, bytes); };
     let udpStreamWrite: any = null;
     let isDns = false;
 
     const writableStream = new WritableStream({
         async write(chunk) {
+            countBytes(chunk.byteLength ?? 0);
             if (isDns && udpStreamWrite) {
                 return udpStreamWrite(chunk);
             }
@@ -49,7 +53,8 @@ export async function VlOverWSHandler(request: Request): Promise<Response> {
                 rawDataIndex,
                 VLVersion = new Uint8Array([0, 0]),
                 isUDP,
-            } = parseVlHeader(chunk, vlUUID);
+                userUUID = '',
+            } = parseVlHeader(chunk);
 
             address = addressRemote;
             portWithRandomLog = `${portRemote}--${Math.random()} ${isUDP ? 'udp ' : 'tcp '} `;
@@ -58,13 +63,21 @@ export async function VlOverWSHandler(request: Request): Promise<Response> {
                 throw new Error(message);
             }
 
+            // Legacy main UUID always works; panel users must be
+            // enabled, unexpired and under quota.
+            if (userUUID.toLowerCase() !== vlUUID.toLowerCase()) {
+                panelUser = await findUsableUserByUuid(env, userUUID);
+                if (!panelUser) throw new Error('invalid user');
+                countBytes(chunk.byteLength ?? 0);
+            }
+
             const VLResponseHeader = new Uint8Array([VLVersion[0], 0]);
             const rawClientData = chunk.slice(rawDataIndex);
 
             if (isUDP) {
                 if (portRemote === 53) {
                     isDns = true;
-                    const { write } = await handleUDPOutBound(webSocket, VLResponseHeader, log);
+                    const { write } = await handleUDPOutBound(webSocket, VLResponseHeader, log, countBytes);
                     udpStreamWrite = write;
                     await udpStreamWrite(rawClientData);
                     return;
@@ -80,7 +93,8 @@ export async function VlOverWSHandler(request: Request): Promise<Response> {
                 rawClientData,
                 webSocket,
                 VLResponseHeader,
-                log
+                log,
+                countBytes
             );
         },
         close() {
@@ -104,7 +118,7 @@ export async function VlOverWSHandler(request: Request): Promise<Response> {
     });
 }
 
-function parseVlHeader(VLBuffer: ArrayBuffer, userID: string) {
+function parseVlHeader(VLBuffer: ArrayBuffer) {
     if (VLBuffer.byteLength < 24) {
         return {
             hasError: true,
@@ -115,14 +129,6 @@ function parseVlHeader(VLBuffer: ArrayBuffer, userID: string) {
     const version = new Uint8Array(VLBuffer.slice(0, 1));
     const slicedBuffer = new Uint8Array(VLBuffer.slice(1, 17));
     const slicedBufferString = stringify(slicedBuffer);
-    const isValidUser = slicedBufferString === userID;
-
-    if (!isValidUser) {
-        return {
-            hasError: true,
-            message: 'invalid user',
-        };
-    }
 
     const optLength = new Uint8Array(VLBuffer.slice(17, 18))[0];
     const command = new Uint8Array(VLBuffer.slice(18 + optLength, 18 + optLength + 1))[0];
@@ -195,6 +201,7 @@ function parseVlHeader(VLBuffer: ArrayBuffer, userID: string) {
         rawDataIndex: addressValueIndex + addressLength,
         VLVersion: version,
         isUDP,
+        userUUID: slicedBufferString,
     };
 }
 
@@ -239,7 +246,7 @@ function stringify(arr: Uint8Array, offset = 0) {
     return uuid;
 }
 
-async function handleUDPOutBound(webSocket: WebSocket, VLResponseHeader: Uint8Array<ArrayBuffer>, log: Function) {
+async function handleUDPOutBound(webSocket: WebSocket, VLResponseHeader: Uint8Array<ArrayBuffer>, log: Function, onBytes?: (bytes: number) => void) {
     let isVLHeaderSent = false;
 
     const transformStream = new TransformStream({
@@ -269,6 +276,7 @@ async function handleUDPOutBound(webSocket: WebSocket, VLResponseHeader: Uint8Ar
                     });
 
                     const dnsQueryResult = await resp.arrayBuffer();
+                    if (onBytes) onBytes(dnsQueryResult.byteLength);
                     const udpSize = dnsQueryResult.byteLength;
                     const udpSizeBuffer = new Uint8Array([(udpSize >> 8) & 0xff, udpSize & 0xff]);
 
