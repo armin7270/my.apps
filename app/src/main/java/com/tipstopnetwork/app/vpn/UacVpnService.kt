@@ -1185,9 +1185,11 @@ class UacVpnService : VpnService() {
             if (lock.isNotEmpty()) {
                 val country = runCatching {
                     val direct = DirectCompatProfileParser.parse(profile)
-                    ProfileCountryRepository.get(this)
-                        .resolutionFor(profile, ProfileEndpoint(direct.address, direct.port))
-                        ?.country?.countryCode
+                    direct?.let {
+                        ProfileCountryRepository.get(this)
+                            .resolutionFor(profile, ProfileEndpoint(it.address, it.port))
+                            ?.country?.countryCode
+                    }
                 }.getOrNull() ?: profile.country.countryCode
                 if (country?.trim()?.uppercase() != lock) {
                     throw AutoCountryLockException(lock)
@@ -2040,9 +2042,11 @@ class UacVpnService : VpnService() {
             if (lock.isNotEmpty()) {
                 val country = runCatching {
                     val direct = DirectCompatProfileParser.parse(profile)
-                    ProfileCountryRepository.get(this)
-                        .resolutionFor(profile, ProfileEndpoint(direct.address, direct.port))
-                        ?.country?.countryCode
+                    direct?.let {
+                        ProfileCountryRepository.get(this)
+                            .resolutionFor(profile, ProfileEndpoint(it.address, it.port))
+                            ?.country?.countryCode
+                    }
                 }.getOrNull() ?: profile.country.countryCode
                 if (country?.trim()?.uppercase() != lock) {
                     AppLogRepository.warning(

@@ -429,11 +429,37 @@ class PowConnectionCoordinator(
      * port, then stop cleanly. Returns ping ms or null. PoW and TIP Direct
      * share the Aether core — the race treats them as variants of one family.
      */
-    suspend fun probe(settings: AdvancedSettingsData): Long? {
+    suspend fun probe(
+        settings: AdvancedSettingsData,
+        lockCountry: String = "",
+    ): AutoProbeOutcome? {
         val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
         return try {
-            connect(proxySettings, tunBackend, { _, _ -> null }, probeOnly = true)
-            LivePing.measure("127.0.0.1", socksPort(), LivePing.TIMEOUT_MS)
+            connect(
+                proxySettings, tunBackend, { _, _ -> null },
+                probeOnly = true, lockCountry = lockCountry,
+            )
+            val ping = LivePing.measure("127.0.0.1", socksPort(), LivePing.TIMEOUT_MS)
+                ?: return null
+            val lock = lockCountry.trim().uppercase()
+            if (lock.isEmpty()) {
+                AutoProbeOutcome(ping)
+            } else {
+                val verified = withContext(Dispatchers.IO) {
+                    ExitIpInfoRepository.get(appContext).lookupViaBlocking(socksPort())
+                }
+                val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
+                if (country != lock) {
+                    AppLogRepository.warning(
+                        LogSource.POW,
+                        "[POW] probe exit country=${country.ifBlank { "unknown" }} " +
+                            "does not match lock $lock",
+                    )
+                    null
+                } else {
+                    AutoProbeOutcome(ping, country)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
