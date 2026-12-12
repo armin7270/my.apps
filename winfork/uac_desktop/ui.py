@@ -103,6 +103,7 @@ from . import quick_controls as _quick_controls
 from .application_settings import ApplicationSettings
 from .app_routing_view import SharedAppRoutingView, app_routing_style, running_apps, supports_process_routing
 from .auto_connect import AutoConnect
+from .connect_steps import ConnectStepsCard
 from .settings_ui import (
     GLOBAL_SETTINGS_STYLE, SettingsCard, SettingsGrid, SettingsPage, SettingsRow, SettingsSelect, SharedGlobalSettings,
     shared_global_settings_style,
@@ -595,6 +596,7 @@ class Bridge(QObject):
     hint = Signal(str)
     activity = Signal(str, str, bool)
     auto_gui_request = Signal(object)
+    auto_step = Signal(object)  # auto_mode.AutoStep, race thread -> GUI
     processes = Signal(object)
     processes_failed = Signal(str)
     update_checked = Signal(object, int)
@@ -4095,8 +4097,38 @@ class MainWindow(LogsPageMixin, QMainWindow):
         drawer_layout.addLayout(metrics_row)
         drawer_layout.addWidget(controls)
         drawer.hide()
+        # Visible connection steps: compact overlay card fed only by
+        # real Auto/log/visual events (connect_steps.py); appears while
+        # connecting, collapses to a summary when connected, so Home
+        # stays the no-scroll Stitch canvas.
+        self.connect_steps_card = ConnectStepsCard(page, language=self.language)
         self._layout_home_dashboard()
         return page
+
+    def _position_connect_steps(self):
+        card = getattr(self, "connect_steps_card", None)
+        if card is None or not card.isVisible():
+            return
+        page = self.home_page
+        margins = self.home_root.contentsMargins()
+        width = min(560, page.width() - margins.left() - margins.right())
+        card.adjustSize()
+        height = card.sizeHint().height()
+        x = margins.left() + max(
+            0, (page.width() - margins.left() - margins.right() - width) // 2)
+        card.setGeometry(x, max(4, page.height() - height - 10), width, height)
+        card.raise_()
+
+    def _connect_steps_log(self, message):
+        card = getattr(self, "connect_steps_card", None)
+        if card is not None:
+            card.apply_log(message)
+
+    def _connect_steps_auto(self, step):
+        card = getattr(self, "connect_steps_card", None)
+        if card is not None:
+            card.apply_auto_step(step.engine, step.state, step.ping_ms,
+                                 step.exit_country)
 
     def _toggle_home_extras(self, show=None):
         drawer = getattr(self, "home_extras", None)
@@ -4309,6 +4341,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.activity_layout.setContentsMargins(30, 0, 30, 8)
         self.activity_bar.setFixedHeight(_layout.ACTIVITY_HEIGHT[language])
         self._position_home_extras()
+        self._position_connect_steps()
 
 
     def _configs_page(self):
@@ -5011,6 +5044,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.assistant_warnings_toggle.toggled.connect(self._assistant_warnings_changed)
         self.assistant_replay_button.clicked.connect(self._replay_assistant_guide)
         self.bridge.engine_log.connect(self._append_log)
+        self.bridge.log.connect(self._connect_steps_log)
+        self.bridge.engine_log.connect(
+            lambda message, _engine='': self._connect_steps_log(message))
+        self.bridge.auto_step.connect(self._connect_steps_auto)
         self.bridge.log.connect(self._append_log); self.bridge.state.connect(self._set_state); self.bridge.traffic.connect(self._set_traffic); self.bridge.target_latency.connect(self._target_latency_finished); self.bridge.maker_imported.connect(self._maker_import_finished); self.bridge.maker_batch.connect(self._maker_test_batch); self.bridge.maker_done.connect(self._maker_test_done); self.bridge.maker_failed.connect(self._maker_failed); self.bridge.scan_progress.connect(self._scan_progress); self.bridge.scan_done.connect(self._scan_done); self.bridge.scan_failed.connect(self._scan_failed); self.bridge.error.connect(self._handle_error); self.bridge.profiles_changed.connect(self.refresh_profiles); self.bridge.profile_pings_done.connect(self._profile_pings_finished); self.bridge.ip.connect(self._ip_checked); self.bridge.hint.connect(self._set_xray_hint); self.bridge.activity.connect(self.activity_bar.set_activity); self.bridge.auto_gui_request.connect(self._on_auto_gui_request); self.bridge.processes.connect(self._populate_processes); self.bridge.processes_failed.connect(self._process_refresh_failed); self.bridge.update_checked.connect(self._update_checked); self.bridge.update_failed.connect(self._update_failed); self.bridge.build_update_available.connect(self._on_build_update_available); self.bridge.build_update_progress.connect(self._on_build_update_progress); self.bridge.build_update_done.connect(self._on_build_update_done); self.bridge.build_update_note.connect(self._on_build_update_note); self.bridge.proxy_mode_applied.connect(self._proxy_mode_apply_finished); self.bridge.tun_mode_applied.connect(self._tun_mode_apply_finished); self.bridge.gateway_mode_applied.connect(self._gateway_mode_apply_finished); self.bridge.gateway_runtime_state.connect(self._gateway_runtime_state_changed); self.bridge.gateway_devices_changed.connect(self._gateway_devices_updated); self.bridge.gateway_device_names_changed.connect(self._gateway_device_names_updated)
         self._traffic_timer = QTimer(self)
         self._traffic_timer.setInterval(1000)
@@ -5222,6 +5259,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         rail = getattr(self, "engine_rail", None)
         if rail is not None:
             rail.refresh_theme()
+        card = getattr(self, "connect_steps_card", None)
+        if card is not None:
+            card.refresh_theme()
         metrics = getattr(self, "network_metrics", None)
         if metrics is not None:
             metrics.set_engine(getattr(self, "engine_mode", ENGINE_XRAY))
@@ -7355,6 +7395,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                            "Auto mode: probing engines…")
 
         def on_step(step):
+            self.bridge.auto_step.emit(step)
             label = step.label(self.language)
             self.bridge.activity.emit(label, "running", True)
             if step.state in ("probing", "memory", "winner", "fallback"):
@@ -7447,6 +7488,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
 
     def _apply_language(self):
         self._apply_app_style()
+        card = getattr(self, "connect_steps_card", None)
+        if card is not None:
+            card.set_language(self.language)
+            card.refresh_theme()
         QTimer.singleShot(0, getattr(self, "_maker_update_chips", lambda: None))
         direction = Qt.LeftToRight if self.language == "en" else Qt.RightToLeft
         self.setLayoutDirection(direction)
@@ -12757,6 +12802,9 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self.status.setText(_accent_state_word(self.status.text()))
         _restyle(self.status)
         self._refresh_app_routing_notice()
+        card = getattr(self, "connect_steps_card", None)
+        if card is not None:
+            card.apply_visual(state)
 
     def _set_state(self, running):
         if getattr(self, "engine_mode", ENGINE_XRAY) != ENGINE_XRAY:
