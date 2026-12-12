@@ -805,6 +805,7 @@ class SshCoordinator:
             return None
         transport = None
         server = None
+        probe_started = time.monotonic()
         try:
             transport = _open_transport(self._store, settings,
                                         min(_PROBE_CONNECT_TIMEOUT, timeout),
@@ -831,15 +832,16 @@ class SshCoordinator:
             if ping > timeout * 1000:
                 return None
             lock = str(lock_country or "").strip().upper()
+            probe_ms = int((time.monotonic() - probe_started) * 1000)
             if not lock:
-                return ping
+                return (ping, "", probe_ms, True)
             info = exit_info_through_socks(port)
             country = str(info[1]).strip().upper() if info else ""
             if country != lock:
                 self._log(f"[auto] ssh probe exit={country or 'unknown'} "
                           f"!= lock {lock}")
                 return None
-            return (ping, country)
+            return (ping, country, probe_ms, True)
         except Exception:
             return None
         finally:

@@ -1338,7 +1338,12 @@ def add_subscriptions(store: PanelStore, text: str) -> tuple[int, int]:
         if not url:
             continue
         if _is_subscription_url(url):
-            urls.append(url)
+            # Bare BPB panel URL (wizard): derive subscription endpoints.
+            if "/sub/" in url:
+                urls.append(url)
+            else:
+                urls.append(url.rstrip("/") + "/sub/normal")
+                urls.append(url.rstrip("/") + "/sub/warp")
             added += 1
         else:
             invalid += 1
@@ -2115,10 +2120,16 @@ class PanelCoordinator(SocksEngineCoordinator):
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     return None
-                if verify_through_socks(self.socks_port, timeout=4.0):
-                    ping = int((time.monotonic() - started) * 1000)
+                remaining = deadline - time.monotonic()
+                ping_started = time.perf_counter()
+                if verify_through_socks(
+                        self.socks_port, timeout=min(4.0, remaining)):
+                    # Real timed HTTPS ping; probe_ms is total duration.
+                    ping = max(1, int(
+                        (time.perf_counter() - ping_started) * 1000))
+                    probe_ms = int((time.monotonic() - started) * 1000)
                     if not lock:
-                        return ping
+                        return (ping, "", probe_ms, True)
                     info = exit_info_through_socks(self.socks_port)
                     country = str(info[1]).strip().upper() if info else ""
                     if country != lock:
@@ -2126,7 +2137,7 @@ class PanelCoordinator(SocksEngineCoordinator):
                             f"[auto] panel config \"{config.name}\" exit="
                             f"{country or 'unknown'} != lock {lock}")
                         return None
-                    return (ping, country)
+                    return (ping, country, probe_ms, True)
                 time.sleep(0.5)
             return None
         except Exception:  # noqa: BLE001 - probe failure is a race result

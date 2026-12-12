@@ -279,8 +279,25 @@ def _early_stop(started: float, want: int = 3, early_after: float = 1.5):
 def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iterable = (),
                    *, sample: int = 150, workers: int = 50, budget: float = 5.0, top: int = 3,
                    cancel: threading.Event | None = None, log: Callable[[str], None] | None = None,
-                   probe: Callable = probe_ip, rng: random.Random | None = None) -> list:
-    """Return up to `top` ProbeResults (source 'cache' or 'scan'). Never raises."""
+                   probe: Callable = probe_ip, rng: random.Random | None = None,
+                   progress: Callable[[int, int], None] | None = None) -> list:
+    """Return up to `top` ProbeResults (source 'cache' or 'scan'). Never raises.
+
+    ``progress(tried, ok)`` fires as real probe results land, so a
+    parallel scan can show live counts instead of only a final note.
+    """
+    counts = {"tried": 0, "ok": 0}
+
+    def _on_result(result) -> None:
+        counts["tried"] += 1
+        if getattr(result, "ok", False):
+            counts["ok"] += 1
+        if progress is not None:
+            try:
+                progress(counts["tried"], counts["ok"])
+            except Exception:
+                pass
+
     log = log or (lambda _m: None)
     try:
         started = time.monotonic()
@@ -289,6 +306,7 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
         if cached:
             res = scan(cached, fake_sni, workers=len(cached), deadline=min(2.5, budget),
                        cancel=cancel, source="cache", probe=probe,
+                       on_result=_on_result,
                        stop_when=_early_stop(started, top, 1.0))
             for r in res:
                 cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False)
@@ -304,7 +322,8 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
             sample, rng, exclude=[*cached, *seed_ips])))
         pool = [ip for ip in pool if not cache.is_cooled(carrier, ip, now)]
         res = scan(pool, fake_sni, workers=workers, deadline=remaining, cancel=cancel,
-                   source="scan", probe=probe, stop_when=_early_stop(time.monotonic(), top, 1.5))
+                   source="scan", probe=probe, on_result=_on_result,
+                   stop_when=_early_stop(time.monotonic(), top, 1.5))
         for r in res:
             if r.ok or r.ip in seed_ips or r.ip in cached:
                 cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False)

@@ -47,7 +47,9 @@ _ENGINES = "|".join(auto_mode.ENGINE_ORDER)
 # Phase rows: key -> (fa, en). Created only when a real log line hits.
 _PHASES = {
     "key": ("کلید و گواهی وارپ", "WARP key & certificate"),
-    "scan": ("اسکن آی‌پی تمیز MASQUE", "MASQUE clean-IP scan"),
+    "scan": ("اسکن موازی آی‌پی تمیز/کانفیگ",
+             "Parallel clean-IP/config scan"),
+    "operator": ("اپراتور", "Operator"),
     "clean_ip": ("آی‌پی تمیز پذیرفته شد", "Clean IP accepted"),
     "masque": ("نشست MASQUE", "MASQUE session"),
     "psiphon": ("سایفون", "Psiphon"),
@@ -78,6 +80,28 @@ class Step:
 
     def detail(self, language: str = "fa") -> str:
         return self.detail_en if language == "en" else self.detail_fa
+
+
+def _scan_detail(detail: str) -> tuple[str, str]:
+    """FA/EN live scan counts from a ``tried=N ok=M carrier=X
+    configs=C`` detail (real counts only, copied from the scan)."""
+    tried = re.search(r"tried=(\d+)", detail or "")
+    ok = re.search(r"ok=(\d+)", detail or "")
+    carrier = re.search(r"carrier=(\S+)", detail or "")
+    configs = re.search(r"configs=(\d+)", detail or "")
+    if not tried:
+        text = str(detail or "")
+        return text, text
+    fa = f"{tried.group(1)} آدرس بررسی شد · {ok.group(1) if ok else 0} سالم"
+    en = (f"{tried.group(1)} addresses probed · "
+          f"{ok.group(1) if ok else 0} verified")
+    if configs:
+        fa += f" · {configs.group(1)} کانفیگ"
+        en += f" · {configs.group(1)} configs"
+    if carrier:
+        fa += f" · {carrier.group(1)}"
+        en += f" · {carrier.group(1)}"
+    return fa, en
 
 
 @dataclass
@@ -160,11 +184,25 @@ class ConnectStepsModel:
     # -- Auto race steps (typed on_step events) ---------------------------
     def apply_auto_step(self, engine: str, state: str,
                         ping_ms: int | None = None,
-                        exit_country: str = "") -> bool:
-        if engine not in auto_mode.ENGINE_ORDER:
-            return False
+                        exit_country: str = "",
+                        detail: str = "") -> bool:
         if not self.active:
             self.begin()
+        if engine == "scan":
+            # Only rendered when a scan actually launched/reported.
+            fa, en = _scan_detail(detail)
+            if state == "scan_done":
+                return self._set("scan", "done", fa, en)
+            if state == "scan_failed":
+                return self._set(
+                    "scan", "failed",
+                    f"اسکن موازی ناموفق بود: {detail}",
+                    f"parallel scan failed: {detail}")
+            return self._set("scan", "running", fa, en)
+        if engine == "operator":
+            return self._set("operator", "done", detail, detail)
+        if engine not in auto_mode.ENGINE_ORDER:
+            return False
         key = f"engine:{engine}"
         if state == "pending":
             return self._set(key, "queued",
@@ -274,6 +312,40 @@ class ConnectStepsModel:
     def _apply_auto_log(self, text: str) -> bool:
         if not self.active:
             self.begin()
+        if text.startswith("[auto] clean scan started"):
+            return self._set("scan", "running",
+                             "اسکن موازی شروع شد…",
+                             "parallel scan started…")
+        m = re.match(r"\[auto\] clean scan running: (.+)$", text)
+        if m:
+            fa, en = _scan_detail(m.group(1))
+            return self._set("scan", "running", fa, en)
+        m = re.match(r"\[auto\] parallel clean scan: (.+)$", text)
+        if m:
+            fa, en = _scan_detail(m.group(1))
+            return self._set("scan", "done", fa, en)
+        m = re.match(r"\[auto\] parallel clean scan failed: (.+)$", text)
+        if m:
+            return self._set("scan", "failed",
+                             f"اسکن موازی ناموفق بود: {m.group(1)}",
+                             f"parallel scan failed: {m.group(1)}")
+        m = re.match(r"\[auto\] clean scan verified feed: ip=(\S+)", text)
+        if m:
+            return self._set("clean_ip", "done", m.group(1), m.group(1))
+        m = re.match(r"\[auto\] (tor) warm probe (reused|kept)", text)
+        if m:
+            row = self._row("engine:tor")
+            state = "winner" if row.state == "winner" else "running"
+            return self._set(
+                "engine:tor", state,
+                "تور گرمِ سنجش قبلی؛ بدون راه‌اندازی دوباره…",
+                "warm Tor probe reused; no restart…")
+        m = re.search(r"DNS failed; edge (\S+) blacklisted", text)
+        if m:
+            return self._set(
+                "engine:direct", "failed",
+                f"DNS جواب نداد؛ لبهٔ {m.group(1)} در فهرست سیاه رفت",
+                f"DNS failed; edge {m.group(1)} blacklisted")
         m = re.match(r"\[auto\] race order=([\w>]+) lock=(\w+)", text)
         if m:
             changed = False
@@ -315,11 +387,13 @@ class ConnectStepsModel:
             return self._set(f"engine:{m.group(1)}", "done",
                              f"{m.group(2)}ms · به‌اندازهٔ کافی سریع بود",
                              f"{m.group(2)}ms · fast enough, race stopped")
-        m = re.match(rf"\[auto\] fast reconnect via ({_ENGINES})"
-                     r"(?: exit=(\w+))?", text)
+        m = re.match(rf"\[auto\] fast reconnect via ({_ENGINES})\b(.*)$",
+                     text)
         if m:
-            return self.apply_auto_step(m.group(1), "memory",
-                                        exit_country=m.group(2) or "")
+            country = re.search(r"country=(\w{2})", m.group(2))
+            return self.apply_auto_step(
+                m.group(1), "memory",
+                exit_country=country.group(1) if country else "")
         m = re.match(rf"\[auto\] fast reconnect ({_ENGINES}) failed", text)
         if m:
             return self.apply_auto_step(m.group(1), "memory_failed")
@@ -362,6 +436,12 @@ class ConnectStepsModel:
         return False
 
     def _apply_engine_log(self, text: str) -> bool:
+        m = re.search(r"DNS failed; edge (\S+) blacklisted", text)
+        if m:
+            return self._set(
+                "direct", "failed",
+                f"DNS جواب نداد؛ لبهٔ {m.group(1)} در فهرست سیاه رفت",
+                f"DNS failed; edge {m.group(1)} blacklisted")
         # --- WARP key / certificate ---
         if re.match(r"(Key fetch|Key:? |Cert:? |Clean-IP scan for the key|New certificate|New MASQUE certificate)", text):
             if re.match(r"(Key fetch done|Cert: MASQUE certificate saved|"
@@ -688,9 +768,9 @@ if _HAS_QT:
             self._sync_visibility()
 
         def apply_auto_step(self, engine, state, ping_ms=None,
-                            exit_country="") -> None:
+                            exit_country="", detail="") -> None:
             if self.model.apply_auto_step(engine, state, ping_ms,
-                                          exit_country):
+                                          exit_country, detail):
                 self._rebuild()
             self._sync_visibility()
 
