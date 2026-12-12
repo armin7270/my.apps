@@ -33,6 +33,10 @@ PROBE_URLS = (
 class ProbeResult:
     ok: bool
     detail: str
+    # Structured failure kind for fast-fail/blacklist decisions;
+    # None = not measured / not applicable.
+    dns_ok: bool | None = None
+    https_ok: bool | None = None
 
 
 def recv_exact(sock: socket.socket, count: int) -> bytes:
@@ -272,10 +276,13 @@ def verify_dns(socks_port: int, server: str, timeout: float = 4) -> ProbeResult:
             raise OSError("DNS transaction mismatch")
         elapsed = int((time.monotonic() - started) * 1000)
         rcode = flags & 15
-        return ProbeResult(bool(flags & 0x8000 and rcode == 0 and answers),
-                           f"DNS rcode={rcode} answers={answers} elapsed_ms={elapsed}")
+        ok = bool(flags & 0x8000 and rcode == 0 and answers)
+        return ProbeResult(
+            ok,
+            f"DNS rcode={rcode} answers={answers} elapsed_ms={elapsed}",
+            dns_ok=ok)
     except (OSError, ValueError) as error:
-        return ProbeResult(False, f"DNS={error}")
+        return ProbeResult(False, f"DNS={error}", dns_ok=False)
 
 
 def verify_https(url: str, socks_port: int, timeout: float = 4, *,
@@ -292,25 +299,67 @@ def verify_https(url: str, socks_port: int, timeout: float = 4, *,
         with connection.getresponse() as response:
             payload = response.read1(256) if 200 <= response.status <= 299 else b""
             elapsed = int((time.monotonic() - started) * 1000)
-            return ProbeResult(bool(payload), f"{target.hostname}={response.status}/{len(payload)}B/{elapsed}ms")
+            return ProbeResult(
+                bool(payload),
+                f"{target.hostname}={response.status}/{len(payload)}B/{elapsed}ms",
+                https_ok=bool(payload))
     except (OSError, http.client.HTTPException) as error:
         detail = str(error).partition("\n")[0][:120] or type(error).__name__
-        return ProbeResult(False, f"{target.hostname}={detail}")
+        return ProbeResult(False, f"{target.hostname}={detail}",
+                           https_ok=False)
     finally:
         connection.close()
 
 
 def verify_payload(socks_port: int, dns_server: str, cancel: threading.Event) -> ProbeResult:
+    """DNS + real HTTPS through the route, fast-failing.
+
+    DNS failure fails the payload regardless of HTTPS, so return the
+    moment DNS fails instead of waiting out every HTTPS timeout
+    (Android Direct speed fix); symmetrically, DNS ok + first HTTPS
+    ok returns at once. Real-traffic verification is unchanged: ok
+    still requires DNS *and* a real HTTPS response.
+    """
     ensure_active(cancel)
     context = ssl.create_default_context()
-    with ThreadPoolExecutor(max_workers=1 + len(PROBE_URLS)) as pool:
+    pool = ThreadPoolExecutor(max_workers=1 + len(PROBE_URLS))
+    try:
         dns_probe = pool.submit(verify_dns, socks_port, dns_server)
-        https_probes = [pool.submit(verify_https, url, socks_port, context=context) for url in PROBE_URLS]
-        dns_result = dns_probe.result()
-        https_results = [probe.result() for probe in https_probes]
-    ensure_active(cancel)
-    return ProbeResult(dns_result.ok and any(result.ok for result in https_results),
-                       dns_result.detail + "; " + " ".join(result.detail for result in https_results))
+        https_probes = [pool.submit(verify_https, url, socks_port, context=context)
+                        for url in PROBE_URLS]
+        dns_result = None
+        https_results: list[ProbeResult] = []
+        for future in as_completed([dns_probe, *https_probes]):
+            result = future.result()
+            if future is dns_probe:
+                dns_result = result
+                if not result.ok:
+                    detail = result.detail + "; DNS fast-fail"
+                    if https_results:
+                        detail += "; " + " ".join(
+                            r.detail for r in https_results)
+                    return ProbeResult(
+                        False, detail, dns_ok=False,
+                        https_ok=(True if any(r.ok for r in https_results)
+                                  else None))
+            else:
+                https_results.append(result)
+            if dns_result is not None and dns_result.ok and any(
+                    r.ok for r in https_results):
+                return ProbeResult(
+                    True,
+                    dns_result.detail + "; " + " ".join(
+                        r.detail for r in https_results),
+                    dns_ok=True, https_ok=True)
+        ensure_active(cancel)
+        https_ok = any(r.ok for r in https_results)
+        return ProbeResult(
+            bool(dns_result and dns_result.ok and https_ok),
+            (dns_result.detail if dns_result else "DNS=unknown")
+            + "; " + " ".join(r.detail for r in https_results),
+            dns_ok=bool(dns_result and dns_result.ok), https_ok=https_ok)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def trace(socks_port: int, timeout: float = 5) -> dict[str, str]:

@@ -91,6 +91,7 @@ class _PayloadFailure(RuntimeError):
     def __init__(self, result: ProbeResult, carrier: str | None) -> None:
         super().__init__(result.detail)
         self.carrier = carrier
+        self.dns_failed = result.dns_ok is False
 
 
 def _network_key() -> str:
@@ -125,7 +126,9 @@ class DirectCoordinator:
 
         self._aether_binary = find_aether_binary()
         if self._aether_binary is not None:
-            self._carrier = AetherCarrier(self._pow_directory, log)
+            self._carrier = AetherCarrier(
+                self._pow_directory, log, store=self.store,
+                network=_network_key)
         else:
             self._carrier = DirectCarrier(self.store, identity_path(pow_directory), _network_key, log)
 
@@ -373,6 +376,19 @@ class DirectCoordinator:
                     route = self._start_route(attempt, settings, options, directory, socks_port,
                                               http_port, paused, allow_tunnel, skip)
                 except _PayloadFailure as error:
+                    if error.dns_failed and error.carrier:
+                        # DNS-dead edge: blacklist it (6 h, this
+                        # network) so neither the retry nor the next
+                        # connect reuses it.
+                        try:
+                            if self.store.blacklist_edge(
+                                    _network_key(), error.carrier,
+                                    reason="dns"):
+                                self._log(
+                                    f"Direct DNS failed; edge "
+                                    f"{error.carrier} blacklisted")
+                        except Exception:
+                            pass
                     if not error.carrier or skip:
                         what = " on the alternate route" if skip else ""
                         raise OutputError(f"Direct DNS or HTTPS check failed{what}: {error}") from error
@@ -464,6 +480,7 @@ class DirectCoordinator:
 
         self._publish(phase="checking", progress=75, detail="Checking DNS and HTTPS payload")
         rounds = 8 if region else 3 if settings.adaptive_client_hello else 2
+        dns_failures = 0
         for index in range(rounds):
             result = verify_payload(probe_port, options.dns_server, self._stop)
             if result.ok and http:
@@ -475,6 +492,17 @@ class DirectCoordinator:
             if result.ok:
                 break
             self._log(f"Direct startup check {index + 1}/{rounds} failed: {result.detail}")
+            if result.dns_ok is False:
+                # DNS failure fast-fail: repeating the same payload
+                # rounds on a DNS-dead edge only burns the Auto
+                # budget. One confirmation round under a country
+                # lock (Psiphon warmup), then fail to the alternate
+                # carrier / blacklist path.
+                dns_failures += 1
+                if dns_failures >= (2 if region else 1):
+                    self._log("Direct DNS failed (fast-fail); "
+                              "not repeating payload rounds")
+                    break
             if index + 1 < rounds:
                 self._stop.wait(1 if region else 0.3)
         ensure_active(self._stop)

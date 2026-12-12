@@ -303,6 +303,28 @@ class HttpRelay:
 # Coordinator base
 # --------------------------------------------------------------------------
 
+# Warm probe slot: a verified SOCKS-only probe core kept alive briefly
+# so the winner connect adopts it instead of restarting (Tor bootstrap
+# is the expensive one). Keyed by engine; an entry is only adopted for
+# the same lock + launch fingerprint (Tor: same winning bridges), is
+# re-verified with real traffic before Connected, and expires on a
+# timer when another engine wins. Never touches the system proxy.
+_WARM_PROBES: dict = {}
+_WARM_LOCK = threading.Lock()
+
+
+def _expire_warm(engine_id: str, proc) -> None:
+    with _WARM_LOCK:
+        entry = _WARM_PROBES.get(engine_id)
+        if entry is None or entry.get("proc") is not proc:
+            return
+        _WARM_PROBES.pop(engine_id, None)
+    try:
+        proc.stop()
+    except Exception:
+        pass
+
+
 class SocksEngineCoordinator:
     """Base: launch core -> wait for SOCKS -> verify real traffic -> apply
     the Windows proxy -> (on stop) restore the proxy and kill the core."""
@@ -310,6 +332,9 @@ class SocksEngineCoordinator:
     engine_id = "extra"
     socks_port = 21808
     http_port = 21809
+    #: Tor only: keep a verified probe warm for winner adoption.
+    warm_probe_reuse = False
+    warm_ttl_s = 90.0
 
     def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
         self._log = on_log or (lambda _text: None)
@@ -330,83 +355,182 @@ class SocksEngineCoordinator:
     def _verify_timeout(self) -> float:
         return 30.0
 
+    def _warm_fingerprint(self) -> str:
+        """Identity of the launch config a warm probe was started with
+        (Tor overrides with its bridge list hash)."""
+        return self.engine_id
+
+    # -- warm probe reuse (Tor) -------------------------------------------
+    def _take_warm(self, lock: str):
+        """Pop the warm probe core if it matches lock+fingerprint and is
+        still running; a stale/mismatched core is stopped, never adopted."""
+        if not self.warm_probe_reuse:
+            return None
+        with _WARM_LOCK:
+            entry = _WARM_PROBES.pop(self.engine_id, None)
+        if entry is None:
+            return None
+        timer = entry.get("timer")
+        if timer is not None:
+            timer.cancel()
+        proc = entry.get("proc")
+        if (entry.get("lock") != lock
+                or entry.get("fingerprint") != self._warm_fingerprint()
+                or proc is None or proc.poll() is not None
+                or time.monotonic() > float(entry.get("expires", 0))):
+            if proc is not None:
+                try:
+                    proc.stop()
+                except Exception:
+                    pass
+            return None
+        return proc
+
+    def _store_warm(self, proc, lock: str) -> None:
+        timer = threading.Timer(
+            self.warm_ttl_s, _expire_warm, args=(self.engine_id, proc))
+        timer.daemon = True
+        with _WARM_LOCK:
+            old = _WARM_PROBES.pop(self.engine_id, None)
+            _WARM_PROBES[self.engine_id] = {
+                "proc": proc, "lock": lock,
+                "fingerprint": self._warm_fingerprint(),
+                "expires": time.monotonic() + self.warm_ttl_s,
+                "timer": timer}
+        if old is not None:
+            if old.get("timer") is not None:
+                old["timer"].cancel()
+            old_proc = old.get("proc")
+            if old_proc is not None and old_proc is not proc:
+                try:
+                    old_proc.stop()
+                except Exception:
+                    pass
+        timer.start()
+
+    def _discard_warm(self) -> None:
+        with _WARM_LOCK:
+            entry = _WARM_PROBES.pop(self.engine_id, None)
+        if entry is None:
+            return
+        if entry.get("timer") is not None:
+            entry["timer"].cancel()
+        proc = entry.get("proc")
+        if proc is not None and proc is not self._proc:
+            try:
+                proc.stop()
+            except Exception:
+                pass
+
     # -- lifecycle ---------------------------------------------------------
     def start(self, status: StatusFn, lock_country: str = "") -> None:
         with self._lock:
             if self.connected:
                 return
             self._session_lock = str(lock_country or "").strip().upper()
-            status("starting", "در حال شروع موتور…", "Starting engine…")
-            proc = self._launch(status)
-            self._proc = proc
-            try:
-                if not wait_for_socks(self.socks_port, proc, timeout=25.0):
-                    raise EngineError(
-                        f"Core did not open its SOCKS port ({self.socks_port}).\n{proc.tail()}"
-                    )
-                status("verifying", "در حال بررسی ترافیک واقعی…", "Verifying real traffic…")
-                deadline = time.monotonic() + self._verify_timeout()
-                verified = False
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        break
-                    if verify_through_socks(self.socks_port):
-                        verified = True
-                        break
-                    time.sleep(1.0)
-                if not verified:
-                    raise EngineError(
-                        "The core started but no real traffic passed through the tunnel.\n"
-                        + proc.tail()
-                    )
-                if self._session_lock:
-                    # Country lock: verify the real exit before the
-                    # system proxy is touched — never publish Connected
-                    # (or route traffic) through the wrong country.
-                    info = exit_info_through_socks(self.socks_port)
-                    country = str(info[1]).strip().upper() if info else ""
-                    if country != self._session_lock:
-                        raise EngineError(
-                            f"خروجی واقعی {country or 'نامشخص'} است، نه "
-                            f"{self._session_lock}؛ اتصال برقرار نشد. / "
-                            f"Verified exit is {country or 'unknown'}, not "
-                            f"{self._session_lock}; not connected.")
-                self._relay = HttpRelay(self.http_port, self.socks_port)
-                self._relay.start()
-                self._proxy.enable(socks_port=self.socks_port, http_port=self.http_port)
-                self.connected = True
-                status("connected", "متصل شد", "Connected")
+            # Adopt a verified warm probe (Tor) instead of restarting
+            # its bootstrap; real traffic + lock exit are re-verified
+            # below before Connected, and a warm core that no longer
+            # verifies falls back to one fresh launch.
+            warm = self._take_warm(self._session_lock)
+            for attempt in range(2):
+                if warm is not None and attempt == 0:
+                    status("starting",
+                           "استفاده از تور گرمِ سنجش قبلی…",
+                           "Reusing warm Tor probe…")
+                    self._log(f"[auto] {self.engine_id} warm probe "
+                              f"reused; no restart")
+                    proc = warm
+                else:
+                    if attempt:
+                        warm = None
+                    status("starting", "در حال شروع موتور…",
+                           "Starting engine…")
+                    proc = self._launch(status)
+                self._proc = proc
+                try:
+                    self._start_verified(status, proc)
+                    return
+                except Exception:
+                    self._teardown()
+                    if warm is None or attempt:
+                        raise
+                    self._log(f"[auto] {self.engine_id} warm probe no "
+                              f"longer verifies; launching fresh")
 
-                def _report_exit() -> None:
-                    info = exit_info_through_socks(self.socks_port)
-                    if info:
-                        ip, cc = info
-                        suffix = f" ({cc})" if cc else ""
-                        status("connected",
-                               f"متصل شد · خروجی واقعی: {ip}{suffix}",
-                               f"Connected · verified exit: {ip}{suffix}")
+    def _start_verified(self, status: StatusFn, proc) -> None:
+        """Wait for SOCKS, verify real traffic (+ lock exit), then proxy.
+        Raises on any failure; the caller tears down / retries fresh."""
+        if not wait_for_socks(self.socks_port, proc, timeout=25.0):
+            raise EngineError(
+                f"Core did not open its SOCKS port ({self.socks_port}).\n{proc.tail()}"
+            )
+        status("verifying", "در حال بررسی ترافیک واقعی…",
+               "Verifying real traffic…")
+        deadline = time.monotonic() + self._verify_timeout()
+        verified = False
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            if verify_through_socks(self.socks_port):
+                verified = True
+                break
+            time.sleep(1.0)
+        if not verified:
+            raise EngineError(
+                "The core started but no real traffic passed through the tunnel.\n"
+                + proc.tail()
+            )
+        if self._session_lock:
+            # Country lock: verify the real exit before the system
+            # proxy is touched — never publish Connected (or route
+            # traffic) through the wrong country.
+            info = exit_info_through_socks(self.socks_port)
+            country = str(info[1]).strip().upper() if info else ""
+            if country != self._session_lock:
+                raise EngineError(
+                    f"خروجی واقعی {country or 'نامشخص'} است، نه "
+                    f"{self._session_lock}؛ اتصال برقرار نشد. / "
+                    f"Verified exit is {country or 'unknown'}, not "
+                    f"{self._session_lock}; not connected.")
+        self._relay = HttpRelay(self.http_port, self.socks_port)
+        self._relay.start()
+        self._proxy.enable(socks_port=self.socks_port,
+                           http_port=self.http_port)
+        self.connected = True
+        status("connected", "متصل شد", "Connected")
 
-                threading.Thread(target=_report_exit, daemon=True).start()
-            except Exception:
-                self._teardown()
-                raise
+        def _report_exit() -> None:
+            info = exit_info_through_socks(self.socks_port)
+            if info:
+                ip, cc = info
+                suffix = f" ({cc})" if cc else ""
+                status("connected",
+                       f"متصل شد · خروجی واقعی: {ip}{suffix}",
+                       f"Connected · verified exit: {ip}{suffix}")
+
+        threading.Thread(target=_report_exit, daemon=True).start()
 
     def stop(self, status: StatusFn | None = None) -> None:
         with self._lock:
+            self._discard_warm()
             self._teardown()
             self.connected = False
             if status is not None:
                 status("disconnected", "قطع شد", "Disconnected")
 
     def probe(self, timeout: float = 25.0, lock_country: str = ""):
-        """Auto-race probe: launch core SOCKS-only, real ping, teardown.
+        """Auto-race probe: SOCKS-only, real ping, teardown (or warm).
 
         Never touches the system proxy, never publishes Connected;
         skipped (None) while a session is live. Geph/Tor inherit this;
         Panel/SSH carry their own equivalents. Under a country lock the
         launch is constrained (subclass hook) and the real exit country
-        must verify through the probe SOCKS — returns (ping_ms, country),
-        plain ping_ms when unlocked, None on any failure/mismatch.
+        must verify through the probe SOCKS. Returns
+        (ping_ms, exit_country, probe_ms, verified=True) where ping_ms
+        is one timed real HTTPS request (NOT bootstrap duration, which
+        is probe_ms), or None on any failure/mismatch. Tor keeps a
+        verified probe warm for winner adoption (same bridges + lock).
         """
         if self.connected:
             self._log(f"[auto] {self.engine_id} probe skipped: session already active")
@@ -414,27 +538,45 @@ class SocksEngineCoordinator:
         lock = str(lock_country or "").strip().upper()
         self._session_lock = lock
         proc = None
+        keep_warm = False
         started = time.monotonic()
+        deadline = started + max(1.0, float(timeout))
         try:
-            proc = self._launch(lambda *_a: None)
-            deadline = started + max(1.0, float(timeout))
+            warm = self._take_warm(lock)
+            if warm is not None:
+                proc = warm
+                self._log(f"[auto] {self.engine_id} warm probe reused; "
+                          f"no restart")
+            else:
+                proc = self._launch(lambda *_a: None)
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     self._log(f"[auto] {self.engine_id} probe failed: core exited "
                               f"code={proc.poll()} (binary/config/secret?)")
                     return None
-                if verify_through_socks(self.socks_port, timeout=4.0):
-                    ping = int((time.monotonic() - started) * 1000)
-                    if not lock:
-                        return ping
-                    info = exit_info_through_socks(self.socks_port)
-                    country = str(info[1]).strip().upper() if info else ""
-                    if country != lock:
+                remaining = deadline - time.monotonic()
+                ping_started = time.perf_counter()
+                if verify_through_socks(
+                        self.socks_port, timeout=min(4.0, remaining)):
+                    ping = max(1, int(
+                        (time.perf_counter() - ping_started) * 1000))
+                    country = ""
+                    if lock:
+                        info = exit_info_through_socks(self.socks_port)
+                        country = str(info[1]).strip().upper() if info else ""
+                        if country != lock:
+                            self._log(
+                                f"[auto] {self.engine_id} probe exit="
+                                f"{country or 'unknown'} != lock {lock}")
+                            return None
+                    probe_ms = int((time.monotonic() - started) * 1000)
+                    if self.warm_probe_reuse:
+                        self._store_warm(proc, lock)
+                        keep_warm = True
                         self._log(
-                            f"[auto] {self.engine_id} probe exit="
-                            f"{country or 'unknown'} != lock {lock}")
-                        return None
-                    return (ping, country)
+                            f"[auto] {self.engine_id} warm probe kept "
+                            f"for winner connect (ping={ping}ms)")
+                    return (ping, country, probe_ms, True)
                 time.sleep(0.5)
             self._log(f"[auto] {self.engine_id} probe failed: no verified traffic "
                       f"within {timeout:.0f}s (lock={lock or 'any'})")
@@ -444,7 +586,7 @@ class SocksEngineCoordinator:
                       f"{type(exc).__name__}: {exc}")
             return None
         finally:
-            if proc is not None:
+            if proc is not None and not keep_warm:
                 try:
                     proc.stop()
                 except Exception:

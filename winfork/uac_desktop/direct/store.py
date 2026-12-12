@@ -208,7 +208,9 @@ class DirectStore:
             if not 0 <= now - verified <= 86400 or not isinstance(raw_peer, str) or not isinstance(options, dict):
                 continue
             peer = ipv4_h2_peer(raw_peer)
-            if peer and peer.partition(":")[0] != excluded_ip:
+            if peer and peer.partition(":")[0] != excluded_ip \
+                    and peer.partition(":")[0] not in \
+                    self.blacklisted_edges(network):
                 return VerifiedProfile(source, peer, {key: options[key] for key in H2_OPTIONS if key in options}, network, verified)
         return None
 
@@ -219,6 +221,65 @@ class DirectStore:
                 "network": network, "peer": peer, "verified_at": time.time(),
                 "options": {key: config[key] for key in H2_OPTIONS if key in config},
             })
+
+    # -- bad-edge blacklist (DNS-failed carrier peers) --------------------
+    BAD_EDGE_TTL_SECONDS = 6 * 60 * 60
+
+    def _bad_edges_path(self) -> Path:
+        # Shared between the manual Direct store (direct/) and the Auto
+        # probe store (direct-probe/): a DNS-dead edge found by either
+        # must be skipped by both.
+        if self.directory.name.startswith("direct"):
+            return self.directory.parent / "direct-bad-edges.json"
+        return self.directory / "bad-edges.json"
+
+    def blacklisted_edges(self, network: str,
+                          now: float | None = None) -> tuple[str, ...]:
+        """Fresh blacklisted carrier IPs for this network ('' network
+        matches entries recorded without one). Expired entries drop."""
+        now = time.time() if now is None else float(now)
+        raw = read_json(self._bad_edges_path()).get("edges")
+        if not isinstance(raw, list):
+            return ()
+        out = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            peer = ipv4_h2_peer(str(entry.get("peer") or ""))
+            at = entry.get("at")
+            if not peer or not isinstance(at, (int, float)):
+                continue
+            if not 0 <= now - float(at) <= self.BAD_EDGE_TTL_SECONDS:
+                continue
+            entry_network = str(entry.get("network") or "")
+            if network and entry_network and entry_network != network:
+                continue
+            ip = peer.partition(":")[0]
+            if ip not in out:
+                out.append(ip)
+        return tuple(out)
+
+    def blacklist_edge(self, network: str, peer: str, reason: str = "",
+                       now: float | None = None) -> bool:
+        """Blacklist one carrier edge IP for 6 h on this network.
+        Returns True when a valid edge was recorded."""
+        normalized = ipv4_h2_peer(str(peer or ""))
+        if not normalized:
+            return False
+        now = time.time() if now is None else float(now)
+        path = self._bad_edges_path()
+        raw = read_json(path).get("edges")
+        edges = [e for e in raw if isinstance(e, dict)] \
+            if isinstance(raw, list) else []
+        edges = [e for e in edges
+                 if not (ipv4_h2_peer(str(e.get("peer") or "")) == normalized
+                         and str(e.get("network") or "") == str(network or ""))
+                 and isinstance(e.get("at"), (int, float))
+                 and 0 <= now - float(e["at"]) <= self.BAD_EDGE_TTL_SECONDS]
+        edges.append({"peer": normalized, "network": str(network or ""),
+                      "at": now, "reason": str(reason or "")[:80]})
+        write_json(path, {"edges": edges[-32:]})
+        return True
 
     def compatibility_hint(self, network: str) -> str | None:
         value = read_json(self.directory / "compatibility.json")

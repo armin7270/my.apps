@@ -4,13 +4,13 @@
 ;
 ; Build (from the fork root):
 ;   ISCC.exe /DDistDir="C:\path\to\dist\TipsTopNetwork" installer\TipsTopNetworkFork.iss
-; Output: installer\Output\TipsTopNetwork-2.7.7-Setup.exe
+; Output: installer\Output\TipsTopNetwork-2.7.8-Setup.exe
 
 ; AppVersion is passed by CI from the single source of truth
 ; (uac_desktop/__init__.py __version__); the fallback only covers local
 ; manual ISCC runs.
 #ifndef AppVersion
-  #define AppVersion "2.7.7"
+  #define AppVersion "2.7.8"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\TipsTopNetwork"

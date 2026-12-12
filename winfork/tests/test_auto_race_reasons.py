@@ -104,7 +104,7 @@ def test_lock_order_pow_before_direct_and_800ms_early_exit(tmp_path, monkeypatch
         def probe(timeout, _lock=""):
             probed.append(engine)
             budgets[engine] = timeout
-            return (ping, "NL")
+            return (ping, "NL", ping, True)  # verified real HTTPS + exit
         return auto_mode.EngineProbe(engine=engine, probe=probe)
 
     probes = [_probe("panel", 10, configured=False),

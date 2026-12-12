@@ -91,6 +91,17 @@ class TorCoordinator(SocksEngineCoordinator):
     socks_port = 21808
     http_port = 21809
     control_port = 21908
+    # A verified Tor probe stays warm (same winning bridges + lock)
+    # so the winner connect adopts it instead of re-bootstrapping;
+    # the chassis re-verifies real traffic before Connected and the
+    # warm core expires if another engine wins.
+    warm_probe_reuse = True
+
+    def _warm_fingerprint(self) -> str:
+        import hashlib
+        bridges = self._bridges()
+        return hashlib.sha256(
+            "\n".join(bridges).encode("utf-8")).hexdigest()[:16]
 
     def __init__(self, on_log=None) -> None:
         super().__init__(on_log)

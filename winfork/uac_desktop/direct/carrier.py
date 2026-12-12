@@ -168,6 +168,12 @@ class DirectCarrier:
     def start(self, settings: DirectSettings, cancel: threading.Event,
               excluded_ip: str | None = None) -> NativeAttempt:
         ensure_active(cancel)
+        if excluded_ip is None:
+            # Skip a DNS-blacklisted bad edge without being told twice.
+            bad = self._store.blacklisted_edges(self._network())
+            if bad:
+                excluded_ip = bad[0]
+                self._log(f"Direct skipping blacklisted bad edge {excluded_ip}")
         source_id = check_binary(self._binary)
         self._log(f"Direct native source {source_id}")
         if excluded_ip is not None:
@@ -300,12 +306,22 @@ class AetherAttempt:
         self._process.stop()
 
 
+_GATEWAY_RE = re.compile(
+    r"(?:selected MASQUE gateway|using cached MASQUE gateway|"
+    r"Cached gateway|Selected) (\d{1,3}(?:\.\d{1,3}){3}):\d+")
+
+
 class AetherCarrier:
     """Starts the Aether session as Direct's carrier, transport by transport."""
 
-    def __init__(self, pow_directory: Path, log: Callable[[str], None]) -> None:
+    def __init__(self, pow_directory: Path, log: Callable[[str], None],
+                 store: DirectStore | None = None,
+                 network: Callable[[], str] | None = None) -> None:
         self._pow_directory = Path(pow_directory)
         self._log = log
+        self._store = store
+        self._network = network or (lambda: "")
+        self._gateway = ""
 
     def start(self, settings: DirectSettings, cancel: threading.Event,
               excluded_ip: str | None = None) -> AetherAttempt:
@@ -317,10 +333,21 @@ class AetherCarrier:
         from ..pow.store import PowStore
 
         ensure_active(cancel)
-        if excluded_ip:
-            # The Aether session manages its own candidate set; there is no
-            # single carrier IP to exclude (same as Android build #75).
-            self._log(f"Direct Aether: retrying with a fresh session (previous peer {excluded_ip} unusable)")
+        bad = ()
+        if self._store is not None:
+            try:
+                bad = self._store.blacklisted_edges(self._network())
+            except Exception:
+                bad = ()
+        skip = excluded_ip or (bad[0] if bad else None)
+        if skip:
+            # The core has no skip-IP knob on the CLI path, so purge
+            # the bad edge from the MASQUE gateway cache it would
+            # otherwise reuse, and start a fresh session.
+            self._log(f"Direct Aether: skipping blacklisted bad edge "
+                      f"{skip}; fresh session")
+            self._purge_gateway_cache({skip, *bad})
+            excluded_ip = skip
         snapshot = PowStore(self._pow_directory).snapshot()
         # Direct always negotiates with the auto recipe/ladder; a PoW recipe
         # pinned to MASQUE/H2 would reintroduce the dead H2 path.
@@ -368,7 +395,15 @@ class AetherCarrier:
         payload = json.loads(chain_outer_json(self._pow_directory, protocol, pow_settings,
                                               scan_mode=scan, mci=mci))
         payload["listen"] = f"127.0.0.1:{DIRECT_AETHER_PORT}"
-        process = AetherProcess(on_log=self._log)
+        self._gateway = ""
+
+        def _capture(text: str) -> None:
+            match = _GATEWAY_RE.search(str(text or ""))
+            if match:
+                self._gateway = match.group(1)
+            self._log(text)
+
+        process = AetherProcess(on_log=_capture)
         started_at = time.monotonic()
         try:
             process.start(json.dumps(payload))
@@ -378,11 +413,36 @@ class AetherCarrier:
             ensure_active(cancel)
             elapsed_ms = int((time.monotonic() - started_at) * 1000)
             self._log(f"Direct Aether ready: transport={label} elapsed_ms={elapsed_ms}")
-            return AetherAttempt(process, protocol, payload)
+            attempt = AetherAttempt(process, protocol, payload)
+            # Edge identity for DNS-failure blacklisting / memory.
+            attempt.selected_peer = self._gateway or None
+            attempt.network = self._network()
+            return attempt
         detail = process.exit_detail()
         process.stop()
         ensure_active(cancel)
         raise CarrierError(f"{label} carrier did not become ready within {budget_ms // 1000}s: {detail}")
+
+    def _purge_gateway_cache(self, bad_ips) -> None:
+        """Drop blacklisted gateways from the MASQUE endpoint cache so
+        the core cannot reuse a DNS-dead edge. Best-effort."""
+        try:
+            from ..pow.config import masque_cache_path
+            path = masque_cache_path(self._pow_directory)
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            gateways = raw.get("gateways") if isinstance(raw, dict) else None
+            if not isinstance(gateways, list):
+                return
+            kept = [g for g in gateways
+                    if not (isinstance(g, dict)
+                            and str(g.get("ip") or "") in bad_ips)]
+            if len(kept) != len(gateways):
+                raw["gateways"] = kept
+                path.write_text(json.dumps(raw), encoding="utf-8")
+                self._log("Direct Aether: purged blacklisted gateway "
+                          "from endpoint cache")
+        except Exception:
+            pass
 
     def remember_verified(self, attempt: AetherAttempt) -> None:
         # The Aether session keeps its own path memory (same as Android).
