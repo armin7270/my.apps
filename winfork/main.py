@@ -139,8 +139,21 @@ def main() -> int:
 
     from PySide6.QtGui import QFont, QFontDatabase, QIcon
     from PySide6.QtWidgets import QApplication
-    from uac_desktop.paths import ASSETS
-    from uac_desktop.ui import MainWindow, STYLE
+    from uac_desktop.paths import ASSETS, SETTINGS_FILE
+    from uac_desktop import theme as _theme
+    from uac_desktop.ui import MainWindow, combined_app_style
+    # Resolve the stored theme BEFORE any stylesheet or widget exists, so
+    # QSS tokens and custom painters (background, disc, rail) can never
+    # start in different modes (light panels over dark background).
+    _stored = {}
+    try:
+        import json as _json
+        _stored = _json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        _stored = {}
+    _pref = _stored.get("theme_mode") if isinstance(_stored, dict) else "dark"
+    _theme.set_theme_mode(_pref if _pref in ("dark", "light", "system") else "dark")
+    _language = _stored.get("language") if isinstance(_stored, dict) else "fa"
 
     app = QApplication(sys.argv)
     app.setApplicationName("TipsTopNetwork")
@@ -160,7 +173,7 @@ def main() -> int:
     icon = ASSETS / "icon.png"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(combined_app_style(_language if _language in ("fa", "en") else "fa"))
     window = MainWindow()
     app.aboutToQuit.connect(window.shutdown)
     window.show()
