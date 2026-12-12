@@ -409,6 +409,7 @@ class SocksEngineCoordinator:
         plain ping_ms when unlocked, None on any failure/mismatch.
         """
         if self.connected:
+            self._log(f"[auto] {self.engine_id} probe skipped: session already active")
             return None
         lock = str(lock_country or "").strip().upper()
         self._session_lock = lock
@@ -419,6 +420,8 @@ class SocksEngineCoordinator:
             deadline = started + max(1.0, float(timeout))
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
+                    self._log(f"[auto] {self.engine_id} probe failed: core exited "
+                              f"code={proc.poll()} (binary/config/secret?)")
                     return None
                 if verify_through_socks(self.socks_port, timeout=4.0):
                     ping = int((time.monotonic() - started) * 1000)
@@ -433,8 +436,12 @@ class SocksEngineCoordinator:
                         return None
                     return (ping, country)
                 time.sleep(0.5)
+            self._log(f"[auto] {self.engine_id} probe failed: no verified traffic "
+                      f"within {timeout:.0f}s (lock={lock or 'any'})")
             return None
-        except Exception:  # noqa: BLE001 - probe failure is a race result
+        except Exception as exc:  # noqa: BLE001 - probe failure is a race result
+            self._log(f"[auto] {self.engine_id} probe failed: "
+                      f"{type(exc).__name__}: {exc}")
             return None
         finally:
             if proc is not None:

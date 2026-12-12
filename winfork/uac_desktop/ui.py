@@ -6856,6 +6856,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     self.toggle_connection(automatic=True)
                 finally:
                     self._auto_race_connecting = False
+            elif action == "stability_reconnect":
+                # Watchdog: quality collapsed; seamless switch via a
+                # fresh Auto race (verified clean IP/config first).
+                self.bridge.log.emit(
+                    "[stability] reconnecting via Auto race")
+                if self._engine_busy():
+                    self._auto_race_connecting = True
+                    try:
+                        self.toggle_connection(automatic=True)
+                    finally:
+                        self._auto_race_connecting = False
+                QTimer.singleShot(1500, self._start_auto_race)
             elif action == "disconnect_main":
                 if self._engine_busy():
                     self._auto_race_connecting = True
@@ -7403,6 +7415,89 @@ class MainWindow(LogsPageMixin, QMainWindow):
             _time.sleep(0.5)
         raise RuntimeError(f"{engine} connect timed out")
 
+    def _auto_background_scan(self, operator):
+        """Parallel clean-IP scan during Auto connect (race thread).
+
+        Scoped by detected operator class; verified results land in the
+        per-operator clean-IP cache the Xray/Direct paths already read.
+        Returns a short note for the live scan step.
+        """
+        from . import clean_ip as _clean_ip
+        carrier = str((operator or {}).get("class") or "unknown")
+        fake = ""
+        try:
+            fake = self.storage.tuning.pattern_fake_sni or "chatgpt.com"
+        except Exception:
+            fake = "chatgpt.com"
+        results = _clean_ip.find_clean_ips(
+            self._clean_ip_cache(), carrier, fake,
+            budget=8.0, top=5,
+            log=lambda m: self.bridge.log.emit(m))
+        good = [r for r in results if getattr(r, "ok", False)]
+        note = (f"{len(good)} clean IP ({carrier})" if good
+                else f"no clean IP yet ({carrier})")
+        self.bridge.log.emit(f"[auto] parallel clean scan: {note}")
+        return note
+
+    def _start_stability_watchdog(self, engine):
+        """Periodic rescan + quality watchdog while connected (Armin).
+
+        Every 10 min: background clean-IP rescan for the operator.
+        Every 60 s: real ping through the live SOCKS port; two bad
+        checks in a row trigger a seamless Auto-race reconnect to a
+        verified clean IP/config instead of waiting for a drop.
+        Auto-reconnect stays governed by the existing auto_connect
+        setting (verified default off on Windows desktop; the race
+        itself always re-verifies real traffic).
+        """
+        import threading as _threading
+        import time as _time
+        token = object()
+        self._stability_token = token
+
+        def work():
+            from .auto_mode import socks_ping_ms, detect_operator, \
+                network_fingerprint
+            bad = 0
+            last_scan = _time.monotonic()
+            while getattr(self, "_stability_token", None) is token:
+                _time.sleep(60)
+                if getattr(self, "_stability_token", None) is not token:
+                    return
+                if getattr(self, "_closing", False):
+                    return
+                port = self._auto_socks_port(engine)
+                if not port or not self._engine_busy():
+                    return  # disconnected: watchdog ends
+                ping = socks_ping_ms(port, timeout=8.0)
+                if ping is None or ping > 1500:
+                    bad += 1
+                    self.bridge.log.emit(
+                        f"[stability] quality check bad ({bad}/2) "
+                        f"ping={ping}")
+                else:
+                    bad = 0
+                if _time.monotonic() - last_scan >= 600:
+                    last_scan = _time.monotonic()
+                    try:
+                        operator = detect_operator(network_fingerprint())
+                        self._auto_background_scan(operator)
+                    except Exception as exc:
+                        self.bridge.log.emit(
+                            f"[stability] rescan failed: {exc}")
+                if bad >= 2:
+                    self.bridge.log.emit(
+                        "[stability] switching to verified clean "
+                        "IP/config before drop")
+                    self._stability_token = None
+                    self.bridge.auto_gui_request.emit(
+                        {"action": "stability_reconnect",
+                         "engine": engine, "done": None})
+                    return
+
+        _threading.Thread(target=work, name="stability-watchdog",
+                          daemon=True).start()
+
     def _start_auto_race(self):
         import threading as _threading
         from .auto_mode import AutoRacer, get_store
@@ -7448,7 +7543,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             lock_country=store.locked_country,
             verify_exit=self._auto_verify_exit,
             memory_connect=self._auto_memory_connect,
-            success_info=self._auto_success_info)
+            success_info=self._auto_success_info,
+            background_scan=self._auto_background_scan)
         self._auto_racer = racer
 
         def work():
@@ -7471,6 +7567,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 self.bridge.activity.emit(
                     self.tr("حالت خودکار وصل شد.", "Auto mode connected."),
                     "success", False)
+                self._start_stability_watchdog(result.winner)
             except Exception as exc:
                 message = str(exc) or type(exc).__name__
                 self.bridge.log.emit(f"[auto] failed: {message}")

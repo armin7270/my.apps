@@ -22,6 +22,14 @@ def source_routes(url):
     if tail[:2] in (["refs", "heads"], ["refs", "tags"]):
         tail = tail[2:]
     yield "blob", f"https://github.com/{owner}/{repo}/blob/" + "/".join(tail)
+    # CDN mirrors (Armin log 2026-12-12: GitHub/jsDelivr/API all failed
+    # on one operator): statically + jsDelivr testingcf serve the same
+    # repo file when github.com is filtered.
+    if len(tail) >= 2:
+        ref, path = tail[0], "/".join(tail[1:])
+        yield "text", f"https://cdn.statically.io/gh/{owner}/{repo}/{ref}/{path}"
+        yield "text", f"https://testingcf.jsdelivr.net/gh/{owner}/{repo}@{ref}/{path}"
+        yield "text", f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{ref}/{path}"
     # A ref can itself contain slashes. Try the remaining splits on API 404.
     for split in range(1, len(tail)):
         ref = quote(unquote("/".join(tail[:split])), safe="")

@@ -87,11 +87,13 @@ PROBE_TIMEOUTS = {
 #: Tighter probe budgets under a country lock: a locked race must fail
 #: fast and honestly instead of hanging minutes per engine (Android fix).
 LOCK_PROBE_TIMEOUTS = {
-    "xray": 15.0, "geph": 15.0, "direct": 20.0, "panel": 15.0,
-    "ssh": 15.0, "pow": 25.0, "tor": 25.0,
+    # Android parity 2026-12-12: DE lock burned every budget (PoW
+    # Psiphon DE timed out at ~23s); locked probes get real time.
+    "xray": 35.0, "geph": 20.0, "direct": 30.0, "panel": 20.0,
+    "ssh": 20.0, "pow": 55.0, "tor": 35.0,
 }
 #: Overall locked-race probe deadline (seconds, memory/cache excluded).
-LOCK_RACE_DEADLINE_S = 90.0
+LOCK_RACE_DEADLINE_S = 120.0
 EARLY_EXIT_PING_MS = 300
 #: A probe that already verified real HTTPS through its SOCKS port is a
 #: proven-good winner: unlocked, accept it at once (ping cap below)
@@ -795,6 +797,114 @@ def plan_fast_reconnect(store: AutoStore | None = None,
         lock=current_lock, network_key=network_key)
 
 
+
+
+# --------------------------------------------------------------------------
+# Operator detection + per-operator filtering profile (Armin 2026-12-12)
+# --------------------------------------------------------------------------
+
+OPERATOR_LABELS = {
+    "irancell": "Irancell / ایرانسل",
+    "mci": "MCI / همراه اول",
+    "rightel": "Rightel / رایتل",
+    "shatel": "Shatel / شاتل",
+    "tci": "TCI / مخابرات",
+    "mobinnet": "MobinNet / مبین‌نت",
+    "asiatech": "AsiaTech / آسیاتک",
+    "hiweb": "HiWeb / های‌وب",
+    "parsonline": "Pars Online / پارس‌آنلاین",
+    "pishgaman": "Pishgaman / پیشگامان",
+    "fixed": "Fixed / ثابت",
+    "unknown": "Unknown / نامشخص",
+}
+#: Engine order per operator filtering profile (unlocked races).
+OPERATOR_ORDER = {
+    "irancell": ("pow", "direct", "xray", "geph", "panel", "ssh", "tor"),
+    "mci": ("xray", "direct", "pow", "geph", "panel", "ssh", "tor"),
+    "rightel": ("xray", "pow", "direct", "geph", "panel", "ssh", "tor"),
+    "shatel": ("xray", "pow", "direct", "geph", "panel", "ssh", "tor"),
+    "tci": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "fixed": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "mobinnet": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "asiatech": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "hiweb": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "parsonline": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+    "pishgaman": ("xray", "direct", "panel", "ssh", "pow", "geph", "tor"),
+}
+
+
+def classify_operator(provider: str) -> str:
+    """Map an ASN/ISP provider string to an operator class."""
+    text = str(provider or "").lower()
+    rules = (
+        ("mci", ("mci", "ir-mci", "hamrah", "mobile communication company of iran")),
+        ("irancell", ("irancell", "iran cell", "mtn")),
+        ("rightel", ("rightel", "right tel")),
+        ("shatel", ("shatel",)),
+        ("mobinnet", ("mobinnet", "mobin net")),
+        ("asiatech", ("asiatech", "asia tech")),
+        ("hiweb", ("hiweb", "hi web")),
+        ("parsonline", ("pars online", "parsonline")),
+        ("pishgaman", ("pishgaman",)),
+        ("tci", ("telecommunication company of iran", "tci", "mokhaberat")),
+    )
+    for cls, needles in rules:
+        if any(n in text for n in needles):
+            return cls
+    return "unknown"
+
+
+def detect_operator(network_key: str = "", timeout: float = 3.5) -> dict:
+    """Detect operator from public IP ASN/provider, cached per network.
+
+    Returns {class, label, provider, asn}; never raises. Cache lives in
+    DATA_DIR/operator.json keyed by the network fingerprint (6 h TTL),
+    so repeat connects show the operator instantly with no traffic.
+    """
+    cache_file = DATA_DIR / "operator.json"
+    now = time.time()
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        if (raw.get("network_key") == network_key and network_key
+                and now - float(raw.get("at", 0)) < 6 * 3600):
+            return {k: str(raw.get(k, "")) for k in
+                    ("class", "label", "provider", "asn")}
+    except Exception:
+        pass
+    provider, asn = "", ""
+    endpoints = (
+        "https://ipwho.is/",
+        "http://ip-api.com/json/?fields=isp,org,as",
+    )
+    import urllib.request
+    for url in endpoints:
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "TipsTopNetwork"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+            conn = data.get("connection") or {}
+            provider = str(conn.get("isp") or conn.get("org")
+                           or data.get("isp") or data.get("org") or "")
+            asn = str(conn.get("asn") or data.get("as") or "")
+            if provider:
+                break
+        except Exception:
+            continue
+    cls = classify_operator(provider)
+    info = {"class": cls, "label": OPERATOR_LABELS.get(cls, cls),
+            "provider": provider[:80], "asn": asn[:40]}
+    if provider and network_key:
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(
+                {**info, "network_key": network_key, "at": now}),
+                encoding="utf-8")
+        except Exception:
+            pass
+    return info
+
+
 # --------------------------------------------------------------------------
 # SOCKS-level real ping + feature-detected default probes
 # --------------------------------------------------------------------------
@@ -872,7 +982,8 @@ class EngineProbe:
         """Probe budget, tightened under a country lock."""
         base = self.budget
         if normalize_lock(lock):
-            return min(base, LOCK_PROBE_TIMEOUTS.get(self.engine, base))
+            # Locked budgets can exceed base (PoW DE needs 55s).
+            return LOCK_PROBE_TIMEOUTS.get(self.engine, base)
         return base
 
 
@@ -1024,6 +1135,7 @@ class AutoStep:
     state: str
     ping_ms: int | None = None
     exit_country: str = ""
+    detail: str = ""
 
     def label(self, language: str = "fa") -> str:
         name = engine_label(self.engine, language)
@@ -1052,6 +1164,13 @@ class AutoStep:
         if self.state == "winner":
             return (f"انتخاب خودکار: {name}" if language != "en"
                     else f"Auto picked {name}")
+        if self.state == "operator":
+            return (f"اپراتور: {self.detail}" if language != "en"
+                    else f"Operator: {self.detail}")
+        if self.state == "scan":
+            return (f"اسکن آی‌پی تمیز و کانفیگ: {self.detail}"
+                    if language != "en"
+                    else f"Clean IP / config scan: {self.detail}")
         if self.state == "fallback":
             return (f"تلاش با موتور جایگزین: {name}" if language != "en"
                     else f"Trying fallback engine: {name}")
@@ -1114,7 +1233,9 @@ class AutoRacer:
                  verify_exit: Callable[[str], str] | None = None,
                  memory_connect: Callable[[AutoMemoryRecord, float],
                                           None] | None = None,
-                 success_info: Callable[[str], object] | None = None) -> None:
+                 success_info: Callable[[str], object] | None = None,
+                 background_scan: Callable[[dict], object] | None = None,
+                 operator_info: dict | None = None) -> None:
         # memory_connect(record, timeout_s): restore record.config_ref
         # on record.engine and connect, verified, raising on failure or
         # by the timeout deadline. Without it the memory attempt is
@@ -1140,6 +1261,11 @@ class AutoRacer:
         self._verify_exit = verify_exit
         self._memory_connect = memory_connect
         self._success_info = success_info
+        # background_scan(operator_info): parallel clean-IP/config scan
+        # launched alongside the race (Armin); operator_info overrides
+        # detection (tests / parent already knows).
+        self._background_scan = background_scan
+        self._operator_info = operator_info
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -1157,9 +1283,10 @@ class AutoRacer:
         return self._cancelled.is_set()
 
     def _step(self, engine: str, state: str, ping_ms: int | None = None,
-              exit_country: str = "") -> None:
+              exit_country: str = "", detail: str = "") -> None:
         try:
-            self._on_step(AutoStep(engine, state, ping_ms, exit_country))
+            self._on_step(AutoStep(engine, state, ping_ms, exit_country,
+                                   detail))
         except Exception:
             pass
 
@@ -1316,7 +1443,34 @@ class AutoRacer:
         """
         if self._lock:
             self._log(f"[auto] country lock={self._lock}")
-        order = LOCK_ENGINE_ORDER if self._lock else ENGINE_ORDER
+        # Operator profile drives engine order + scan scope; shown live.
+        operator = self._operator_info
+        if operator is None:
+            try:
+                operator = detect_operator(self._network_key)
+            except Exception:
+                operator = {"class": "unknown",
+                            "label": OPERATOR_LABELS["unknown"]}
+        self._operator_info = operator
+        self._log(f"[auto] operator={operator.get('label')} "
+                  f"class={operator.get('class')} "
+                  f"provider={operator.get('provider', '')} "
+                  f"asn={operator.get('asn', '')}")
+        self._step("operator", "operator",
+                   detail=str(operator.get("label", "")))
+        if self._background_scan is not None:
+            def _scan() -> None:
+                try:
+                    note = self._background_scan(operator)
+                    self._step("scan", "scan", detail=str(note or "done"))
+                except Exception as exc:
+                    self._log(f"[auto] parallel clean scan failed: "
+                              f"{type(exc).__name__}: {exc}")
+            threading.Thread(target=_scan, name="auto-clean-scan",
+                             daemon=True).start()
+            self._step("scan", "scan", detail="…")
+        order = LOCK_ENGINE_ORDER if self._lock else OPERATOR_ORDER.get(
+            str(operator.get("class", "")), ENGINE_ORDER)
         if not self._lock and self._previous in order:
             # Previous winner first (fast attempt): Armin log had
             # previous=direct yet Xray burned 31s failing first.

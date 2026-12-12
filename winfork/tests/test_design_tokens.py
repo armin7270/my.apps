@@ -11,7 +11,7 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.7.4"
+    assert __version__ == "2.7.5"
 
 
 def test_dark_tokens_exact():
