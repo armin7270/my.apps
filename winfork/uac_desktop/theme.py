@@ -399,7 +399,12 @@ def set_theme_mode(preference: str) -> str:
     if preference not in THEME_MODES:
         raise ValueError(f"unknown theme mode: {preference!r}")
     if preference == "system":
-        resolved = "light" if system_prefers_light() else "dark"
+        # Android parity (AppThemeStore): SYSTEM is coerced to DARK, never
+        # resolved from the OS. Resolving it from Windows light theme made
+        # the app open with light panels/disc over the dark premium
+        # background (hybrid) instead of the approved dark design.
+        resolved = "dark"
+        preference = "dark"
     else:
         resolved = preference
     _STATE["theme_preference"] = preference
