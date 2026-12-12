@@ -1,0 +1,5 @@
+name = "tipstopnetwork-wizard"
+main = "src/worker.js"
+compatibility_date = "2026-12-11"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
