@@ -1055,6 +1055,9 @@ private fun HomeScreenContent(
     onQuickSettingsClick: () -> Unit = {},
 ) {
     val stateColors = colorsFor(state)
+    val lowGraphicsStore = remember(LocalContext.current) { LowGraphicsStore.get(LocalContext.current) }
+    val lowGraphicsMode by lowGraphicsStore.mode.collectAsStateWithLifecycle()
+    val lowGraphics = remember(lowGraphicsMode) { lowGraphicsStore.effective() }
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
     val context = LocalContext.current.applicationContext
     val engineStore = remember(context) { EngineModeStore.get(context) }
@@ -1106,8 +1109,8 @@ private fun HomeScreenContent(
                 val glowRadius = size.width * 0.85f
                 val glowBrush = Brush.radialGradient(
                     colors = listOf(
-                        stateColors.accent.copy(alpha = 0.13f),
-                        stateColors.accent.copy(alpha = 0.045f),
+                        stateColors.accent.copy(alpha = if (lowGraphics) 0.06f else 0.13f),
+                        stateColors.accent.copy(alpha = if (lowGraphics) 0.02f else 0.045f),
                         Color.Transparent,
                     ),
                     center = heroCenter,
@@ -1203,6 +1206,7 @@ private fun HomeScreenContent(
                                         .height((innerHeight * 0.36f).coerceIn(190.dp, 320.dp)),
                                 ) {
                                     val halo = when {
+                                        lowGraphics -> 18.dp
                                         tight || maxHeight < 280.dp -> 22.dp
                                         compact -> 36.dp
                                         else -> 54.dp
@@ -1214,13 +1218,16 @@ private fun HomeScreenContent(
                                     )
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         if (diameter > 0.dp) {
-                                            ConnectButton(
-                                                state = state,
-                                                accent = stateColors.accent,
-                                                diameter = diameter,
-                                                halo = halo,
-                                                onClick = onPrimaryAction,
-                                            )
+                                            androidx.compose.runtime.key(lowGraphics) {
+                                                ConnectButton(
+                                                    state = state,
+                                                    accent = stateColors.accent,
+                                                    diameter = diameter,
+                                                    halo = halo,
+                                                    lowGraphics = lowGraphics,
+                                                    onClick = onPrimaryAction,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1266,9 +1273,9 @@ private fun HomeScreenContent(
             AnimatedDottedWave(
                 accent = stateColors.accent,
                 secondary = null,
-                glowBlurPx = 8f,
-                glowAlpha = 0.72f,
-                motionEnabled = motionEnabled,
+                glowBlurPx = if (lowGraphics) 0f else 8f,
+                glowAlpha = if (lowGraphics) 0.35f else 0.72f,
+                motionEnabled = motionEnabled && !lowGraphics,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (tight) 14.dp else if (compact) 22.dp else 32.dp)

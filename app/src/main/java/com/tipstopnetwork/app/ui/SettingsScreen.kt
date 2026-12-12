@@ -237,6 +237,7 @@ internal fun SettingsScreen(
             item(key = SettingsSection.APPEARANCE) {
                 SettingsGroup(homeText("App appearance", "ظاهر برنامه")) {
                     AppearancePopupRow()
+                    LowGraphicsSettingsRow()
                 }
             }
             item(key = SettingsSection.CONNECTION) {
@@ -1485,6 +1486,55 @@ private fun LanShareValueRow(
  * same [AppThemeStore] / [LanguageStore] the old segmented rows used;
  * switching applies immediately, no restart.
  */
+@Composable
+@Composable
+private fun LowGraphicsSettingsRow() {
+    val context = LocalContext.current
+    val store = remember(context) { LowGraphicsStore.get(context) }
+    val mode by store.mode.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    val title = homeText("Light mode / reduce effects", "حالت سبک / کاهش جلوه‌ها")
+    val choices = listOf(
+        PowMenuChoice(
+            LowGraphicsMode.AUTO.name,
+            homeText("Auto (recommended)", "خودکار (پیشنهادی)"),
+            homeText(
+                "On for 32-bit and low-end phones: static halo, no particle wave or heavy animations.",
+                "برای گوشی‌های ۳۲بیتی و پایین‌رده روشن می‌شود: هاله ثابت، بدون موج ذره‌ای و انیمیشن سنگین.",
+            ),
+        ),
+        PowMenuChoice(
+            LowGraphicsMode.ON.name,
+            homeText("On", "روشن"),
+            homeText("Always reduce visual effects.", "همیشه جلوه‌های بصری کم شود."),
+        ),
+        PowMenuChoice(
+            LowGraphicsMode.OFF.name,
+            homeText("Off", "خاموش"),
+            homeText("Full effects on every phone.", "جلوه کامل روی همه گوشی‌ها."),
+        ),
+    )
+    val current = choices.first { it.id == mode.name }
+    SettingsNavRow(
+        icon = Icons.Outlined.Speed,
+        title = title,
+        summary = current.title,
+        isPersian = LocalHomePersian.current,
+        showDivider = false,
+        onClick = { open = true },
+    )
+    if (open) {
+        PowChoiceSheet(
+            title = title,
+            choices = choices,
+            selectedId = mode.name,
+            accent = UacColors.DisconnectedBlue,
+            onSelect = { id -> store.set(LowGraphicsMode.valueOf(id)) },
+            onDismiss = { open = false },
+        )
+    }
+}
+
 @Composable
 private fun AppearancePopupRow() {
     val context = LocalContext.current

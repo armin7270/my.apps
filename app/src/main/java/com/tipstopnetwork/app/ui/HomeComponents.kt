@@ -420,6 +420,7 @@ internal fun ConnectButton(
     diameter: Dp,
     onClick: () -> Unit,
     halo: Dp = 54.dp,
+    lowGraphics: Boolean = false,
 ) {
     val isPersian = LocalHomePersian.current
     val localizedFont = homeLocalizedFont()
@@ -480,37 +481,44 @@ internal fun ConnectButton(
     // Infinite motion: breathing (connected), pulse phase (connected),
     // arc rotation (connecting), rim orbit sweep (connected), disc scan
     // (connecting). Rotating elements are state-exclusive by design.
-    val heroTransition = rememberInfiniteTransition(label = "hero-motion")
-    val breathe by heroTransition.animateFloat(
+    // Light mode (low-end/32-bit): no infinite animations at all; the
+    // disc keeps its static brand look so the halo never stutters.
+    val heroTransition = if (lowGraphics) null else rememberInfiniteTransition(label = "hero-motion")
+    val breatheState = heroTransition?.animateFloat(
         initialValue = 1f,
         targetValue = 1.03f,
         animationSpec = infiniteRepeatable(tween(2_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "hero-breathe",
     )
-    val pulse by heroTransition.animateFloat(
+    val pulseState = heroTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2_600, easing = LinearEasing), RepeatMode.Restart),
         label = "hero-pulse",
     )
-    val arcRotation by heroTransition.animateFloat(
+    val arcRotationState = heroTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1_350, easing = LinearEasing), RepeatMode.Restart),
         label = "hero-arc-rotation",
     )
-    val orbitRotation by heroTransition.animateFloat(
+    val orbitRotationState = heroTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(7_000, easing = LinearEasing), RepeatMode.Restart),
         label = "hero-orbit",
     )
-    val scanPhase by heroTransition.animateFloat(
+    val scanPhaseState = heroTransition?.animateFloat(
         initialValue = -1.25f,
         targetValue = 1.25f,
         animationSpec = infiniteRepeatable(tween(1_900, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "hero-scan",
     )
+    val breathe = breatheState?.value ?: 1f
+    val pulse = pulseState?.value ?: 0f
+    val arcRotation = arcRotationState?.value ?: -90f
+    val orbitRotation = orbitRotationState?.value ?: 0f
+    val scanPhase = scanPhaseState?.value ?: 0f
     val connected = state == ConnectionState.CONNECTED
     val connecting = state == ConnectionState.CONNECTING
     val discScale = (if (connected) breathe else 1f) * pressScale
@@ -537,8 +545,8 @@ internal fun ConnectButton(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accent.copy(alpha = 0.26f * glowGain * breatheGain),
-                        accent.copy(alpha = 0.10f * glowGain * breatheGain),
+                        accent.copy(alpha = (if (lowGraphics) 0.13f else 0.26f) * glowGain * breatheGain),
+                        accent.copy(alpha = (if (lowGraphics) 0.05f else 0.10f) * glowGain * breatheGain),
                         Color.Transparent,
                     ),
                     center = center,
@@ -547,7 +555,7 @@ internal fun ConnectButton(
                 center = center,
                 radius = radius,
             )
-            if (connected) {
+            if (connected && !lowGraphics) {
                 // Blue-green inner halo layers (soft falloff, no flat rings).
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -616,7 +624,7 @@ internal fun ConnectButton(
                     size = arcSize,
                     style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
                 )
-                drawArc(
+                if (!lowGraphics) drawArc(
                     brush = Brush.sweepGradient(
                         colorStops = arrayOf(
                             0f to UacColors.DisconnectedBlue.copy(alpha = 0.55f),
@@ -660,8 +668,8 @@ internal fun ConnectButton(
                     scaleX = discScale
                     scaleY = discScale
                 }
-                .shadow(28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.45f))
-                .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.30f))
+                .shadow(if (lowGraphics) 6.dp else 28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.45f))
+                .then(if (lowGraphics) Modifier else Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.30f)))
                 .clip(CircleShape)
                 .background(
                     brush = Brush.radialGradient(
@@ -685,7 +693,7 @@ internal fun ConnectButton(
                 .semantics { contentDescription = buttonLabel },
             contentAlignment = Alignment.Center,
         ) {
-            if (connecting) {
+            if (connecting && !lowGraphics) {
                 // Scanning light sweep travelling across the disc.
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val bandWidth = size.width * 0.45f
@@ -732,7 +740,7 @@ internal fun ConnectButton(
                         shadow = Shadow(
                             color = glyphTint.copy(alpha = 0.35f),
                             offset = Offset.Zero,
-                            blurRadius = 8f,
+                            blurRadius = if (lowGraphics) 0f else 8f,
                         ),
                     ),
                 )
