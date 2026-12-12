@@ -149,12 +149,12 @@ internal fun PanelSettingsPanel(showSetupHint: Boolean = false) {
                 }
                 PowHint(
                     homeText(
-                        "Paste your panel subscription link and its VLESS, Trojan and WARP " +
+                        TIP Panel: paste your own panel address (Worker/Pages) or subscription link and its VLESS, Trojan and WARP " +
                             "configs are imported here — or paste configs directly. " +
                             "Pick one, then connect from Home. " +
                             "The subscription link is a full-access key — never share it. " +
                             "Inspired by BPB-VPN (bia-pain-bache).",
-                        "لینک اشتراک پنل را بچسبانید تا کانفیگ‌های VLESS و Trojan و WARP آن " +
+                        تیپ پنل: آدرس پنل خودتان (Worker/Pages) یا لینک اشتراک را بچسبانید تا کانفیگ‌های VLESS و Trojan و WARP آن " +
                             "اینجا وارد شوند — یا کانفیگ‌ها را مستقیم بچسبانید. " +
                             "یکی را انتخاب کنید و از خانه وصل شوید. " +
                             "لینک اشتراک مثل کلید دسترسی کامل است؛ آن را به کسی ندهید. " +
