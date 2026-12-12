@@ -927,7 +927,7 @@ class CyberRoot(QWidget):
         width, height = self.width(), self.height()
         if width <= 0 or height <= 0:
             return
-        key = (width, height, _theme.effective_mode())
+        key = (width, height, _theme.effective_mode(), _theme.palette_version())
         if key != self._cache_key:
             self._cache = self._render(width, height)
             self._cache_key = key
@@ -3240,7 +3240,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.engine.recover_stale_tun()
         except Exception as exc:
             self._pending_file_log_lines.append(f"sing-box recovery pending: {exc}")
-        _theme.set_engine(self.engine_mode); self._build(); self._sync_engine_ui(); self._setup_tray(); self._wire(); self._configure_technical_widgets(); self.refresh_profiles(); self.refresh_bookmarks(); self.refresh_processes(); self._apply_language(); self._append_log("TipsTopNetwork آماده است")
+        _theme.set_engine(self.engine_mode); self._build(); self._sync_engine_ui(); self._setup_tray(); self._wire(); self._configure_technical_widgets(); self.refresh_profiles(); self.refresh_bookmarks(); self.refresh_processes(); self._apply_language(); self._append_log("TipsTopNetwork آماده است"); self._append_log(f"THEME pref={self.global_settings.theme_mode} effective={_theme.effective_mode()}")
         QTimer.singleShot(2500, self._prewarm_art_step)
         self.activity_bar.set_activity("", "idle", False)
         self._auto_connect = AutoConnect(self)
@@ -5277,6 +5277,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 if hasattr(widget, "_cache_key"):
                     widget._cache_key = None
                 widget.update()
+            root.repaint()
         self._retheme_art()
         theme_button = getattr(self, "theme_button", None)
         if theme_button is not None:
@@ -6766,8 +6767,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
         popup = _eswitch.ChoicePopup(
             "تم برنامه", "App theme",
             (("dark", "تیره", "Dark", "moon"),
-             ("light", "روشن", "Light", "sun"),
-             ("system", "سیستم", "System", "system")),
+             ("light", "روشن", "Light", "sun")),
             self.global_settings.theme_mode, self.language,
             self._choose_theme, parent=self)
         self._round_popup = popup
