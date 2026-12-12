@@ -595,7 +595,7 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
                             return Ok(pr);
                         }
                         if !successes.iter().any(|s| s.ip == pr.ip && s.port == pr.port) {
-                            successes.push(pr);
+                            successes.push(pr.clone());
                         }
                         found += 1;
                         if quiet_until.is_none() && !st.quiet_after_first.is_zero() {

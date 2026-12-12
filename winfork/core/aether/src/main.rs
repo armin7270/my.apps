@@ -1009,7 +1009,7 @@ async fn select_peer(
                         cached.len()
                     ));
                     if let Some(best) = prober::verify_cached_gateways(&probe, cached).await {
-                        cache_masque_gateway(options, best);
+                        cache_masque_gateway(options, best.clone());
                         spawn_masque_cache_refresh(
                             probe.clone(),
                             options.endpoint_cache_path.clone(),
@@ -1052,7 +1052,7 @@ async fn select_peer(
                 }
                 Err(error) => return Err(error),
             };
-            cache_masque_gateway(options, best);
+            cache_masque_gateway(options, best.clone());
             if options.endpoint_discovery == EndpointDiscovery::Cache {
                 spawn_masque_cache_refresh(probe.clone(), options.endpoint_cache_path.clone());
             }
@@ -4488,7 +4488,7 @@ fn spawn_masque_cache_refresh(probe: prober::MasqueProbe, cache_path: Option<Str
     tokio::spawn(async move {
         crate::ffi::record_log("Topping up the MASQUE gateway cache in the background");
         if let Ok(gateway) = prober::hunt_best_gateway(&probe, ScanMode::Stealth).await {
-            cache_masque_gateway(&options, gateway);
+            cache_masque_gateway(&options, gateway.clone());
             crate::ffi::record_log(format!("Cached gateway {}:{}", gateway.ip, gateway.port));
         }
     });
