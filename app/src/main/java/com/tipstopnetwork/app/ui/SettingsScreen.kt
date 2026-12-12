@@ -1487,7 +1487,6 @@ private fun LanShareValueRow(
  * switching applies immediately, no restart.
  */
 @Composable
-@Composable
 private fun LowGraphicsSettingsRow() {
     val context = LocalContext.current
     val store = remember(context) { LowGraphicsStore.get(context) }
@@ -1535,6 +1534,7 @@ private fun LowGraphicsSettingsRow() {
     }
 }
 
+@Composable
 private fun AppearancePopupRow() {
     val context = LocalContext.current
     val themeStore = remember(context) { AppThemeStore.get(context) }
