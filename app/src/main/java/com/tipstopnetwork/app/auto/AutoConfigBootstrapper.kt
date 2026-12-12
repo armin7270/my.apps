@@ -326,14 +326,16 @@ class AutoConfigBootstrapper(context: Context) {
         lockCountry: String,
         onNote: (String) -> Unit,
     ) {
-        onNote("اسکن موازی آی‌پی تمیز و کانفیگ…")
+        onNote("در حال اسکن موازی آی‌پی تمیز و کانفیگ… / Parallel clean-IP & config scan running…")
+        log("AUTO parallel clean-IP/config scan started")
         val ranked = runCatching { bootstrap(snapshot, settings, systemDns, lockCountry) }
             .getOrDefault(emptyList())
         if (ranked.isNotEmpty()) {
-            onNote("اسکن موازی: ${ranked.size} کانفیگ سالم · بهترین ${ranked.first().delayMs}ms")
+            onNote("اسکن موازی: ${ranked.size} کانفیگ سالم · بهترین ${ranked.first().delayMs}ms / ${ranked.size} verified configs, best ${ranked.first().delayMs}ms")
             log("AUTO background scan ranked ${ranked.size} configs (best ${ranked.first().delayMs}ms)")
         } else {
-            onNote("اسکن موازی: کانفیگ سالمی پیدا نشد")
+            onNote("اسکن موازی: کانفیگ سالمی پیدا نشد / no verified config found")
+            log("AUTO parallel clean-IP/config scan finished: 0 verified")
         }
     }
 
