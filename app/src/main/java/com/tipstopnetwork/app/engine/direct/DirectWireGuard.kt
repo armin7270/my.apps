@@ -15,7 +15,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * The carrier under engine 4.
@@ -45,9 +52,14 @@ internal class DirectWireGuard(private val service: VpnService) {
         // Cold start: try a fast MASQUE turbo scan first so the usual case
         // connects quickly, then fall back to the thorough MASQUE scan, and
         // only then walk the remaining candidate transports (turbo each).
+        // Upstream 2.1.5 lesson: a carrier is only "ready" after its
+        // dataplane carries real traffic, and a dead route falls over to
+        // a *different* route instead of rescanning the same dead edge.
+        // Order: MASQUE turbo (auto recipe), MASQUE/H2 turbo (different
+        // transport shape), other transports, thorough MASQUE last.
         val attempts = mutableListOf(
-            Triple("masque", PowCoreConfig.SCAN_TURBO, 30_000L),
-            Triple("masque", PowCoreConfig.SCAN_THOROUGH, 90_000L),
+            Attempt("masque", PowCoreConfig.SCAN_TURBO, 30_000L, PowCoreConfig.RECIPE_AUTO),
+            Attempt("masque", PowCoreConfig.SCAN_TURBO, 30_000L, PowCoreConfig.RECIPE_MASQUE_H2),
         )
         PowCoreConfig.candidates(powSettings, mci)
             .filter { candidate -> candidate != "masque" }
@@ -57,13 +69,15 @@ internal class DirectWireGuard(private val service: VpnService) {
                     "gool" -> 40_000L
                     else -> 30_000L
                 }
-                attempts += Triple(protocol, PowCoreConfig.SCAN_TURBO, budgetMs)
+                attempts += Attempt(protocol, PowCoreConfig.SCAN_TURBO, budgetMs, PowCoreConfig.RECIPE_AUTO)
             }
+        attempts += Attempt("masque", PowCoreConfig.SCAN_THOROUGH, 60_000L, PowCoreConfig.RECIPE_AUTO)
         var lastError: Throwable? = null
-        for ((protocol, scanMode, budgetMs) in attempts) {
+        for (attempt in attempts) {
+            val (protocol, scanMode, budgetMs) = attempt
             currentCoroutineContext().ensureActive()
             try {
-                return startSession(protocol, scanMode, budgetMs, powSettings, mci)
+                return startSession(protocol, scanMode, budgetMs, powSettings.copy(linkRecipe = attempt.recipe), mci)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -136,11 +150,55 @@ internal class DirectWireGuard(private val service: VpnService) {
                 },
             )
         }
+        // Real-traffic gate (upstream dataplane verify): isReady()+TCP
+        // accept proved false-ready on Armin's network — MASQUE came up
+        // in 19s yet DNS/HTTPS through the SOCKS all timed out. Only a
+        // real HTTPS payload through the carrier SOCKS counts; failure
+        // throws so the ladder tries the next route immediately instead
+        // of burning ~15s in DNS selection + Xray verify rounds.
+        val data = verifyCarrierData()
+        if (!data.ok) {
+            stop()
+            error("$label carrier dataplane dead: ${data.detail}")
+        }
         AppLogRepository.success(
             LogSource.XRAY,
-            "Direct Aether ready: transport=$label elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}",
+            "Direct Aether ready: transport=$label elapsed_ms=${SystemClock.elapsedRealtime() - startedAt} data=${data.detail}",
         )
         return DIRECT_AETHER_PORT
+    }
+
+    private data class CarrierData(val ok: Boolean, val detail: String)
+
+    private suspend fun verifyCarrierData(): CarrierData = coroutineScope {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", DIRECT_AETHER_PORT))
+        val results = listOf(
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://www.google.com/robots.txt",
+        ).map { url -> async(Dispatchers.IO) { probeCarrier(url, proxy) } }.awaitAll()
+        CarrierData(results.any { it.ok }, results.joinToString(" ") { it.detail })
+    }
+
+    private fun probeCarrier(url: String, proxy: Proxy): CarrierData {
+        val target = URL(url)
+        val started = SystemClock.elapsedRealtime()
+        return runCatching {
+            val conn = target.openConnection(proxy) as HttpsURLConnection
+            try {
+                conn.connectTimeout = 5_000
+                conn.readTimeout = 5_000
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
+                conn.setRequestProperty("Connection", "close")
+                val status = conn.responseCode
+                val payload = if (status in 200..299) conn.inputStream.use { it.read(ByteArray(256)) } else 0
+                CarrierData(payload > 0, "${target.host}=$status/${payload.coerceAtLeast(0)}B/${SystemClock.elapsedRealtime() - started}ms")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse {
+            CarrierData(false, "${target.host}=${it.javaClass.simpleName} ${it.message.orEmpty().take(80)}")
+        }
     }
 
     private fun proxyAccepts(): Boolean = runCatching {
@@ -176,6 +234,8 @@ internal class DirectWireGuard(private val service: VpnService) {
             }
         }
     }
+
+    private data class Attempt(val protocol: String, val scanMode: String, val budgetMs: Long, val recipe: String)
 
     private companion object {
         /** 1818-1823 belong to the PoW session/chain/sidecar ports. */
