@@ -186,7 +186,7 @@ CHAINABLE = [
     "SSH",
 ]
 ALTERNATE_DNS = ["208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353"]
-REGION_PHASE_TIMEOUT_SECONDS = 25
+REGION_PHASE_TIMEOUT_SECONDS = 12  # preferred country: fall back sooner (was 25+8s wait)
 #: Automatic exit: a short first try in a nearby country, then any country.
 NEARBY_PHASE_TIMEOUT_SECONDS = 12
 #: Behind WARP the light protocols get a short first window before meek.

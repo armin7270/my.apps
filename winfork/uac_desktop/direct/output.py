@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -50,11 +51,23 @@ class OwnedHelper:
             raise OutputError(f"Could not start {tag}: {error}") from error
         self._job.assign(self.process)
 
+        suppressed = {"count": 0, "at": 0.0}
         def read() -> None:
             with self.process.stdout as stream:
                 for line in stream:
-                    self.last_line = line.rstrip()
-                    log(f"Direct {tag}: {self.last_line}")
+                    clean = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
+                    self.last_line = clean
+                    if "forcibly closed by the remote host" in clean:
+                        # Benign sing-box TUN churn (Armin log: every
+                        # ~30s): one WARN summary a minute, not ERROR spam.
+                        suppressed["count"] += 1
+                        now = time.monotonic()
+                        if now - suppressed["at"] >= 60:
+                            log(f"Direct {tag}: WARN connection closed by "
+                                f"remote host x{suppressed['count']} (throttled)")
+                            suppressed.update(count=0, at=now)
+                        continue
+                    log(f"Direct {tag}: {clean}")
 
         self._reader = threading.Thread(target=read, name=f"direct-{tag}-log", daemon=True)
         self._reader.start()

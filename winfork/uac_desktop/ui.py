@@ -6869,9 +6869,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 from .auto_mode import ProbeSkip
                 raise ProbeSkip("no_config")
         if profile is None:
+            self.bridge.log.emit("[auto] xray probe failed: no profile selected/verified")
             return None
         binary = BIN / ("xray.exe" if _os.name == "nt" else "xray")
         if not binary.is_file():
+            self.bridge.log.emit(f"[auto] xray probe failed: binary missing {binary}")
             return None
 
         def free_port():
@@ -6897,24 +6899,39 @@ class MainWindow(LogsPageMixin, QMainWindow):
             proc = _subprocess.Popen(
                 [str(binary), "run", "-config", str(config_file)],
                 cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
-                stderr=_subprocess.DEVNULL,
+                stderr=_subprocess.PIPE,
                 env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
                 creationflags=getattr(_subprocess, "CREATE_NO_WINDOW", 0))
             deadline = started + max(1.0, float(timeout))
             while _time.monotonic() < deadline:
                 if proc.poll() is not None:
+                    tail = ""
+                    try:
+                        tail = (proc.stderr.read() or "")[-300:].strip()
+                    except Exception:
+                        pass
+                    self.bridge.log.emit(
+                        f"[auto] xray probe failed: core exited "
+                        f"code={proc.returncode} profile={getattr(profile,'name','?')} {tail}")
                     return None
                 if verify_through_socks(socks_port, timeout=4.0):
-                    ping = int((_time.monotonic() - started) * 1000)
+                    from .auto_mode import ProbeOutcome, socks_ping_ms
+                    ping = socks_ping_ms(socks_port, timeout=8.0) or 1
+                    probe_ms = int((_time.monotonic() - started) * 1000)
                     if not lock:
-                        return ping
+                        return ProbeOutcome(ping, "", probe_ms, True)
                     from .auto_mode import probe_outcome
                     outcome = probe_outcome(socks_port, ping, lock)
-                    return (outcome.ping_ms, outcome.exit_country) \
-                        if outcome else None
+                    return ProbeOutcome(outcome.ping_ms,
+                                        outcome.exit_country,
+                                        probe_ms, True) if outcome else None
                 _time.sleep(0.5)
+            self.bridge.log.emit(
+                f"[auto] xray probe failed: no verified HTTPS within "
+                f"{timeout:.0f}s profile={getattr(profile,'name','?')}")
             return None
-        except Exception:
+        except Exception as exc:
+            self.bridge.log.emit(f"[auto] xray probe failed: {type(exc).__name__}: {exc}")
             return None
         finally:
             if proc is not None:
@@ -6980,12 +6997,14 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     if ping is None:
                         return None
                     elapsed = int((_time.monotonic() - started) * 1000)
+                    from .auto_mode import ProbeOutcome
                     if not lock:
-                        return elapsed
+                        return ProbeOutcome(ping, "", elapsed, True)
                     from .auto_mode import probe_outcome
-                    outcome = probe_outcome(socks_port, elapsed, lock)
-                    return (outcome.ping_ms, outcome.exit_country) \
-                        if outcome else None
+                    outcome = probe_outcome(socks_port, ping, lock)
+                    return ProbeOutcome(outcome.ping_ms,
+                                        outcome.exit_country,
+                                        elapsed, True) if outcome else None
                 if phase in ("error", "idle") and statuses:
                     return None
                 _time.sleep(0.5)
@@ -7036,12 +7055,13 @@ class MainWindow(LogsPageMixin, QMainWindow):
             elapsed = int((_time.monotonic() - started) * 1000)
             if elapsed > float(timeout) * 1000:
                 return None
+            from .auto_mode import ProbeOutcome
             if not lock:
-                return elapsed
+                return ProbeOutcome(ping, "", elapsed, True)
             from .auto_mode import probe_outcome
-            outcome = probe_outcome(coordinator.exit_port, elapsed, lock)
-            return (outcome.ping_ms, outcome.exit_country) \
-                if outcome else None
+            outcome = probe_outcome(coordinator.exit_port, ping, lock)
+            return ProbeOutcome(outcome.ping_ms, outcome.exit_country,
+                                elapsed, True) if outcome else None
         except Exception:
             return None
         finally:

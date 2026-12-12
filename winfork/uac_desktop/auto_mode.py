@@ -81,8 +81,8 @@ ENGINE_LABELS = {
 }
 #: Per-engine probe budgets in seconds (Android probeEngine timeouts).
 PROBE_TIMEOUTS = {
-    "xray": 30.0, "geph": 20.0, "direct": 45.0, "panel": 25.0,
-    "ssh": 25.0, "pow": 45.0, "tor": 60.0,
+    "xray": 15.0, "geph": 20.0, "direct": 45.0, "panel": 25.0,
+    "ssh": 25.0, "pow": 45.0, "tor": 35.0,
 }
 #: Tighter probe budgets under a country lock: a locked race must fail
 #: fast and honestly instead of hanging minutes per engine (Android fix).
@@ -93,6 +93,11 @@ LOCK_PROBE_TIMEOUTS = {
 #: Overall locked-race probe deadline (seconds, memory/cache excluded).
 LOCK_RACE_DEADLINE_S = 90.0
 EARLY_EXIT_PING_MS = 300
+#: A probe that already verified real HTTPS through its SOCKS port is a
+#: proven-good winner: unlocked, accept it at once (ping cap below)
+#: instead of burning minutes probing PoW/Tor for a maybe-better ping
+#: (Armin log 2026-12-12: Direct verified, then PoW 40s + Tor 60s).
+VERIFIED_EARLY_EXIT_PING_MS = 2000
 #: Under a lock, a verified locked-country exit at/under this ping wins
 #: immediately — probing the rest (esp. Tor) only burned ~20 s on device.
 LOCK_EARLY_EXIT_PING_MS = 800
@@ -109,8 +114,8 @@ MEMORY_MAX_STRIKES = 2
 #: abandons a connect thread, which could still be mutating engine state
 #: while the race probes.
 MEMORY_TIMEOUTS = {
-    "xray": 20.0, "geph": 20.0, "direct": 30.0, "panel": 20.0,
-    "ssh": 20.0, "pow": 30.0, "tor": 45.0,
+    "xray": 15.0, "geph": 20.0, "direct": 30.0, "panel": 20.0,
+    "ssh": 20.0, "pow": 30.0, "tor": 35.0,
 }
 MEMORY_DEFAULT_TIMEOUT = 20.0
 
@@ -130,25 +135,32 @@ class ProbeOutcome:
 
     ping_ms: int
     exit_country: str = ""
+    probe_ms: int = 0       # total probe duration, NOT the ping
+    verified: bool = False  # real HTTPS verified through probe SOCKS
 
 
 def normalize_outcome(raw) -> ProbeOutcome | None:
     if raw is None:
         return None
+    probe_ms, verified = 0, False
     if isinstance(raw, ProbeOutcome):
         ping, country = raw.ping_ms, raw.exit_country
+        probe_ms, verified = raw.probe_ms, raw.verified
     elif isinstance(raw, (tuple, list)) and raw:
         ping = raw[0]
         country = raw[1] if len(raw) > 1 else ""
+        probe_ms = raw[2] if len(raw) > 2 else 0
+        verified = bool(raw[3]) if len(raw) > 3 else False
     else:
         ping, country = raw, ""
     try:
-        ping = int(ping)
+        ping = int(ping); probe_ms = int(probe_ms or 0)
     except (TypeError, ValueError):
         return None
     if ping <= 0:
         return None
-    return ProbeOutcome(ping, str(country or "").strip().upper())
+    return ProbeOutcome(ping, str(country or "").strip().upper(),
+                        max(0, probe_ms), verified)
 
 
 def normalize_lock(code: str | None) -> str:
@@ -1305,6 +1317,11 @@ class AutoRacer:
         if self._lock:
             self._log(f"[auto] country lock={self._lock}")
         order = LOCK_ENGINE_ORDER if self._lock else ENGINE_ORDER
+        if not self._lock and self._previous in order:
+            # Previous winner first (fast attempt): Armin log had
+            # previous=direct yet Xray burned 31s failing first.
+            order = (self._previous,) + tuple(
+                e for e in order if e != self._previous)
         for engine in order:
             self._step(engine, "pending")
         race_record: dict[str, dict] = {}
@@ -1468,12 +1485,18 @@ class AutoRacer:
             record(engine, "done", outcome)
             self._step(engine, "done", outcome.ping_ms, outcome.exit_country)
             self._log(f"[auto] probe engine={engine} ping={outcome.ping_ms}ms"
+                      + (f" probe_ms={outcome.probe_ms}"
+                         if outcome.probe_ms else "")
+                      + (" verified" if outcome.verified else "")
                       + (f" exit={outcome.exit_country}"
                          if outcome.exit_country else ""))
             early_bar = (LOCK_EARLY_EXIT_PING_MS if self._lock
                          else EARLY_EXIT_PING_MS)
-            if outcome.ping_ms <= early_bar and (
-                    not self._lock or outcome.exit_country == self._lock):
+            verified_good = (not self._lock and outcome.verified
+                             and outcome.ping_ms
+                             <= VERIFIED_EARLY_EXIT_PING_MS)
+            if verified_good or (outcome.ping_ms <= early_bar and (
+                    not self._lock or outcome.exit_country == self._lock)):
                 early_winner = engine
                 self._log(f"[auto] early exit: {engine} at "
                           f"{outcome.ping_ms}ms is good enough")
@@ -1582,7 +1605,8 @@ __all__ = [
     "supported_lock_codes", "supported_countries", "is_supported_lock",
     "engine_lock_support", "geph_cached_exit_countries",
     "lock_reason_text", "ProbeSkip",
-    "EARLY_EXIT_PING_MS", "LOCK_EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
+    "EARLY_EXIT_PING_MS", "LOCK_EARLY_EXIT_PING_MS",
+    "VERIFIED_EARLY_EXIT_PING_MS", "WINNER_TTL_SECONDS",
     "MEMORY_TTL_SECONDS", "MEMORY_MAX_STRIKES", "MEMORY_TIMEOUTS",
     "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",
     "AutoMemoryRecord", "FastReconnectPlan", "plan_fast_reconnect",
