@@ -61,7 +61,7 @@ internal object PowPsiphonProtocols {
 
     // The first light attempt behind WARP. TLS-OSSH/OSSH/SSH either finish
     // through the WARP SOCKS hop quickly or not at all.
-    const val CHAINED_LIGHT_TIMEOUT_SECONDS = 20
+    const val CHAINED_LIGHT_TIMEOUT_SECONDS = 15
 
     // Head start for the last server that worked (Psiphon default is 1s,
     // scaled by NetworkLatencyMultiplier). WARP adds a hop, so give it more.

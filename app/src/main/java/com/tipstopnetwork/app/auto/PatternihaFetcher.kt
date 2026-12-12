@@ -21,7 +21,7 @@ class PatternihaFetcher(private val store: AutoConfigStore, private val network:
     suspend fun load(now: Long = System.currentTimeMillis()): Result? = withContext(Dispatchers.IO) {
         val cached = store.cachedList()
         if (cached != null && now - store.listFetchedAt() in 0..REFRESH_MS) return@withContext Result(cached, "cache")
-        for (url in AutoConfigFeed.MIRRORS) {
+        for (url in AutoConfigFeed.MIRRORS + AutoConfigFeed.SECONDARY_MIRRORS) {
             coroutineContext.ensureActive()
             val fetched = runCatching { fetch(url, cached != null, now) }
                 .onFailure { log("Freeport alive list fetch failed via ${host(url)}: ${it.message}") }
@@ -76,8 +76,8 @@ class PatternihaFetcher(private val store: AutoConfigStore, private val network:
 
     companion object {
         const val REFRESH_MS = 3L * 60 * 60 * 1000
-        private const val CONNECT_TIMEOUT_MS = 6_000
-        private const val READ_TIMEOUT_MS = 10_000
+        private const val CONNECT_TIMEOUT_MS = 4_000
+        private const val READ_TIMEOUT_MS = 7_000
         private const val MAX_BYTES = 8 * 1024 * 1024
     }
 }

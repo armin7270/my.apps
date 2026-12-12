@@ -1230,6 +1230,80 @@ class UacVpnService : VpnService() {
     }
 
     private var autoSpeedJob: kotlinx.coroutines.Job? = null
+    private var stabilityJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Stability (Armin, friends disconnecting): while connected, rescan
+     * clean IPs/configs every 10 minutes in the background so a verified
+     * replacement is always ready, and watchdog the live tunnel quality.
+     * Two bad checks (or a very slow ping with a better verified config
+     * ranked) switch seamlessly via runtime recovery to the verified
+     * clean config instead of dropping. Auto-reconnect default is ON
+     * (NetworkGuardStore) as the last resort.
+     */
+    private fun scheduleStabilityRescan(
+        token: Long,
+        settings: AdvancedSettingsData,
+        lockCountry: String = "",
+    ) {
+        stabilityJob?.cancel()
+        stabilityJob = serviceScope.launch {
+            var badChecks = 0
+            while (true) {
+                delay(STABILITY_RESCAN_INTERVAL_MS)
+                if (token != generation.get() || !resourcesActive) return@launch
+                if (!isScreenInteractive() || VpnPauseStore.isPaused()) continue
+                val snap = runCatching { fingerprintResolver.captureAdaptiveContext() }.getOrNull()
+                    ?: continue
+                val systemDns = runCatching {
+                    val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                    snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
+                        .filterIsInstance<java.net.Inet4Address>()
+                }.getOrDefault(emptyList())
+                val ranked = runCatching {
+                    autoBootstrapper.backgroundScan(snap, settings, systemDns, lockCountry) { note ->
+                        AppLogRepository.info(LogSource.ADAPTIVE, "[STABILITY] $note")
+                    }
+                    autoBootstrapper.healthy(snap)
+                }.getOrDefault(emptyList())
+                if (token != generation.get() || !resourcesActive) return@launch
+                // Quality watchdog on the live Xray SOCKS path.
+                if (activeEngine.isXray) {
+                    val ping = runCatching {
+                        LivePing.measure(
+                            "127.0.0.1", settings.socksPort, 6_000,
+                        )
+                    }.getOrNull()
+                    val betterReady = ranked.firstOrNull()?.let { it.delayMs in 1..600 } == true
+                    when {
+                        ping == null -> {
+                            badChecks += 1
+                            AppLogRepository.warning(
+                                LogSource.ADAPTIVE,
+                                "[STABILITY] watchdog: no traffic through tunnel (bad $badChecks/2, ${ranked.size} verified configs ready)",
+                            )
+                        }
+                        ping > 1_500 && betterReady -> {
+                            badChecks += 1
+                            AppLogRepository.warning(
+                                LogSource.ADAPTIVE,
+                                "[STABILITY] watchdog: slow ping ${ping}ms, better verified config ready (bad $badChecks/2)",
+                            )
+                        }
+                        else -> badChecks = 0
+                    }
+                    if (badChecks >= 2 && ranked.isNotEmpty()) {
+                        AppLogRepository.warning(
+                            LogSource.ADAPTIVE,
+                            "[STABILITY] seamless switch to verified clean config before drop",
+                        )
+                        scheduleRuntimeRecovery(token, "stability watchdog: switching to verified clean config")
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
 
     /** Background, after connect only: real-speed sample of the top cached configs for next time. */
     private fun scheduleAutoSpeedRanking(
@@ -1294,6 +1368,7 @@ class UacVpnService : VpnService() {
                     autoBootstrapper.recordSuccess(snapshot, uri)
                     AutoBootstrapStore.stage(AutoStage.CONNECT, AutoStageState.DONE)
                     scheduleAutoSpeedRanking(token, snapshot, settings, systemDns)
+                    scheduleStabilityRescan(token, settings, lockCountry)
                     return true
                 }
                 autoBootstrapper.recordFailure(snapshot, uri)
@@ -1329,8 +1404,13 @@ class UacVpnService : VpnService() {
             // The Auto-race country lock is strict: unknown-country
             // candidates and a pinned server outside the lock stay out.
             // The older Xray-Auto lock keeps its lenient fallback.
-            var eligible = if (raceLock.isNotEmpty()) {
+            var eligible = if (raceLock.isNotEmpty() && inLock.isNotEmpty()) {
                 inLock
+            } else if (raceLock.isNotEmpty()) {
+                // No metadata match (Cloudflare configs): keep unknown
+                // candidates; real exit is verified after connect and a
+                // wrong country tears the tunnel down.
+                unknown
             } else if (inLock.isNotEmpty()) {
                 inLock
             } else {
@@ -1870,6 +1950,23 @@ class UacVpnService : VpnService() {
             )
         }
         AutoRaceStore.begin(order)
+        // Parallel clean-IP/config scan while engines probe (Armin):
+        // verified configs + clean-IP champion feed this race's Xray
+        // probe and the next connect; shown as a live step.
+        val parallelScan = snapshot?.let { snap ->
+            serviceScope.launch {
+                val systemDns = runCatching {
+                    val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                    snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
+                        .filterIsInstance<java.net.Inet4Address>()
+                }.getOrDefault(emptyList())
+                runCatching {
+                    autoBootstrapper.backgroundScan(snap, settings, systemDns, lock) { note ->
+                        AutoRaceStore.scan(note)
+                    }
+                }
+            }
+        }
         val results = mutableListOf<Pair<EngineMode, Long>>()
         val probed = mutableSetOf<EngineMode>()
         val failReasons = mutableListOf<String>()
@@ -1931,7 +2028,7 @@ class UacVpnService : VpnService() {
                 AutoRaceStore.failed(engine)
                 failReasons += "${autoEngineLabel(engine)}: " +
                     "خروجی $lock تأیید نشد (no verified $lock exit)"
-                AppLogRepository.info(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} failed")
+                AppLogRepository.warning(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} failed (no verified ${lock.ifBlank { "exit" }} within budget; see engine log above)")
             }
         }
         order.filter { it !in probed }.forEach { AutoRaceStore.skipped(it) }
@@ -1993,6 +2090,7 @@ class UacVpnService : VpnService() {
                     LogSource.SERVICE,
                     "[AUTO] connected via ${candidate.id}" + if (ping > 0) " (probe ${ping}ms)" else "",
                 )
+                scheduleStabilityRescan(token, settings, lock)
                 return
             } catch (cancelled: CancellationException) {
                 AutoRaceStore.reset()
@@ -2396,10 +2494,10 @@ class UacVpnService : VpnService() {
         // the user must not stare at «در حال اتصال» for minutes.
         val locked = lockCountry.isNotBlank()
         val budgetMs = when (engine) {
-            EngineMode.GEPH -> if (locked) 15_000L else 20_000L
-            EngineMode.UAC_POW -> if (locked) 30_000L else 45_000L
-            EngineMode.UAC_DIRECT -> if (locked) 15_000L else 45_000L
-            EngineMode.XRAY_CF -> if (locked) 20_000L else 30_000L
+            EngineMode.GEPH -> if (locked) 20_000L else 20_000L
+            EngineMode.UAC_POW -> if (locked) 55_000L else 45_000L
+            EngineMode.UAC_DIRECT -> if (locked) 30_000L else 45_000L
+            EngineMode.XRAY_CF -> if (locked) 35_000L else 30_000L
             EngineMode.TOR_WEBTUNNEL -> if (locked) 20_000L else 60_000L
             EngineMode.PANEL -> if (locked) 15_000L else 25_000L
             EngineMode.SSH -> if (locked) 15_000L else 25_000L
@@ -2498,8 +2596,25 @@ class UacVpnService : VpnService() {
         val ranked = runCatching { autoBootstrapper.bootstrap(snap, settings, systemDns, lock) }
             .getOrDefault(emptyList())
         AutoBootstrapStore.reset()
-        return ranked.inLock().firstOrNull()
-            ?.let { AutoProbeOutcome(it.delayMs, lock.ifEmpty { null }) }
+        ranked.inLock().firstOrNull()?.let {
+            return AutoProbeOutcome(it.delayMs, lock.ifEmpty { null })
+        }
+        if (lock.isNotEmpty()) {
+            // No metadata match: verify the real exit of the best
+            // screened configs before giving up on Xray for this lock.
+            for (entry in ranked.take(3)) {
+                val country = runCatching {
+                    autoBootstrapper.verifyExitCountry(entry.uri, snap, settings, systemDns)
+                }.getOrNull()
+                if (country == lock) return AutoProbeOutcome(entry.delayMs, country)
+            }
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] Xray screened ${ranked.size} configs but none verified exit $lock",
+            )
+            return null
+        }
+        return ranked.firstOrNull()?.let { AutoProbeOutcome(it.delayMs, null) }
     }
 
     private suspend fun connectTorEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
@@ -4024,7 +4139,8 @@ class UacVpnService : VpnService() {
         /** Under a lock, a verified locked exit at/under this ping wins at once (skips Tor). */
         private const val AUTO_LOCK_EARLY_EXIT_PING_MS = 800L
         private const val AUTO_RACE_DEADLINE_MS = 120_000L
-        private const val AUTO_LOCK_RACE_DEADLINE_MS = 75_000L
+        private const val AUTO_LOCK_RACE_DEADLINE_MS = 120_000L
+        private const val STABILITY_RESCAN_INTERVAL_MS = 10L * 60 * 1000
         /** Lets the first page loads finish before the background speed sample starts. */
         private const val AUTO_SPEED_DELAY_MS = 20_000L
         private const val NOTIFICATION_CHANNEL = "uac_mci_vpn"

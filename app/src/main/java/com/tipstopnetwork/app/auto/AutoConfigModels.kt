@@ -28,8 +28,12 @@ object AutoConfigFeed {
         RAW_URL,
         "https://cdn.jsdelivr.net/gh/mhammaddawudi/freeport@configs/alive.txt",
         "https://fastly.jsdelivr.net/gh/mhammaddawudi/freeport@configs/alive.txt",
+        "https://cdn.statically.io/gh/mhammaddawudi/freeport/configs/alive.txt",
+        "https://testingcf.jsdelivr.net/gh/mhammaddawudi/freeport@configs/alive.txt",
         API_URL,
     )
+    /** Independent second feed when every Freeport mirror is unreachable. */
+    val SECONDARY_MIRRORS = PatternihaList.MIRRORS
 }
 
 /** Pure parsing/ordering of Auto config lists (also used for Patterniha imports). */

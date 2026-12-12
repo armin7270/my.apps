@@ -1134,6 +1134,7 @@ pub fn load_clean_h2(config_path: &str) -> Vec<SocketAddr> {
     list.peers
         .into_iter()
         .filter_map(|peer| peer.parse().ok())
+        .filter(|peer| !is_blacklisted_clean_h2(config_path, *peer))
         .collect()
 }
 
@@ -1153,6 +1154,7 @@ fn write_clean_h2(config_path: &str, peers: &[SocketAddr]) {
 }
 
 pub fn remember_clean_h2(config_path: &str, peer: SocketAddr) {
+    unblacklist_clean_h2(config_path, peer);
     let mut peers = load_clean_h2(config_path);
     peers.retain(|saved| *saved != peer);
     peers.insert(0, peer);
@@ -1167,6 +1169,91 @@ fn forget_clean_h2(config_path: &str, peer: SocketAddr) {
     if peers.len() != before {
         write_clean_h2(config_path, &peers);
     }
+}
+
+/// Peers whose real tunnel answered CONNECT-IP 400 after a successful
+/// verify (anycast variance). Blacklisted for a while so neither the saved
+/// list nor a fresh scan hands them straight back — Armin's log had the
+/// same 400 peers re-accepted by the next scan minutes later.
+const CLEAN_H2_BAD_TTL_SECS: u64 = 30 * 60;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct CleanH2BadList {
+    /// peer -> unix expiry
+    bad: std::collections::HashMap<String, u64>,
+}
+
+fn clean_h2_bad_path(config_path: &str) -> String {
+    match Path::new(config_path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir
+            .join("uac-pow-clean-h2-bad.json")
+            .to_string_lossy()
+            .into_owned(),
+        _ => "uac-pow-clean-h2-bad.json".to_string(),
+    }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn load_bad_clean_h2(config_path: &str) -> Vec<SocketAddr> {
+    let Ok(text) = fs::read_to_string(clean_h2_bad_path(config_path)) else {
+        return Vec::new();
+    };
+    let Ok(list) = serde_json::from_str::<CleanH2BadList>(&text) else {
+        return Vec::new();
+    };
+    let now = now_unix();
+    list.bad
+        .into_iter()
+        .filter(|(_, expiry)| *expiry > now)
+        .filter_map(|(peer, _)| peer.parse().ok())
+        .collect()
+}
+
+fn write_bad_clean_h2(config_path: &str, bad: &std::collections::HashMap<String, u64>) {
+    let path = clean_h2_bad_path(config_path);
+    if let Some(parent) = Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    if let Ok(json) = serde_json::to_vec(&CleanH2BadList { bad: bad.clone() }) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn blacklist_clean_h2(config_path: &str, peer: SocketAddr) {
+    forget_clean_h2(config_path, peer);
+    let now = now_unix();
+    let mut bad: std::collections::HashMap<String, u64> = load_bad_clean_h2(config_path)
+        .into_iter()
+        .map(|p| (p.to_string(), now + CLEAN_H2_BAD_TTL_SECS))
+        .collect();
+    bad.insert(peer.to_string(), now + CLEAN_H2_BAD_TTL_SECS);
+    write_bad_clean_h2(config_path, &bad);
+    crate::ffi::record_log(format!(
+        "Clean address {peer} blacklisted for {} min (CONNECT-IP 400 on the real tunnel)",
+        CLEAN_H2_BAD_TTL_SECS / 60
+    ));
+}
+
+fn is_blacklisted_clean_h2(config_path: &str, peer: SocketAddr) -> bool {
+    load_bad_clean_h2(config_path).contains(&peer)
+}
+
+fn unblacklist_clean_h2(config_path: &str, peer: SocketAddr) {
+    let now = now_unix();
+    let bad: std::collections::HashMap<String, u64> = load_bad_clean_h2(config_path)
+        .into_iter()
+        .filter(|p| *p != peer)
+        .map(|p| (p.to_string(), now + CLEAN_H2_BAD_TTL_SECS))
+        .collect();
+    write_bad_clean_h2(config_path, &bad);
 }
 
 /// Where GOOL remembers its outer WARP endpoint.
@@ -1656,6 +1743,9 @@ async fn speed_pick_saved_h2(
                 ok.push((saved, took));
             }
             Err(error) => {
+                if error.to_string().contains("connect-ip status 400") {
+                    blacklist_clean_h2(config_path, saved);
+                }
                 prober::note_probe_failure(&error.to_string());
                 crate::ffi::record_log(format!("Saved clean address rejected {peer}: {error}"));
             }
@@ -1705,6 +1795,12 @@ async fn dial_saved_h2(
                 return Some(peer);
             }
             Err(error) => {
+                if error.to_string().contains("connect-ip status 400") {
+                    blacklist_clean_h2(config_path, peer);
+                    crate::ffi::record_log(
+                        "Trying next verified address before scanning".to_string(),
+                    );
+                }
                 prober::note_probe_failure(&error.to_string());
                 crate::ffi::record_log(format!("Saved clean address rejected {peer}: {error}"));
             }
@@ -1713,7 +1809,7 @@ async fn dial_saved_h2(
     None
 }
 
-async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> {
+async fn dial_clean_edge_h2(identity: &account::Identity, config_path: &str) -> Option<SocketAddr> {
     let peers = [
         "162.159.199.1:443",
         "162.159.198.1:443",
@@ -1725,6 +1821,10 @@ async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> 
         let Ok(peer) = raw.parse::<SocketAddr>() else {
             continue;
         };
+        if is_blacklisted_clean_h2(config_path, peer) {
+            crate::ffi::record_log(format!("Skipping blacklisted clean edge {peer} (CONNECT-IP 400)"));
+            continue;
+        }
         crate::ffi::record_log(format!("Trying clean edge {peer} via HTTP/2"));
         let cfg = masque_h2::H2TunnelConfig {
             peer,
@@ -1754,6 +1854,9 @@ async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> 
                 return Some(peer);
             }
             Err(error) => {
+                if error.to_string().contains("connect-ip status 400") {
+                    blacklist_clean_h2(config_path, peer);
+                }
                 crate::ffi::record_log(format!("Rejected {peer} via HTTP/2: {error}"));
             }
         }
@@ -2251,7 +2354,7 @@ async fn run_masque(
         }
         if quick_peer.is_none() && !prefer_h2 {
             crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying 188.114.97.6 on TCP/443");
-            if let Some(peer) = dial_clean_edge_h2(&identity).await {
+            if let Some(peer) = dial_clean_edge_h2(&identity, &options.config_path).await {
                 crate::ffi::record_log(format!("MASQUE accepted {peer}"));
                 quick_peer = Some(peer);
             }

@@ -256,7 +256,8 @@ object ConnectProgressModel {
      * and measured ping, so the user watches the race like the other
      * engines' visible scan steps.
      */
-    fun autoRaceSteps(snap: AutoRaceSnapshot): List<MiniStep> = snap.entries.map { entry ->
+    fun autoRaceSteps(snap: AutoRaceSnapshot): List<MiniStep> =
+        snap.entries.map { entry ->
         val (english, persian) = when (entry.engine) {
             EngineMode.XRAY_CF -> "Xray" to "Xray"
             EngineMode.TOR_WEBTUNNEL -> "Tor" to "Tor"
@@ -281,7 +282,19 @@ object ConnectProgressModel {
             else -> ""
         }
         MiniStep(entry.engine.id, english, persian, state, detail)
-    }
+        } + if (snap.scanNote.isNotBlank()) {
+            listOf(
+                MiniStep(
+                    "parallel-scan",
+                    "Clean IP / config scan",
+                    "اسکن آی‌پی تمیز و کانفیگ",
+                    if (snap.active) MiniStepState.RUNNING else MiniStepState.DONE,
+                    snap.scanNote,
+                ),
+            )
+        } else {
+            emptyList()
+        }
 
     /** Index of the step the card highlights. */
     fun focusIndex(steps: List<MiniStep>): Int {

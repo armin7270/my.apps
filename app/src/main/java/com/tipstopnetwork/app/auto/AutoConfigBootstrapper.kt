@@ -17,6 +17,7 @@ import com.tipstopnetwork.app.profiles.ProxyProfile
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.vpn.ConnectEdgePoolStore
+import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.UnderlyingNetworkSnapshot
 import java.io.InputStream
 import java.net.InetAddress
@@ -107,7 +108,14 @@ class AutoConfigBootstrapper(context: Context) {
         // 2. List
         AutoBootstrapStore.stage(AutoStage.LIST, AutoStageState.RUNNING)
         val list = PatternihaFetcher(store, snapshot.network).load()
-        val parsedAll = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        val fetched = list?.let { PatternihaList.parse(it.text) }.orEmpty()
+        // Bundled/cached fallback: when every mirror fails, screen the
+        // per-network ranked configs we already know instead of failing
+        // in 100ms with an empty list.
+        val parsedAll = fetched.ifEmpty {
+            healthy(snapshot).mapNotNull { PatternihaList.classify(it.uri) }
+                .also { if (it.isNotEmpty()) log("AUTO list mirrors unreachable; using ${it.size} cached ranked configs") }
+        }
         // Auto country lock: keep only candidates whose embedded
         // country metadata is the locked country BEFORE any screening
         // core starts; zero candidates fails instantly instead of
@@ -125,6 +133,13 @@ class AutoConfigBootstrapper(context: Context) {
                     "AUTO country lock $lock: ${kept.size} of " +
                         "${parsedAll.size} Xray candidates in lock",
                 )
+            }.ifEmpty {
+                // Cloudflare configs carry no country metadata (0 of 268
+                // for DE/US in Armin's log): screening them and verifying
+                // the real exit beats failing instantly. Post-connect
+                // verification tears down a wrong-country exit.
+                log("AUTO country lock $lock: no metadata match; screening all and verifying real exit")
+                parsedAll
             }
         }
         if (parsed.isEmpty()) {
@@ -136,7 +151,7 @@ class AutoConfigBootstrapper(context: Context) {
                 },
                 AutoStage.LIST,
             )
-            XrayLiveFlow.fail(XrayFlowStageId.LIST, "GitHub / jsDelivr / API در دسترس نبود")
+            XrayLiveFlow.fail(XrayFlowStageId.LIST, if (parsedAll.isEmpty()) "GitHub / jsDelivr / API در دسترس نبود" else "کانفیگ کشور قفل‌شده پیدا نشد")
             return emptyList()
         }
         AutoBootstrapStore.stage(AutoStage.LIST, AutoStageState.DONE, "${parsed.size} · ${list?.source}")
@@ -249,6 +264,77 @@ class AutoConfigBootstrapper(context: Context) {
         )
         log("AUTO ranked ${merged.size} configs for network; best=${fresh.first().delayMs}ms ${PatternihaList.displayName(fresh.first().uri)}")
         return merged
+    }
+
+    /**
+     * Real exit country of one candidate through a throwaway batch core
+     * (SOCKS-only). Cloudflare configs have no country metadata, so under
+     * a lock this is the only honest way to know where they exit.
+     */
+    suspend fun verifyExitCountry(
+        uri: String,
+        snapshot: UnderlyingNetworkSnapshot,
+        settings: AdvancedSettingsData,
+        systemDns: List<InetAddress>,
+    ): String? {
+        val runtimeUri = withEchKey(uri, snapshot, systemDns, HashMap())
+        val profile = runCatching { ProfileUriParser.parse(runtimeUri) }.getOrNull() ?: return null
+        val direct = runCatching { DirectCompatProfileParser.parse(profile) }.getOrNull() ?: return null
+        val port = ServerSocket(0).use { it.localPort }
+        val route = MciXrayBatchRoute(
+            tag = "exitverify",
+            edge = MciEdge(direct.address, direct.port, "auto", 1),
+            settings = settings.copy(
+                connectionMode = CONNECTION_MODE_PROXY,
+                socksAddress = "127.0.0.1",
+                socksPort = port,
+                socksUdp = false,
+            ).validated(),
+            runtimeOptions = MciXrayRuntimeOptions(
+                identityOverride = direct.identity,
+                finalmaskEnabled = false,
+                preserveEmptyAlpn = true,
+                preserveTransportFields = true,
+                quietLogging = true,
+            ),
+        )
+        val core = MciXrayCore(appContext)
+        return try {
+            core.startBatch(listOf(route), profile)
+            val info = ExitIpInfoRepository.get(appContext).lookupViaBlocking(port)
+            info?.countryCode?.trim()?.uppercase()?.ifBlank { null }
+                .also { log("AUTO Xray exit verify ${PatternihaList.displayName(uri)} -> ${it ?: "unknown"}") }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log("AUTO Xray exit verify failed: ${e.message}")
+            null
+        } finally {
+            runCatching { core.stop() }
+        }
+    }
+
+    /**
+     * Parallel clean-IP/config scan while Auto connects (Armin's request):
+     * refreshes the config list, screens candidates and records the
+     * ranking + clean-IP champion so engines and the next connect feed
+     * on verified results. Best-effort; never blocks the race.
+     */
+    suspend fun backgroundScan(
+        snapshot: UnderlyingNetworkSnapshot,
+        settings: AdvancedSettingsData,
+        systemDns: List<InetAddress>,
+        lockCountry: String,
+        onNote: (String) -> Unit,
+    ) {
+        onNote("اسکن موازی آی‌پی تمیز و کانفیگ…")
+        val ranked = runCatching { bootstrap(snapshot, settings, systemDns, lockCountry) }
+            .getOrDefault(emptyList())
+        if (ranked.isNotEmpty()) {
+            onNote("اسکن موازی: ${ranked.size} کانفیگ سالم · بهترین ${ranked.first().delayMs}ms")
+            log("AUTO background scan ranked ${ranked.size} configs (best ${ranked.first().delayMs}ms)")
+        } else {
+            onNote("اسکن موازی: کانفیگ سالمی پیدا نشد")
+        }
     }
 
     /**

@@ -282,8 +282,18 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
      */
     suspend fun probe(timeoutMs: Long, lockCountry: String = ""): AutoProbeOutcome? =
         withContext(Dispatchers.IO) {
-            if (session != null || !GephEngine.available(app)) return@withContext null
-            val cred = GephAccount.credential(app) ?: return@withContext null
+            if (session != null) {
+                AppLogRepository.info(LogSource.SERVICE, "[GEPH] probe skipped: session already active")
+                return@withContext null
+            }
+            if (!GephEngine.available(app)) {
+                AppLogRepository.warning(LogSource.SERVICE, "[GEPH] probe failed: engine binary unavailable")
+                return@withContext null
+            }
+            val cred = GephAccount.credential(app) ?: run {
+                AppLogRepository.warning(LogSource.SERVICE, "[GEPH] probe failed: no account credential yet")
+                return@withContext null
+            }
             opMutex.withLock {
                 if (session != null) return@withLock null
                 val prefs = GephStore.get(app).snapshot()
@@ -291,17 +301,27 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                 // With a lock, an empty plan means unavailable/Plus-only:
                 // skip the probe instead of measuring a wrong country.
                 val exit = if (lock.isNotEmpty()) {
-                    plan(prefs, GephStore.get(app), lock).firstOrNull()
-                        ?: return@withLock null
+                    plan(prefs, GephStore.get(app), lock).firstOrNull() ?: run {
+                        AppLogRepository.warning(
+                            LogSource.SERVICE,
+                            "[GEPH] probe failed: no free exit plan for lock $lock (unavailable or Plus-only)",
+                        )
+                        return@withLock null
+                    }
                 } else {
                     plan(prefs, GephStore.get(app)).firstOrNull() ?: GephExitChoice.AUTO
                 }
                 val enginePort = WgProbe.freePort()
                 try {
                     startEngine(cred, exit, enginePort, prefs.allowDirect)
-                    val info = awaitSession(timeoutMs) ?: return@withLock null
-                    val ping = LivePing.measure("127.0.0.1", enginePort, PROBE_MS)
-                        ?: return@withLock null
+                    val info = awaitSession(timeoutMs) ?: run {
+                        AppLogRepository.warning(LogSource.SERVICE, "[GEPH] probe failed: session not up in ${timeoutMs}ms")
+                        return@withLock null
+                    }
+                    val ping = LivePing.measure("127.0.0.1", enginePort, PROBE_MS) ?: run {
+                        AppLogRepository.warning(LogSource.SERVICE, "[GEPH] probe failed: no real traffic through SOCKS")
+                        return@withLock null
+                    }
                     // The broker-reported session country is the ground
                     // truth for Geph (IP sites mis-geolocate its exits);
                     // a lock mismatch fails the probe.
@@ -317,7 +337,11 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                     AutoProbeOutcome(ping, country.ifEmpty { null })
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    AppLogRepository.warning(
+                        LogSource.SERVICE,
+                        "[GEPH] probe failed: ${error::class.java.simpleName} ${error.message.orEmpty().take(160)}",
+                    )
                     null
                 } finally {
                     stopEngine()

@@ -20,6 +20,8 @@ data class AutoRaceSnapshot(
     val entries: List<AutoProbeEntry> = emptyList(),
     val winner: EngineMode? = null,
     val startedAt: Long = 0L,
+    /** Parallel clean-IP/config scan note shown as a live step. */
+    val scanNote: String = "",
 )
 
 /**
@@ -56,6 +58,12 @@ object AutoRaceStore {
     fun skipped(engine: EngineMode) = update(engine, AutoProbeState.SKIPPED, null)
 
     /** Race over: [winner] is about to connect (null = every probe failed). */
+    @Synchronized
+    fun scan(note: String) {
+        if (mutable.value.entries.isEmpty()) return
+        mutable.value = mutable.value.copy(scanNote = note)
+    }
+
     @Synchronized
     fun finish(winner: EngineMode?) {
         mutable.value = mutable.value.copy(active = false, winner = winner)
