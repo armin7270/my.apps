@@ -11,7 +11,7 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.7.6"
+    assert __version__ == "2.7.9"
 
 
 def test_dark_tokens_exact():
@@ -90,3 +90,12 @@ def test_fonts_qss_fstring_braces_escaped():
             exec(compile(ast.Module(body=[node], type_ignores=[]), "fonts.py", "exec"), ns)
             break
     assert 'QLabel#brand { font-family: "Rubik"' in ns["FONT_QSS"]
+
+
+def test_system_theme_coerced_dark():
+    # Android AppThemeStore parity: SYSTEM never resolves from OS light
+    # theme (that opened light panels over the dark premium background).
+    assert theme.set_theme_mode("system") == "dark"
+    assert theme.effective_mode() == "dark" and theme.theme_mode() == "dark"
+    assert theme.set_theme_mode("light") == "light"
+    assert theme.set_theme_mode("dark") == "dark"
