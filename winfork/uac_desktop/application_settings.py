@@ -168,7 +168,8 @@ class ApplicationSettings:
     @property
     def theme_mode(self):
         mode = self._storage.settings.get("theme_mode")
-        return mode if mode in self.THEME_MODES else "dark"
+        # SYSTEM coerced to DARK (Android parity); explicit light respected.
+        return mode if mode in ("dark", "light") else "dark"
 
     def set_theme_mode(self, mode):
         if mode not in self.THEME_MODES:
