@@ -1872,6 +1872,11 @@ class UacVpnService : VpnService() {
         val memory = autoStore.lastConnection()
         if (memory != null && autoMemoryStillValid(memory, lock)) {
             if (tryAutoFastReconnect(memory, token, settings, lock, networkKey)) return
+        } else if (memory == null) {
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] no remembered connection yet; racing (winner will be remembered)",
+            )
         } else if (memory != null) {
             AppLogRepository.info(
                 LogSource.SERVICE,
@@ -2013,6 +2018,11 @@ class UacVpnService : VpnService() {
         // Parallel clean-IP/config scan while engines probe (Armin):
         // verified configs + clean-IP champion feed this race's Xray
         // probe and the next connect; shown as a live step.
+        AutoRaceStore.scan("در حال اسکن موازی آی‌پی تمیز و کانفیگ… / Parallel clean-IP & config scan running…")
+        if (snapshot == null) {
+            AutoRaceStore.scan("اسکن موازی اجرا نشد: شبکه شناسایی نشد / scan skipped: no network snapshot")
+            AppLogRepository.warning(LogSource.SERVICE, "[AUTO] parallel scan skipped: no network snapshot")
+        }
         val parallelScan = snapshot?.let { snap ->
             serviceScope.launch {
                 val systemDns = runCatching {
