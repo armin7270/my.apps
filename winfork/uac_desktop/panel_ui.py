@@ -260,11 +260,11 @@ class PanelConfigsPage(QWidget):
         self._setup_banner = self._banner("", "amber")
         root.addWidget(self._setup_banner)
         intro = self._banner(self.tr(
-            "لینک اشتراک پنل را بچسبانید تا کانفیگ‌های VLESS و Trojan و WARP "
+            "تیپ پنل: آدرس پنل خودتان (Worker/Pages) یا لینک اشتراک را بچسبانید تا کانفیگ‌های VLESS و Trojan و WARP "
             "آن اینجا وارد شوند — یا کانفیگ‌ها را مستقیم بچسبانید. یکی را "
             "انتخاب کنید و وصل شوید. لینک اشتراک مثل کلید دسترسی کامل است؛ "
             "آن را به کسی ندهید. با الهام از BPB-VPN.",
-            "Paste your panel subscription link and its VLESS, Trojan and "
+            "TIP Panel: paste your own panel address (Worker/Pages) or subscription link and its VLESS, Trojan and "
             "WARP configs are imported here — or paste configs directly. "
             "Pick one, then connect. The subscription link is a full-access "
             "key — never share it. Inspired by BPB-VPN (bia-pain-bache)."),
