@@ -351,7 +351,7 @@ class LocationPanel(QFrame):
         self.latency_pill.hide()
         self.protected_pill.hide()
         self.flag_label.hide()
-        self.place_label.setText("—")
+        self.place_label.setText(self.window.tr("وصل نیست", "Not connected"))
         self.coords_label.setText("")
         self.engine_label.setText("")
         self.ip_label.setText("")

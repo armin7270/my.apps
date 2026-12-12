@@ -43,7 +43,7 @@ def window(app, tmp_path_factory):
 def sidebar_overlaps(win):
     """List of problems: overlapping or out-of-bounds rail-card blocks.
 
-    Stitch 2.7.0: the sidebar frame is the Home engine rail card; the
+    Stitch 2.7.1: the sidebar frame is the Home engine rail card; the
     legacy logo/nav/rating/footer widgets stay hidden inside it.
     """
     side = win.sidebar
@@ -123,7 +123,7 @@ def test_dashboard_keeps_bounds_during_connection_activity(window, engine, langu
     for size in ((1080, 700), (1440, 900), (1600, 960)):
         window.resize(*size)
         page = window.home_page
-        body = page.widget()
+        body = page  # Stitch home: fixed canvas, no scroll area
         # Stitch home rows (cards/tiles) are layouts, not widgets.
         panels = [w for i in range(window.home_root.count())
                   if (w := window.home_root.itemAt(i).widget()) is not None]
@@ -147,9 +147,10 @@ def test_dashboard_keeps_bounds_during_connection_activity(window, engine, langu
                 QApplication.processEvents()
 
             assert (window.width(), window.height()) == size
-            assert body.width() == page.viewport().width()
-            assert page.horizontalScrollBar().maximum() == 0
-            assert all(panel.x() >= 0 and panel.geometry().right() < body.width() for panel in panels)
+            assert not hasattr(page, "verticalScrollBar")
+            assert all(panel.x() >= 0 and panel.geometry().right() < body.width()
+                       and panel.geometry().bottom() < body.height()
+                       for panel in panels if panel.isVisible())
             geometry = [widget.geometry() for widget in (*panels, *controls) if widget.isVisible()]
             if baseline is None:
                 baseline = geometry
@@ -164,3 +165,41 @@ def test_dashboard_keeps_bounds_during_connection_activity(window, engine, langu
                 assert window.centralWidget().rect().contains(window._toast.geometry())
                 window._toast.hide()
         window.connection_error = ""
+
+
+def test_stitch_home_exact_geometry_1280x860(window):
+    """Approved preview proportions: no scroll/clipping at 1280x860."""
+    window.language = "fa"; window._apply_language()
+    window.show_page(0)
+    window.resize(1280, 860); window.show()
+    for _ in range(5):
+        QApplication.processEvents()
+    assert not hasattr(window.home_page, "verticalScrollBar")
+    rail = window.sidebar.geometry()
+    assert (rail.x(), rail.y(), rail.width()) == (1054, 72, 208)
+    assert 710 <= rail.height() <= 716
+    hero = window.hero_card.geometry()
+    assert hero.width() == 924
+    disc = window.orb_shell
+    assert (disc.width(), disc.height()) == (178, 178)
+    disc_center = disc.mapTo(window, disc.rect().center())
+    assert abs(disc_center.x() - 572) <= 2  # centre of the 924 column
+    assert window.country_card.height() == 74
+    assert window.location_panel.height() == 74
+    assert all(tile.height() == 92 for tile in window.home_tiles)
+    tiles_bottom = max(tile.mapTo(window, tile.rect().bottomLeft()).y()
+                       for tile in window.home_tiles)
+    assert tiles_bottom < window.bottom_nav.y()
+    # Toggles top-left, version top-right, brand centred.
+    assert window.theme_button.mapTo(window, window.theme_button.rect().topLeft()).x() == 110
+    version = window.top_version_label
+    assert version.mapTo(window, version.rect().topRight()).x() >= 1240
+    # Metrics/quick controls live in the drawer, not below the fold.
+    assert not window.home_extras.isVisible()
+    window._toggle_home_extras(True)
+    for _ in range(3):
+        QApplication.processEvents()
+    assert window.home_extras.isVisible()
+    assert window.network_metrics.isVisible()
+    assert window.quick_controls.isVisible()
+    window._toggle_home_extras(False)

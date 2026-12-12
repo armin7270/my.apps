@@ -1,4 +1,4 @@
-"""Stitch 2.7.0 Windows shell markers (synthetic, no Qt)."""
+"""Stitch 2.7.1 Windows shell markers (synthetic, no Qt)."""
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

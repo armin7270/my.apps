@@ -482,6 +482,7 @@ class EngineRailButton(QPushButton):
         self._language = language
         self._selected = False
         self._auto_on = False
+        self._stitch = False
         self._sub_override: tuple[str, str] | None = None
         self._hover = False
         self.setObjectName("engineRailItem")
@@ -506,6 +507,11 @@ class EngineRailButton(QPushButton):
     def set_language(self, language: str) -> None:
         self._language = language
         self._refresh_accessible()
+        self.update()
+
+    def set_stitch(self, on: bool) -> None:
+        """Stitch rail row: flat, icon disc + name only (see paint)."""
+        self._stitch = bool(on)
         self.update()
 
     def set_sub_override(self, fa: str, en: str) -> None:
@@ -539,6 +545,9 @@ class EngineRailButton(QPushButton):
         accent = QColor(desc.accent_color)
         active = self.isChecked()
         rtl = self._language != "en"
+        if self._stitch:
+            self._paint_stitch(desc, palette, active, rtl)
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -679,6 +688,73 @@ class EngineRailButton(QPushButton):
                          align, elided)
         painter.end()
 
+    def _paint_stitch(self, desc, palette, active, rtl):
+        """Approved Stitch preview row (208px rail): 44px flat row, 32px
+        icon disc at the start edge, 15px name, selected = blue gradient
+        wash + 5x26 bar on the far edge + deep-blue disc. No card body,
+        no trailing switch/check/chevron (subtitle stays in tooltip)."""
+        light = _theme.is_light()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if active:
+            body = QLinearGradient(rect.left(), 0, rect.right(), 0)
+            if light:
+                body.setColorAt(0.0, QColor("#EAF1FF"))
+                body.setColorAt(1.0, QColor("#EAF1FF"))
+            elif rtl:
+                body.setColorAt(0.0, QColor(33, 150, 243, 64))
+                body.setColorAt(1.0, QColor(0, 97, 164, 140))
+            else:
+                body.setColorAt(0.0, QColor(0, 97, 164, 140))
+                body.setColorAt(1.0, QColor(33, 150, 243, 64))
+            painter.setBrush(body)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 12, 12)
+            bar_x = rect.left() + 6 if rtl else rect.right() - 11
+            painter.setBrush(QColor("#2196F3"))
+            painter.drawRoundedRect(
+                QRectF(bar_x, rect.center().y() - 13, 5, 26), 2.5, 2.5)
+        elif self._hover or self.hasFocus():
+            painter.setBrush(QColor(33, 150, 243, 22 if not light else 18))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 12, 12)
+        cy = self.height() / 2.0
+        disc = 32.0
+        disc_x = self.width() - 8 - disc if rtl else 8
+        disc_rect = QRectF(disc_x, cy - disc / 2, disc, disc)
+        if active:
+            painter.setBrush(QColor("#0061A4"))
+            glyph_color = QColor("#FFFFFF")
+        else:
+            painter.setBrush(QColor("#EDF0FF" if light else "#1A253B"))
+            glyph_color = QColor("#0061A4" if light else "#63B0FF")
+            if desc.key == "pow":
+                glyph_color = QColor("#F59E0B")
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(disc_rect)
+        draw_glyph(painter, desc.icon, disc_rect.adjusted(7, 7, -7, -7),
+                   glyph_color, stroke=1.9)
+        title = desc.title_fa if rtl else desc.title_en
+        font = _ui_font(11.5, 600, self._language)
+        painter.setFont(font)
+        if active:
+            painter.setPen(QColor("#0061A4" if light else "#9ECAFF"))
+        else:
+            painter.setPen(QColor(palette["muted"]))
+        if rtl:
+            text_rect = QRectF(16, 0, max(10.0, disc_x - 26), self.height())
+            align = Qt.AlignRight | Qt.AlignVCenter
+        else:
+            text_rect = QRectF(disc_x + disc + 10, 0,
+                               max(10.0, self.width() - disc_x - disc - 26),
+                               self.height())
+            align = Qt.AlignLeft | Qt.AlignVCenter
+        elided = QFontMetrics(font).elidedText(
+            title, Qt.ElideRight, int(text_rect.width()))
+        painter.drawText(text_rect, align, elided)
+        painter.end()
+
 
 class EngineRail(QFrame):
     """Vertical Android-style engine rail (data-driven, see hooks above)."""
@@ -697,6 +773,7 @@ class EngineRail(QFrame):
         self._selected_key = ""
         self._auto_on = False
         self.buttons: dict[str, EngineRailButton] = {}
+        self._stitch = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*RAIL_CARD_MARGINS)
@@ -708,8 +785,13 @@ class EngineRail(QFrame):
         self._title.setObjectName("engineRailTitle")
         self._subtitle = QLabel()
         self._subtitle.setObjectName("engineRailSubtitle")
+        self._cap_dot = QLabel()
+        self._cap_dot.setObjectName("engineRailCapDot")
+        self._cap_dot.setFixedSize(8, 8)
+        self._cap_dot.hide()
         header.addWidget(self._title)
         header.addWidget(self._subtitle, 1)
+        header.addWidget(self._cap_dot, 0, Qt.AlignVCenter)
         header_widget = QWidget()
         header_widget.setFixedHeight(RAIL_HEADER_HEIGHT)
         header_widget.setLayout(header)
@@ -796,10 +878,19 @@ class EngineRail(QFrame):
             button.set_language(language)
         self.refresh_theme()
 
+    def set_stitch(self, on: bool) -> None:
+        self._stitch = bool(on)
+        for button in self.buttons.values():
+            button.set_stitch(on)
+        self._cap_dot.setVisible(bool(on))
+        self.refresh_theme()
+
     def refresh_theme(self) -> None:
         palette = _theme.aurora_palette()
         self._title.setStyleSheet(
-            f"color: {palette['text']}; font-size: 14px; font-weight: 700; background: transparent;")
+            f"color: {palette['muted']}; font-size: 12.5px; font-weight: 500; background: transparent;")
+        self._cap_dot.setStyleSheet(
+            "background: #2196F3; border: 0; border-radius: 4px;")
         self._subtitle.setStyleSheet(
             f"color: {palette['muted']}; font-size: 11px; background: transparent;")
         divider = getattr(self, "_divider", None)
@@ -821,6 +912,8 @@ class EngineRail(QFrame):
             self.engine_selected.emit(descriptor.key)
 
     def paintEvent(self, _event):
+        if getattr(self, "_stitch", False):
+            return  # sidebar frame is the rail card; no double border
         palette = _theme.aurora_palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
@@ -1004,6 +1097,7 @@ class RoundChoiceButton(QPushButton):
         self._state = state
         self._language = language
         self._hover = False
+        self._stitch = False
         self.setObjectName("roundChoiceButton")
         self.setProperty("roundKind", kind)
         self.setFixedSize(ROUND_BUTTON_SIZE, ROUND_BUTTON_SIZE)
@@ -1024,6 +1118,10 @@ class RoundChoiceButton(QPushButton):
     def refresh_theme(self) -> None:
         self.update()
 
+    def set_stitch(self, on: bool) -> None:
+        self._stitch = bool(on)
+        self.update()
+
     def enterEvent(self, event):
         self._hover = True
         self.update()
@@ -1037,6 +1135,28 @@ class RoundChoiceButton(QPushButton):
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        if self._stitch:
+            # Approved preview: card circle, hairline border, cyan glyph;
+            # language shows the target (EN in FA UI), theme shows the
+            # target mode (sun while dark).
+            light = _theme.is_light()
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setBrush(QColor("#FFFFFF" if light else "#131C2E"))
+            painter.setPen(QPen(
+                QColor("#DBE3F0" if light else "#26334F"), 1.0))
+            painter.drawEllipse(rect)
+            color = QColor("#0061A4" if light else "#63B0FF")
+            if self._kind == "language":
+                painter.setFont(_ui_font(10.5, 700, self._language))
+                painter.setPen(color)
+                painter.drawText(rect, Qt.AlignCenter,
+                                 "EN" if self._state != "en" else "فا")
+            else:
+                glyph = "moon" if _theme.effective_mode() == "light" else "sun"
+                draw_glyph(painter, glyph, rect.adjusted(11, 11, -11, -11),
+                           color, stroke=1.9)
+            painter.end()
+            return
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         # Android round popup button: gradient blue -> blue alpha 0.70,
         # 1px amber border alpha 0.55, white icon / fa-EN bold.

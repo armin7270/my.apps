@@ -224,7 +224,8 @@ class LogsPageMixin:
         self._log_paused_count = 0
         self._log_theme_light = None
         self._last_log_export = None
-        page = QWidget(); root = QVBoxLayout(page); root.setContentsMargins(34, 28, 34, 26); root.setSpacing(14)
+        page = QWidget(); root = QVBoxLayout(page); root.setContentsMargins(92, 2, 92, 0); root.setSpacing(12)
+        self._logs_root = root
         self.log_count_label = QLabel(self.tr("۰ خط", "0 lines")); self.log_count_label.setObjectName("summaryPill")
         self.log_copied_label = QLabel(); self.log_copied_label.setObjectName("summaryPill"); self.log_copied_label.hide()
         self.log_paused_pill = QLabel(); self.log_paused_pill.setObjectName("summaryPill")
@@ -235,10 +236,42 @@ class LogsPageMixin:
         header_trailing_layout.addWidget(self.log_copied_label); header_trailing_layout.addWidget(self.log_paused_pill)
         header_trailing_layout.addWidget(self.log_error_pill); header_trailing_layout.addWidget(self.log_warning_pill); header_trailing_layout.addWidget(self.log_count_label)
         self._log_header_trailing = header_trailing
-        root.addWidget(self._page_header("گزارش زنده سیستم", "Live System Logs", "رصد لحظه‌ای رویدادهای هسته تونل، مسیریابی و بررسی خطاها", "Real-time tunnel core, routing and error events", header_trailing))
+        header_trailing.hide()
+        # Stitch logs header card (142px): title + live chip + labelled
+        # actions on top, hint, divider, filter chips + core label.
+        header_card = QFrame(); header_card.setObjectName("logsHeaderCard")
+        header_card.setFixedHeight(142)
+        self._logs_header_card = header_card
+        head = QVBoxLayout(header_card)
+        head.setContentsMargins(24, 14, 24, 12); head.setSpacing(0)
+        top_row = QHBoxLayout(); top_row.setSpacing(12)
+        title = self._bind_text(QLabel(), "گزارش زنده سیستم", "Live System Logs")
+        title.setObjectName("logsTitle")
+        self.log_live_chip = QLabel(); self.log_live_chip.setObjectName("logLiveChip")
+        self.log_live_chip.setAlignment(Qt.AlignCenter)
+        self.log_live_chip.setFixedHeight(28)
+        top_row.addWidget(title, 0, Qt.AlignVCenter)
+        top_row.addWidget(self.log_live_chip, 0, Qt.AlignVCenter)
+        top_row.addStretch(1)
+        self._log_actions_row = QHBoxLayout(); self._log_actions_row.setSpacing(10)
+        top_row.addLayout(self._log_actions_row)
+        head.addLayout(top_row)
+        hint = self._bind_text(
+            QLabel(), "رصد لحظه‌ای رویدادهای هسته تونل، مسیریابی و بررسی خطاها",
+            "Real-time tunnel core, routing and error events")
+        hint.setObjectName("logsHint")
+        head.addSpacing(6); head.addWidget(hint)
+        head.addStretch(1)
+        divider = QFrame(); divider.setObjectName("logsDivider")
+        divider.setFixedHeight(1)
+        head.addWidget(divider)
+        head.addSpacing(10)
+        root.addWidget(header_card)
         self._log_copied_timer = QTimer(self); self._log_copied_timer.setSingleShot(True)
         self._log_copied_timer.timeout.connect(self.log_copied_label.hide)
-        root.addWidget(self._build_log_summary())
+        summary = self._build_log_summary()
+        summary.hide()
+        root.addWidget(summary)
         self._log_filter_mode = "all"
         self._log_filter_chips = []
         chips_row = QWidget(); chips_layout = QHBoxLayout(chips_row); chips_layout.setContentsMargins(0, 0, 0, 0); chips_layout.setSpacing(6)
@@ -251,6 +284,7 @@ class LogsPageMixin:
         ):
             chip_button = QPushButton(self.tr(fa, en)); chip_button.setObjectName("logFilterChip"); chip_button.setCheckable(True)
             chip_button.setCursor(Qt.PointingHandCursor)
+            chip_button.setFixedHeight(28)
             if mode == "all":
                 chip_button.setChecked(True)
             chip_button.toggled.connect(lambda checked, m=mode: self._set_log_filter_mode(m) if checked else None)
@@ -258,7 +292,12 @@ class LogsPageMixin:
             self._log_filter_chips.append((mode, chip_button, fa, en))
             chips_layout.addWidget(chip_button)
         chips_layout.addStretch(1)
-        root.addWidget(chips_row)
+        core_label = QLabel("Core · WinTUN Adapter")
+        core_label.setObjectName("logsCoreLabel")
+        core_label.setLayoutDirection(Qt.LeftToRight)
+        self._log_core_label = core_label
+        chips_layout.addWidget(core_label)
+        head.addWidget(chips_row)
         terminal = QFrame(); terminal.setObjectName("terminalCard"); terminal_layout = QVBoxLayout(terminal); terminal_layout.setContentsMargins(0, 0, 0, 0); terminal_layout.setSpacing(0)
         self.log_terminal = terminal
         toolbar = QFrame(); toolbar.setObjectName("terminalToolbar"); bar = QHBoxLayout(toolbar); bar.setContentsMargins(12, 8, 12, 8); bar.setSpacing(8)
@@ -270,7 +309,7 @@ class LogsPageMixin:
         self.log_pause = ToggleSwitch(); self.log_pause.setAccessibleName("Pause live logs"); pause_label = self._bind_text(QLabel(), "توقف", "Pause")
         self.log_autoscroll = ToggleSwitch(); self.log_autoscroll.setChecked(True); self.log_autoscroll.setAccessibleName("Auto-scroll live logs"); auto_label = self._bind_text(QLabel(), "اسکرول خودکار", "Auto-scroll")
         self._log_tip_buttons = []
-        self.log_tools = QFrame(); self.log_tools.setObjectName("logToolGroup"); self.log_tools.setFixedHeight(44)
+        self.log_tools = QFrame(); self.log_tools.setObjectName("logToolGroup"); self.log_tools.setFixedHeight(38)
         tools = QHBoxLayout(self.log_tools); tools.setContentsMargins(2, 0, 2, 0); tools.setSpacing(8)
         self.log_jump = self._log_tool("رفتن به جدیدترین", "Jump to latest", "arrow-down")
         self._log_jump_divider = self._log_tool_divider()
@@ -279,8 +318,10 @@ class LogsPageMixin:
         share = self._log_tool("اشتراک‌گذاری", "Share", "upload", action="share")
         clear = self._log_tool("پاک کردن", "Clear", "trash", danger=True, action="clear")
         self._log_tool_buttons = [self.log_jump, copy, export, share, clear]
-        for widget in (self.log_jump, self._log_jump_divider, copy, self._log_tool_divider(),
-                       export, self._log_tool_divider(), share, self._log_tool_divider(), clear):
+        for widget in (copy, export, share, clear):
+            widget.setFixedHeight(40)
+            self._log_actions_row.addWidget(widget, 0, Qt.AlignVCenter)
+        for widget in (self.log_jump, self._log_jump_divider):
             tools.addWidget(widget, 0, Qt.AlignVCenter)
         self.log_jump.setVisible(False); self._log_jump_divider.setVisible(False)
         copy.clicked.connect(self._copy_logs); export.clicked.connect(self._export_logs)
@@ -379,9 +420,9 @@ class LogsPageMixin:
         t = LOG_TOKENS["light" if light else "dark"]
         muted_a = lambda a: f"rgba({t['muted_rgb']},{a})"  # noqa: E731
         self.log_terminal.setStyleSheet(f"""
-            QFrame#terminalCard {{ background: {t['surface']}; border: 1px solid {muted_a(0.28)}; border-radius: 24px; }}
-            QFrame#terminalToolbar {{ background: {t['surface']}; border-bottom: 1px solid {muted_a(0.22)};
-                border-top-left-radius: 24px; border-top-right-radius: 24px; }}
+            QFrame#terminalCard {{ background: {t['bg']}; border: 1px solid {muted_a(0.28)}; border-radius: 20px; }}
+            QFrame#terminalToolbar {{ background: transparent; border-bottom: 1px solid {muted_a(0.22)};
+                border-top-left-radius: 20px; border-top-right-radius: 20px; }}
             QLabel#terminalLive {{ color: {t['accent']}; font-weight: 700; letter-spacing: 1px; }}
             QLineEdit#logFilter {{ background: {t['bg']}; color: {t['text']}; border: 1px solid {muted_a(0.35)};
                 border-radius: 15px; padding: 0 12px; selection-background-color: {t['accent']}; }}
@@ -400,9 +441,35 @@ class LogsPageMixin:
                 color: {t['danger']}; }}
             QToolButton#logToolButtonDanger:hover {{ background: rgba(255,51,68,0.22); }}
             QTextEdit#logs {{ background: {t['bg']}; color: {t['text']}; border: 0; border-radius: 0;
-                padding: 18px; selection-background-color: {t['accent']}; selection-color: #FFFFFF;
-                font-family: "JetBrains Mono", "Vazirmatn UI FD", "Consolas"; font-size: 13px; }}
+                padding: 22px 26px; selection-background-color: {t['accent']}; selection-color: #FFFFFF;
+                font-family: "JetBrains Mono", "Vazirmatn UI FD", "Consolas"; font-size: 14.5px; }}
         """)
+        if hasattr(self, "_logs_header_card"):
+            self._logs_header_card.setStyleSheet(f"""
+                QFrame#logsHeaderCard {{ background: {t['surface']};
+                    border: 1px solid {muted_a(0.28)}; border-radius: 20px; }}
+                QLabel#logsTitle {{ color: {t['text']}; font-size: 25px; font-weight: 700; }}
+                QLabel#logsHint {{ color: {t['muted']}; font-size: 13.5px; }}
+                QFrame#logsDivider {{ background: {muted_a(0.28)}; border: 0; }}
+                QLabel#logsCoreLabel {{ color: {t['muted']}; font-size: 13px; font-weight: 500; }}
+                QLabel#logLiveChip {{ color: {t['muted']}; background: {muted_a(0.12)};
+                    border-radius: 14px; padding: 4px 13px; font-size: 12.5px; font-weight: 700; }}
+                QLabel#logLiveChip[state="connected"] {{ color: {t['success']};
+                    background: rgba(34,197,94,0.16); }}
+                QLabel#logLiveChip[state="connecting"] {{ color: {t['warning']};
+                    background: rgba(245,158,11,0.16); }}
+                QToolButton#logToolButton, QToolButton#logToolButtonDanger {{
+                    background: {t['surface']}; border: 1px solid {muted_a(0.35)};
+                    border-radius: 19px; padding: 9px 20px; margin: 0;
+                    color: {t['text']}; font-size: 14px; font-weight: 600; }}
+                QToolButton#logToolButton:hover {{ border-color: {t['accent']}; }}
+                QToolButton#logToolButton[logAction="copy"] {{
+                    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #0061A4,stop:1 #2196F3);
+                    border: 1px solid transparent; color: #FFFFFF; }}
+                QToolButton#logToolButtonDanger {{
+                    background: rgba(255,51,68,0.16); border: 1px solid rgba(255,51,68,0.35);
+                    color: #FF6B78; }}
+            """)
         if hasattr(self, "log_summary"):
             self.log_summary.setStyleSheet(f"""
                 QFrame#logSummary {{ background: {t['surface']}; border: 1px solid {muted_a(0.28)}; border-radius: 14px; }}
@@ -411,11 +478,12 @@ class LogsPageMixin:
             """)
         if hasattr(self, "_log_chips_row"):
             self._log_chips_row.setStyleSheet(f"""
-                QPushButton#logFilterChip {{ background: {t['surface']}; border: 1px solid {muted_a(0.35)};
-                    border-radius: 17px; padding: 6px 16px; color: {t['muted']}; font-weight: 600; }}
+                QPushButton#logFilterChip {{ background: {t['bg']}; border: 1px solid {muted_a(0.35)};
+                    border-radius: 13px; padding: 6px 16px; color: {t['muted']}; font-size: 13.5px; font-weight: 600; }}
                 QPushButton#logFilterChip:hover {{ border-color: {t['accent']}; color: {t['text']}; }}
-                QPushButton#logFilterChip:checked {{ background: {t['accent']};
-                    border-color: {t['accent']}; color: #FFFFFF; }}
+                QPushButton#logFilterChip:checked {{
+                    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #0061A4,stop:1 #2196F3);
+                    border-color: transparent; color: #FFFFFF; }}
                 QPushButton#logFilterChip:focus {{ border-color: {t['accent']}; }}
             """)
         if hasattr(self, "_log_header_trailing"):
@@ -517,7 +585,9 @@ class LogsPageMixin:
                       "problems": errors + warnings, "core": len(entries)}
             for mode, chip_button, fa, en in chips:
                 count = counts.get(mode, 0)
-                chip_button.setText(self.tr(f"{fa} ({count})", f"{en} ({count})"))
+                fa_count = str(count).translate(
+                    str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+                chip_button.setText(self.tr(f"{fa} ({fa_count})", f"{en} ({count})"))
 
     def _filter_rows(self, rows):
         mode = getattr(self, "_log_filter_mode", "all")
@@ -629,13 +699,44 @@ class LogsPageMixin:
             return 10 ** 6  # not laid out yet: no elision
         return max(60, cell.width() - 8)
 
+    def _refresh_live_chip(self):
+        chip = getattr(self, "log_live_chip", None)
+        model = getattr(self, "log_model", None)
+        if chip is None or model is None:
+            return
+        engine = getattr(self, "engine_mode", "") or "xray"
+        try:
+            status = model.state_for(engine).status
+        except Exception:
+            status = "idle"
+        auto = bool(getattr(self, "auto_mode", None) is not None
+                    and self.auto_mode.isChecked())
+        names = {"pow": "TIP PoW", "direct": "TIP Direct", "xray": "Xray"}
+        who = "Auto" if auto else names.get(engine, engine)
+        fa = self._log_language() == "fa"
+        if status == "connected":
+            text = f"● متصل · {who}" if fa else f"● Connected · {who}"
+            state = "connected"
+        elif status == "connecting":
+            text = f"● در حال اتصال · {who}" if fa else f"● Connecting · {who}"
+            state = "connecting"
+        else:
+            text = f"● وصل نیست · {who}" if fa else f"● Not connected · {who}"
+            state = "idle"
+        if chip.text() != text:
+            chip.setText(text)
+        if chip.property("state") != state:
+            chip.setProperty("state", state)
+            chip.style().unpolish(chip); chip.style().polish(chip)
+
     def _update_log_summary(self):
         values = getattr(self, "_log_summary_values", None)
         model = getattr(self, "log_model", None)
         if not values or model is None:
             return
         pow_on = getattr(self, "engine_mode", "") == "pow"
-        self.log_summary.setVisible(pow_on)
+        self.log_summary.hide()  # Stitch: live chip replaces the strip
+        self._refresh_live_chip()
         if not pow_on:
             return
         state = model.state_for("pow")

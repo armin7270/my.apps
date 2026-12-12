@@ -1,6 +1,6 @@
 """Android power disc (UI skill, VPN-only) — exact tokens/motion.
 
-Radial core->rim disc (idle dark #1B2438->#35445F, light #F4F7FA->#C3CFDE;
+Radial core->rim disc (Stitch idle dark #16263F->#0D1828, light #FFFFFF->#DBE9FB;
 active dark #26334F->#4A5F8A, light #FFFFFF->#D9E4F2), 1.5px rim gradient
 border (white a0.55 -> accent a0.45 -> white a0.14), glyph 30% diameter.
 Connecting: rotating arc 1350ms, sweep 265deg, gradient
@@ -139,8 +139,8 @@ class OrbitalOrb(QWidget):
         connected = self.state in ("connected", "paused")
         breathe = 1.0 + (0.03 * pulse if connected else 0.0)
 
-        # Layered ambient halo in the state colour (Android hero glow).
-        for radius, alpha in ((110, 16), (96, 26), (84, 40)):
+        # Layered ambient halo in the state colour (Stitch disc glow).
+        for radius, alpha in ((112, 30), (104, 44), (96, 58)):
             if self.state == "connecting":
                 alpha += int(pulse * 18)
             if connected:
@@ -154,20 +154,21 @@ class OrbitalOrb(QWidget):
             painter.drawEllipse(center, radius * breathe, radius * breathe)
 
         # Disc face: radial core->rim, exact Android tokens.
-        disc_r = 80.0 * breathe
+        disc_r = 86.0 * breathe
         disc_rect = QRectF(112 - disc_r, 112 - disc_r, disc_r * 2, disc_r * 2)
         if connected or self.state == "connecting":
             core, rim_c = ("#FFFFFF", "#D9E4F2") if light else ("#26334F", "#4A5F8A")
         else:
-            core, rim_c = ("#F4F7FA", "#C3CFDE") if light else ("#1B2438", "#35445F")
-        face = QRadialGradient(center, disc_r)
+            # Approved Stitch preview disc tokens.
+            core, rim_c = ("#FFFFFF", "#DBE9FB") if light else ("#16263F", "#0D1828")
+        face = QRadialGradient(QPointF(112 - disc_r * 0.3, 112 - disc_r * 0.4), disc_r * 1.35)
         face.setColorAt(0, QColor(core))
         face.setColorAt(1, QColor(rim_c))
         painter.setBrush(face)
         rim_grad = QLinearGradient(112, 112 - disc_r, 112, 112 + disc_r)
-        rim_grad.setColorAt(0, QColor(255, 255, 255, 140))
-        rim_grad.setColorAt(0.5, QColor(33, 150, 243, 115))
-        rim_grad.setColorAt(1, QColor(255, 255, 255, 36))
+        rim_grad.setColorAt(0, QColor(99, 176, 255, 190))
+        rim_grad.setColorAt(0.5, QColor(99, 176, 255, 150))
+        rim_grad.setColorAt(1, QColor(99, 176, 255, 110))
         painter.setPen(QPen(QBrush(rim_grad), 1.5))
         painter.drawEllipse(disc_rect)
         # Specular sheen + bottom inner shade for depth.
@@ -183,8 +184,8 @@ class OrbitalOrb(QWidget):
         painter.drawEllipse(disc_rect)
 
         # State ring: connecting sweep arc; connected pulse + orbit.
-        ring_rect = QRectF(112 - 92 * breathe, 112 - 92 * breathe,
-                           184 * breathe, 184 * breathe)
+        ring_rect = QRectF(112 - 86 * breathe, 112 - 86 * breathe,
+                           172 * breathe, 172 * breathe)
         painter.setBrush(Qt.NoBrush)
         if self.state == "connecting":
             track = QColor(color); track.setAlpha(52)
@@ -199,7 +200,7 @@ class OrbitalOrb(QWidget):
         elif connected:
             # Pulse rings 2600ms: expanding ring, green alpha 0.24 -> 0.
             ring_phase = (time.monotonic() % 2.6) / 2.6
-            pr = 92 + ring_phase * 16
+            pr = 88 + ring_phase * 16
             pulse_ring = QColor(color)
             pulse_ring.setAlpha(int(61 * (1.0 - ring_phase)))
             painter.setPen(QPen(pulse_ring, 2.0))
@@ -213,32 +214,30 @@ class OrbitalOrb(QWidget):
             painter.setPen(pen)
             painter.drawArc(ring_rect, int(-math.degrees(self._phase) * 16),
                             int(70 * 16))
-        else:
-            for width, alpha in ((9.0, 26), (5.0, 52), (3.0, 150)):
-                ring = QColor(color); ring.setAlpha(alpha)
-                painter.setPen(QPen(ring, width)); painter.drawEllipse(ring_rect)
+        # Disconnected: clean disc, rim + glow only (Stitch preview).
 
-        # Status light dot with halo.
-        dot_center = QPointF(112 + 92 * breathe * math.cos(math.radians(-45)),
-                             112 + 92 * breathe * math.sin(math.radians(-45)))
-        halo = QColor(color)
-        halo.setAlpha(70 + (int(pulse * 70) if self.state == "connecting" else 0))
-        painter.setPen(Qt.NoPen); painter.setBrush(halo)
-        painter.drawEllipse(dot_center, 11, 11)
-        painter.setBrush(color)
-        painter.drawEllipse(dot_center, 5.5, 5.5)
-        painter.setBrush(QColor(255, 255, 255, 210))
-        painter.drawEllipse(QPointF(dot_center.x() - 1.6, dot_center.y() - 1.6), 1.7, 1.7)
+        # Status light dot with halo (active states only).
+        dot_center = QPointF(112 + 86 * breathe * math.cos(math.radians(-45)),
+                             112 + 86 * breathe * math.sin(math.radians(-45)))
+        if connected or self.state == "connecting":
+            halo = QColor(color)
+            halo.setAlpha(70 + (int(pulse * 70) if self.state == "connecting" else 0))
+            painter.setPen(Qt.NoPen); painter.setBrush(halo)
+            painter.drawEllipse(dot_center, 11, 11)
+            painter.setBrush(color)
+            painter.drawEllipse(dot_center, 5.5, 5.5)
+            painter.setBrush(QColor(255, 255, 255, 210))
+            painter.drawEllipse(QPointF(dot_center.x() - 1.6, dot_center.y() - 1.6), 1.7, 1.7)
 
         # Power glyph in the state colour, soft shadow beneath.
         glyph_color = color  # disconnected = accent #2196F3 both themes
         for dy, alpha in ((2.0, 60), (0.0, 255)):
             gc = QColor(glyph_color); gc.setAlpha(alpha)
-            pen = QPen(gc, 8.0); pen.setCapStyle(Qt.RoundCap)
+            pen = QPen(gc, 5.5); pen.setCapStyle(Qt.RoundCap)
             painter.setPen(pen); painter.setBrush(Qt.NoBrush)
-            arc_rect = QRectF(112 - 31, 112 - 36 + dy, 62, 62)
-            painter.drawArc(arc_rect, int((90 + 56) * 16), int((360 - 2 * 56) * 16))
-            painter.drawLine(QPointF(112, 112 - 46 + dy), QPointF(112, 112 - 10 + dy))
+            arc_rect = QRectF(112 - 20, 88 - 20 + dy, 40, 40)
+            painter.drawArc(arc_rect, int((90 + 52) * 16), int((360 - 2 * 52) * 16))
+            painter.drawLine(QPointF(112, 88 - 27 + dy), QPointF(112, 88 - 4 + dy))
 
         session_text = self._session_text
         if not session_text and connected and self._connected_since is not None:
@@ -250,5 +249,5 @@ class OrbitalOrb(QWidget):
             font = QFont("JetBrains Mono"); font.setPixelSize(16); font.setBold(True)  # telemetry mono
             painter.setFont(font)
             painter.setPen(QColor(_theme.aurora_palette()["secondary"]))
-            painter.drawText(QRectF(32, 148, 160, 24), Qt.AlignCenter, session_text)
+            painter.drawText(QRectF(32, 166, 160, 24), Qt.AlignCenter, session_text)
         painter.end()

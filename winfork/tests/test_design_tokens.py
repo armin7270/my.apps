@@ -11,7 +11,7 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.7.0"
+    assert __version__ == "2.7.1"
 
 
 def test_dark_tokens_exact():
@@ -65,7 +65,7 @@ def test_no_off_token_literals_in_key_files():
 
 def test_disc_motion_and_tokens():
     text = (ROOT / "uac_desktop" / "orbital_orb.py").read_text(encoding="utf-8")
-    for needle in ("#1B2438", "#35445F", "#F4F7FA", "#C3CFDE",
+    for needle in ("#16263F", "#0D1828", "#FFFFFF", "#DBE9FB",
                    "#26334F", "#4A5F8A", "#D9E4F2", "#22D3EE",
                    "_REV_SECONDS = 1.35", "265 * 16", "2.6", "7.0"):
         assert needle in text, needle
