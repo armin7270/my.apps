@@ -57,7 +57,7 @@ internal object PowPsiphonProtocols {
     // ignores one with an empty server name. Signed entries clear SNI.
     private const val MEEK_FRONT_HOST = "cdnjs.cloudflare.com"
 
-    const val REGION_PHASE_TIMEOUT_SECONDS = 25
+    const val REGION_PHASE_TIMEOUT_SECONDS = 12
 
     // The first light attempt behind WARP. TLS-OSSH/OSSH/SSH either finish
     // through the WARP SOCKS hop quickly or not at all.
@@ -115,8 +115,8 @@ internal object PowPsiphonProtocols {
             // HTTP/2 session with meek and dozens of SSH handshakes.
             config.put("LimitTunnelProtocols", JSONArray(FAST_DIRECT))
             config.put("InitialLimitTunnelProtocols", JSONArray(FAST_DIRECT))
-            config.put("InitialLimitTunnelProtocolsCandidateCount", 16)
-            config.put("ConnectionWorkerPoolSize", 6)
+            config.put("InitialLimitTunnelProtocolsCandidateCount", 24)
+            config.put("ConnectionWorkerPoolSize", 10)
             config.put("NetworkLatencyMultiplier", 1.0)
         },
     )
@@ -129,7 +129,9 @@ internal object PowPsiphonProtocols {
     fun ladder(direct: Boolean): List<PowPsiphonStrategy> {
         if (direct) return LADDER
         val light = LADDER.first { it.name == "F" }.copy(timeoutSeconds = CHAINED_LIGHT_TIMEOUT_SECONDS)
-        val heavy = LADDER.first { it.name == "A" }
+        // Behind WARP, fronted meek either lands via CDN 443 quickly or not
+        // at all; 40s only delayed the honest failure / next engine.
+        val heavy = LADDER.first { it.name == "A" }.copy(timeoutSeconds = 25)
         return listOf(light, heavy)
     }
 
