@@ -54,6 +54,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     private var up = 0L
     private var down = 0L
     @Volatile private var port = 0
+    @Volatile private var autoProbeMode = false
     private val wireGuard = DirectWireGuard(context)
     private val countryExit = DirectCountryExit(context)
     private var exitSocksPort: Int? = null
@@ -115,6 +116,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         advanced: AdvancedSettingsData,
         lockCountry: String = "",
     ): AutoProbeOutcome? {
+        autoProbeMode = lockCountry.isBlank()
         return try {
             connect(advanced, proxyMode = true, establishTun = { null }, lockCountry = lockCountry)
             val ping = LivePing.measure(advanced.socksAddress, advanced.socksPort, LivePing.TIMEOUT_MS)
@@ -145,6 +147,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         } catch (_: Throwable) {
             null
         } finally {
+            autoProbeMode = false
             runCatching { stop() }
             DirectStatusStore.reset()
         }
@@ -213,6 +216,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         }
         DirectStatusStore.update(DirectPhase.CHECKING, 75, "Checking DNS and HTTPS payload")
         val rounds = when {
+            autoProbeMode -> 1 // Auto probe: one DNS/HTTPS round, fast-fail bad edge
             region != null -> 8
             settings.adaptiveClientHello -> 3
             else -> 2
