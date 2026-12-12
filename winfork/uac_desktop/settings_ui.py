@@ -562,13 +562,13 @@ class SharedGlobalSettings(QWidget):
         chips = QWidget()
         chip_row = QHBoxLayout(chips); chip_row.setContentsMargins(0, 0, 0, 0); chip_row.setSpacing(8)
         self._theme_group = QButtonGroup(self); self._theme_group.setExclusive(True)
-        for mode, fa, en in (("dark", "تیره", "Dark"), ("light", "روشن", "Light"), ("system", "سیستم", "System")):
+        for mode, fa, en in (("dark", "تیره", "Dark"), ("light", "روشن", "Light")):
             button = self.window._bind_text(QPushButton(), fa, en)
             button.setObjectName("themeModeChip"); button.setCheckable(True); button.setCursor(Qt.PointingHandCursor)
             button.toggled.connect(lambda checked, m=mode: self._theme_chip_toggled(checked, m))
             self._theme_group.addButton(button); self.theme_chips[mode] = button; chip_row.addWidget(button)
         chip_row.addStretch(1)
-        theme_row = self._row(("حالت تم", "Theme mode"), ("تیره، روشن یا هماهنگ با ویندوز.", "Dark, light, or follow Windows."), chips)
+        theme_row = self._row(("حالت تم", "Theme mode"), ("تیره یا روشن.", "Dark or light."), chips)
         section.set_rows((motion_row,), (theme_row,))
 
     def _theme_chip_toggled(self, checked, mode):
