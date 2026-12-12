@@ -199,3 +199,9 @@ def test_region_bias_keeps_protocols_with_short_window(tmp_path):
     assert config["EstablishTunnelTimeoutSeconds"] == C.NEARBY_PHASE_TIMEOUT_SECONDS
     assert config["InitialLimitTunnelProtocols"] == C.FAST_DIRECT
     assert config["EstablishTunnelServerAffinityGracePeriodMilliseconds"] == C.SERVER_AFFINITY_GRACE_MS
+
+
+def test_attempt_scan_mode_turbo_stays_fast_for_auto_probe():
+    from uac_desktop.pow.config import attempt_scan_mode
+    assert attempt_scan_mode("masque", 0, "turbo") == "turbo"
+    assert attempt_scan_mode("masque", 0, "balanced") == "thorough"

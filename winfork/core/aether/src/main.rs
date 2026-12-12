@@ -1187,6 +1187,7 @@ fn write_clean_h2(config_path: &str, peers: &[SocketAddr]) {
 }
 
 pub fn remember_clean_h2(config_path: &str, peer: SocketAddr) {
+    unblacklist_clean_h2(config_path, peer);
     let mut peers = load_clean_h2(config_path);
     peers.retain(|saved| *saved != peer);
     peers.insert(0, peer);
@@ -1201,6 +1202,93 @@ fn forget_clean_h2(config_path: &str, peer: SocketAddr) {
     if peers.len() != before {
         write_clean_h2(config_path, &peers);
     }
+}
+
+/// Peers whose real tunnel answered CONNECT-IP 400 after a successful
+/// verify (anycast variance). Blacklisted for a while so neither the saved
+/// list nor a fresh scan hands them straight back — Armin's log had the
+/// same 400 peers re-accepted by the next scan minutes later.
+const CLEAN_H2_BAD_TTL_SECS: u64 = 30 * 60;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct CleanH2BadList {
+    /// peer -> unix expiry
+    bad: std::collections::HashMap<String, u64>,
+}
+
+fn clean_h2_bad_path(config_path: &str) -> String {
+    match Path::new(config_path).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir
+            .join("uac-pow-clean-h2-bad.json")
+            .to_string_lossy()
+            .into_owned(),
+        _ => "uac-pow-clean-h2-bad.json".to_string(),
+    }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn load_bad_clean_h2(config_path: &str) -> Vec<SocketAddr> {
+    let Ok(text) = fs::read_to_string(clean_h2_bad_path(config_path)) else {
+        return Vec::new();
+    };
+    let Ok(list) = serde_json::from_str::<CleanH2BadList>(&text) else {
+        return Vec::new();
+    };
+    let now = now_unix();
+    list.bad
+        .into_iter()
+        .filter(|(_, expiry)| *expiry > now)
+        .filter_map(|(peer, _)| peer.parse().ok())
+        .collect()
+}
+
+fn write_bad_clean_h2(config_path: &str, bad: &std::collections::HashMap<String, u64>) {
+    let path = clean_h2_bad_path(config_path);
+    if let Some(parent) = Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    if let Ok(json) = serde_json::to_vec(&CleanH2BadList { bad: bad.clone() }) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn blacklist_clean_h2(config_path: &str, peer: SocketAddr) {
+    forget_clean_h2(config_path, peer);
+    let now = now_unix();
+    let mut bad: std::collections::HashMap<String, u64> = load_bad_clean_h2(config_path)
+        .into_iter()
+        .map(|p| (p.to_string(), now + CLEAN_H2_BAD_TTL_SECS))
+        .collect();
+    bad.insert(peer.to_string(), now + CLEAN_H2_BAD_TTL_SECS);
+    write_bad_clean_h2(config_path, &bad);
+    prober::set_excluded_peers(load_bad_clean_h2(config_path));
+    crate::ffi::record_log(format!(
+        "Clean address {peer} blacklisted for {} min (CONNECT-IP 400 on the real tunnel)",
+        CLEAN_H2_BAD_TTL_SECS / 60
+    ));
+}
+
+fn is_blacklisted_clean_h2(config_path: &str, peer: SocketAddr) -> bool {
+    load_bad_clean_h2(config_path).contains(&peer)
+}
+
+fn unblacklist_clean_h2(config_path: &str, peer: SocketAddr) {
+    let now = now_unix();
+    let bad: std::collections::HashMap<String, u64> = load_bad_clean_h2(config_path)
+        .into_iter()
+        .filter(|p| *p != peer)
+        .map(|p| (p.to_string(), now + CLEAN_H2_BAD_TTL_SECS))
+        .collect();
+    write_bad_clean_h2(config_path, &bad);
+    prober::set_excluded_peers(load_bad_clean_h2(config_path));
 }
 
 /// Where GOOL remembers its outer WARP endpoint.
@@ -1610,7 +1698,7 @@ async fn accept_with_fresh_certificates(
                 prober::reset_identity_rejections();
                 match hunt_masque_peer(identity, options.scan_mode, options.ip_scan, options).await
                 {
-                    Ok(peer) => return Ok(peer),
+                    Ok(peers) => return Ok(peers.into_iter().next().unwrap()),
                     Err(error) => {
                         if prober::identity_rejections() > 0 {
                             crate::ffi::record_log(
@@ -1692,14 +1780,29 @@ async fn speed_pick_saved_h2(
             Err(error) => {
                 prober::note_probe_failure(&error.to_string());
                 crate::ffi::record_log(format!("Saved clean address rejected {peer}: {error}"));
+                if error.to_string().contains("connect-ip status 400") {
+                    blacklist_clean_h2(config_path, saved);
+                }
             }
         }
     }
     ok.sort_by_key(|(_, took)| *took);
+    // Hysteresis: the incumbent (first saved = last validated winner, e.g.
+    // handed over from the Auto probe) keeps the lead unless another peer
+    // is clearly faster. A 4 ms margin flipped the final connect onto a
+    // flaky peer that then answered 400.
+    if let Some(incumbent) = peers.first() {
+        if let Some(pos) = ok.iter().position(|(peer, _)| peer == incumbent) {
+            if pos > 0 && ok[pos].1 <= ok[0].1.mul_f32(1.25) {
+                let entry = ok.remove(pos);
+                ok.insert(0, entry);
+            }
+        }
+    }
     let winners: Vec<SocketAddr> = ok.into_iter().map(|(saved, _)| saved).collect();
     if !winners.is_empty() {
         let mut order = winners.clone();
-        order.extend(peers.iter().copied().filter(|p| !winners.contains(p)));
+        order.extend(peers.iter().copied().filter(|p| !winners.contains(p) && !is_blacklisted_clean_h2(config_path, *p)));
         write_clean_h2(config_path, &order);
     }
     winners
@@ -1709,9 +1812,9 @@ async fn dial_saved_h2(
     identity: &account::Identity,
     peers: &[SocketAddr],
     config_path: &str,
-) -> Option<SocketAddr> {
+) -> Vec<SocketAddr> {
     if peers.is_empty() {
-        return None;
+        return Vec::new();
     }
     crate::ffi::record_log(format!(
         "Clean HTTP/2 list: {} saved address(es)",
@@ -1721,30 +1824,41 @@ async fn dial_saved_h2(
     if masque_h2::speed_pick() && peers.len() >= 2 {
         let winners = speed_pick_saved_h2(identity, peers, config_path).await;
         if let Some(best) = winners.first() {
-            let peer = masque_h2::h2_peer(*best);
             masque_h2::use_extended_connect(false);
-            crate::ffi::record_log(format!("Saved clean address accepted {peer}"));
-            return Some(peer);
+            crate::ffi::record_log(format!(
+                "Saved clean address accepted {}",
+                masque_h2::h2_peer(*best)
+            ));
+            // Whole verified queue: if the winner's tunnel answers 400 the
+            // next saved peer is tried before any scan.
+            return winners.iter().map(|p| masque_h2::h2_peer(*p)).collect();
         }
         skip.extend(peers.iter().take(SPEED_PICK_TOP).copied());
     }
-    for peer in peers.iter().filter(|p| !skip.contains(p)) {
-        let peer = masque_h2::h2_peer(*peer);
+    let mut verified: Vec<SocketAddr> = Vec::new();
+    for saved in peers.iter().filter(|p| !skip.contains(p)) {
+        if verified.len() >= 3 {
+            break;
+        }
+        let peer = masque_h2::h2_peer(*saved);
         crate::ffi::record_log(format!("Trying saved clean address {peer}"));
         let cfg = saved_h2_config(identity, peer);
         match masque_h2::verify_h2(&cfg, std::time::Duration::from_secs(8)).await {
             Ok(_) => {
                 masque_h2::use_extended_connect(false);
                 crate::ffi::record_log(format!("Saved clean address accepted {peer}"));
-                return Some(peer);
+                verified.push(peer);
             }
             Err(error) => {
                 prober::note_probe_failure(&error.to_string());
                 crate::ffi::record_log(format!("Saved clean address rejected {peer}: {error}"));
+                if error.to_string().contains("connect-ip status 400") {
+                    blacklist_clean_h2(config_path, *saved);
+                }
             }
         }
     }
-    None
+    verified
 }
 
 async fn dial_clean_edge_h2(identity: &account::Identity) -> Option<SocketAddr> {
@@ -2009,7 +2123,8 @@ async fn hunt_masque_peer(
     mode: prober::ScanMode,
     ip: prober::IpScan,
     options: &StartOptions,
-) -> Result<SocketAddr> {
+) -> Result<Vec<SocketAddr>> {
+    prober::set_excluded_peers(load_bad_clean_h2(&options.config_path));
     log::info!("[*] hunting for a working MASQUE gateway (CONNECT-IP verification)");
     let ports = if masque_h2::enabled() {
         vec![consts::QUIC_PORT]
@@ -2058,7 +2173,7 @@ async fn hunt_masque_peer(
                     "Selected {}:{} ({:?})",
                     best.ip, best.port, best.rtt
                 ));
-                return Ok(SocketAddr::new(best.ip, best.port));
+                return Ok(vec![SocketAddr::new(best.ip, best.port)]);
             }
             // No wide HTTP/2 sweep here, deliberately.
             //
@@ -2086,7 +2201,14 @@ async fn hunt_masque_peer(
         "Selected {}:{} ({:?})",
         best.ip, best.port, best.rtt
     ));
-    Ok(SocketAddr::new(best.ip, best.port))
+    let mut peers = vec![SocketAddr::new(best.ip, best.port)];
+    peers.extend(
+        best.alternates
+            .iter()
+            .copied()
+            .filter(|peer| !is_blacklisted_clean_h2(&options.config_path, *peer)),
+    );
+    Ok(peers)
 }
 
 async fn run_masque(
@@ -2131,7 +2253,7 @@ async fn run_masque(
         return run_experimental_h3(&identity, ech, listen, &lastconn_path, options).await;
     }
 
-    let mut quick_peer: Option<SocketAddr> = None;
+    let mut quick_peers: std::collections::VecDeque<SocketAddr> = std::collections::VecDeque::new();
     let mut known: Vec<(SocketAddr, &'static str)> = Vec::new();
     let mut seen: HashSet<SocketAddr> = HashSet::new();
 
@@ -2190,19 +2312,22 @@ async fn run_masque(
         if prefer_h2 {
             masque_h2::set_preferred(true);
             masque_h2::use_extended_connect(false);
+            prober::set_excluded_peers(load_bad_clean_h2(&options.config_path));
             let saved: Vec<SocketAddr> = load_clean_h2(&options.config_path)
                 .into_iter()
                 .filter(|peer| masque_ip_ok(peer))
+                .filter(|peer| !is_blacklisted_clean_h2(&options.config_path, *peer))
                 .collect();
             if saved.is_empty() {
                 crate::ffi::record_log(
                     "Clean HTTP/2 list is empty. Starting the HTTP/2 scan.",
                 );
-            } else if let Some(peer) =
-                dial_saved_h2(&identity, &saved, &options.config_path).await
-            {
-                quick_peer = Some(peer);
-            } else if prober::identity_rejections() > 0 {
+            } else if !{
+                let verified = dial_saved_h2(&identity, &saved, &options.config_path).await;
+                let any = !verified.is_empty();
+                quick_peers.extend(verified);
+                any
+            } && prober::identity_rejections() > 0 {
                 let saved_peers: Vec<(SocketAddr, &'static str)> = saved
                     .iter()
                     .copied()
@@ -2216,21 +2341,21 @@ async fn run_masque(
                 )
                 .await
                 {
-                    Ok(peer) => quick_peer = Some(peer),
+                    Ok(peer) => quick_peers.push_back(peer),
                     Err(error) => {
                         if options.scan_once {
                             return Err(error);
                         }
                     }
                 }
-            } else if options.endpoint_discovery == EndpointDiscovery::CleanOnly {
+            } else if quick_peers.is_empty() && options.endpoint_discovery == EndpointDiscovery::CleanOnly {
                 crate::ffi::record_log(
                     "Every saved address failed. Scan was not started because the mode is saved-only.",
                 );
                 return Err(AetherError::Other(
                     "saved clean IPs did not answer".into(),
                 ));
-            } else {
+            } else if quick_peers.is_empty() {
                 crate::ffi::record_log(
                     "Every saved address failed. Starting the HTTP/2 scan.",
                 );
@@ -2261,7 +2386,7 @@ async fn run_masque(
         match dial_masque_pass(&identity, &port_1701, options).await {
             PassOutcome::Connected(peer) => {
                 crate::ffi::record_log(format!("MASQUE accepted {peer}"));
-                quick_peer = Some(peer);
+                quick_peers.push_back(peer);
             }
             PassOutcome::IdentityRejected(_) => {
                 match accept_with_fresh_certificates(&mut identity, options, &port_1701, false)
@@ -2269,7 +2394,7 @@ async fn run_masque(
                 {
                     Ok(peer) => {
                         crate::ffi::record_log(format!("MASQUE accepted {peer}"));
-                        quick_peer = Some(peer);
+                        quick_peers.push_back(peer);
                     }
                     Err(error) => {
                         if options.scan_once {
@@ -2283,14 +2408,14 @@ async fn run_masque(
             }
         }
         }
-        if quick_peer.is_none() && !prefer_h2 {
+        if quick_peers.is_empty() && !prefer_h2 {
             crate::ffi::record_log("MASQUE: UDP/1701 did not answer; trying 188.114.97.6 on TCP/443");
             if let Some(peer) = dial_clean_edge_h2(&identity).await {
                 crate::ffi::record_log(format!("MASQUE accepted {peer}"));
-                quick_peer = Some(peer);
+                quick_peers.push_back(peer);
             }
         }
-        if prefer_h2 && quick_peer.is_none() {
+        if prefer_h2 && quick_peers.is_empty() {
             masque_h2::set_preferred(true);
         }
 
@@ -2322,9 +2447,9 @@ async fn run_masque(
         }
 
         let mut identity_rejections = 0u32;
-        if quick_peer.is_none() {
+        if quick_peers.is_empty() {
         match dial_masque_pass(&identity, &h3_candidates, options).await {
-            PassOutcome::Connected(peer) => quick_peer = Some(peer),
+            PassOutcome::Connected(peer) => quick_peers.push_back(peer),
             PassOutcome::IdentityRejected(count) if count >= IDENTITY_REJECTED_LIMIT => {
                 let retry_peers = if masque_h2::enabled() {
                     certificate_retry_peers()
@@ -2339,7 +2464,7 @@ async fn run_masque(
                 )
                 .await
                 {
-                    Ok(peer) => quick_peer = Some(peer),
+                    Ok(peer) => quick_peers.push_back(peer),
                     Err(error) => {
                         let unanswered = error.to_string().contains("did not answer");
                         if options.scan_once && !unanswered {
@@ -2353,7 +2478,7 @@ async fn run_masque(
         }
 
         // Pass 2 — HTTP/2 with TLS fragmentation, for networks that block UDP/443.
-        if quick_peer.is_none() && !masque_h2::enabled() {
+        if quick_peers.is_empty() && !masque_h2::enabled() {
             crate::ffi::record_log(
                 "HTTP/3 did not accept a known gateway; switching to HTTP/2 with TLS fragmentation",
             );
@@ -2370,7 +2495,7 @@ async fn run_masque(
             // Identity rejections carry over from the HTTP/3 pass: a 401/403 on
             // the CONNECT is a property of the certificate, not of the transport.
             match dial_masque_pass_from(&identity, &known, options, identity_rejections).await {
-                PassOutcome::Connected(peer) => quick_peer = Some(peer),
+                PassOutcome::Connected(peer) => quick_peers.push_back(peer),
                 PassOutcome::IdentityRejected(_) => {
                     match accept_with_fresh_certificates(
                         &mut identity,
@@ -2380,7 +2505,7 @@ async fn run_masque(
                     )
                     .await
                     {
-                        Ok(peer) => quick_peer = Some(peer),
+                        Ok(peer) => quick_peers.push_back(peer),
                         Err(error) => {
                             if options.scan_once {
                                 return Err(error);
@@ -2397,7 +2522,7 @@ async fn run_masque(
             // reconnect for the life of the process ran on HTTP/2 — which the
             // public edge does not serve connect-ip on — so a carrier that only
             // blocks UDP/443 could never be reached on UDP/500 or UDP/4500.
-            if quick_peer.is_none() {
+            if quick_peers.is_empty() {
                 masque_h2::clear_fallback();
             }
         }
@@ -2407,7 +2532,7 @@ async fn run_masque(
     let mut last_good_peer: Option<SocketAddr> = None;
 
     loop {
-        let peer = if let Some(p) = quick_peer.take() {
+        let peer = if let Some(p) = quick_peers.pop_front() {
             p
         } else {
             let retried = match last_good_peer {
@@ -2443,7 +2568,11 @@ async fn run_masque(
                     )
                     .await
                     {
-                        Ok(peer) => peer,
+                        Ok(mut peers) => {
+                            let peer = peers.remove(0);
+                            quick_peers.extend(peers);
+                            peer
+                        }
                         Err(e) if prober::identity_rejections() > 0 => {
                             match accept_with_fresh_certificates(
                                 &mut identity,
@@ -2519,11 +2648,21 @@ async fn run_masque(
         // so it cannot rebuild the outer leg itself.
         let keepalive_dead = reconnect_detail.contains("keepalive PONG");
         if startup_failed || keepalive_dead {
-            forget_clean_h2(&options.config_path, peer);
+            if reconnect_detail.contains("connect-ip status 400") {
+                blacklist_clean_h2(&options.config_path, peer);
+            } else {
+                forget_clean_h2(&options.config_path, peer);
+            }
             last_good_peer = None;
-            crate::ffi::record_log(format!(
-                "Tunnel did not stay up on {peer}. That address is no longer first; scanning for another."
-            ));
+            if let Some(next) = quick_peers.front() {
+                crate::ffi::record_log(format!(
+                    "Tunnel did not stay up on {peer}. Trying next verified address {next} before scanning."
+                ));
+            } else {
+                crate::ffi::record_log(format!(
+                    "Tunnel did not stay up on {peer}. That address is no longer first; scanning for another."
+                ));
+            }
         }
         if options.scan_once && !startup_failed && !keepalive_dead {
             return Err(AetherError::Other(reconnect_detail));
@@ -4404,6 +4543,7 @@ mod tests {
                 ip: "162.159.198.1".parse().unwrap(),
                 port: 443,
                 rtt: Duration::from_millis(20),
+                alternates: Vec::new(),
             },
         );
         cache_masque_gateway(
@@ -4412,6 +4552,7 @@ mod tests {
                 ip: "2606:4700:d0::a29f:c602".parse().unwrap(),
                 port: 443,
                 rtt: Duration::from_millis(10),
+                alternates: Vec::new(),
             },
         );
 
@@ -4507,6 +4648,7 @@ mod tests {
                     ip: format!("162.159.198.{host}").parse().unwrap(),
                     port: 443,
                     rtt: Duration::from_millis(20),
+                    alternates: Vec::new(),
                 },
             );
         }

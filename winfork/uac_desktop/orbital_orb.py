@@ -140,7 +140,7 @@ class OrbitalOrb(QWidget):
         breathe = 1.0 + (0.03 * pulse if connected else 0.0)
 
         # Layered ambient halo in the state colour (Stitch disc glow).
-        for radius, alpha in ((112, 30), (104, 44), (96, 58)):
+        for radius, alpha in ((112, 62), (104, 84), (96, 108)):
             if self.state == "connecting":
                 alpha += int(pulse * 18)
             if connected:
@@ -153,6 +153,19 @@ class OrbitalOrb(QWidget):
             painter.setBrush(halo)
             painter.drawEllipse(center, radius * breathe, radius * breathe)
 
+        # Orbit particles (Android halo sparkle), always alive.
+        painter.setPen(Qt.NoPen)
+        for index in range(14):
+            angle = self._phase * (1.6 if self.state == "connecting" else 0.7) + index * (2 * math.pi / 14)
+            orbit_r = 100 + 7 * math.sin(self._pulse * 2 * math.pi + index)
+            px = center.x() + orbit_r * math.cos(angle)
+            py = center.y() + orbit_r * math.sin(angle)
+            dot = QColor(color)
+            dot.setAlpha(70 + (index * 37) % 130)
+            painter.setBrush(dot)
+            r = 1.4 + (index % 3) * 0.7
+            painter.drawEllipse(QPointF(px, py), r, r)
+
         # Disc face: radial core->rim, exact Android tokens.
         disc_r = 86.0 * breathe
         disc_rect = QRectF(112 - disc_r, 112 - disc_r, disc_r * 2, disc_r * 2)
@@ -160,7 +173,7 @@ class OrbitalOrb(QWidget):
             core, rim_c = ("#FFFFFF", "#D9E4F2") if light else ("#26334F", "#4A5F8A")
         else:
             # Approved Stitch preview disc tokens.
-            core, rim_c = ("#FFFFFF", "#DBE9FB") if light else ("#16263F", "#0D1828")
+            core, rim_c = ("#FFFFFF", "#C7DFF8") if light else ("#1D3A66", "#0D1B33")
         face = QRadialGradient(QPointF(112 - disc_r * 0.3, 112 - disc_r * 0.4), disc_r * 1.35)
         face.setColorAt(0, QColor(core))
         face.setColorAt(1, QColor(rim_c))

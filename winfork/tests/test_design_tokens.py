@@ -11,25 +11,25 @@ from uac_desktop import __version__  # noqa: E402
 
 
 def test_version_bumped():
-    assert __version__ == "2.7.3"
+    assert __version__ == "2.7.4"
 
 
 def test_dark_tokens_exact():
     d = theme.ORBITAL_DARK
-    assert d["background"] == "#0B1220" and d["surface"] == "#131C2E"
+    assert d["background"] == "#0B1220" and d["surface"] == "rgba(24,38,64,0.86)"  # dark glass, never flat white (2.7.4)
     assert d["accent"] == "#2196F3" and d["success"] == "#22C55E"
     assert d["warning"] == "#F59E0B" and d["danger"] == "#FF3344"
     assert d["text"] == "#E8EEF7" and d["muted"] == "#8CA3BF"
-    assert d["border"] == "rgba(255,255,255,0.10)"
+    assert d["border"] == "rgba(99,176,255,0.24)"
 
 
 def test_light_tokens_exact():
     light = theme.ORBITAL_LIGHT
-    assert light["background"] == "#F6F8FB" and light["surface"] == "#FFFFFF"
+    assert light["background"] == "#E9F1FB" and light["surface"] == "rgba(255,255,255,0.78)"  # light glass over brand gradient
     assert light["accent"] == "#2196F3" and light["success"] == "#16A34A"
     assert light["warning"] == "#F59E0B" and light["danger"] == "#FF3344"
     assert light["text"] == "#0E1A2B" and light["muted"] == "#575F6A"
-    assert light["border"] == "rgba(14,26,43,0.08)"
+    assert light["border"] == "rgba(33,150,243,0.22)"
 
 
 def test_state_colors_exact():
@@ -65,7 +65,7 @@ def test_no_off_token_literals_in_key_files():
 
 def test_disc_motion_and_tokens():
     text = (ROOT / "uac_desktop" / "orbital_orb.py").read_text(encoding="utf-8")
-    for needle in ("#16263F", "#0D1828", "#FFFFFF", "#DBE9FB",
+    for needle in ("#1D3A66", "#0D1B33", "#FFFFFF", "#C7DFF8",
                    "#26334F", "#4A5F8A", "#D9E4F2", "#22D3EE",
                    "_REV_SECONDS = 1.35", "265 * 16", "2.6", "7.0"):
         assert needle in text, needle

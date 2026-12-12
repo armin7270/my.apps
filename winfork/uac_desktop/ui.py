@@ -880,14 +880,31 @@ class CyberRoot(QWidget):
         pixmap = _Pixmap(width, height)
         painter = QPainter(pixmap)
         _set_high_quality_rendering(painter)
-        painter.fillRect(0, 0, width, height,
-                         QColor("#F6F8FB" if light else "#0B1220"))
-        glow = QRadialGradient(QPointF(width * 0.50, height * 0.40),
+        from PySide6.QtGui import QLinearGradient as _LG
+        base = _LG(0, 0, width, height)
+        if light:
+            base.setColorAt(0, QColor("#F2F8FF")); base.setColorAt(0.55, QColor("#E3EEFB"))
+            base.setColorAt(1, QColor("#CFE2F6"))
+        else:
+            base.setColorAt(0, QColor("#071A3A")); base.setColorAt(0.5, QColor("#0B2A5B"))
+            base.setColorAt(1, QColor("#0B1220"))
+        painter.fillRect(0, 0, width, height, base)
+        glow = QRadialGradient(QPointF(width * 0.50, height * 0.36),
                                max(1.0, width * 0.85))
-        glow.setColorAt(0, QColor(33, 150, 243, 33))
-        glow.setColorAt(0.55, QColor(33, 150, 243, 11))
+        glow.setColorAt(0, QColor(56, 189, 248, 74 if not light else 52))
+        glow.setColorAt(0.45, QColor(33, 150, 243, 34 if not light else 24))
         glow.setColorAt(1, QColor(33, 150, 243, 0))
         painter.fillRect(0, 0, width, height, glow)
+        violet = QRadialGradient(QPointF(width * 0.92, height * 0.08),
+                                 max(1.0, width * 0.55))
+        violet.setColorAt(0, QColor(124, 58, 237, 40 if not light else 22))
+        violet.setColorAt(1, QColor(124, 58, 237, 0))
+        painter.fillRect(0, 0, width, height, violet)
+        cyan = QRadialGradient(QPointF(width * 0.06, height * 0.92),
+                               max(1.0, width * 0.5))
+        cyan.setColorAt(0, QColor(34, 211, 238, 34 if not light else 20))
+        cyan.setColorAt(1, QColor(34, 211, 238, 0))
+        painter.fillRect(0, 0, width, height, cyan)
         vignette = QRadialGradient(QPointF(width * 0.50, height * 0.40),
                                    max(width, height) * 0.75)
         vignette.setColorAt(0, QColor(0, 0, 0, 0))
@@ -5250,7 +5267,15 @@ class MainWindow(LogsPageMixin, QMainWindow):
         self._apply_app_style()
         root = self.centralWidget()
         if root is not None:
-            root.update()
+            # Custom painters (background, rail, orb, steps) read the mode
+            # at paint time; a plain root.update() left them in the old
+            # mode — white light panels over the dark background.
+            if hasattr(root, "_cache_key"):
+                root._cache_key = None
+            for widget in [root] + root.findChildren(QWidget):
+                if hasattr(widget, "_cache_key"):
+                    widget._cache_key = None
+                widget.update()
         self._retheme_art()
         theme_button = getattr(self, "theme_button", None)
         if theme_button is not None:
@@ -7012,7 +7037,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         started = _time.monotonic()
         try:
             preferences = self.global_settings.snapshot()
-            settings = preferences.for_direct(controller.store.settings())
+            from dataclasses import replace as _dc_replace2
+            settings = _dc_replace2(
+                preferences.for_direct(controller.store.settings()),
+                scan_mode="turbo")
             lock = str(lock or "").strip().upper()
             if lock:
                 # Session-only Psiphon country exit (stored settings
@@ -7075,7 +7103,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             preferences = self.global_settings.snapshot()
             settings = _replace(
                 preferences.for_pow(controller.store.snapshot()),
-                kill_switch=False, lan_share=False)
+                kill_switch=False, lan_share=False, scan_mode="turbo")
             lock = str(lock or "").strip().upper()
             if lock:
                 # Session-only Psiphon region (chain unless psiphon-only
@@ -14677,20 +14705,20 @@ QLabel#topVersion { color: $muted; font-size: 12.5px; font-weight: 500; }
 QLabel#topBrand { font-size: 24px; font-weight: 800; }
 QLabel#topBrandCaption { color: $muted; font-size: 11px; font-weight: 600; letter-spacing: 3.5px; }
 QFrame#topBrandUnderline { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 transparent,stop:0.5 #2196F3,stop:1 transparent); border: 0; border-radius: 1px; }
-QFrame#bottomNav { background: $surface; border: 1px solid $border; border-radius: 26px; }
+QFrame#bottomNav { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $surface); border: 1px solid $border; border-radius: 26px; }
 QPushButton#bottomNavButton { min-height: 0px; background: transparent; border: 1px solid transparent; border-radius: 20px; padding: 9px 26px; color: $muted; font-size: 14.5px; font-weight: 600; }
 QPushButton#bottomNavButton:hover { background: $chip; color: $text; }
 QPushButton#bottomNavButton:checked { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #0061A4,stop:1 #2196F3); color: #FFFFFF; border: 1px solid transparent; font-weight: 600; }
-QToolButton#homeTile { background: $surface; border: 1px solid $border; border-radius: 20px; color: $text; font-size: 16px; font-weight: 600; padding: 14px 6px 10px 6px; }
+QToolButton#homeTile { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $surface); border: 1px solid $border; border-radius: 20px; color: $text; font-size: 16px; font-weight: 600; padding: 14px 6px 10px 6px; }
 QToolButton#homeTile:hover { border-color: $accent; }
 QLabel#selectedRow { font-size: 14.5px; font-weight: 500; }
-QFrame#countrySelectorCard, QFrame#locationPanel { background: $surface; border: 1px solid $border; border-radius: 20px; }
+QFrame#countrySelectorCard, QFrame#locationPanel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $surface); border: 1px solid $border; border-radius: 20px; }
 QLabel#countryTitle, QLabel#locationTitle { color: $text; font-size: 16.5px; font-weight: 700; }
 QLabel#countryIcon, QLabel#locationIcon { background: $chip; border: 0; border-radius: 20px; }
 QLabel#locationAutoChip { color: $accent; border: 1px solid rgba(33,150,243,0.5); border-radius: 13px; padding: 3px 12px; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
 QLabel#locationPlaceChip { color: $muted; background: $chip; border: 1px solid $border; border-radius: 16px; padding: 5px 14px; font-size: 13px; font-weight: 500; }
 QComboBox#countryCombo, QLabel#originalConfigsLabel { background: $chip; border: 1px solid $border; border-radius: 18px; padding: 5px 14px; color: $muted; font-size: 13px; font-weight: 500; }
-QFrame#homeExtras { background: $surface; border: 1px solid $border; border-radius: 20px; }
+QFrame#homeExtras { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $surface); border: 1px solid $border; border-radius: 20px; }
 QLabel#homeExtrasTitle { color: $text; font-size: 16px; font-weight: 700; }
 QPushButton#homeExtrasClose { min-height: 0px; padding: 0; background: $chip; border: 1px solid $border; border-radius: 15px; color: $muted; font-size: 14px; }
 QPushButton#homeExtrasClose:hover { color: $text; border-color: $accent; }
@@ -14732,9 +14760,9 @@ QLabel#summaryPill[level="warning"] { color: $warning; border-color: $warning; }
 
 /* Engine rail + round controls are QPainter-painted (engine_switch.py);
    these rules are the QSS fallback/label layer. FA/EN twins in lockstep. */
-QFrame#engineRailCard { background: $card; border: 1px solid $border; border-radius: 24px; }
-QFrame#engineRailCard[rtl="true"] { background: $card; border: 1px solid $border; border-radius: 24px; }
-QFrame#engineRailCard[rtl="false"] { background: $card; border: 1px solid $border; border-radius: 24px; }
+QFrame#engineRailCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $card); border: 1px solid $border; border-radius: 24px; }
+QFrame#engineRailCard[rtl="true"] { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $card); border: 1px solid $border; border-radius: 24px; }
+QFrame#engineRailCard[rtl="false"] { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $surface2,stop:1 $card); border: 1px solid $border; border-radius: 24px; }
 QPushButton#engineRailItem { background: transparent; border: 0; padding: 0; }
 QPushButton#engineRailItem[rtl="true"] { background: transparent; border: 0; padding: 0; }
 QLabel#engineRailTitle { color: $text; font-size: 14px; font-weight: 700; }

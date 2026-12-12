@@ -551,6 +551,10 @@ def attempt_scan_mode(protocol: str, offset: int, scan_mode: str, retune: bool =
     the first MASQUE attempt of a fresh connect always runs the thorough scan,
     which also gets the 180 s budget; later attempts use the user's scan mode)."""
     if not retune and offset == 0 and protocol == "masque":
+        # Turbo is the Auto-probe fast scan; forcing thorough there made
+        # every probe pay the full sweep.
+        if normalize_scan_mode(scan_mode) == SCAN_TURBO:
+            return SCAN_TURBO
         return SCAN_THOROUGH
     return normalize_scan_mode(scan_mode)
 

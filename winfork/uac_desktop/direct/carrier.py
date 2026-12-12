@@ -346,9 +346,13 @@ class AetherCarrier:
         from ..pow.runner import AetherProcess, prepare_identity
 
         label = outer_label(protocol)
-        scan = SCAN_THOROUGH if protocol == "masque" else SCAN_TURBO
+        # Respect the requested scan depth: Auto probes run turbo (fast,
+        # first verified gateway wins); a manual connect keeps the user's
+        # setting. Hardcoding thorough made every Auto probe pay a full
+        # 2785-candidate sweep when the saved list was stale.
+        scan = settings.scan_mode if protocol == "masque" else SCAN_TURBO
         if protocol == "masque":
-            budget_ms = max(STARTUP_BUDGET[settings.scan_mode], 90) * 1000
+            budget_ms = STARTUP_BUDGET[settings.scan_mode] * 1000
         elif protocol == "gool":
             budget_ms = 40_000
         else:

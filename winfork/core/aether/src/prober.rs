@@ -300,11 +300,33 @@ pub const MASQUE_UPSTREAM_FALLBACK_V4: &[&str] = &[
     "162.159.199.93",
 ];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ProbeResult {
     pub ip: IpAddr,
     pub port: u16,
     pub rtt: Duration,
+    /// Other gateways that passed CONNECT-IP + data-plane in the same scan,
+    /// quickest first. Anycast variance means the winner can still answer
+    /// 400 on the real tunnel a second later; the caller tries these next
+    /// instead of paying for a whole new scan.
+    pub alternates: Vec<SocketAddr>,
+}
+
+/// Peers the caller has blacklisted (tunnel answered CONNECT-IP 400 after a
+/// successful verify). Filtered out of every scan until the caller clears it.
+static EXCLUDED_PEERS: std::sync::Mutex<Vec<SocketAddr>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_excluded_peers(peers: Vec<SocketAddr>) {
+    if let Ok(mut slot) = EXCLUDED_PEERS.lock() {
+        *slot = peers;
+    }
+}
+
+fn is_excluded(ip: IpAddr, port: u16) -> bool {
+    EXCLUDED_PEERS
+        .lock()
+        .map(|slot| slot.contains(&SocketAddr::new(ip, port)))
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,7 +408,7 @@ impl ScanMode {
                 concurrency: 16,
                 per_probe_timeout: Duration::from_millis(6000),
                 overall_deadline: Duration::from_secs(25),
-                quiet_after_first: Duration::from_secs(2),
+                quiet_after_first: Duration::from_millis(1500),
                 target_successes: 3,
                 early_exit_first: false,
                 full_subnet: false,
@@ -396,8 +418,8 @@ impl ScanMode {
                 concurrency: 18,
                 per_probe_timeout: Duration::from_millis(8000),
                 overall_deadline: Duration::from_secs(45),
-                quiet_after_first: Duration::from_secs(6),
-                target_successes: 5,
+                quiet_after_first: Duration::from_millis(2500),
+                target_successes: 3,
                 early_exit_first: false,
                 full_subnet: false,
                 sample_per_cidr: 180,
@@ -504,7 +526,10 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
         }
         effective_ip = IpScan::V4;
     }
-    let candidates = build_candidates(&st, &probe.ports, effective_ip);
+    let candidates: Vec<(IpAddr, u16)> = build_candidates(&st, &probe.ports, effective_ip)
+        .into_iter()
+        .filter(|(ip, port)| !is_excluded(*ip, *port))
+        .collect();
 
     log::info!(
         "[*] scan mode={} ip={} candidates={} ports={:?} concurrency={} per_probe={:?} budget={:?}",
@@ -528,7 +553,7 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
     tokio::pin!(stream);
 
     let deadline = Instant::now() + st.overall_deadline;
-    let mut best: Option<ProbeResult> = None;
+    let mut successes: Vec<ProbeResult> = Vec::new();
     let mut found = 0usize;
     let mut quiet_until: Option<Instant> = None;
 
@@ -539,7 +564,7 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
         };
         let remaining = effective.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            if best.is_some() {
+            if !successes.is_empty() {
                 if quiet_until.is_some() {
                     log::info!("[+] no new gateways recently, finalizing selection");
                 } else {
@@ -556,7 +581,7 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
                 match item {
                     None => break,
                     Some(None) => {
-                        if best.is_none() && identity_rejections() >= 2 {
+                        if successes.is_empty() && identity_rejections() >= 2 {
                             crate::ffi::record_log(
                                 "Certificate refused during the scan. Stopping this sweep to request a new certificate.",
                             );
@@ -569,10 +594,9 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
                         if st.early_exit_first {
                             return Ok(pr);
                         }
-                        best = Some(match best {
-                            Some(cur) if cur.rtt <= pr.rtt => cur,
-                            _ => pr,
-                        });
+                        if !successes.iter().any(|s| s.ip == pr.ip && s.port == pr.port) {
+                            successes.push(pr);
+                        }
                         found += 1;
                         if quiet_until.is_none() && !st.quiet_after_first.is_zero() {
                             quiet_until = Some(Instant::now() + st.quiet_after_first);
@@ -593,7 +617,7 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
                 }
             }
             _ = tokio::time::sleep(remaining) => {
-                if best.is_some() {
+                if !successes.is_empty() {
                     if quiet_until.is_some() {
                         log::info!("[+] no new gateways recently, finalizing selection");
                     } else {
@@ -607,10 +631,22 @@ pub async fn hunt_best_gateway(probe: &MasqueProbe, mode: ScanMode) -> Result<Pr
         }
     }
 
-    match best {
-        Some(pr) => {
-            log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
-            Ok(pr)
+    successes.sort_by_key(|pr| pr.rtt);
+    match successes.split_first() {
+        Some((best, rest)) => {
+            let mut best = best.clone();
+            best.alternates = rest
+                .iter()
+                .map(|pr| SocketAddr::new(pr.ip, pr.port))
+                .collect();
+            log::info!(
+                "[+] best gateway {}:{} rtt={:?} alternates={}",
+                best.ip,
+                best.port,
+                best.rtt,
+                best.alternates.len()
+            );
+            Ok(best)
         }
         None => Err(AetherError::NoCleanEndpoint),
     }
@@ -620,7 +656,7 @@ pub async fn verify_cached_gateways(
     probe: &MasqueProbe,
     gateways: Vec<SocketAddr>,
 ) -> Option<ProbeResult> {
-    let stream = futures::stream::iter(gateways.into_iter().map(|gateway| {
+    let stream = futures::stream::iter(gateways.into_iter().filter(|g| !is_excluded(g.ip(), g.port())).map(|gateway| {
         verify_one(
             probe,
             gateway.ip(),
@@ -666,7 +702,7 @@ async fn verify_one(
                     "[+] ironclad verified {ip}:{port} real http round trip rtt={:?}",
                     rtt
                 );
-                Some(ProbeResult { ip, port, rtt })
+                Some(ProbeResult { ip, port, rtt, alternates: Vec::new() })
             }
             Err(e) => {
                 log::trace!("[-] ironclad {ip}:{port} failed real http check: {e}");
@@ -697,7 +733,7 @@ async fn verify_one(
         return match crate::masque_h2::verify_h2(&cfg, timeout).await {
             Ok(rtt) => {
                 crate::ffi::record_log(format!("Accepted {ip}:{port} ({rtt:?})"));
-                Some(ProbeResult { ip, port, rtt })
+                Some(ProbeResult { ip, port, rtt, alternates: Vec::new() })
             }
             Err(e) => {
                 note_probe_failure(&e.to_string());
@@ -733,7 +769,7 @@ async fn verify_one(
     match tokio::time::timeout(timeout, verify).await {
         Ok(Ok(rtt)) => {
             crate::ffi::record_log(format!("Accepted {ip}:{port} ({rtt:?})"));
-            Some(ProbeResult { ip, port, rtt })
+            Some(ProbeResult { ip, port, rtt, alternates: Vec::new() })
         }
         Ok(Err(e)) => {
             note_probe_failure(&e.to_string());
