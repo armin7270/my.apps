@@ -1055,7 +1055,8 @@ private fun HomeScreenContent(
     onQuickSettingsClick: () -> Unit = {},
 ) {
     val stateColors = colorsFor(state)
-    val lowGraphicsStore = remember(LocalContext.current) { LowGraphicsStore.get(LocalContext.current) }
+    val lowGraphicsContext = LocalContext.current
+    val lowGraphicsStore = remember(lowGraphicsContext) { LowGraphicsStore.get(lowGraphicsContext) }
     val lowGraphicsMode by lowGraphicsStore.mode.collectAsStateWithLifecycle()
     val lowGraphics = remember(lowGraphicsMode) { lowGraphicsStore.effective() }
     val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()

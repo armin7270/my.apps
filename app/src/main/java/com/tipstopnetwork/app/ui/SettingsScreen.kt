@@ -1535,7 +1535,6 @@ private fun LowGraphicsSettingsRow() {
     }
 }
 
-@Composable
 private fun AppearancePopupRow() {
     val context = LocalContext.current
     val themeStore = remember(context) { AppThemeStore.get(context) }
