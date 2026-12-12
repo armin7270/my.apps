@@ -102,9 +102,24 @@ object PanelFetcher {
         ) {
             return false
         }
+        // Bare BPB panel URL (origin/securePath, from the wizard):
+        // derive its subscription endpoints automatically.
+        val urls = if (url.contains("/sub/")) listOf(url) else listOf(
+            url.trimEnd('/') + "/sub/normal",
+            url.trimEnd('/') + "/sub/warp",
+        )
         val store = PanelStore.get(context)
-        if (store.snapshot().subscriptions.any { it.url == url }) return true
-        store.update { it.copy(subscriptions = it.subscriptions + PanelSubscription(url = url)) }
+        val existing = store.snapshot().subscriptions.map { it.url }.toSet()
+        val fresh = urls.filter { it !in existing }
+        if (fresh.isNotEmpty()) {
+            store.update { state ->
+                state.copy(subscriptions = state.subscriptions + fresh.map { PanelSubscription(url = it) })
+            }
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[PANEL] panel URL accepted; ${urls.size} subscription endpoint(s) derived",
+            )
+        }
         return true
     }
 
