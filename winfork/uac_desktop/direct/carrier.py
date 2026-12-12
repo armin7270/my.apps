@@ -411,8 +411,23 @@ class AetherCarrier:
             raise CarrierError(f"{label} session could not start: {error}") from error
         if process.wait_ready(DIRECT_AETHER_PORT, budget_ms, cancel):
             ensure_active(cancel)
+            # Real-traffic gate (upstream dataplane verify): wait_ready
+            # alone proved false-ready — MASQUE up, DNS/HTTPS through the
+            # SOCKS all timing out. Require a real HTTPS payload through
+            # the carrier SOCKS; failure falls over to the next transport
+            # instead of burning DNS/Xray verify rounds on a dead edge.
+            from .probe import verify_https
+            probes = [verify_https(url, DIRECT_AETHER_PORT, timeout=5)
+                      for url in ("https://www.cloudflare.com/cdn-cgi/trace",
+                                  "https://www.google.com/robots.txt")]
+            if not any(probe.ok for probe in probes):
+                detail = " ".join(probe.detail for probe in probes)
+                process.stop()
+                ensure_active(cancel)
+                raise CarrierError(f"{label} carrier dataplane dead: {detail}")
             elapsed_ms = int((time.monotonic() - started_at) * 1000)
-            self._log(f"Direct Aether ready: transport={label} elapsed_ms={elapsed_ms}")
+            self._log(f"Direct Aether ready: transport={label} elapsed_ms={elapsed_ms} "
+                      f"data={' '.join(probe.detail for probe in probes)}")
             attempt = AetherAttempt(process, protocol, payload)
             # Edge identity for DNS-failure blacklisting / memory.
             attempt.selected_peer = self._gateway or None
