@@ -1,0 +1,1 @@
+{"name":"tipstopnetwork-wizard","version":"1.0.0","type":"module","private":true,"scripts":{"build":"node build.mjs","test":"node build.mjs && node --test test/wizard.test.mjs"}}
