@@ -251,7 +251,8 @@ def strategy_ladder(direct: bool) -> list[PsiphonStrategy]:
     if direct:
         return list(STRATEGY_LADDER)
     light = replace(STRATEGY_F, timeout_seconds=CHAINED_LIGHT_TIMEOUT_SECONDS)
-    return [light, STRATEGY_A]
+    heavy = replace(STRATEGY_A, timeout_seconds=25)
+    return [light, heavy]
 
 
 def strategy_signature(direct: bool | None = None) -> str:
@@ -811,8 +812,8 @@ def psiphon_config(
     else:
         config["LimitTunnelProtocols"] = list(FAST_DIRECT)
         config["InitialLimitTunnelProtocols"] = list(FAST_DIRECT)
-        config["InitialLimitTunnelProtocolsCandidateCount"] = 16
-        config["ConnectionWorkerPoolSize"] = 6
+        config["InitialLimitTunnelProtocolsCandidateCount"] = 24
+        config["ConnectionWorkerPoolSize"] = 10
         config["NetworkLatencyMultiplier"] = 1.0
     config["EstablishTunnelTimeoutSeconds"] = strategy.timeout_seconds
     if preferred_region:
