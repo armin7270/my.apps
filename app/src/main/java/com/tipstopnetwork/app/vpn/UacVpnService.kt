@@ -1949,7 +1949,62 @@ class UacVpnService : VpnService() {
                 EngineMode.TOR_WEBTUNNEL,
             )
         }
-        AutoRaceStore.begin(order)
+        // Per-operator filtering profile (Armin): detected operator
+        // (SIM MCC/MNC + network/ASN provider) drives engine order and
+        // the clean-IP/config scan scope (per-network ranking keys).
+        val operatorClass = snapshot?.fingerprint?.carrierClass.orEmpty()
+        val operatorLabel = when (operatorClass) {
+            "irancell" -> "Irancell / ایرانسل"
+            "mci" -> "MCI / همراه اول"
+            "rightel" -> "Rightel / رایتل"
+            "shatel" -> "Shatel / شاتل"
+            "tci" -> "TCI / مخابرات"
+            "mobinnet" -> "MobinNet / مبین‌نت"
+            "fixed" -> snapshot?.fingerprint?.networkProvider
+                ?.takeIf { it.isNotBlank() && it != "fixed" } ?: "Fixed / ثابت"
+            else -> snapshot?.fingerprint?.networkProvider
+                ?.takeIf { it.isNotBlank() && it != "unknown" } ?: "Unknown / نامشخص"
+        }
+        val operatorPreferred = when (operatorClass) {
+            // Irancell: MASQUE/PoW family historically strongest.
+            "irancell" -> listOf(
+                EngineMode.UAC_POW, EngineMode.UAC_DIRECT, EngineMode.XRAY_CF,
+                EngineMode.GEPH, EngineMode.PANEL, EngineMode.SSH, EngineMode.TOR_WEBTUNNEL,
+            )
+            // MCI: heavy SNI filtering; Xray clean configs + Direct first.
+            "mci" -> listOf(
+                EngineMode.XRAY_CF, EngineMode.UAC_DIRECT, EngineMode.UAC_POW,
+                EngineMode.GEPH, EngineMode.PANEL, EngineMode.SSH, EngineMode.TOR_WEBTUNNEL,
+            )
+            // Rightel/Shatel mobile: Xray + PoW first.
+            "rightel", "shatel" -> listOf(
+                EngineMode.XRAY_CF, EngineMode.UAC_POW, EngineMode.UAC_DIRECT,
+                EngineMode.GEPH, EngineMode.PANEL, EngineMode.SSH, EngineMode.TOR_WEBTUNNEL,
+            )
+            // TCI/fixed lines: clean-IP Xray + Direct shine.
+            "tci", "fixed", "mobinnet", "asiatech", "hiweb", "parsonline", "pishgaman" -> listOf(
+                EngineMode.XRAY_CF, EngineMode.UAC_DIRECT, EngineMode.PANEL,
+                EngineMode.SSH, EngineMode.UAC_POW, EngineMode.GEPH, EngineMode.TOR_WEBTUNNEL,
+            )
+            else -> order
+        }
+        val orderedForOperator = if (lock.isEmpty()) {
+            order.sortedBy { engine ->
+                operatorPreferred.indexOf(engine).takeIf { it >= 0 } ?: Int.MAX_VALUE
+            }
+        } else {
+            // Locked: keep lock-safe order, operator only breaks ties
+            // among the foreign-exit engines after Panel/SSH.
+            order
+        }
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[AUTO] operator=$operatorLabel class=$operatorClass " +
+                "asn=${snapshot?.fingerprint?.networkAsn} order=" +
+                orderedForOperator.joinToString(">") { it.id },
+        )
+        AutoRaceStore.begin(orderedForOperator)
+        AutoRaceStore.operator(operatorLabel)
         // Parallel clean-IP/config scan while engines probe (Armin):
         // verified configs + clean-IP champion feed this race's Xray
         // probe and the next connect; shown as a live step.
@@ -1973,7 +2028,7 @@ class UacVpnService : VpnService() {
         var earlyWinner: EngineMode? = null
         val raceDeadlineMs = System.currentTimeMillis() +
             if (lock.isEmpty()) AUTO_RACE_DEADLINE_MS else AUTO_LOCK_RACE_DEADLINE_MS
-        for (engine in order) {
+        for (engine in orderedForOperator) {
             coroutineContext.ensureActive()
             if (token != generation.get()) throw CancellationException("stale connect generation")
             probed += engine

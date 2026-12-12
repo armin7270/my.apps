@@ -22,6 +22,8 @@ data class AutoRaceSnapshot(
     val startedAt: Long = 0L,
     /** Parallel clean-IP/config scan note shown as a live step. */
     val scanNote: String = "",
+    /** Detected operator (Irancell/MCI/Rightel/TCI…) shown as a live step. */
+    val operatorNote: String = "",
 )
 
 /**
@@ -62,6 +64,11 @@ object AutoRaceStore {
     fun scan(note: String) {
         if (mutable.value.entries.isEmpty()) return
         mutable.value = mutable.value.copy(scanNote = note)
+    }
+
+    @Synchronized
+    fun operator(note: String) {
+        mutable.value = mutable.value.copy(operatorNote = note)
     }
 
     @Synchronized

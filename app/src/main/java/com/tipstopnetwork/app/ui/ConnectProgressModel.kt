@@ -257,7 +257,19 @@ object ConnectProgressModel {
      * engines' visible scan steps.
      */
     fun autoRaceSteps(snap: AutoRaceSnapshot): List<MiniStep> =
-        snap.entries.map { entry ->
+        (if (snap.operatorNote.isNotBlank()) {
+            listOf(
+                MiniStep(
+                    "operator",
+                    "Operator",
+                    "اپراتور",
+                    MiniStepState.DONE,
+                    snap.operatorNote,
+                ),
+            )
+        } else {
+            emptyList()
+        }) + snap.entries.map { entry ->
         val (english, persian) = when (entry.engine) {
             EngineMode.XRAY_CF -> "Xray" to "Xray"
             EngineMode.TOR_WEBTUNNEL -> "Tor" to "Tor"

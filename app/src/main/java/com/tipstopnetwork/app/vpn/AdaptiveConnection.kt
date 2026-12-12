@@ -224,6 +224,8 @@ class NetworkFingerprintResolver(context: Context) {
             code == "43211" || normalized.contains("mci") || normalized.contains("ir-mci") ||
                 normalized.contains("hamrah") -> "mci"
             code == "43235" || normalized.contains("irancell") || normalized.contains("mtn") -> "irancell"
+            code == "43220" || normalized.contains("rightel") -> "rightel"
+            code == "43208" || normalized.contains("shatel") -> "shatel"
             else -> "unknown"
         }
     }
