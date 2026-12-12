@@ -1989,9 +1989,14 @@ class UacVpnService : VpnService() {
             else -> order
         }
         val orderedForOperator = if (lock.isEmpty()) {
-            order.sortedBy { engine ->
-                operatorPreferred.indexOf(engine).takeIf { it >= 0 } ?: Int.MAX_VALUE
-            }
+            // Xray first: parallel scan ranks verified configs in ~8s;
+            // a <=800ms ranked config wins immediately instead of
+            // burning PoW/Direct budgets first (127s race, 2026-12-12).
+            listOf(EngineMode.XRAY_CF) + order
+                .filter { it != EngineMode.XRAY_CF }
+                .sortedBy { engine ->
+                    operatorPreferred.indexOf(engine).takeIf { it >= 0 } ?: Int.MAX_VALUE
+                }
         } else {
             // Locked: keep lock-safe order, operator only breaks ties
             // among the foreign-exit engines after Panel/SSH.
@@ -2550,10 +2555,10 @@ class UacVpnService : VpnService() {
         val locked = lockCountry.isNotBlank()
         val budgetMs = when (engine) {
             EngineMode.GEPH -> if (locked) 20_000L else 20_000L
-            EngineMode.UAC_POW -> if (locked) 55_000L else 45_000L
-            EngineMode.UAC_DIRECT -> if (locked) 30_000L else 45_000L
-            EngineMode.XRAY_CF -> if (locked) 35_000L else 30_000L
-            EngineMode.TOR_WEBTUNNEL -> if (locked) 20_000L else 60_000L
+            EngineMode.UAC_POW -> if (locked) 55_000L else 20_000L
+            EngineMode.UAC_DIRECT -> if (locked) 30_000L else 18_000L
+            EngineMode.XRAY_CF -> if (locked) 35_000L else 20_000L
+            EngineMode.TOR_WEBTUNNEL -> if (locked) 20_000L else 40_000L
             EngineMode.PANEL -> if (locked) 15_000L else 25_000L
             EngineMode.SSH -> if (locked) 15_000L else 25_000L
         }
@@ -4190,10 +4195,10 @@ class UacVpnService : VpnService() {
         /** Auto failover: cached configs tried before re-bootstrapping. */
         private const val AUTO_FAILOVER_TRIES = 3
         /** Auto race: a probe at or under this ping wins immediately, no more probing. */
-        private const val AUTO_EARLY_EXIT_PING_MS = 300L
+        private const val AUTO_EARLY_EXIT_PING_MS = 800L
         /** Under a lock, a verified locked exit at/under this ping wins at once (skips Tor). */
         private const val AUTO_LOCK_EARLY_EXIT_PING_MS = 800L
-        private const val AUTO_RACE_DEADLINE_MS = 120_000L
+        private const val AUTO_RACE_DEADLINE_MS = 75_000L
         private const val AUTO_LOCK_RACE_DEADLINE_MS = 120_000L
         private const val STABILITY_RESCAN_INTERVAL_MS = 10L * 60 * 1000
         /** Lets the first page loads finish before the background speed sample starts. */
