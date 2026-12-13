@@ -494,6 +494,113 @@ def cf_trace(socks_port: int, timeout: float = 8.0) -> dict[str, str]:
             pass
 
 
+#: Real-HTTPS endpoints that can validate a MASQUE dataplane. One
+#: endpoint timing out (its host/DNS path filtered) must not hold
+#: Psiphon hostage when the outer leg is carrying traffic: all are
+#: tried in parallel with a short per-try timeout, and ANY real HTTPS
+#: success opens the gate. No success = gate stays shut (real-traffic
+#: rule unchanged).
+VALIDATION_ENDPOINTS = (
+    ("cloudflare-trace", TRACE_HOST, "/cdn-cgi/trace"),
+    ("gstatic-204", "www.gstatic.com", "/generate_204"),
+    ("cloudflare-trace-alt", "1.1.1.1", "/cdn-cgi/trace"),
+)
+
+
+def _https_through_socks(socks_port: int, host: str, path: str,
+                         timeout: float) -> dict[str, str]:
+    """One real HTTPS GET through a local SOCKS5; parsed trace or {}."""
+    import ssl
+
+    try:
+        raw = socket.create_connection(("127.0.0.1", socks_port),
+                                       timeout=timeout)
+    except OSError:
+        return {}
+    try:
+        raw.settimeout(timeout)
+        raw.sendall(b"\x05\x01\x00")
+        if _recv_exact(raw, 2) != b"\x05\x00":
+            return {}
+        try:
+            addr = b"\x01" + socket.inet_aton(host)
+            server_name = TRACE_HOST if host == "1.1.1.1" else host
+        except OSError:
+            encoded = host.encode("ascii")
+            addr = b"\x03" + bytes([len(encoded)]) + encoded
+            server_name = host
+        raw.sendall(b"\x05\x01\x00" + addr + (443).to_bytes(2, "big"))
+        reply = _read_reply(raw)
+        if reply[1] != 0x00:
+            return {}
+        context = ssl.create_default_context()
+        with context.wrap_socket(raw, server_hostname=server_name) as tls:
+            tls.sendall(
+                f"GET {path} HTTP/1.1\r\nHost: {server_name}\r\n"
+                "User-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n"
+                .encode("ascii"))
+            data = b""
+            while len(data) < 16384:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        head, _, body = data.partition(b"\r\n\r\n")
+        status = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+        if " 200" not in status and " 204" not in status:
+            return {}
+        trace = parse_trace(body.decode("utf-8", "replace"))
+        # gstatic 204 carries no trace body; the real 204 itself is
+        # the payload proof.
+        return trace or {"ip": "", "loc": "", "via": host}
+    except Exception:
+        return {}
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+
+def validate_masque_path(socks_port: int, timeout: float = 4.0,
+                         rounds: int = 2) -> dict[str, str]:
+    """Validate a MASQUE outer leg with real HTTPS, in parallel.
+
+    Tries every endpoint concurrently (short per-try timeout); if a
+    whole round fails, one more round runs — a just-raised dataplane
+    often needs a moment. Returns the winning trace dict plus
+    ``endpoint`` (which endpoint proved it), or {} when no endpoint
+    carried real HTTPS: the gate then stays shut, honestly."""
+    per_try = max(1.0, min(3.0, float(timeout)))
+    for _round in range(max(1, rounds)):
+        results: dict[str, dict] = {}
+        lock = threading.Lock()
+
+        def _one(name: str, host: str, path: str) -> None:
+            trace = _https_through_socks(socks_port, host, path, per_try)
+            if trace:
+                with lock:
+                    results.setdefault(name, trace)
+
+        threads = [threading.Thread(target=_one, args=endpoint,
+                                     daemon=True,
+                                     name=f"masque-validate-{endpoint[0]}")
+                   for endpoint in VALIDATION_ENDPOINTS]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + per_try + 0.5
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        if results:
+            # Prefer a trace with a real exit IP for the log/location.
+            for name, trace in results.items():
+                if trace.get("ip"):
+                    return {**trace, "endpoint": name}
+            name, trace = next(iter(results.items()))
+            return {**trace, "endpoint": name}
+    return {}
+
+
 def startup_download_rate(port: int, deadline: float, stop: threading.Event) -> int:
     """Measure tunneled bytes after warm-up, within the startup trial budget."""
     import requests
