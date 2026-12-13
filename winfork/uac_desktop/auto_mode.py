@@ -14,9 +14,12 @@ The race (Android ``connectAutoRace`` semantics):
    config is probed first (Android speed fix: sequential probing of the
    slow engines first wasted ~127 s), then the previous engine, then
    the operator order; Tor's slow bootstrap stays last unless it is the
-   previous engine. Under a country lock the order is Panel, SSH, Geph,
-   Xray, PoW, Direct, Tor: the instant-skip engines first, Xray before
-   the slow PoW/Direct/Tor, PoW before Direct (both exit via Psiphon).
+   previous engine. Under a country lock (any locked country, not one
+   special case) the order is PoW, Xray, Tor, Panel, SSH, Geph, Direct:
+   engines that can target the locked country by construction first,
+   config-dependent engines next (unconfigured ones are preflight-skipped
+   instantly, before any probing), and Direct last — its locked exit is
+   the same Psiphon layer as PoW, so it is the duplicate, slowest path.
    Probes are SOCKS-level *real* pings: one real HTTPS request through
    the engine's SOCKS port, timed. A probe must leave its core stopped
    (Tor may stay warm for adoption, never Connected) and must never
@@ -70,9 +73,13 @@ STORE_FILE = DATA_DIR / "auto-engine.json"
 #: Probe order (Android order minus Serverless, which Windows does not
 #: have; Direct precedes PoW as they share the Aether family).
 ENGINE_ORDER = ("xray", "geph", "direct", "panel", "ssh", "pow", "tor")
-#: Probe order under a country lock (Android parity): instant-skip
-#: engines first, PoW before Direct, Tor's slow bootstrap last.
-LOCK_ENGINE_ORDER = ("panel", "ssh", "geph", "xray", "pow", "direct", "tor")
+#: Probe order under a country lock (any country): PoW/Xray/Tor can
+#: target the locked country by construction, so they go first;
+#: Panel/SSH/Geph are config-dependent (preflight instant-skip when
+#: unconfigured); Direct is last (same Psiphon country layer as PoW).
+LOCK_ENGINE_ORDER = ("pow", "xray", "tor", "panel", "ssh", "geph", "direct")
+#: Engines whose locked exit is targeted by construction.
+LOCK_CAPABLE_ENGINES = ("pow", "xray", "tor")
 ENGINE_LABELS = {
     "xray": ("Xray", "Xray"),
     "geph": ("Geph", "Geph"),
@@ -297,6 +304,9 @@ LOCK_REASON_TEXT = {
     "not_configured": ("تنظیم نشده است", "is not configured"),
     "no_config": ("کانفیگی برای این کشور ندارد",
                   "has no config for this country"),
+    "no_country_guarantee": (
+        "خروجی این کشور را تضمین نمی‌کند (بدون لایهٔ کشوری سایفون)",
+        "does not guarantee this country's exit (no Psiphon country layer)"),
     "no_probe": ("در دسترس نیست", "is unavailable"),
     "timeout": ("در مهلتش پاسخ نداد", "did not answer in time"),
     "deadline": ("مهلت کلی مسابقه تمام شد", "race deadline reached"),
@@ -864,8 +874,8 @@ def race_order(operator_class: str = "", previous: str = "",
                lock: str = "") -> tuple[str, ...]:
     """Probe order for one Auto race.
 
-    Locked: LOCK_ENGINE_ORDER (instant-skip engines, then Xray, then
-    PoW before Direct, Tor last). Unlocked: the ranked Xray config is
+    Locked: LOCK_ENGINE_ORDER (country-capable PoW/Xray/Tor first,
+    config-dependent Panel/SSH/Geph next, Direct last). Unlocked: the ranked Xray config is
     probed *first* — it is the cheapest verified win and probing the
     slow engines ahead of it wasted ~127 s on Android — then the
     previous engine (known-good on this network), then the operator
@@ -927,6 +937,67 @@ def ranked_xray_profiles(profiles, measured: dict | None = None,
         and (not lock or country_of(profile) == lock)
     ]
     return [profile for _i, profile in sorted(enumerate(candidates), key=key)]
+
+
+#: Clean-IP/config scan sizing per operator class. Mobile operators get
+#: more parallel probes with a shorter per-probe timeout (their edges
+#: churn/filter differently); fixed lines get a wider sample. This is
+#: sizing only — every candidate is still verified by a real TLS
+#: handshake, and the locked exit by real HTTPS through the probe SOCKS.
+OPERATOR_SCAN_PROFILES = {
+    "irancell": {"sample": 320, "workers": 64, "budget_s": 9.0, "top": 8},
+    "mci": {"sample": 320, "workers": 64, "budget_s": 9.0, "top": 8},
+    "rightel": {"sample": 280, "workers": 56, "budget_s": 9.0, "top": 8},
+    "shatel": {"sample": 280, "workers": 56, "budget_s": 8.0, "top": 8},
+    "tci": {"sample": 360, "workers": 64, "budget_s": 10.0, "top": 10},
+    "fixed": {"sample": 360, "workers": 64, "budget_s": 10.0, "top": 10},
+}
+_DEFAULT_SCAN_PROFILE = {"sample": 240, "workers": 50, "budget_s": 8.0,
+                         "top": 8}
+
+
+def scan_plan(operator_class: str = "", lock: str = "") -> dict:
+    """Generalized scan plan for one Auto race: per operator AND per
+    selected location (any locked country; "" = any country).
+
+    The clean-IP pool is cached per operator+location, sized from the
+    operator profile, and widened under a lock (a locked race needs
+    enough verified edges to remap onto location configs instead of a
+    3-IP pool that screens to zero)."""
+    carrier = str(operator_class or "unknown").strip().lower() or "unknown"
+    location = normalize_lock(lock)
+    profile = dict(OPERATOR_SCAN_PROFILES.get(carrier,
+                                              _DEFAULT_SCAN_PROFILE))
+    if location:
+        profile["sample"] = int(profile["sample"] * 1.5)
+        profile["budget_s"] = float(profile["budget_s"]) + 4.0
+        profile["top"] = max(int(profile["top"]), 10)
+    profile.update(carrier=carrier, location=location,
+                   cache_key=f"{carrier}|{location}" if location else carrier)
+    return profile
+
+
+def location_config_counts(profiles, lock: str = "") -> dict:
+    """Honest config counts for the live scan step: total profiles,
+    profiles labelled/observed in the locked country, and of those the
+    ones with a verified route. Counts only — verification of the real
+    exit still happens through the probe SOCKS."""
+    location = normalize_lock(lock)
+    total = in_location = verified = 0
+    for profile in profiles or []:
+        if not getattr(profile, "source_uri", ""):
+            continue
+        total += 1
+        country = str(getattr(profile, "observed_country_code", "")
+                      or getattr(profile, "country_code", "")
+                      or "").strip().upper()
+        if location and country != location:
+            continue
+        in_location += 1
+        if getattr(profile, "route_is_verified", False):
+            verified += 1
+    return {"total": total, "in_location": in_location,
+            "verified_in_location": verified, "location": location}
 
 
 def classify_operator(provider: str) -> str:
@@ -1250,10 +1321,17 @@ class AutoStep:
             suffix = f" · {self.exit_country}" if self.exit_country else ""
             return f"{name} · {self.ping_ms}ms{suffix}"
         if self.state == "failed":
-            return (f"{name} پاسخ نداد" if language != "en"
+            reason = lock_reason_text(self.detail, language) \
+                if self.detail in LOCK_REASON_TEXT else ""
+            base = (f"{name} پاسخ نداد" if language != "en"
                     else f"{name} did not answer")
+            return f"{base} ({reason})" if reason else base
         if self.state == "skipped":
-            return (f"{name} رد شد" if language != "en" else f"{name} skipped")
+            reason = lock_reason_text(self.detail, language) \
+                if self.detail in LOCK_REASON_TEXT else ""
+            base = (f"{name} رد شد" if language != "en"
+                    else f"{name} skipped")
+            return f"{base}: {reason}" if reason else base
         if self.state == "cached":
             return (f"{name} (برنده قبلی این شبکه)" if language != "en"
                     else f"{name} (cached winner for this network)")
@@ -1731,15 +1809,23 @@ class AutoRacer:
                     try:
                         params = _inspect.signature(
                             self._background_scan).parameters
-                        wants_report = len([
+                        positional = len([
                             p for p in params.values()
                             if p.kind in (p.POSITIONAL_ONLY,
-                                          p.POSITIONAL_OR_KEYWORD)]) >= 2
+                                          p.POSITIONAL_OR_KEYWORD)])
                     except (TypeError, ValueError):
-                        wants_report = False
-                    note = (self._background_scan(operator, _report)
-                            if wants_report
-                            else self._background_scan(operator))
+                        positional = 1
+                    # The scan is per operator AND per selected
+                    # location: hand it the lock so clean-IP/config
+                    # screening targets the locked country (any
+                    # country), never a generic pool.
+                    if positional >= 3:
+                        note = self._background_scan(
+                            operator, _report, self._lock)
+                    elif positional == 2:
+                        note = self._background_scan(operator, _report)
+                    else:
+                        note = self._background_scan(operator)
                     self._log(f"[auto] parallel clean scan: "
                               f"{note or 'done'}")
                     self._step("scan", "scan_done",
@@ -1759,18 +1845,46 @@ class AutoRacer:
         probed: dict[str, int | None] = {}
         reasons: dict[str, str] = {}
         self._lock_reasons = reasons
+        # Preflight instant skips, BEFORE any probing burns a budget:
+        # unconfigured Panel/SSH/Geph, engines with no probe, and
+        # engines that cannot exit the locked country are reported
+        # skipped right now (honest FA/EN reason), so the country-
+        # capable engines start immediately.
+        for engine in order:
+            probe = self._probes.get(engine)
+            skip_reason = ""
+            if probe is None:
+                skip_reason = "no_probe"
+            elif probe.is_configured is not None \
+                    and not _safe_configured(probe):
+                skip_reason = "not_configured"
+            elif self._lock and engine_lock_support(
+                    engine, self._lock) is False:
+                skip_reason = "unsupported_country"
+            if skip_reason:
+                reasons[engine] = skip_reason
+                probed[engine] = None
+                record(engine, "skipped", reason=skip_reason)
+                self._step(engine, "skipped", detail=skip_reason)
+                self._log(f"[auto] probe engine={engine} skipped: "
+                          f"{skip_reason.replace('_', ' ')}"
+                          + (f" (no {self._lock} exit)"
+                             if skip_reason == "unsupported_country"
+                             else ""))
         early_winner: str | None = None
         deadline = (time.monotonic() + LOCK_RACE_DEADLINE_S
                     if self._lock else None)
         for engine in order:
             if self._cancelled.is_set():
                 raise AutoRaceError("Auto race cancelled")
+            if engine in probed:
+                continue  # preflight instant skip, already reported
             probe = self._probes.get(engine)
             if probe is None:
                 reasons[engine] = "no_probe"
                 probed[engine] = None
                 record(engine, "skipped", reason="no_probe")
-                self._step(engine, "skipped")
+                self._step(engine, "skipped", detail="no_probe")
                 self._log(f"[auto] probe engine={engine} skipped: "
                           f"no probe registered")
                 continue
@@ -1779,7 +1893,7 @@ class AutoRacer:
                 reasons[engine] = "not_configured"
                 probed[engine] = None
                 record(engine, "skipped", reason="not_configured")
-                self._step(engine, "skipped")
+                self._step(engine, "skipped", detail="not_configured")
                 self._log(f"[auto] probe engine={engine} skipped: "
                           f"not configured")
                 continue
@@ -1789,7 +1903,7 @@ class AutoRacer:
                 reasons[engine] = "unsupported_country"
                 probed[engine] = None
                 record(engine, "skipped", reason="unsupported_country")
-                self._step(engine, "skipped")
+                self._step(engine, "skipped", detail="unsupported_country")
                 self._log(f"[auto] probe engine={engine} skipped: "
                           f"no {self._lock} exit")
                 continue
@@ -1797,7 +1911,7 @@ class AutoRacer:
                 reasons[engine] = "deadline"
                 probed[engine] = None
                 record(engine, "skipped", reason="deadline")
-                self._step(engine, "skipped")
+                self._step(engine, "skipped", detail="deadline")
                 self._log(f"[auto] probe engine={engine} skipped: "
                           f"race deadline reached")
                 continue
@@ -1811,8 +1925,13 @@ class AutoRacer:
             probed[engine] = outcome.ping_ms if outcome else None
             if outcome is None:
                 reasons[engine] = reason or "failed"
-                record(engine, "failed", reason=reasons[engine])
-                self._step(engine, "failed")
+                skip_reasons = ("no_config", "no_country_guarantee",
+                                "not_configured", "no_probe",
+                                "unsupported_country")
+                state = "skipped" if reasons[engine] in skip_reasons \
+                    else "failed"
+                record(engine, state, reason=reasons[engine])
+                self._step(engine, state, detail=reasons[engine])
                 self._log(f"[auto] probe engine={engine} failed "
                           f"({reasons[engine]})")
                 continue
@@ -1849,7 +1968,7 @@ class AutoRacer:
                         probed[rest] = None
                         reasons[rest] = "early_exit"
                         record(rest, "skipped", reason="early_exit")
-                        self._step(rest, "skipped")
+                        self._step(rest, "skipped", detail="early_exit")
                         self._log(f"[auto] probe engine={rest} skipped: "
                                   f"early exit on {engine}")
                 break
@@ -1958,6 +2077,8 @@ __all__ = [
     "MEMORY_TTL_SECONDS", "MEMORY_MAX_STRIKES", "MEMORY_TIMEOUTS",
     "LOCK_MEMORY_TIMEOUTS", "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",
     "race_order", "ranked_xray_profiles", "OPERATOR_ORDER",
+    "LOCK_CAPABLE_ENGINES", "OPERATOR_SCAN_PROFILES", "scan_plan",
+    "location_config_counts",
     "AutoMemoryRecord", "FastReconnectPlan", "plan_fast_reconnect",
     "AutoStore", "AutoRacer", "AutoResult", "AutoStep", "AutoRaceError",
     "AutoCountryLockError", "ProbeOutcome", "normalize_outcome",
