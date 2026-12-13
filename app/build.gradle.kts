@@ -1,7 +1,5 @@
 import java.util.Base64
 import java.util.Properties
-import java.net.URI
-import MessageDigest
 
 plugins {
     id("com.android.application")
