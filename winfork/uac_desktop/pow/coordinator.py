@@ -1150,14 +1150,19 @@ class PowCoordinator:
                 # payload through the chain SOCKS before Psiphon may ride
                 # this MASQUE path; a dead dataplane fails here instead of
                 # burning the whole Psiphon ladder on it.
-                trace = speed_module.cf_trace(self._chain_port, timeout=6.0)
-                if trace.get("ip"):
+                trace = speed_module.validate_masque_path(
+                    self._chain_port, timeout=4.0)
+                if trace:
                     self._masque_path.mark_validated(
                         protocol, plan.masque_transport, self._won_peer,
-                        f"trace ip={trace['ip']} loc={trace.get('loc', '')}")
+                        f"validated via {trace.get('endpoint', '?')} "
+                        f"ip={trace.get('ip', '')} loc={trace.get('loc', '')}")
                     self._emit_log(
                         f"MASQUE path validated · مسیر MASQUE تأیید شد "
-                        f"(exit {trace['ip']} {trace.get('loc', '')})")
+                        f"(via {trace.get('endpoint', '?')}"
+                        + (f", exit {trace['ip']} {trace.get('loc', '')}"
+                           if trace.get("ip") else "")
+                        + ")")
                 else:
                     self._masque_path.invalidate("MASQUE dataplane probe failed")
                     self._emit_log(
@@ -2034,12 +2039,15 @@ class PowCoordinator:
         if not self._direct_psiphon and self._last_outer_protocol == "masque":
             allowed, why = self._masque_path.require()
             if not allowed:
-                trace = speed_module.cf_trace(self._chain_port, timeout=6.0)
-                if trace.get("ip"):
+                trace = speed_module.validate_masque_path(
+                    self._chain_port, timeout=4.0)
+                if trace:
                     self._masque_path.mark_validated(
                         "masque", self._won_transport, self._won_peer,
-                        f"trace ip={trace['ip']} loc={trace.get('loc', '')}")
-                    allowed, why = True, "re-validated"
+                        f"validated via {trace.get('endpoint', '?')} "
+                        f"ip={trace.get('ip', '')} loc={trace.get('loc', '')}")
+                    allowed, why = True, (
+                        f"re-validated via {trace.get('endpoint', '?')}")
                 else:
                     self._masque_path.invalidate("MASQUE dataplane probe failed")
             if not allowed:
