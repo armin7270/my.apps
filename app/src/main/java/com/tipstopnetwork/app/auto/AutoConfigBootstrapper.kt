@@ -64,6 +64,14 @@ class AutoConfigBootstrapper(context: Context) {
     private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flights = ConcurrentHashMap<String, Deferred<List<AutoRankedEntry>>>()
 
+    // Recent completed scan per network+location+carrier, INCLUDING an
+    // empty result. Single-flight alone did not stop the duplicate:
+    // the parallel scan finished (empty) before the Xray probe ran, the
+    // flight was removed, and the probe re-screened the identical set
+    // (US log: two identical 4/72 scans). Reuse for a short window;
+    // the stability rescan passes force=true on its slow cadence.
+    private val recentScans = ConcurrentHashMap<String, Pair<Long, List<AutoRankedEntry>>>()
+
     private data class Prepared(val candidate: AutoCandidate, val profile: ProxyProfile, val direct: DirectCompatProfile)
 
     fun networkKey(snapshot: UnderlyingNetworkSnapshot): String = snapshot.fingerprint.learningKey()
@@ -109,16 +117,31 @@ class AutoConfigBootstrapper(context: Context) {
         settings: AdvancedSettingsData,
         systemDns: List<InetAddress>,
         lockCountry: String = "",
+        force: Boolean = false,
     ): List<AutoRankedEntry> {
         val flightKey = AutoLockScan.rankingKey(networkKey(snapshot), lockCountry) +
             "|" + snapshot.fingerprint.carrierClass
+        if (!force) {
+            recentScans[flightKey]?.let { (at, ranked) ->
+                if (System.currentTimeMillis() - at < RECENT_SCAN_TTL_MS) {
+                    log(
+                        "AUTO scan reused recent result lock=" +
+                            "${lockCountry.trim().uppercase().ifBlank { "auto" }} " +
+                            "ranked=${ranked.size} ageMs=${System.currentTimeMillis() - at}",
+                    )
+                    return ranked
+                }
+            }
+        }
         val flight = flights.computeIfAbsent(flightKey) {
             flightScope.async { bootstrapOnce(snapshot, settings, systemDns, lockCountry) }
         }
         try {
             // Awaiting a shared flight: cancelling one caller (race moved
             // on) does not cancel the scan the other caller still needs.
-            return flight.await()
+            val ranked = flight.await()
+            recentScans[flightKey] = System.currentTimeMillis() to ranked
+            return ranked
         } finally {
             if (flight.isCompleted) flights.remove(flightKey, flight)
         }
@@ -285,14 +308,19 @@ class AutoConfigBootstrapper(context: Context) {
         val stripped = parsed.filterNot { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
         // Copies and hinted originals lead the screening order explicitly
         // (they used to be appended behind the whole list and capped out).
+        // Reserve pool beyond the screening cap: preparation silently
+        // dropped most candidates (US log: prepared 4/72, screened 4),
+        // so keep up to 4x ranked candidates and backfill below until
+        // the full screening set (72 locked / 48 unlocked) is prepared.
         val ordered = (copies + hintedFirst + PatternihaList.order(
-            stripped, dpi, fingerprint.hasIpv6, maxCandidates,
-        )).distinctBy(AutoCandidate::uri).take(maxCandidates)
+            stripped, dpi, fingerprint.hasIpv6, maxCandidates * PREPARE_RESERVE_FACTOR,
+        )).distinctBy(AutoCandidate::uri).take(maxCandidates * PREPARE_RESERVE_FACTOR)
         val remappedInOrder = ordered.count { it.cleanIp }
         log(
             "AUTO clean-IP remap: sources=${remapSources.size} copies=${copies.size} " +
                 "ECH placeholders=$echPlaceholders remapped=$remappedInOrder " +
-                "screening=${ordered.size} for lock=${lock.ifBlank { "auto" }}",
+                "screeningTarget=$maxCandidates reserve=${ordered.size} " +
+                    "for lock=${lock.ifBlank { "auto" }}",
         )
         AutoBootstrapStore.stage(
             AutoStage.CLEAN_IP, AutoStageState.DONE,
@@ -314,23 +342,36 @@ class AutoConfigBootstrapper(context: Context) {
         AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "0/${ordered.size}")
         val echCache = HashMap<String, String>()
         var droppedLoopback = 0
-        val prepared = ordered.mapNotNull { c ->
+        val dropReasons = HashMap<String, Int>()
+        val prepared = ArrayList<Prepared>()
+        var considered = 0
+        for (c in ordered) {
+            if (prepared.size >= maxCandidates) break
+            considered++
             val testUri = withEchKey(c.uri, snapshot, systemDns, echCache)
-            runCatching {
+            val parsedPrepared = runCatching {
                 val profile = ProfileUriParser.parse(testUri)
                 val direct = DirectCompatProfileParser.parse(profile)
                 if (direct == null) {
                     if (isLoopbackHost(c.address)) droppedLoopback++
+                    dropReasons.merge("direct-compat-null", 1, Int::plus)
                     return@runCatching null
                 }
                 Prepared(c, profile, direct)
+            }.onFailure { error ->
+                dropReasons.merge(
+                    error.javaClass.simpleName + ":" +
+                        error.message.orEmpty().take(48), 1, Int::plus,
+                )
             }.getOrNull()
+            if (parsedPrepared != null) prepared += parsedPrepared
         }
         val total = prepared.size
         val echReady = prepared.count { it.candidate.variant == AutoVariant.ECH }
         log(
-            "AUTO prepared $total/${ordered.size} (ECH=$echReady, keys=${echCache.size}, " +
-                "loopback-dropped=$droppedLoopback)",
+            "AUTO prepared $total/$maxCandidates (considered=$considered/${ordered.size}, " +
+                "ECH=$echReady, keys=${echCache.size}, loopback-dropped=$droppedLoopback, " +
+                "drops=$dropReasons)",
         )
         XrayLiveFlow.done(XrayFlowStageId.ECH, "${echCache.size} کلید", listOf("domains" to echCache.keys.take(3).joinToString(", ")))
         XrayLiveFlow.start(XrayFlowStageId.BATCH, "0/$total", listOf("batch" to "$BATCH_SIZE", "probe" to "gstatic 204"))
@@ -457,7 +498,7 @@ class AutoConfigBootstrapper(context: Context) {
                     scope.async {
                         p.candidate.uri to runCatching {
                             ExitIpInfoRepository.get(appContext)
-                                .lookupViaBlocking(ports[i])
+                                .lookupCountryFastBlocking(ports[i], LOCK_VERIFY_BUDGET_MS)
                                 ?.countryCode?.trim()?.uppercase()?.ifBlank { null }
                         }.getOrNull()
                     }
@@ -514,7 +555,8 @@ class AutoConfigBootstrapper(context: Context) {
         val core = MciXrayCore(appContext)
         return try {
             core.startBatch(listOf(route), profile)
-            val info = ExitIpInfoRepository.get(appContext).lookupViaBlocking(port)
+            val info = ExitIpInfoRepository.get(appContext)
+                .lookupCountryFastBlocking(port, LOCK_VERIFY_BUDGET_MS)
             info?.countryCode?.trim()?.uppercase()?.ifBlank { null }
                 .also { log("AUTO Xray exit verify ${PatternihaList.displayName(uri)} -> ${it ?: "unknown"}") }
         } catch (e: Exception) {
@@ -538,6 +580,7 @@ class AutoConfigBootstrapper(context: Context) {
         systemDns: List<InetAddress>,
         lockCountry: String,
         onNote: (String) -> Unit,
+        force: Boolean = false,
     ) {
         val lock = lockCountry.trim().uppercase()
         val carrier = snapshot.fingerprint.carrierClass.ifBlank { "unknown" }
@@ -551,7 +594,7 @@ class AutoConfigBootstrapper(context: Context) {
             },
         )
         log("AUTO parallel clean-IP/config scan started lock=${lock.ifBlank { "auto" }} operator=$carrier")
-        val ranked = runCatching { bootstrap(snapshot, settings, systemDns, lockCountry) }
+        val ranked = runCatching { bootstrap(snapshot, settings, systemDns, lockCountry, force) }
             .getOrDefault(emptyList())
         if (ranked.isNotEmpty()) {
             onNote(
@@ -814,7 +857,9 @@ class AutoConfigBootstrapper(context: Context) {
         const val MAX_LOCK_CANDIDATES = 72
         const val ENOUGH_WORKING = 3
         const val LOCK_VERIFY_PER_BATCH = 8
-        const val LOCK_VERIFY_BUDGET_MS = 10_000L
+        const val LOCK_VERIFY_BUDGET_MS = 6_000L
+        const val RECENT_SCAN_TTL_MS = 120_000L
+        const val PREPARE_RESERVE_FACTOR = 4
         const val TEST_BUDGET_MS = 7_000L
         // 7s made every dead config burn a full batch budget twice;
         // a working tunnel answers generate_204 well inside 4.5s.

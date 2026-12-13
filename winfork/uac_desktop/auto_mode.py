@@ -10,7 +10,13 @@ The race (Android ``connectAutoRace`` semantics):
 
 1. A fresh per-network winner (6 h TTL, keyed by a network fingerprint)
    connects directly; the race only runs when that connect fails.
-2. Otherwise engines are probed in order. Unlocked, the ranked Xray
+2. Otherwise engines are probed in PARALLEL (2.8.2; the sequential
+   race summed every slow budget — US lock on Irancell took ~85 s
+   before Tor won). Launch order still follows the ranking below and
+   PoW/Direct (same Aether family, shared ports/data dir) are
+   serialised against each other, but Xray/Tor/Geph/Panel/SSH run
+   concurrently with them, so the race costs the slowest *needed*
+   probe, not the sum. Unlocked, the ranked Xray
    config is probed first (Android speed fix: sequential probing of the
    slow engines first wasted ~127 s), then the previous engine, then
    the operator order; Tor's slow bootstrap stays last unless it is the
@@ -89,26 +95,48 @@ ENGINE_LABELS = {
     "pow": ("TIP PoW", "TIP PoW"),
     "tor": ("Tor + WebTunnel", "Tor + WebTunnel"),
 }
-#: Per-engine *unlocked Auto* probe budgets in seconds. PoW/Direct are
-#: cut hard (45 s -> 15 s, Android speed fix): an unlocked race must not
-#: burn minutes on a slow bootstrap when another engine may already be
-#: verified. The full budgets survive where they belong — a manual
-#: PoW/Direct connect never reads this table, and a country-locked race
-#: uses LOCK_PROBE_TIMEOUTS below.
+#: Per-engine *unlocked Auto* probe budgets in seconds. With the
+#: parallel race (2.8.2) a generous budget no longer taxes the winner:
+#: a verified early exit abandons slow probes instead of waiting for
+#: them, so PoW/Direct/Tor get time to behave like their manual
+#: upstream connect (same scan mode/strategy/provider memory — the
+#: probe must not be a degraded turbo variant of the winner connect).
+#: A manual PoW/Direct connect never reads this table.
 PROBE_TIMEOUTS = {
-    "xray": 15.0, "geph": 20.0, "direct": 15.0, "panel": 25.0,
-    "ssh": 25.0, "pow": 15.0, "tor": 35.0,
+    "xray": 30.0, "geph": 25.0, "direct": 30.0, "panel": 25.0,
+    "ssh": 25.0, "pow": 30.0, "tor": 45.0,
 }
-#: Tighter probe budgets under a country lock: a locked race must fail
-#: fast and honestly instead of hanging minutes per engine (Android fix).
+#: Probe budgets under a country lock (any country). PoW covers the
+#: MASQUE outer leg plus a 60 s Psiphon region establish (the old
+#: 25 s region phase timed out on Irancell US while Tor eventually
+#: won at ~85 s); Xray covers full parallel screening (up to 72
+#: candidates, not a truncated 4); Tor covers a cold bootstrap.
+#: Because probes run in parallel these budgets overlap — the race
+#: deadline below, not their sum, bounds the wait.
 LOCK_PROBE_TIMEOUTS = {
-    # Android parity 2026-12-12: DE lock burned every budget (PoW
-    # Psiphon DE timed out at ~23s); locked probes get real time.
-    "xray": 35.0, "geph": 20.0, "direct": 30.0, "panel": 20.0,
-    "ssh": 20.0, "pow": 55.0, "tor": 35.0,
+    "xray": 60.0, "geph": 25.0, "direct": 45.0, "panel": 25.0,
+    "ssh": 25.0, "pow": 100.0, "tor": 60.0,
 }
 #: Overall locked-race probe deadline (seconds, memory/cache excluded).
-LOCK_RACE_DEADLINE_S = 120.0
+LOCK_RACE_DEADLINE_S = 150.0
+#: Fast upstream-like priority (Armin, 2.8.2): Auto with no lock —
+#: and a US lock, whose exit is then verified for real — first tries
+#: TIP Direct MASQUE+WARP *without* Psiphon, exactly as upstream
+#: connects, before any scan/race. Quick fail (this budget) falls
+#: back to memory/cache/race; nothing is removed. Other locks skip
+#: it: a bare WARP exit cannot promise their country.
+FAST_DIRECT_LOCKS = ("", "US")
+FAST_DIRECT_TIMEOUT_S = 20.0
+
+
+def fast_direct_applies(lock: str = "") -> bool:
+    return normalize_lock(lock) in FAST_DIRECT_LOCKS
+
+
+#: Engines sharing one core family/ports/data dir: never probed at the
+#: same instant (the second waits, and is skipped if the race is
+#: decided meanwhile). Everything else probes in parallel.
+PROBE_FAMILY_GROUPS = (frozenset(("pow", "direct")),)
 EARLY_EXIT_PING_MS = 300
 #: A probe that already verified real HTTPS through its SOCKS port at
 #: or under this ping is a proven-good winner: accept it at once and
@@ -137,7 +165,8 @@ MEMORY_TIMEOUTS = {
 }
 #: Locked fast-reconnect keeps the full PoW/Direct budget (a locked
 #: Psiphon exit legitimately takes longer); unlocked Auto is cut.
-LOCK_MEMORY_TIMEOUTS = {**MEMORY_TIMEOUTS, "direct": 30.0, "pow": 30.0}
+LOCK_MEMORY_TIMEOUTS = {**MEMORY_TIMEOUTS, "direct": 45.0, "pow": 75.0,
+                        "tor": 60.0, "xray": 30.0}
 MEMORY_DEFAULT_TIMEOUT = 20.0
 
 
@@ -316,6 +345,7 @@ LOCK_REASON_TEXT = {
     "early_exit": ("نیازی به سنجشش نشد (موتور قبلی کافی بود)",
                    "not probed (an earlier engine was good enough)"),
     "cancelled": ("لغو شد", "was cancelled"),
+    "busy": ("در حال استفاده است", "is busy with another session"),
     "failed": ("پاسخ نداد", "did not answer"),
 }
 
@@ -331,6 +361,55 @@ class ProbeSkip(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(reason)
+
+
+class SingleFlight:
+    """Share one in-flight call per key; concurrent duplicates wait
+    for and return the same result instead of re-running the work.
+
+    The duplicated Xray screening batches / clean-IP scans (two
+    identical scans racing each other and the winner) are the bug
+    this kills: the race scan, the stability rescan and a second
+    probe for the same operator+location now join the one running
+    scan. A finished call is forgotten, so the next caller runs
+    fresh. Exceptions propagate to every waiter."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight: dict[str, dict] = {}
+
+    def run(self, key: str, fn):
+        """Return (result, shared) — shared=True when this caller
+        joined an identical call already in flight."""
+        with self._lock:
+            entry = self._inflight.get(key)
+            if entry is None:
+                entry = {"done": threading.Event(), "result": None,
+                         "error": None}
+                self._inflight[key] = entry
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            entry["done"].wait()
+            if entry["error"] is not None:
+                raise entry["error"]
+            return entry["result"], True
+        try:
+            entry["result"] = fn()
+            return entry["result"], False
+        except BaseException as exc:  # share the failure honestly
+            entry["error"] = exc
+            raise
+        finally:
+            with self._lock:
+                if self._inflight.get(key) is entry:
+                    self._inflight.pop(key, None)
+            entry["done"].set()
+
+    def inflight(self, key: str) -> bool:
+        with self._lock:
+            return key in self._inflight
 
 
 def country_flag(code: str) -> str:
@@ -956,7 +1035,8 @@ _DEFAULT_SCAN_PROFILE = {"sample": 240, "workers": 50, "budget_s": 8.0,
                          "top": 8}
 
 
-def scan_plan(operator_class: str = "", lock: str = "") -> dict:
+def scan_plan(operator_class: str = "", lock: str = "",
+              connected: bool = False) -> dict:
     """Generalized scan plan for one Auto race: per operator AND per
     selected location (any locked country; "" = any country).
 
@@ -972,9 +1052,95 @@ def scan_plan(operator_class: str = "", lock: str = "") -> dict:
         profile["sample"] = int(profile["sample"] * 1.5)
         profile["budget_s"] = float(profile["budget_s"]) + 4.0
         profile["top"] = max(int(profile["top"]), 10)
+    if connected:
+        # A background scan while traffic is flowing must never steal
+        # the winner's bandwidth (speed drops during connected
+        # rescans): tiny sample, few workers, short budget. The
+        # caller also pauses connected scans entirely while quality
+        # is good — this throttled shape is only for a degraded link
+        # preparing a switch.
+        profile["sample"] = min(int(profile["sample"]), 60)
+        profile["workers"] = min(int(profile["workers"]), 4)
+        profile["budget_s"] = min(float(profile["budget_s"]), 6.0)
+        profile["top"] = min(int(profile["top"]), 5)
     profile.update(carrier=carrier, location=location,
+                   connected=bool(connected),
+                   throttled=bool(connected),
                    cache_key=f"{carrier}|{location}" if location else carrier)
     return profile
+
+
+#: Xray screening shape: how many ranked candidates one probe may
+#: screen (full screening, not the truncated 4/72) and how many run
+#: concurrently per batch. Locked screening is wider because only a
+#: verified locked exit counts.
+XRAY_SCREEN_CAP_LOCKED = 72
+XRAY_SCREEN_CAP_UNLOCKED = 24
+XRAY_SCREEN_BATCH_LOCKED = 8
+XRAY_SCREEN_BATCH_UNLOCKED = 4
+
+
+def xray_screening_plan(total: int, lock: str = "") -> dict:
+    """Candidates/batches for one Xray probe over ``total`` ranked
+    profiles. Honest counts: ``screen_cap`` is the most that will be
+    screened; anything beyond it is reported, never silently implied
+    screened."""
+    locked = bool(normalize_lock(lock))
+    cap = XRAY_SCREEN_CAP_LOCKED if locked else XRAY_SCREEN_CAP_UNLOCKED
+    batch = (XRAY_SCREEN_BATCH_LOCKED if locked
+             else XRAY_SCREEN_BATCH_UNLOCKED)
+    planned = max(0, min(int(total or 0), cap))
+    return {"total": max(0, int(total or 0)), "screen_cap": planned,
+            "batch": batch,
+            "batches": (planned + batch - 1) // batch if planned else 0,
+            "truncated": max(0, int(total or 0) - planned)}
+
+
+class StabilityTracker:
+    """Connected-quality watchdog decisions (pure, testable).
+
+    ``observe(ping_ms)`` returns "ok", "degraded" (first bad sample:
+    prepare — throttled scan — but do not switch yet) or "switch"
+    (second consecutive bad sample: switch BEFORE the drop, instead
+    of waiting for a dead tunnel). A sample is bad when it is missing
+    (None), over the hard ceiling, or far above this connection's own
+    good baseline (a link collapsing from 200 ms to 900 ms is dying
+    even though 900 ms alone looks survivable)."""
+
+    HARD_CEILING_MS = 1500
+    BASELINE_FLOOR_MS = 800
+    BASELINE_FACTOR = 3.0
+
+    def __init__(self) -> None:
+        self.baseline_ms: int | None = None
+        self.bad_streak = 0
+
+    def is_degraded(self, ping_ms) -> bool:
+        if ping_ms is None:
+            return True
+        ping = int(ping_ms)
+        if ping > self.HARD_CEILING_MS:
+            return True
+        return bool(self.baseline_ms
+                    and ping > max(self.BASELINE_FLOOR_MS,
+                                   self.BASELINE_FACTOR * self.baseline_ms))
+
+    def observe(self, ping_ms) -> str:
+        if self.is_degraded(ping_ms):
+            self.bad_streak += 1
+            return "switch" if self.bad_streak >= 2 else "degraded"
+        ping = int(ping_ms)
+        self.baseline_ms = (ping if self.baseline_ms is None
+                            else min(self.baseline_ms, ping))
+        self.bad_streak = 0
+        return "ok"
+
+
+def connected_rescan_due(degraded: bool, since_last_s: float) -> bool:
+    """Background rescans are PAUSED while connected and healthy
+    (they only cost the winner bandwidth); a degraded link may run
+    one throttled preparation scan, at most every 2 minutes."""
+    return bool(degraded) and since_last_s >= 120.0
 
 
 def location_config_counts(profiles, lock: str = "") -> dict:
@@ -1427,7 +1593,9 @@ class AutoRacer:
                                           None] | None = None,
                  success_info: Callable[[str], object] | None = None,
                  background_scan: Callable[[dict], object] | None = None,
-                 operator_info: dict | None = None) -> None:
+                 operator_info: dict | None = None,
+                 fast_direct_connect: Callable[[str, float], None]
+                 | None = None) -> None:
         # memory_connect(record, timeout_s): restore record.config_ref
         # on record.engine and connect, verified, raising on failure or
         # by the timeout deadline. Without it the memory attempt is
@@ -1458,7 +1626,18 @@ class AutoRacer:
         # detection (tests / parent already knows).
         self._background_scan = background_scan
         self._operator_info = operator_info
+        # fast_direct_connect(lock, timeout_s): connect TIP Direct
+        # MASQUE+WARP without Psiphon (upstream-identical session
+        # settings), verified, raising on failure/by the deadline.
+        self._fast_direct_connect = fast_direct_connect
         self._cancelled = threading.Event()
+        # Set once the race has a winner (early exit / connecting):
+        # abandoned loser probes must then never run cleanup, which
+        # would tear down the winner they lost to.
+        self._decided = threading.Event()
+        # Stops the parallel clean-IP scan the moment a winner is
+        # chosen, so the scan never steals the winner's bandwidth.
+        self._scan_stop = threading.Event()
 
     def cancel(self) -> None:
         """User-initiated cancel (disconnect tap during the race).
@@ -1529,6 +1708,10 @@ class AutoRacer:
         # test budget does not hang the race for a fixed 5 s.
         wait_until = started + budget + min(5.0, max(1.0, budget * 0.25))
         while thread.is_alive():
+            if self._decided.is_set():
+                # Race already has a winner: abandon quietly. Never
+                # cleanup here — that disconnects the winner.
+                return None, "early_exit"
             if self._cancelled.is_set():
                 self._log(f"[auto] probe {probe.engine} cancelled; "
                           f"cleaning up")
@@ -1537,6 +1720,8 @@ class AutoRacer:
                 return None, "cancelled"
             remaining = wait_until - time.monotonic()
             if remaining <= 0:
+                if self._decided.is_set():
+                    return None, "early_exit"
                 self._log(f"[auto] probe {probe.engine} exceeded its "
                           f"{budget:.0f}s budget; cleaning up")
                 self._stop_probe_thread(probe.engine, thread)
@@ -1557,10 +1742,11 @@ class AutoRacer:
         winner connect on top of that zombie is a connect failure of
         its own, so wait (bounded) for the thread to actually die.
         """
-        try:
-            self._cleanup()
-        except Exception:
-            pass
+        if not self._decided.is_set():
+            try:
+                self._cleanup()
+            except Exception:
+                pass
         thread.join(timeout=wait_s)
         if thread.is_alive():
             self._log(f"[auto] probe {engine} still running after "
@@ -1671,7 +1857,62 @@ class AutoRacer:
                 "reason": reason,
             }
 
-        # 1) Remembered connection FIRST, instantly: no operator
+        # 0) Fast upstream-like priority (Armin): no lock, or a US
+        #    lock verified after connect, first tries TIP Direct
+        #    MASQUE+WARP without Psiphon — upstream-identical, before
+        #    any scan/race (and before memory/cache, which may be a
+        #    slow Tor/PoW winner). Quick fail falls through to
+        #    memory/cache/race below; every engine stays available.
+        if self._fast_direct_connect is not None \
+                and fast_direct_applies(self._lock) \
+                and (not self._lock or self._verify_exit is not None) \
+                and not self._cancelled.is_set():
+            self._log("[auto] fast Direct first: MASQUE+WARP without "
+                      "Psiphon (upstream-identical)"
+                      + (f", exit must verify {self._lock}"
+                         if self._lock else "")
+                      + f" (budget {FAST_DIRECT_TIMEOUT_S:.0f}s); "
+                      "no scan/race before it")
+            self._step("direct", "probing")
+            try:
+                self._fast_direct_connect(self._lock,
+                                          FAST_DIRECT_TIMEOUT_S)
+                # US lock: the bare WARP exit only counts when the
+                # real exit verifies as US through the active SOCKS;
+                # strict=True tears a wrong/unverifiable exit down.
+                country = self._verify_connected(
+                    "direct", strict=bool(self._lock))
+            except Exception as exc:
+                self._log(f"[auto] fast Direct failed "
+                          f"({type(exc).__name__}: {exc}); "
+                          "falling back to memory/race")
+                self._step("direct", "failed", detail="failed")
+                try:
+                    self._cleanup()
+                except Exception:
+                    pass
+            else:
+                self._decided.set()
+                self._scan_stop.set()
+                self._step("direct", "winner", exit_country=country)
+                self._store.record_last_real_engine("direct")
+                saved = self._record_success("direct", country)
+                self._log("[auto] winner=direct (fast MASQUE+WARP, "
+                          "no Psiphon"
+                          + (f", verified exit={country}"
+                             if self._lock else "") + ")")
+                record("direct", "done",
+                       ProbeOutcome(0, country) if country else None)
+                self._store.record_race(race_record, "direct",
+                                        self._lock)
+                return AutoResult(
+                    winner="direct", exit_country=country,
+                    exit_ip=saved.exit_ip if saved else "",
+                    clean_ip=saved.clean_ip if saved else "",
+                    operator=saved.operator if saved else "",
+                    config_ref=saved.config_ref if saved else "")
+
+        # 1) Remembered connection next, instantly: no operator
         #    lookup, no clean-IP/config scan, no race probes run
         #    before it. Only its failure starts the full race+scan.
         # Fastest path: last successful Auto connection, one bounded
@@ -1819,7 +2060,11 @@ class AutoRacer:
                     # location: hand it the lock so clean-IP/config
                     # screening targets the locked country (any
                     # country), never a generic pool.
-                    if positional >= 3:
+                    if positional >= 4:
+                        note = self._background_scan(
+                            operator, _report, self._lock,
+                            self._scan_stop)
+                    elif positional >= 3:
                         note = self._background_scan(
                             operator, _report, self._lock)
                     elif positional == 2:
@@ -1874,60 +2119,88 @@ class AutoRacer:
         early_winner: str | None = None
         deadline = (time.monotonic() + LOCK_RACE_DEADLINE_S
                     if self._lock else None)
-        for engine in order:
-            if self._cancelled.is_set():
-                raise AutoRaceError("Auto race cancelled")
-            if engine in probed:
-                continue  # preflight instant skip, already reported
+        # PARALLEL race (2.8.2): every remaining engine probes at
+        # once; the first verified-good result early-exits and the
+        # losers are abandoned (never waited for, never allowed to
+        # cleanup over the winner). PoW/Direct share the Aether
+        # family (ports/data dir), so those two serialise against
+        # each other via a family lock — everything else overlaps.
+        # This replaces the sequential race that summed PoW's Psiphon
+        # timeout + Xray screening + Tor bootstrap into ~85 s.
+        import queue as _queue
+        completions: _queue.Queue = _queue.Queue()
+        family_locks = {}
+        for group in PROBE_FAMILY_GROUPS:
+            shared = threading.Lock()  # one lock per family, shared
+            for engine in group:
+                family_locks[engine] = shared
+        pending = [engine for engine in order if engine not in probed]
+
+        def _probe_worker(engine: str) -> None:
             probe = self._probes.get(engine)
             if probe is None:
-                reasons[engine] = "no_probe"
-                probed[engine] = None
-                record(engine, "skipped", reason="no_probe")
-                self._step(engine, "skipped", detail="no_probe")
-                self._log(f"[auto] probe engine={engine} skipped: "
-                          f"no probe registered")
-                continue
-            if probe.is_configured is not None \
-                    and not _safe_configured(probe):
-                reasons[engine] = "not_configured"
-                probed[engine] = None
-                record(engine, "skipped", reason="not_configured")
-                self._step(engine, "skipped", detail="not_configured")
-                self._log(f"[auto] probe engine={engine} skipped: "
-                          f"not configured")
-                continue
-            if self._lock and engine_lock_support(engine, self._lock) is False:
-                # Fast-fail: this engine has no exit in the locked
-                # country (e.g. Psiphon/Tor have no TR) — never probe.
-                reasons[engine] = "unsupported_country"
-                probed[engine] = None
-                record(engine, "skipped", reason="unsupported_country")
-                self._step(engine, "skipped", detail="unsupported_country")
-                self._log(f"[auto] probe engine={engine} skipped: "
-                          f"no {self._lock} exit")
-                continue
+                completions.put((engine, None, "no_probe"))
+                return
+            family = family_locks.get(engine)
+            if family is not None:
+                while not family.acquire(timeout=0.25):
+                    if self._decided.is_set() or self._cancelled.is_set():
+                        completions.put((engine, None, "early_exit"))
+                        return
+            try:
+                if self._decided.is_set():
+                    completions.put((engine, None, "early_exit"))
+                    return
+                self._step(engine, "probing")
+                self._log(f"[auto] probing engine={engine} "
+                          f"budget={probe.budget_for(self._lock):.0f}s"
+                          + (f" lock={self._lock}" if self._lock else "")
+                          + " (parallel)")
+                outcome, reason = self._probe_one(probe, deadline)
+                completions.put((engine, outcome, reason))
+            finally:
+                if family is not None:
+                    family.release()
+
+        for engine in pending:
+            threading.Thread(target=_probe_worker, args=(engine,),
+                             name=f"auto-race-{engine}",
+                             daemon=True).start()
+        remaining = set(pending)
+        while remaining and early_winner is None:
+            if self._cancelled.is_set():
+                self._decided.set()
+                self._scan_stop.set()
+                raise AutoRaceError("Auto race cancelled")
             if deadline is not None and time.monotonic() >= deadline:
-                reasons[engine] = "deadline"
-                probed[engine] = None
-                record(engine, "skipped", reason="deadline")
-                self._step(engine, "skipped", detail="deadline")
-                self._log(f"[auto] probe engine={engine} skipped: "
-                          f"race deadline reached")
+                self._decided.set()
+                for engine in list(remaining):
+                    probed[engine] = None
+                    reasons[engine] = "deadline"
+                    record(engine, "skipped", reason="deadline")
+                    self._step(engine, "skipped", detail="deadline")
+                    self._log(f"[auto] probe engine={engine} skipped: "
+                              f"race deadline reached")
+                remaining.clear()
+                break
+            try:
+                engine, outcome, reason = completions.get(timeout=0.25)
+            except _queue.Empty:
                 continue
-            self._step(engine, "probing")
-            self._log(f"[auto] probing engine={engine} "
-                      f"budget={probe.budget_for(self._lock):.0f}s"
-                      + (f" lock={self._lock}" if self._lock else ""))
-            outcome, reason = self._probe_one(probe, deadline)
+            if engine not in remaining:
+                continue
+            remaining.discard(engine)
             if reason == "cancelled":
+                self._decided.set()
+                self._scan_stop.set()
                 raise AutoRaceError("Auto race cancelled")
             probed[engine] = outcome.ping_ms if outcome else None
             if outcome is None:
                 reasons[engine] = reason or "failed"
                 skip_reasons = ("no_config", "no_country_guarantee",
                                 "not_configured", "no_probe",
-                                "unsupported_country")
+                                "unsupported_country", "busy",
+                                "early_exit")
                 state = "skipped" if reasons[engine] in skip_reasons \
                     else "failed"
                 record(engine, state, reason=reasons[engine])
@@ -1944,11 +2217,12 @@ class AutoRacer:
                       + (" verified" if outcome.verified else "")
                       + (f" exit={outcome.exit_country}"
                          if outcome.exit_country else ""))
-            # Verified <=800 ms wins immediately, skipping every
-            # remaining (slow) engine; under a lock the verified exit
-            # must match the locked country. Unlocked, an unverified
-            # <=300 ms ping still stops the race. A locked outcome
-            # without real-traffic verification never early-exits.
+            # Verified <=800 ms wins immediately; unfinished probes
+            # are abandoned, not waited for. Under a lock the
+            # verified exit must match the locked country. Unlocked,
+            # an unverified <=300 ms ping still stops the race. A
+            # locked outcome without real-traffic verification never
+            # early-exits.
             verified_good = (outcome.verified
                              and outcome.ping_ms
                              <= VERIFIED_EARLY_EXIT_PING_MS
@@ -1958,6 +2232,8 @@ class AutoRacer:
                                and outcome.ping_ms <= EARLY_EXIT_PING_MS)
             if verified_good or unverified_good:
                 early_winner = engine
+                self._decided.set()
+                self._scan_stop.set()
                 self._log(f"[auto] early exit: {engine} at "
                           f"{outcome.ping_ms}ms is good enough"
                           + (" verified" if outcome.verified else "")
@@ -1998,6 +2274,10 @@ class AutoRacer:
             raise AutoRaceError(
                 "Auto: every engine probe failed and no previous engine is saved")
 
+        # Winner chosen: stop the parallel scan and bar loser-probe
+        # cleanup before connecting, so neither degrades the winner.
+        self._decided.set()
+        self._scan_stop.set()
         last_error: Exception | None = None
         for index, candidate in enumerate(candidates[:2]):  # winner + fallback
             if self._cancelled.is_set():
@@ -2078,6 +2358,9 @@ __all__ = [
     "LOCK_MEMORY_TIMEOUTS", "MEMORY_DEFAULT_TIMEOUT", "memory_timeout_s",
     "race_order", "ranked_xray_profiles", "OPERATOR_ORDER",
     "LOCK_CAPABLE_ENGINES", "OPERATOR_SCAN_PROFILES", "scan_plan",
+    "SingleFlight", "StabilityTracker", "connected_rescan_due",
+    "xray_screening_plan", "FAST_DIRECT_LOCKS", "FAST_DIRECT_TIMEOUT_S",
+    "fast_direct_applies", "PROBE_FAMILY_GROUPS",
     "location_config_counts",
     "AutoMemoryRecord", "FastReconnectPlan", "plan_fast_reconnect",
     "AutoStore", "AutoRacer", "AutoResult", "AutoStep", "AutoRaceError",

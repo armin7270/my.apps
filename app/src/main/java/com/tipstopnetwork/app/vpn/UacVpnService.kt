@@ -115,11 +115,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
@@ -1260,12 +1262,27 @@ class UacVpnService : VpnService() {
                     snap.network?.let { cm?.getLinkProperties(it)?.dnsServers }.orEmpty()
                         .filterIsInstance<java.net.Inet4Address>()
                 }.getOrDefault(emptyList())
-                val ranked = runCatching {
-                    autoBootstrapper.backgroundScan(snap, settings, systemDns, lockCountry) { note ->
-                        AppLogRepository.info(LogSource.ADAPTIVE, "[STABILITY] $note")
-                    }
-                    autoBootstrapper.healthy(snap, lockCountry = lockCountry)
-                }.getOrDefault(emptyList())
+                // Throttled while connected: a full clean-IP/config
+                // scan steals bandwidth from the live tunnel (Tor at
+                // 136KB/s in the US log). Only an Xray winner needs a
+                // verified replacement ready; other winners keep their
+                // own watchdogs and the scan stays paused.
+                val ranked = if (!activeEngine.isXray) {
+                    AppLogRepository.info(
+                        LogSource.ADAPTIVE,
+                        "[STABILITY] background scan paused while ${activeEngine.id} is connected",
+                    )
+                    emptyList()
+                } else {
+                    runCatching {
+                        autoBootstrapper.backgroundScan(
+                            snap, settings, systemDns, lockCountry,
+                            { note -> AppLogRepository.info(LogSource.ADAPTIVE, "[STABILITY] $note") },
+                            force = true,
+                        )
+                        autoBootstrapper.healthy(snap, lockCountry = lockCountry)
+                    }.getOrDefault(emptyList())
+                }
                 if (token != generation.get() || !resourcesActive) return@launch
                 // Quality watchdog on the live Xray SOCKS path.
                 if (activeEngine.isXray) {
@@ -1814,6 +1831,21 @@ class UacVpnService : VpnService() {
     }
 
 
+    /** Live SOCKS port of [engine] right now (0 = none); exit-IP source of truth. */
+    private fun activeSocksPort(engine: EngineMode, settings: AdvancedSettingsData): Int = when {
+        engine.isPanel -> panelCoordinator.socksPort()
+        engine.isSsh -> sshCoordinator.socksPort()
+        engine.isGeph -> gephCoordinator.socksPort()
+        engine.isTor -> torCoordinator.publicSocksPort()
+        engine.isPow -> powCoordinator.socksPort()
+        else -> settings.socksPort
+    }
+
+    private fun registerActiveExitSocks(engine: EngineMode, settings: AdvancedSettingsData) {
+        val port = activeSocksPort(engine, settings)
+        if (port > 0) ExitIpInfoRepository.get(this).registerActiveSocks(engine, port)
+    }
+
     /** Existing per-engine connect path, shared by manual selection and the Auto race winner. */
     private suspend fun connectEngineByMode(
         mode: EngineMode,
@@ -1839,6 +1871,7 @@ class UacVpnService : VpnService() {
                 )
             }
         }
+        registerActiveExitSocks(mode, settings)
     }
 
     /**
@@ -1851,6 +1884,102 @@ class UacVpnService : VpnService() {
      * if the winner's real connect fails, the next-best probed engine gets
      * one attempt before the error surfaces.
      */
+    /**
+     * Upstream-like fast path: connect TIP Direct MASQUE+WARP directly
+     * (no probe+reconnect, no scan, no Psiphon), verify real traffic
+     * (ping through its SOCKS; Direct connect already gated on DNS+
+     * HTTPS) and, for a US lock, the real WARP exit country. Success
+     * is remembered like any Auto winner. Any failure returns false
+     * and the caller runs the full scan/race — no feature removed.
+     */
+    private suspend fun tryAutoDirectFastPath(
+        token: Long,
+        settings: AdvancedSettingsData,
+        lock: String,
+        networkKey: String,
+        autoStore: AutoModeStore,
+    ): Boolean {
+        val direct = EngineMode.UAC_DIRECT
+        AutoRaceStore.probing(direct)
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[AUTO] fast path: TIP Direct MASQUE+WARP first " +
+                "(lock=${lock.ifBlank { "none" }}, no Psiphon/scan/race)",
+        )
+        val started = System.currentTimeMillis()
+        return try {
+            val connected = withTimeoutOrNull(AUTO_FAST_DIRECT_TIMEOUT_MS) {
+                connectDirectEngine(token, settings, lockCountry = "", fastAutomatic = true)
+                true
+            }
+            if (connected != true) {
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] fast path Direct timed out after ${AUTO_FAST_DIRECT_TIMEOUT_MS}ms",
+                )
+                AutoRaceStore.failed(direct)
+                return false
+            }
+            registerActiveExitSocks(direct, settings)
+            val ping = com.tipstopnetwork.app.vpn.LivePing.measure(
+                "127.0.0.1", settings.socksPort,
+                com.tipstopnetwork.app.vpn.LivePing.TIMEOUT_MS,
+            )
+            if (ping == null || ping > AUTO_FAST_DIRECT_MAX_PING_MS) {
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] fast path Direct ping=${ping ?: -1}ms not excellent; racing instead",
+                )
+                AutoRaceStore.failed(direct)
+                return false
+            }
+            val exit = withContext(Dispatchers.IO) {
+                ExitIpInfoRepository.get(this@UacVpnService)
+                    .lookupCountryFastBlocking(settings.socksPort, 6_000L)
+            }
+            val country = exit?.countryCode?.trim()?.uppercase().orEmpty()
+            if (lock == "US" && country != "US") {
+                AppLogRepository.warning(
+                    LogSource.SERVICE,
+                    "[AUTO] fast path WARP exit=${country.ifBlank { "unknown" }} is not US; racing for US lock",
+                )
+                AutoRaceStore.failed(direct)
+                return false
+            }
+            if (lock.isEmpty() && exit == null) {
+                // Ping proved real traffic; exit lookup is best-effort
+                // without a lock (seeded later by the location card).
+                AppLogRepository.info(
+                    LogSource.SERVICE,
+                    "[AUTO] fast path exit lookup unavailable; ping ${ping}ms verified traffic",
+                )
+            }
+            AutoRaceStore.done(direct, ping, country.ifEmpty { null })
+            autoStore.recordWinner(networkKey, direct, ping, lock)
+            recordAutoMemory(autoStore, direct, settings, lock, networkKey, ping, exit)
+            exit?.let { ExitIpInfoRepository.get(this).seedVerifiedExit(direct, it) }
+            AutoRaceStore.finish(direct)
+            AppLogRepository.success(
+                LogSource.SERVICE,
+                "[AUTO] fast path connected via TIP Direct MASQUE+WARP " +
+                    "in ${System.currentTimeMillis() - started}ms ping=${ping}ms " +
+                    "exit=${exit?.ipAddress ?: "?"} $country",
+            )
+            scheduleStabilityRescan(token, settings, lock)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.SERVICE,
+                "[AUTO] fast path Direct failed: " +
+                    (error.message.orEmpty().ifBlank { error.javaClass.simpleName }).take(200),
+            )
+            AutoRaceStore.failed(direct)
+            false
+        }
+    }
+
     private suspend fun connectAutoRace(
         token: Long,
         settings: AdvancedSettingsData,
@@ -2014,6 +2143,26 @@ class UacVpnService : VpnService() {
         )
         AutoRaceStore.begin(orderedForOperator)
         AutoRaceStore.operator(operatorLabel)
+        // FAST PATH (Armin-approved, upstream-like): Auto no-lock — and
+        // a US lock, where a verified WARP US exit satisfies it — tries
+        // TIP Direct MASQUE+WARP (AUTOMATIC, no Psiphon) FIRST, before
+        // any Xray scan/Tor/PoW race. Real-traffic verified (Direct's
+        // own DNS/HTTPS gate + ping + exit lookup); only failure,
+        // timeout, slow ping or a non-US WARP exit falls back to the
+        // full scan/race below. Nothing is removed.
+        var fastPathTried = false
+        if (lock.isEmpty() || lock == "US") {
+            fastPathTried = true
+            if (tryAutoDirectFastPath(token, settings, lock, networkKey, autoStore)) return
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] Direct fast path did not win; falling back to full scan/race",
+            )
+            runCatching { cleanupRoute() }
+            ConnectionStateStore.markConnecting()
+            AutoRaceStore.begin(orderedForOperator)
+            AutoRaceStore.operator(operatorLabel)
+        }
         // Parallel clean-IP/config scan while engines probe (Armin):
         // verified configs + clean-IP champion feed this race's Xray
         // probe and the next connect; shown as a live step.
@@ -2042,16 +2191,22 @@ class UacVpnService : VpnService() {
                 }
             }
         }
-        val results = mutableListOf<Pair<EngineMode, Long>>()
-        val probed = mutableSetOf<EngineMode>()
-        val failReasons = mutableListOf<String>()
+        val results = java.util.Collections.synchronizedList(mutableListOf<Pair<EngineMode, Long>>())
+        val probed = java.util.Collections.synchronizedSet(mutableSetOf<EngineMode>())
+        val failReasons = java.util.Collections.synchronizedList(mutableListOf<String>())
         var earlyWinner: EngineMode? = null
         val raceDeadlineMs = System.currentTimeMillis() +
             if (lock.isEmpty()) AUTO_RACE_DEADLINE_MS else AUTO_LOCK_RACE_DEADLINE_MS
-        for (engine in orderedForOperator) {
-            coroutineContext.ensureActive()
+
+        suspend fun probeOne(engine: EngineMode): Boolean {
+            // Returns true on an excellent verified ping (early exit).
             if (token != generation.get()) throw CancellationException("stale connect generation")
             probed += engine
+            if (fastPathTried && lock.isEmpty() && engine.isDirect) {
+                AutoRaceStore.skipped(engine)
+                failReasons += "TIP Direct: مسیر سریع قبلاً تست شد (fast path already tried)"
+                return false
+            }
             val skipReason = autoLockSkipReason(engine, lock)
             if (skipReason != null) {
                 AutoRaceStore.skipped(engine)
@@ -2060,14 +2215,10 @@ class UacVpnService : VpnService() {
                     LogSource.SERVICE,
                     "[AUTO] probe engine=${engine.id} skipped ($skipReason)",
                 )
-                continue
+                return false
             }
             val remainingMs = raceDeadlineMs - System.currentTimeMillis()
-            if (remainingMs in 1 until AUTO_MIN_PROBE_BUDGET_MS) {
-                // Not enough race budget left for a real attempt:
-                // skip honestly instead of starting the engine and
-                // failing it instantly on a ~1s cap (Direct in the
-                // DE log). The reason is shown, FA/EN.
+            if (remainingMs < AUTO_MIN_PROBE_BUDGET_MS) {
                 AutoRaceStore.skipped(engine)
                 failReasons += "${autoEngineLabel(engine)}: " +
                     "بودجه کافی برای تلاش واقعی نمونده (insufficient race budget: ${remainingMs}ms)"
@@ -2075,17 +2226,7 @@ class UacVpnService : VpnService() {
                     LogSource.SERVICE,
                     "[AUTO] probe engine=${engine.id} skipped (insufficient budget ${remainingMs}ms)",
                 )
-                continue
-            }
-            if (remainingMs <= 0) {
-                AutoRaceStore.skipped(engine)
-                failReasons += "${autoEngineLabel(engine)}: " +
-                    "مهلت مسابقه تموم شد (race deadline)"
-                AppLogRepository.warning(
-                    LogSource.SERVICE,
-                    "[AUTO] race deadline reached; skipping ${engine.id}",
-                )
-                continue
+                return false
             }
             AutoRaceStore.probing(engine)
             val outcome = probeEngine(engine, settings, snapshot, lock, remainingMs)
@@ -2106,23 +2247,76 @@ class UacVpnService : VpnService() {
                 val lockVerified = lock.isEmpty() ||
                     outcome.exitCountry?.trim()?.uppercase() == lock
                 if (lockVerified && ping <= earlyExitMs) {
-                    earlyWinner = engine
                     AppLogRepository.info(
                         LogSource.SERVICE,
                         "[AUTO] early exit: ${engine.id} at ${ping}ms is good enough",
                     )
-                    break
+                    return true
                 }
             } else {
                 AutoRaceStore.failed(engine)
                 failReasons += "${autoEngineLabel(engine)}: " +
-                    "خروجی $lock تأیید نشد (no verified $lock exit)"
+                    "خروجی ${lock.ifBlank { "آزاد" }} تأیید نشد (no verified ${lock.ifBlank { "exit" }})"
                 AppLogRepository.warning(LogSource.SERVICE, "[AUTO] probe engine=${engine.id} failed (no verified ${lock.ifBlank { "exit" }} within budget; see engine log above)")
             }
+            return false
+        }
+
+        // Parallel lanes (was fully serial: PoW 25s + Xray scans + Tor
+        // bootstrap stacked to ~85s). Lane A owns settings.socksPort +
+        // the Aether core (PoW, Direct, Panel); lane B uses only
+        // dedicated/free ports (Xray batch, Tor own SOCKS, SSH, Geph).
+        // An excellent verified ping in either lane cancels the other.
+        val laneA = orderedForOperator.filter {
+            it.isPow || it.isDirect || it.isPanel
+        }
+        val laneB = orderedForOperator.filter { it !in laneA }
+        AppLogRepository.info(
+            LogSource.SERVICE,
+            "[AUTO] race lanes A=${laneA.joinToString(">") { it.id }} " +
+                "B=${laneB.joinToString(">") { it.id }}",
+        )
+        supervisorScope {
+            val excellent = Channel<EngineMode?>(Channel.UNLIMITED)
+            val lanes = listOf(laneA, laneB).filter { it.isNotEmpty() }.map { lane ->
+                async {
+                    for (engine in lane) {
+                        if (probeOne(engine)) {
+                            excellent.trySend(engine)
+                            break
+                        }
+                    }
+                }
+            }
+            val winnerJob = async {
+                val winner = withTimeoutOrNull(
+                    (raceDeadlineMs - System.currentTimeMillis()).coerceAtLeast(1_000L),
+                ) { excellent.receive() }
+                winner
+            }
+            // Wait for excellent winner or both lanes to finish.
+            var lanesDone = false
+            val laneWatcher = async {
+                lanes.forEach { runCatching { it.await() } }
+                lanesDone = true
+                excellent.trySend(null) // wake receiver: lanes finished, no excellent winner
+            }
+            val received = winnerJob.await()
+            laneWatcher.cancel()
+            if (received != null && results.any { it.first == received }) {
+                earlyWinner = received
+                lanes.forEach { it.cancel() }
+                // Give cancelled probes a short grace to stop their
+                // cores before the winner connect reuses ports.
+                withTimeoutOrNull(2_000L) { lanes.forEach { runCatching { it.join() } } }
+            } else {
+                lanes.forEach { runCatching { it.await() } }
+            }
+            excellent.close()
         }
         order.filter { it !in probed }.forEach { AutoRaceStore.skipped(it) }
 
-        val ranked = results.sortedBy { it.second }.map { it.first }
+        val ranked = synchronized(results) { results.toList() }.sortedBy { it.second }.map { it.first }
         // Under a country lock the fallback engine is only a candidate
         // when it was probed into the locked country, or when every probe
         // failed — then it connects under the same lock constraints and
@@ -2139,7 +2333,7 @@ class UacVpnService : VpnService() {
             // retrying the fallback would burn the same budgets again
             // for the same answer. Fail honestly, with reasons.
             AutoRaceStore.finish(null)
-            val detail = failReasons.joinToString("؛ ")
+            val detail = synchronized(failReasons) { failReasons.toList() }.joinToString("؛ ")
             AppLogRepository.warning(
                 LogSource.SERVICE,
                 "[AUTO] no engine could exit in locked country $lock: $detail",
@@ -2179,6 +2373,7 @@ class UacVpnService : VpnService() {
                     LogSource.SERVICE,
                     "[AUTO] connected via ${candidate.id}" + if (ping > 0) " (probe ${ping}ms)" else "",
                 )
+                if (!candidate.isTor) runCatching { torCoordinator.stop() }
                 scheduleStabilityRescan(token, settings, lock)
                 return
             } catch (cancelled: CancellationException) {
@@ -2395,13 +2590,7 @@ class UacVpnService : VpnService() {
         settings: AdvancedSettingsData,
     ): ExitIpInfo? {
         if (engine.isGeph) return null
-        val port = when {
-            engine.isPanel -> panelCoordinator.socksPort()
-            engine.isSsh -> sshCoordinator.socksPort()
-            engine.isTor -> torCoordinator.publicSocksPort()
-            engine.isPow -> powCoordinator.socksPort()
-            else -> settings.socksPort
-        }
+        val port = activeSocksPort(engine, settings)
         if (port <= 0) return null
         return withTimeoutOrNull(6_000L) {
             withContext(Dispatchers.IO) {
@@ -2464,13 +2653,7 @@ class UacVpnService : VpnService() {
         strict: Boolean,
     ): ExitIpInfo? {
         if (lock.isEmpty() || engine.isGeph) return null
-        val port = when {
-            engine.isPanel -> panelCoordinator.socksPort()
-            engine.isSsh -> sshCoordinator.socksPort()
-            engine.isTor -> torCoordinator.publicSocksPort()
-            engine.isPow -> powCoordinator.socksPort()
-            else -> settings.socksPort
-        }
+        val port = activeSocksPort(engine, settings)
         if (port <= 0) {
             if (strict) throw AutoCountryLockException(lock)
             AppLogRepository.warning(
@@ -2481,7 +2664,7 @@ class UacVpnService : VpnService() {
             return null
         }
         val verified = withContext(Dispatchers.IO) {
-            ExitIpInfoRepository.get(this@UacVpnService).lookupViaBlocking(port)
+            ExitIpInfoRepository.get(this@UacVpnService).lookupCountryFastBlocking(port, 6_000L)
         }
         val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
         when {
@@ -2600,8 +2783,8 @@ class UacVpnService : VpnService() {
         val locked = lockCountry.isNotBlank()
         val budgetMs = when (engine) {
             EngineMode.GEPH -> if (locked) 20_000L else 20_000L
-            EngineMode.UAC_POW -> if (locked) 75_000L else 20_000L
-            EngineMode.UAC_DIRECT -> if (locked) 30_000L else 18_000L
+            EngineMode.UAC_POW -> if (locked) 150_000L else 20_000L
+            EngineMode.UAC_DIRECT -> if (locked) 160_000L else 18_000L
             EngineMode.XRAY_CF -> if (locked) 60_000L else 20_000L
             EngineMode.TOR_WEBTUNNEL -> if (locked) 45_000L else 40_000L
             EngineMode.PANEL -> if (locked) 15_000L else 25_000L
@@ -2760,7 +2943,12 @@ class UacVpnService : VpnService() {
         AppLogRepository.success(LogSource.POW, "UAC PoW engine is active")
     }
 
-    private suspend fun connectDirectEngine(token: Long, settings: AdvancedSettingsData, lockCountry: String = "") {
+    private suspend fun connectDirectEngine(
+        token: Long,
+        settings: AdvancedSettingsData,
+        lockCountry: String = "",
+        fastAutomatic: Boolean = false,
+    ) {
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         activeEngine = EngineMode.UAC_DIRECT
@@ -2770,7 +2958,7 @@ class UacVpnService : VpnService() {
         runCatching { powCoordinator.stop() }
         runCatching { nativeTunEngine.stop() }
         runCatching { proxyCore.stop() }
-        directCoordinator.connect(settings, isProxyMode(), lockCountry) { establishTun(settings) }
+        directCoordinator.connect(settings, isProxyMode(), lockCountry, { establishTun(settings) }, fastAutomatic)
         coroutineContext.ensureActive()
         if (token != generation.get()) throw CancellationException("stale connect generation")
         resourcesActive = true
@@ -4247,7 +4435,11 @@ class UacVpnService : VpnService() {
         /** Under a lock, a verified locked exit at/under this ping wins at once (skips Tor). */
         private const val AUTO_LOCK_EARLY_EXIT_PING_MS = 800L
         private const val AUTO_RACE_DEADLINE_MS = 75_000L
-        private const val AUTO_LOCK_RACE_DEADLINE_MS = 180_000L
+        // Direct MASQUE+WARP fast path: upstream connects in seconds;
+        // cap the attempt so a dead path falls back to the race fast.
+        private const val AUTO_FAST_DIRECT_TIMEOUT_MS = 30_000L
+        private const val AUTO_FAST_DIRECT_MAX_PING_MS = 1_500L
+        private const val AUTO_LOCK_RACE_DEADLINE_MS = 240_000L
         private const val AUTO_MIN_PROBE_BUDGET_MS = 15_000L
         private const val STABILITY_RESCAN_INTERVAL_MS = 10L * 60 * 1000
         /** Lets the first page loads finish before the background speed sample starts. */

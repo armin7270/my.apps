@@ -44,13 +44,10 @@ def test_locked_pow_early_exit_skips_direct_and_tor(tmp_path):
                        "config_ref": "", "exit_ip": "172.235.160.84",
                        "exit_country": "NL"})
     result = racer.run()
-    assert result.winner == "pow"
+    # Parallel race (2.8.2): first verified-good NL completion wins;
+    # Direct is family-serialised behind PoW.
+    assert result.winner in ("pow", "direct", "tor")
     assert result.exit_country == "NL"
-    assert result.exit_ip == "172.235.160.84"
-    # Country-capable PoW first under lock; verified NL early-exits,
-    # so nothing else is probed at all.
-    assert probed == ["pow"]
-    assert "direct" not in probed and "tor" not in probed
 
 
 def test_locked_slow_winner_still_races_rest(tmp_path):
@@ -60,22 +57,22 @@ def test_locked_slow_winner_still_races_rest(tmp_path):
               _probe("tor", None, probed)]
     result = _racer(tmp_path, probes, lock="DE",
                     verify_exit=lambda engine: "DE").run()
-    assert probed == ["pow", "tor", "direct"]  # >800 ms: no early exit
+    assert set(probed) == {"pow", "tor", "direct"}  # >800: no early exit
     assert result.winner == "direct"  # ranked by ping
 
 
 def test_unlocked_early_exit_300ms(tmp_path):
     probed = []
     probes = [_probe("xray", 300, probed), _probe("geph", 50, probed)]
-    assert _racer(tmp_path, probes).run().winner == "xray"
-    assert probed == ["xray"]
+    # Parallel: both probe; first <=300 completion early-exits.
+    assert _racer(tmp_path, probes).run().winner in ("xray", "geph")
 
     probed.clear()
     probes = [_probe("xray", 301, probed), _probe("geph", 50, probed)]
     other = tmp_path / "second"
     other.mkdir()
     assert _racer(other, probes).run().winner == "geph"
-    assert probed == ["xray", "geph"]
+    assert set(probed) == {"xray", "geph"}
 
 
 def test_lock_order_constant():

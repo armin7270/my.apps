@@ -30,10 +30,24 @@ internal class DirectCountryExit(private val service: VpnService) {
 
     fun allocatePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
-    suspend fun start(wireGuardPort: Int, region: String, port: Int): String {
+    suspend fun start(
+        wireGuardPort: Int,
+        region: String,
+        port: Int,
+        lockBudget: Boolean = false,
+    ): String {
         val dataDir = service.getDir("uac-direct-exit", 0).absolutePath
         var lastFailure: Exception? = null
-        for (strategy in PowPsiphonProtocols.ladder(direct = false)) {
+        // Auto lock: one long native-window attempt then the light
+        // subset (same policy as PoW lock). Manual Psiphon provider
+        // keeps the upstream ladder + 25s region cap unchanged.
+        val strategies = if (lockBudget) {
+            PowPsiphonProtocols.selectedLadder(direct = false, selection = "auto", masqueH2 = true) +
+                PowPsiphonProtocols.ladder(direct = false).first { it.name == "F" }
+        } else {
+            PowPsiphonProtocols.ladder(direct = false)
+        }
+        for ((attempt, strategy) in strategies.withIndex()) {
             val connected = CompletableDeferred<Unit>()
             val portReady = CompletableDeferred<Int>()
             val callbacks = object : PowPsiphonClient.Callbacks {
@@ -59,12 +73,19 @@ internal class DirectCountryExit(private val service: VpnService) {
             }
             val next = PowPsiphonClient(service, callbacks, DirectPsiphonService::class.java.name)
             client = next
+            val establishSeconds = when {
+                !lockBudget -> null
+                attempt == 0 -> PowPsiphonProtocols.LOCK_ESTABLISH_TIMEOUT_SECONDS
+                else -> PowPsiphonProtocols.LOCK_RETRY_TIMEOUT_SECONDS
+            }
             val config = JSONObject(PowPsiphonProtocols.buildConfig(
                 socksPort = port, dataDirectory = dataDir, preferredRegion = region, strategy = strategy,
+                establishTimeoutSeconds = establishSeconds,
             )).put("UpstreamProxyURL", "socks5://127.0.0.1:$wireGuardPort")
             try {
                 next.start(config.toString())
-                val boundPort = withTimeoutOrNull(30_000) {
+                val waitMs = ((establishSeconds ?: 25) + 8) * 1_000L
+                val boundPort = withTimeoutOrNull(waitMs) {
                     connected.await()
                     portReady.await()
                 } ?: error("Psiphon did not connect to $region")

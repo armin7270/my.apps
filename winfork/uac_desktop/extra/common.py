@@ -381,7 +381,7 @@ class SocksEngineCoordinator:
     http_port = 21809
     #: Tor only: keep a verified probe warm for winner adoption.
     warm_probe_reuse = False
-    warm_ttl_s = 90.0
+    warm_ttl_s = 180.0
 
     def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
         self._log = on_log or (lambda _text: None)
@@ -615,6 +615,17 @@ class SocksEngineCoordinator:
                             self._log(
                                 f"[auto] {self.engine_id} probe exit="
                                 f"{country or 'unknown'} != lock {lock}")
+                            if not country and self.warm_probe_reuse:
+                                # Real traffic verified; only the exit
+                                # lookup failed transiently. Keep the
+                                # warm core (no Tor restart) — adoption
+                                # re-verifies the locked exit before
+                                # Connected, so honesty is unchanged.
+                                self._store_warm(proc, lock)
+                                keep_warm = True
+                                self._log(
+                                    f"[auto] {self.engine_id} warm probe "
+                                    f"kept despite exit-lookup failure")
                             return None
                     probe_ms = int((time.monotonic() - started) * 1000)
                     if self.warm_probe_reuse:

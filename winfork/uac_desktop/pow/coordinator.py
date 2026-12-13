@@ -2007,7 +2007,6 @@ class PowCoordinator:
         from .config import (
             NEARBY,
             NEARBY_PHASE_TIMEOUT_SECONDS,
-            REGION_PHASE_TIMEOUT_SECONDS,
             auto_bias_region,
             psiphon_config,
             strategy_signature,
@@ -2122,22 +2121,33 @@ class PowCoordinator:
             self._emit_log(
                 f"Psiphon strict region lock {explicit}: "
                 "no any-country fallback")
+        # (strategy, region, bias, fallback, establish override).
+        # Explicit region: 60 s establish first, 90 s on strict
+        # retries (the upstream 25 s region phase timed out while
+        # MASQUE was carrying). Order/memory unchanged.
+        from .config import (REGION_ESTABLISH_SECONDS,
+                             REGION_RETRY_ESTABLISH_SECONDS)
         attempts: list[tuple] = []
         if explicit:
-            attempts.append((ordered[0], explicit, False, REGION_PHASE_TIMEOUT_SECONDS))
+            attempts.append((ordered[0], explicit, False,
+                             REGION_ESTABLISH_SECONDS,
+                             REGION_ESTABLISH_SECONDS))
         elif bias_region:
-            attempts.append((ordered[0], bias_region, True, NEARBY_PHASE_TIMEOUT_SECONDS))
+            attempts.append((ordered[0], bias_region, True,
+                             NEARBY_PHASE_TIMEOUT_SECONDS, None))
         if strict:
             # Every strategy stays pinned to the locked region.
             for strategy in ordered[1:]:
                 attempts.append((strategy, explicit, False,
-                                 strategy.timeout_seconds))
+                                 REGION_RETRY_ESTABLISH_SECONDS,
+                                 REGION_RETRY_ESTABLISH_SECONDS))
         else:
             for strategy in ordered:
-                attempts.append((strategy, "", False, strategy.timeout_seconds))
+                attempts.append((strategy, "", False,
+                                 strategy.timeout_seconds, None))
 
         deadline = time.monotonic() + _INNER_RETUNE_TIMEOUT_S if retune else None
-        for strategy, preferred, bias, fallback in attempts:
+        for strategy, preferred, bias, fallback, establish in attempts:
             self._ensure_active()
             if deadline is not None and time.monotonic() >= deadline:
                 break
@@ -2151,6 +2161,7 @@ class PowCoordinator:
                 region_bias=bias,
                 upstream_port=self._chain_port,
                 iran_direct=settings.iran_direct,
+                establish_seconds=establish,
             )
             timeout = psiphon_wait_seconds(config_json, fallback, bias)
             allowed = timeout if deadline is None else min(timeout, math.ceil(deadline - time.monotonic()))

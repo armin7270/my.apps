@@ -62,6 +62,15 @@ internal object PowPsiphonProtocols {
 
     const val REGION_PHASE_TIMEOUT_SECONDS = 25
 
+    // Auto country-lock only (our addition, NOT upstream/manual): behind
+    // WARP on Irancell the native strategy was still working through
+    // 227 candidates when the upstream 25s region window killed it
+    // (EstablishTunnelTimeout, tunnels=0, 2026-12-13 US log). A locked
+    // Auto probe therefore gets one long establish window, then one
+    // protocol-subset retry. Manual TIP PoW keeps upstream 25s exactly.
+    const val LOCK_ESTABLISH_TIMEOUT_SECONDS = 75
+    const val LOCK_RETRY_TIMEOUT_SECONDS = 60
+
     // The first light attempt behind WARP. TLS-OSSH/OSSH/SSH either finish
     // through the WARP SOCKS hop quickly or not at all.
     const val CHAINED_LIGHT_TIMEOUT_SECONDS = 20
@@ -197,6 +206,7 @@ internal object PowPsiphonProtocols {
         direct: Boolean = false,
         regionBias: Boolean = false,
         warpChain: Boolean = false,
+        establishTimeoutSeconds: Int? = null,
     ): String {
         val config = JSONObject().apply {
             put("PropagationChannelId", "FFFFFFFFFFFFFFFF")
@@ -294,6 +304,11 @@ internal object PowPsiphonProtocols {
             } else {
                 config.put("InitialLimitTunnelProtocols", JSONArray(chainable))
             }
+        }
+        // Auto-lock override wins over the region-phase cap above; null
+        // (every manual/upstream path) leaves the config byte-identical.
+        if (establishTimeoutSeconds != null) {
+            config.put("EstablishTunnelTimeoutSeconds", establishTimeoutSeconds)
         }
         // Downloaded tactics take precedence over config limits in this core.
         // Manual measurements require a hard protocol boundary for cached servers too.

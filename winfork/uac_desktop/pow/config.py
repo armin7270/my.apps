@@ -189,6 +189,15 @@ CHAINABLE = [
 ]
 ALTERNATE_DNS = ["208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353"]
 REGION_PHASE_TIMEOUT_SECONDS = 25  # upstream 1.1.4 / Android native window
+#: Explicit-region establish windows (2.8.2): the upstream 25 s region
+#: phase timed out on Irancell (US lock) while the MASQUE outer leg
+#: was carrying — Psiphon simply needed longer to establish in the
+#: chosen region. First explicit-region attempt gets 60 s, strict
+#: retries on the next strategies 90 s. Strategy order, remembered
+#: strategy/RTT and provider memory are unchanged; the nearby-country
+#: head start (Automatic) keeps its upstream 12 s window.
+REGION_ESTABLISH_SECONDS = 60
+REGION_RETRY_ESTABLISH_SECONDS = 90
 #: Automatic exit: a short first try in a nearby country, then any country.
 NEARBY_PHASE_TIMEOUT_SECONDS = 12
 #: Behind WARP the light protocols get a short first window before meek.
@@ -803,6 +812,7 @@ def psiphon_config(
     region_bias: bool = False,
     upstream_port: int = CHAIN_SOCKS_PORT,
     iran_direct: bool = True,
+    establish_seconds: int | None = None,
 ) -> str:
     from .regions import egress_region as _egress_region
 
@@ -860,7 +870,9 @@ def psiphon_config(
                 # strategy's protocol preference, give it a short window.
                 config["EstablishTunnelTimeoutSeconds"] = NEARBY_PHASE_TIMEOUT_SECONDS
             else:
-                config["EstablishTunnelTimeoutSeconds"] = REGION_PHASE_TIMEOUT_SECONDS
+                config["EstablishTunnelTimeoutSeconds"] = (
+                    int(establish_seconds)
+                    if establish_seconds else REGION_ESTABLISH_SECONDS)
     if direct and strategy.name != "N":
         meek_only = all(p.startswith("FRONTED-") for p in strategy.preferred_protocols)
         if meek_only:

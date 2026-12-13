@@ -303,7 +303,8 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
                    cancel: threading.Event | None = None, log: Callable[[str], None] | None = None,
                    probe: Callable = probe_ip, rng: random.Random | None = None,
                    progress: Callable[[int, int], None] | None = None,
-                   location: str = "", timeout: float = 2.0) -> list:
+                   location: str = "", timeout: float = 2.0,
+                   widen: bool = True) -> list:
     """Return up to `top` ProbeResults (source 'cache' or 'scan'). Never raises.
 
     ``progress(tried, ok)`` fires as real probe results land, so a
@@ -317,7 +318,10 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
     location = str(location or "").strip().upper()
     if len(location) != 2 or not location.isalpha():
         location = ""
-    if location:
+    if location and widen:
+        # Locked race scan: wide pool. A throttled connected rescan
+        # passes widen=False so its small sample/top really stay
+        # small and never steal the winner's bandwidth.
         sample = max(int(sample), 300)
         top = max(int(top), 10)
     counts = {"tried": 0, "ok": 0}

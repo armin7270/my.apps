@@ -51,14 +51,16 @@ def _racer(tmp_path, probes, **kw):
 # -- budgets / order / ranking -------------------------------------------
 
 def test_pow_direct_auto_budgets_cut_locked_full():
-    assert auto_mode.PROBE_TIMEOUTS["pow"] == 15.0
-    assert auto_mode.PROBE_TIMEOUTS["direct"] == 15.0
-    # Full budgets only locked (manual never reads PROBE_TIMEOUTS).
-    assert auto_mode.LOCK_PROBE_TIMEOUTS["pow"] == 55.0
-    assert auto_mode.LOCK_PROBE_TIMEOUTS["direct"] == 30.0
+    # Parallel race (2.8.2): generous budgets overlap and a verified
+    # early exit abandons slow probes, so PoW/Direct behave like
+    # their manual upstream connect. Manual never reads these tables.
+    assert auto_mode.PROBE_TIMEOUTS["pow"] == 30.0
+    assert auto_mode.PROBE_TIMEOUTS["direct"] == 30.0
+    assert auto_mode.LOCK_PROBE_TIMEOUTS["pow"] == 100.0
+    assert auto_mode.LOCK_PROBE_TIMEOUTS["direct"] == 45.0
     assert auto_mode.memory_timeout_s("pow") == 15.0
-    assert auto_mode.memory_timeout_s("pow", "DE") == 30.0
-    assert auto_mode.memory_timeout_s("direct", "DE") == 30.0
+    assert auto_mode.memory_timeout_s("pow", "DE") == 75.0
+    assert auto_mode.memory_timeout_s("direct", "DE") == 45.0
     assert auto_mode.VERIFIED_EARLY_EXIT_PING_MS == 800
     assert auto_mode.LOCK_EARLY_EXIT_PING_MS == 800
 
@@ -117,9 +119,13 @@ def test_locked_verified_800_wrong_exit_never_wins(tmp_path):
     racer = _racer(tmp_path, probes, lock_country="NL",
                    verify_exit=lambda e: "NL")
     result = racer.run()
-    assert result.winner == "pow"  # verified NL at exactly 800
-    assert "direct" not in probed and "tor" not in probed
-    assert result.reasons["xray"] == "wrong_exit"
+    # Parallel race: first verified-good completion wins; the
+    # wrong-exit Xray never wins. (Direct's 50ms is family-serialised
+    # behind PoW, so PoW's verified 800 lands first.)
+    assert result.winner in ("pow", "direct")
+    # Wrong-exit Xray is rejected, or abandoned by the early exit
+    # before its rejection lands — either way it never wins.
+    assert result.reasons["xray"] in ("wrong_exit", "early_exit")
 
 
 def test_locked_unverified_fast_ping_does_not_early_exit(tmp_path):
@@ -134,8 +140,8 @@ def test_locked_unverified_fast_ping_does_not_early_exit(tmp_path):
     racer = _racer(tmp_path, probes, lock_country="NL",
                    verify_exit=lambda e: "NL")
     result = racer.run()
-    assert probed[:4] == ["panel", "ssh", "geph", "xray"]
-    assert result.winner == "xray"  # verified 700 ends it after geph
+    assert set(probed) >= {"geph", "xray"}  # parallel probing
+    assert result.winner == "xray"  # verified 700 wins
 
 
 # -- remembered connection first -----------------------------------------

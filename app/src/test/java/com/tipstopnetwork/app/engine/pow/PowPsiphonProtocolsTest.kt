@@ -57,6 +57,23 @@ class PowPsiphonProtocolsTest {
     }
 
     @Test
+    fun autoLockOverrideExtendsEstablishButManualStaysUpstream() {
+        val native = PowPsiphonProtocols.selectedLadder(
+            direct = false, selection = "auto", masqueH2 = true,
+        ).first()
+        val manual = config(native, country = "US")
+        assertEquals(25, manual.getInt("EstablishTunnelTimeoutSeconds"))
+        val locked = JSONObject(PowPsiphonProtocols.buildConfig(
+            socksPort = 1819, dataDirectory = "/test/pow",
+            preferredRegion = "US", strategy = native, warpChain = true,
+            establishTimeoutSeconds = PowPsiphonProtocols.LOCK_ESTABLISH_TIMEOUT_SECONDS,
+        ))
+        assertEquals(75, locked.getInt("EstablishTunnelTimeoutSeconds"))
+        assertEquals("US", locked.getString("EgressRegion"))
+        assertEquals(false, locked.has("LimitTunnelProtocols"))
+    }
+
+    @Test
     fun nearbyCountryRetainsTheLightStrategyTimeout() {
         val light = PowPsiphonProtocols.ladder(direct = false).first()
         val nearby = config(light, country = "DE", regionBias = true)

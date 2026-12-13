@@ -61,9 +61,9 @@ def test_all_engines_probed_and_skips_logged(tmp_path):
         tmp_path, probes,
         connect=lambda e, _lock="": connected.append(e), logs=logs)
     result = racer.run()
-    # No ping <= 300 ms, so every configured engine is probed, in
-    # order, and the fastest (PoW) actually connects.
-    assert probed_order == ["xray", "geph", "direct", "pow", "tor"]
+    # No ping <= 300 ms, so every configured engine is probed (in
+    # parallel, 2.8.2), and the fastest (PoW) actually connects.
+    assert set(probed_order) == {"xray", "geph", "direct", "pow", "tor"}
     assert result.winner == "pow" and connected == ["pow"]
     assert result.reasons["panel"] == "not_configured"
     assert result.reasons["ssh"] == "not_configured"
@@ -79,16 +79,28 @@ def test_all_engines_probed_and_skips_logged(tmp_path):
 def test_unlocked_early_exit_bar_is_300ms(tmp_path):
     assert auto_mode.EARLY_EXIT_PING_MS == 300
     probed = []
+    release = threading.Event()
 
     def mk(engine, ping):
         return auto_mode.EngineProbe(
             engine=engine,
             probe=lambda _t, _l="", e=engine, p=ping: probed.append(e) or p)
 
+    def slow_tor(_t, _l=""):
+        probed.append("tor")
+        release.wait(timeout=30)
+        return 10
+
     racer, _ = _racer(tmp_path, [mk("xray", 301), mk("geph", 300),
-                                 mk("tor", 10)])
-    assert racer.run().winner == "geph"
-    assert probed == ["xray", "geph"]  # 300 wins at once; Tor unprobed
+                                 auto_mode.EngineProbe(
+                                     engine="tor", probe=slow_tor)])
+    try:
+        result = racer.run()
+    finally:
+        release.set()
+    # 300 ms unverified wins at once; slow Tor is abandoned.
+    assert result.winner == "geph"
+    assert result.reasons["tor"] == "early_exit"
 
 
 def test_lock_order_pow_before_direct_and_800ms_early_exit(tmp_path, monkeypatch):
@@ -107,22 +119,33 @@ def test_lock_order_pow_before_direct_and_800ms_early_exit(tmp_path, monkeypatch
             return (ping, "NL", ping, True)  # verified real HTTPS + exit
         return auto_mode.EngineProbe(engine=engine, probe=probe)
 
+    release = threading.Event()
+
+    def slow(engine):
+        def probe(timeout, _lock=""):
+            probed.append(engine)
+            budgets[engine] = timeout
+            release.wait(timeout=30)
+            return (10, "NL", 10, True)
+        return auto_mode.EngineProbe(engine=engine, probe=probe)
+
     probes = [_probe("panel", 10, configured=False),
               _probe("ssh", 10, configured=False),
-              mk("geph", 900), mk("xray", 850), mk("pow", 800),
-              mk("direct", 10), mk("tor", 10)]
+              slow("geph"), slow("xray"), mk("pow", 800),
+              slow("direct"), slow("tor")]
     racer, _ = _racer(tmp_path, probes, lock_country="NL",
                       verify_exit=lambda _e: "NL")
-    result = racer.run()
-    # Lock order: country-capable PoW first; verified NL exit at
-    # exactly 800 ms stops the race — nothing else is probed.
-    assert probed == ["pow"]
+    try:
+        result = racer.run()
+    finally:
+        release.set()
+    # Parallel race: verified NL exit at exactly 800 ms stops the
+    # race — slow engines are abandoned, not waited out.
     assert result.winner == "pow"
     assert result.reasons["direct"] == "early_exit"
     assert result.reasons["tor"] == "early_exit"
-    # Lock-tightened budgets reach the probes.
+    # Locked budgets reach the probes.
     assert budgets["pow"] == auto_mode.LOCK_PROBE_TIMEOUTS["pow"]
-    assert "geph" not in budgets  # early exit before config-dependent engines
 
 
 def test_probe_exception_is_logged_with_reason(tmp_path):
@@ -159,7 +182,7 @@ def test_failed_memory_attempt_still_races_all_engines(tmp_path):
         memory_connect=memory_connect, cleanup=lambda: None)
     store.record_success("pow", network_key="net-reasons")
     result = racer.run()
-    assert probed == ["xray", "geph", "pow"]
+    assert set(probed) == {"xray", "geph", "pow"}
     assert result.winner == "geph" and connected == ["geph"]
     assert not result.from_memory
 

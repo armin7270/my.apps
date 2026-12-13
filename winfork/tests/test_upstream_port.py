@@ -29,7 +29,7 @@ def test_native_config_has_no_protocol_limits(tmp_path):
     config = json.loads(raw)
     assert "LimitTunnelProtocols" not in config
     assert "InitialLimitTunnelProtocols" not in config
-    assert config["EstablishTunnelTimeoutSeconds"] == 25  # region phase
+    assert config["EstablishTunnelTimeoutSeconds"] == 60  # region establish (2.8.2)
     assert config["EgressRegion"] == "US"
 
 

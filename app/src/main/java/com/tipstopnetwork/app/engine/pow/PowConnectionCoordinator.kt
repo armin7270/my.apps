@@ -128,6 +128,8 @@ class PowConnectionCoordinator(
     @Volatile private var psiphonOnly = false
     @Volatile private var innerReady = false
     @Volatile private var lockStrictCountry = ""
+    /** Auto-lock subset retry already spent (see PowPsiphonProtocols lock timeouts). */
+    @Volatile private var lockSubsetRetryUsed = false
     @Volatile private var routing = false
     @Volatile private var activeTunnelProtocol = ""
     @Volatile private var regionPhase = false
@@ -266,6 +268,7 @@ class PowConnectionCoordinator(
         qualityRetunes.set(0)
         crashRecovers.set(0)
         lockStrictCountry = lockCountry.trim().uppercase()
+        lockSubsetRetryUsed = false
         if (lockStrictCountry.isNotEmpty() &&
             !PowRegions.hasEgress(lockStrictCountry, store.availableRegions())
         ) {
@@ -496,7 +499,7 @@ class PowConnectionCoordinator(
             } else {
                 val verified = withContext(Dispatchers.IO) {
                     com.tipstopnetwork.app.vpn.ExitIpInfoRepository.get(appContext)
-                        .lookupViaBlocking(socksPort())
+                        .lookupCountryFastBlocking(socksPort(), 6_000L)
                 }
                 val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
                 if (country != lock) {
@@ -512,7 +515,12 @@ class PowConnectionCoordinator(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.POW,
+                "[POW] probe failed lock=${lockCountry.trim().uppercase().ifBlank { "auto" }}: " +
+                    (error.message.orEmpty().ifBlank { error.javaClass.simpleName }).take(200),
+            )
             null
         } finally {
             runCatching { stop() }
@@ -1364,7 +1372,13 @@ class PowConnectionCoordinator(
     ): Boolean {
         val generation = sessionGeneration.get()
         val ladder = activeLadder()
-        val strategy = ladder.getOrElse(ladderIndex) { ladder.first() }
+        // Auto-lock retry: narrow to the light chainable subset instead
+        // of re-running the full native candidate set that just timed out.
+        val strategy = if (lockSubsetRetryUsed && lockStrictCountry.isNotEmpty()) {
+            PowPsiphonProtocols.ladder(direct = false).first { it.name == "F" }
+        } else {
+            ladder.getOrElse(ladderIndex) { ladder.first() }
+        }
         val bias = regionPhase && regionPhaseBias
         val preferred = when {
             bias -> PowRegions.egressRegion(regionPhaseTried)
@@ -1380,6 +1394,11 @@ class PowConnectionCoordinator(
             direct = directPsiphon,
             regionBias = bias,
             warpChain = !directPsiphon,
+            establishTimeoutSeconds = when {
+                lockStrictCountry.isEmpty() -> null // manual = upstream exactly
+                lockSubsetRetryUsed -> PowPsiphonProtocols.LOCK_RETRY_TIMEOUT_SECONDS
+                else -> PowPsiphonProtocols.LOCK_ESTABLISH_TIMEOUT_SECONDS
+            },
         )
         psiphonGeneration.set(generation)
         lastPsiphonConfig = configJson
@@ -1489,6 +1508,14 @@ class PowConnectionCoordinator(
         !stopRequested.get() && (path == null || masquePath.isCurrent(path) && AetherNative.isReady())
 
     private fun psiphonStrategyTimeoutMs(): Long {
+        if (lockStrictCountry.isNotEmpty()) {
+            val seconds = if (lockSubsetRetryUsed) {
+                PowPsiphonProtocols.LOCK_RETRY_TIMEOUT_SECONDS
+            } else {
+                PowPsiphonProtocols.LOCK_ESTABLISH_TIMEOUT_SECONDS
+            }
+            return (seconds.toLong() + 8L) * 1_000L
+        }
         val strategy = activeLadder()[ladderIndex]
         val nearby = regionPhase && regionPhaseBias
         val seconds = when {
@@ -1510,7 +1537,19 @@ class PowConnectionCoordinator(
             if (lockStrictCountry.isNotEmpty()) {
                 // Under the Auto country lock "trying all countries"
                 // would only produce a wrong-country exit the lock
-                // rejects; fail now and let the race move on.
+                // rejects. One subset retry in the SAME region on the
+                // SAME MASQUE lease first; then fail honestly.
+                if (!lockSubsetRetryUsed) {
+                    lockSubsetRetryUsed = true
+                    regionPhase = true
+                    AppLogRepository.info(
+                        LogSource.POW,
+                        "Psiphon $lockStrictCountry establish timed out; " +
+                            "retrying once with light protocol subset " +
+                            "(${PowPsiphonProtocols.LOCK_RETRY_TIMEOUT_SECONDS}s, same WARP lease)",
+                    )
+                    return
+                }
                 error("Psiphon could not exit in $lockStrictCountry")
             }
             AppLogRepository.info(

@@ -91,7 +91,10 @@ class DirectConnectionCoordinator(private val context: VpnService) {
                 }
                 observed
             }
-        DirectExitProvider.PSIPHON -> countryExit.start(base, sessionSettings.exitCountryCode.uppercase(java.util.Locale.US), port)
+        DirectExitProvider.PSIPHON -> countryExit.start(
+            base, sessionSettings.exitCountryCode.uppercase(java.util.Locale.US), port,
+            lockBudget = lockStrictCountry.isNotEmpty(),
+        )
         DirectExitProvider.AUTOMATIC -> error("Automatic has no secondary exit")
     }
 
@@ -100,6 +103,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         gate = null
         countryExit.stop()
     }
+    @Volatile private var lockStrictCountry = ""
     private var exitSocksPort: Int? = null
     private var exitCountryCode = ""
 
@@ -108,12 +112,14 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         proxyMode: Boolean,
         lockCountry: String = "",
         establishTun: () -> ParcelFileDescriptor?,
+        fastAutomatic: Boolean = false,
     ) {
         val lock = lockCountry.trim().uppercase()
+        lockStrictCountry = lock
         val storedForLock = DirectEngineStore.get(context).snapshot().validated()
         val gateLike = storedForLock.exitProvider == DirectExitProvider.VPN_GATE ||
             storedForLock.exitProvider == DirectExitProvider.RISEUP
-        if (lock.isNotEmpty() && !gateLike &&
+        if (!fastAutomatic && lock.isNotEmpty() && !gateLike &&
             !PowRegions.hasEgress(
                 lock,
                 com.tipstopnetwork.app.engine.pow.PowEngineStore.get(context)
@@ -138,7 +144,18 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         // Riseup relay for the locked country when present (GateExit
         // verifies the relay country), otherwise the WireGuard+Psiphon
         // chain with the region forced. Stored settings stay untouched.
-        val settings = if (lockCountry.isBlank()) {
+        val settings = if (fastAutomatic) {
+            // Auto fast path (Armin-approved): upstream default exactly —
+            // MASQUE+WARP, AUTOMATIC provider, no Psiphon/Gate chain.
+            // Session-only; stored provider/country stay untouched.
+            stored.copy(
+                wireGuardOverDirect = true,
+                exitProvider = DirectExitProvider.AUTOMATIC,
+                exitCountryCode = "",
+            ).validated().also {
+                AppLogRepository.info(LogSource.XRAY, "[DIRECT] fast path MASQUE+WARP (AUTOMATIC, no Psiphon)")
+            }
+        } else if (lockCountry.isBlank()) {
             stored
         } else if (gateLike) {
             stored.copy(
@@ -210,7 +227,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
                 // Real exit lookup through the probe SOCKS; a mismatch or
                 // an unverifiable exit fails the probe under a lock.
                 val verified = withContext(Dispatchers.IO) {
-                    ExitIpInfoRepository.get(context).lookupViaBlocking(advanced.socksPort)
+                    ExitIpInfoRepository.get(context).lookupCountryFastBlocking(advanced.socksPort, 6_000L)
                 }
                 val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
                 if (country != lock) {
@@ -226,7 +243,14 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            // Never an unexplained "instant fail" again (US log): the
+            // real reason (carrier, Psiphon chain, verify) is logged.
+            AppLogRepository.warning(
+                LogSource.XRAY,
+                "[DIRECT] probe failed lock=${lockCountry.trim().uppercase().ifBlank { "auto" }}: " +
+                    (error.message.orEmpty().ifBlank { error.javaClass.simpleName }).take(200),
+            )
             null
         } finally {
             autoProbeMode = false

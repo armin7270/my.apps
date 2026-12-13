@@ -146,7 +146,7 @@ def test_psiphon_region_pins_egress(tmp_path):
     )
     config = json.loads(raw)
     assert config["EgressRegion"] == "DE"
-    assert config["EstablishTunnelTimeoutSeconds"] == C.REGION_PHASE_TIMEOUT_SECONDS
+    assert config["EstablishTunnelTimeoutSeconds"] == C.REGION_ESTABLISH_SECONDS == 60
     assert config["LimitTunnelProtocols"] == C.FAST_DIRECT
     assert config["InitialLimitTunnelProtocols"] == C.FAST_DIRECT
     assert config["ConnectionWorkerPoolSize"] == 6

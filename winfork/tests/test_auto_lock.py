@@ -101,7 +101,7 @@ def test_locked_probe_budgets_and_deadline(tmp_path, monkeypatch):
     def slow(engine):
         def _probe(timeout, lock=""):
             budgets[engine] = timeout
-            time.sleep(0.05)
+            time.sleep(0.5)  # outlives the 0.12s race deadline
             return None
         return auto_mode.EngineProbe(engine=engine, probe=_probe)
 

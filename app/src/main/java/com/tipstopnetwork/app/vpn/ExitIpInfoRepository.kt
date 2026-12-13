@@ -80,6 +80,27 @@ class ExitIpInfoRepository private constructor(context: Context) {
         seededInfo = info
     }
 
+    @Volatile private var activeSocksEngine: EngineMode? = null
+    @Volatile private var activeSocksPort: Int = 0
+
+    /**
+     * The service registers the LIVE engine's real SOCKS port on every
+     * connect (Auto winner included). Refresh must use it: deriving the
+     * port from stored settings sent Tor-winner lookups to the Xray
+     * port, where they failed while Tor was carrying traffic (US log).
+     */
+    fun registerActiveSocks(engine: EngineMode, port: Int) {
+        activeSocksEngine = engine
+        activeSocksPort = port
+    }
+
+    fun clearActiveSocks(engine: EngineMode? = null) {
+        if (engine == null || activeSocksEngine == engine) {
+            activeSocksEngine = null
+            activeSocksPort = 0
+        }
+    }
+
     /** Auto winner when Auto is on, else the stored engine selection. */
     private fun activeEngine(): EngineMode {
         val stored = engineModeStore.snapshot()
@@ -146,6 +167,8 @@ class ExitIpInfoRepository private constructor(context: Context) {
                 isLoading = true,
             )
             val socks = when {
+                activeSocksEngine == engine && activeSocksPort > 0 ->
+                    MciConfig.LOCAL_SOCKS_ADDRESS to activeSocksPort
                 engine.isTor -> {
                     val tor = torEngineStore.snapshot()
                     MciConfig.LOCAL_SOCKS_ADDRESS to tor.socksPort
@@ -211,6 +234,57 @@ class ExitIpInfoRepository private constructor(context: Context) {
     /** One-off exit lookup through an arbitrary loopback SOCKS port (Geph verification). */
     fun lookupViaBlocking(socksPort: Int): ExitIpInfo? =
         runCatching { lookupThroughSocks("127.0.0.1", socksPort, 4_000) }.getOrNull()
+
+    /**
+     * Fast country verdict for scan/probe verification: race the geo
+     * providers AND Cloudflare trace in parallel, first real answer
+     * wins, hard-capped. Sequential providers (4s each, then trace,
+     * then enrichment) blew the scan's 10s verify budget and reported
+     * a working exit as "unknown" (US log).
+     */
+    fun lookupCountryFastBlocking(socksPort: Int, budgetMs: Long = 4_500L): ExitIpInfo? {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        val perTryMs = budgetMs.coerceIn(1_000L, 6_000L).toInt()
+        val attempts: List<() -> ExitIpInfo> = listOf(
+            { parseIpWhoIs(fetchJson("https://ipwho.is/", proxy, perTryMs)) },
+            { parseIpApi(fetchJson("https://ipapi.co/json/", proxy, perTryMs)) },
+            {
+                val body = fetchJson("https://www.cloudflare.com/cdn-cgi/trace", proxy, perTryMs)
+                var ip = ""; var loc = ""
+                body.lineSequence().forEach { line ->
+                    when {
+                        line.startsWith("ip=") -> ip = line.substringAfter("=").trim()
+                        line.startsWith("loc=") -> loc = line.substringAfter("=").trim().uppercase()
+                    }
+                }
+                check(ip.isNotBlank() && loc.isNotBlank()) { "trace incomplete" }
+                ExitIpInfo(ip, "", "", "", countryNameFor(loc), loc,
+                    "cloudflare-trace", System.currentTimeMillis())
+            },
+        )
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(attempts.size) { r ->
+            Thread(r, "exit-lookup").apply { isDaemon = true }
+        }
+        return try {
+            val futures = attempts.map { attempt ->
+                pool.submit<ExitIpInfo?> { runCatching { attempt() }.getOrNull() }
+            }
+            val deadline = System.currentTimeMillis() + budgetMs
+            var result: ExitIpInfo? = null
+            while (result == null && System.currentTimeMillis() < deadline) {
+                result = futures.firstNotNullOfOrNull { f ->
+                    if (f.isDone) runCatching { f.get() }.getOrNull() else null
+                }
+                if (result == null) {
+                    if (futures.all { it.isDone }) break
+                    Thread.sleep(50)
+                }
+            }
+            result
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     private fun lookupThroughSocks(socksAddress: String, socksPort: Int, timeoutMs: Int): ExitIpInfo {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(socksAddress, socksPort))

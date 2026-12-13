@@ -49,6 +49,9 @@ class TorConnectionCoordinator(
     @Volatile private var lastSlowSwapAt = 0L
     @Volatile private var connectedAt = 0L
     @Volatile private var sessionSocksPort = 0
+    /** Warm probe daemon parked for the winner connect (lock+ports key). */
+    @Volatile private var warmProbeKey: String = ""
+    @Volatile private var warmBridge: WebTunnelBridge? = null
 
     fun publicSocksPort(): Int = sessionSocksPort
 
@@ -100,8 +103,18 @@ class TorConnectionCoordinator(
             error("No WebTunnel bridges available. Paste webtunnel lines in Connection engine.")
         }
         val startedAt = System.currentTimeMillis()
+        val warmKey = warmKey(lockCountry, torSettings)
         val winner = try {
-            bootstrap(torSettings, bridges, networkKey)
+            if (warmProbeKey == warmKey && daemon.isRunning()) {
+                // Winner reuse: the probe already bootstrapped this
+                // daemon with this exit; stopping it and bootstrapping
+                // again cost 11.8s in the US log for zero benefit.
+                AppLogRepository.info(LogSource.TOR, "Tor winner reuses warm probe daemon (no re-bootstrap)")
+                warmBridge ?: sessionBridge ?: lastBridges.firstOrNull()
+            } else {
+                if (daemon.isRunning()) runCatching { daemon.stop() }
+                bootstrap(torSettings, bridges, networkKey)
+            }
         } catch (error: Throwable) {
             TorLiveFlow.failRunning(error.message.orEmpty())
             TorLiveFlow.finish("")
@@ -178,6 +191,8 @@ class TorConnectionCoordinator(
             TorLiveFlow.skip(TorFlowStageId.WATCHDOG, "off")
         }
         sessionBridge = winner
+        warmProbeKey = ""
+        warmBridge = null
         throughputMeasured = false
         connectedAt = System.currentTimeMillis()
         lastTunBytes = -1L
@@ -218,20 +233,28 @@ class TorConnectionCoordinator(
         settings: AdvancedSettingsData,
         lockCountry: String = "",
     ): AutoProbeOutcome? {
-        val proxySettings = settings.copy(connectionMode = CONNECTION_MODE_PROXY)
+        // Dedicated Tor SOCKS port (not settings.socksPort): the Auto
+        // race probes Tor in parallel with the PoW/Direct lane, which
+        // owns settings.socksPort.
+        val proxySettings = settings.copy(
+            connectionMode = CONNECTION_MODE_PROXY,
+            socksPort = engineStore.snapshot().socksPort,
+        )
+        var parked = false
         return try {
             connect(proxySettings, TunBackend.HEV, lockCountry) { null }
             val port = publicSocksPort().takeIf { it > 0 } ?: return null
             val ping = LivePing.measure("127.0.0.1", port, LivePing.TOR_TIMEOUT_MS)
                 ?: return null
             val lock = lockCountry.trim().uppercase()
-            if (lock.isEmpty()) {
+            val outcome = if (lock.isEmpty()) {
                 AutoProbeOutcome(ping)
             } else {
                 // Strict ExitNodes should guarantee the country; verify
                 // the real exit anyway — a mismatch fails the probe.
                 val verified = withContext(Dispatchers.IO) {
-                    ExitIpInfoRepository.get(appContext).lookupViaBlocking(port)
+                    ExitIpInfoRepository.get(appContext)
+                        .lookupCountryFastBlocking(port, 6_000L)
                 }
                 val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
                 if (country != lock) {
@@ -242,19 +265,57 @@ class TorConnectionCoordinator(
                     )
                     null
                 } else {
+                    verified?.let {
+                        ExitIpInfoRepository.get(appContext)
+                            .seedVerifiedExit(
+                                com.tipstopnetwork.app.engine.EngineMode.TOR_WEBTUNNEL, it,
+                            )
+                    }
                     AutoProbeOutcome(ping, country)
                 }
             }
+            if (outcome != null) {
+                // Park the warm daemon for the winner connect instead
+                // of stop()+re-bootstrap. Only the split front stops;
+                // if another engine wins, its connect/cleanup stops Tor.
+                DomesticSocksSplit.stop()
+                warmBridge = sessionBridge
+                warmProbeKey = warmKey(
+                    lockCountry,
+                    withSessionPort(
+                        engineStore.snapshot().let { stored ->
+                            if (lockCountry.isBlank()) stored else stored.copy(
+                                exitCountryCode = lockCountry.trim().lowercase(),
+                                exitStrict = true, fastExit = false,
+                            ).validated()
+                        },
+                    ),
+                )
+                parked = true
+                AppLogRepository.info(LogSource.TOR, "Tor probe parked warm daemon for winner reuse")
+            }
+            outcome
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            AppLogRepository.warning(
+                LogSource.TOR,
+                "[TOR] probe failed lock=${lockCountry.trim().uppercase().ifBlank { "auto" }}: " +
+                    (error.message.orEmpty().ifBlank { error.javaClass.simpleName }).take(200),
+            )
             null
         } finally {
-            runCatching { stop() }
+            if (!parked) {
+                runCatching { stop() }
+            }
             TorStatusStore.reset()
             TorLiveFlow.reset()
         }
     }
+
+    private fun warmKey(lockCountry: String, settings: TorEngineSettings): String =
+        lockCountry.trim().uppercase() + "|" + settings.socksPort + "|" +
+            settings.exitCountryCode.lowercase() + "|" + settings.exitStrict
 
     fun isDaemonRunning(): Boolean = daemon.isRunning()
 
@@ -345,7 +406,9 @@ class TorConnectionCoordinator(
         val label = if (list.size >= TorFastRelays.MIN_USABLE) "${list.size} fast middles" else "default (list empty)"
         AppLogRepository.info(LogSource.TOR, "Fast relays: $label applied=$ok")
         TorLiveFlow.fact(TorFlowStageId.CIRCUITS, "middle relays", if (ok) label else "default")
-        if (ok && list.size >= TorFastRelays.MIN_USABLE) daemon.signal("NEWNYM")
+        // No NEWNYM here: it tears down live circuits and collapsed
+        // throughput in the US log (166->136 KB/s). New circuits pick
+        // up the fast middles naturally; existing ones keep flowing.
     }
 
     /**
@@ -367,7 +430,7 @@ class TorConnectionCoordinator(
         TorLiveFlow.fact(TorFlowStageId.WATCHDOG, "Tor read rate", "$kbps KB/s")
         val slowUnderLoad = delta >= SLOW_LOAD_BYTES && kbps < SLOW_KBPS
         slowTicks = if (slowUnderLoad) slowTicks + 1 else 0
-        if (slowTicks >= 2 && now - lastSlowSwapAt >= SLOW_SWAP_MIN_INTERVAL_MS) {
+        if (slowTicks >= 3 && now - lastSlowSwapAt >= SLOW_SWAP_MIN_INTERVAL_MS) {
             slowTicks = 0
             lastSlowSwapAt = now
             AppLogRepository.info(LogSource.TOR, "Slow circuits under load ($kbps KB/s); NEWNYM")
@@ -477,6 +540,8 @@ class TorConnectionCoordinator(
     }
 
     fun stop() {
+        warmProbeKey = ""
+        warmBridge = null
         DomesticSocksSplit.stop()
         tunDescriptor?.let { descriptor ->
             runCatching { tunRelay.stop() }
@@ -726,8 +791,8 @@ class TorConnectionCoordinator(
     private companion object {
         const val MAX_BATCHES = 3
         const val SLOW_LOAD_BYTES = 3L * 1024 * 1024
-        const val SLOW_KBPS = 150
-        const val SLOW_SWAP_MIN_INTERVAL_MS = 120_000L
+        const val SLOW_KBPS = 100
+        const val SLOW_SWAP_MIN_INTERVAL_MS = 300_000L
         const val WATCHDOG_MAX_FAILURES = 5
         const val WATCHDOG_NEWNYM_AFTER = 3
         const val WATCHDOG_GRACE_MS = 60_000L

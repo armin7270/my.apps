@@ -6459,6 +6459,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         """Direct IP when disconnected, Xray exit IP when connected (PoW owns its own)."""
         if getattr(self, "engine_mode", ENGINE_XRAY) == ENGINE_DIRECT:
             return
+        if self._active_location_engine() in ("tor", "geph", "panel",
+                                              "ssh"):
+            return  # Location panel owns the verified exit; never
+            # show a direct/Xray IP for an extra-engine winner.
         mode = self._ip_mode()
         controller = getattr(self, "pow_controller", None)
         if mode == "pow":
@@ -6923,6 +6927,23 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 done.set()
 
     def _auto_probe_xray(self, timeout, lock=""):
+        """Single-flight wrapper: a duplicate screening request for
+        the same lock joins the running screening instead of starting
+        an identical second batch (the duplicated-scan bug)."""
+        from .auto_mode import SingleFlight
+        flight = getattr(self, "_xray_screen_flight", None)
+        if flight is None:
+            flight = self._xray_screen_flight = SingleFlight()
+        result, shared = flight.run(
+            f"xray|{str(lock or '').strip().upper()}",
+            lambda: self._auto_probe_xray_screen(timeout, lock))
+        if shared:
+            self.bridge.log.emit(
+                "[auto] xray screening already running; joined it "
+                "(single-flight, no duplicate batch)")
+        return result
+
+    def _auto_probe_xray_screen(self, timeout, lock=""):
         import json as _json
         import os as _os
         import socket as _socket
@@ -6960,7 +6981,11 @@ class MainWindow(LogsPageMixin, QMainWindow):
             selected_id=str(getattr(self.storage, "selected_id", "") or ""),
             lock=lock)
         # Dedupe candidates (same profile/URI screened twice was the
-        # duplicate-batch bug) and bound the screening batch.
+        # duplicate-batch bug), then screen the FULL ranked list up
+        # to the plan cap (72 locked / 24 unlocked, parallel batches)
+        # — never the old truncated 4/72.
+        from .auto_mode import xray_screening_plan
+        plan = xray_screening_plan(len(ranked), lock)
         candidates, seen = [], set()
         for profile in ranked:
             key = str(getattr(profile, "id", "") or "") \
@@ -6969,7 +6994,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 continue
             seen.add(key)
             candidates.append(profile)
-            if len(candidates) >= (4 if lock else 2):
+            if len(candidates) >= plan["screen_cap"]:
                 break
         if not candidates and lock:
             self.bridge.log.emit(
@@ -7007,6 +7032,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             remapped = len(candidates)
         self.bridge.log.emit(
             f"[auto] xray screening candidates={len(candidates)}"
+            f"/{plan['total']} batch={plan['batch']}"
+            + (f" truncated={plan['truncated']}" if plan["truncated"] else "")
             + (f" lock={lock}" if lock else "")
             + f" carrier={carrier} clean_pool={len(clean_edges)}"
             + f" remapped={remapped}")
@@ -7019,114 +7046,148 @@ class MainWindow(LogsPageMixin, QMainWindow):
         started = _time.monotonic()
         overall_deadline = started + max(1.0, float(timeout))
         screened = verified = 0
-        for index, profile in enumerate(candidates):
-            remaining_candidates = len(candidates) - index
-            # Fair slice of the remaining budget per candidate, so one
-            # dead config cannot eat the whole screening batch.
-            slice_deadline = min(
+        # Parallel batches: each candidate gets its own core, ports
+        # and config file; the first verified (locked: verified exit
+        # in the locked country) candidate wins and the rest of the
+        # batch is terminated. Full screening up to the plan cap.
+        import queue as _queue
+        import threading as _threading
+        batch_size = max(1, int(plan["batch"]))
+        batches = [candidates[i:i + batch_size]
+                   for i in range(0, len(candidates), batch_size)]
+        for batch_index, batch in enumerate(batches):
+            remaining_batches = len(batches) - batch_index
+            batch_deadline = min(
                 overall_deadline,
-                _time.monotonic()
-                + max(2.0, (overall_deadline - _time.monotonic())
-                      / remaining_candidates))
-            socks_port, http_port = free_port(), free_port()
-            config_file = DATA_DIR / "auto-probe-xray.json"
-            proc = None
-            screened += 1
-            try:
-                upstream = resolve_xray_upstream(profile)
-                config = build_xray_config(
-                    profile, tuning=tuning,
-                    upstream_address=upstream, socks_port=socks_port,
-                    http_port=http_port)
-                config_file.write_text(_json.dumps(config),
-                                       encoding="utf-8")
+                _time.monotonic() + max(
+                    6.0, (overall_deadline - _time.monotonic())
+                    / remaining_batches))
+            results: _queue.Queue = _queue.Queue()
+            procs: dict = {}
+            procs_lock = _threading.Lock()
+
+            def _screen_one(index, profile):
+                socks_port, http_port = free_port(), free_port()
+                config_file = DATA_DIR / f"auto-probe-xray-{index}.json"
+                proc = None
                 try:
-                    _os.chmod(config_file, 0o600)
-                except OSError:
-                    pass
-                proc = _subprocess.Popen(
-                    [str(binary), "run", "-config", str(config_file)],
-                    cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
-                    stderr=_subprocess.PIPE,
-                    env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
-                    creationflags=getattr(
-                        _subprocess, "CREATE_NO_WINDOW", 0))
-                while _time.monotonic() < slice_deadline:
-                    if proc.poll() is not None:
-                        tail = ""
-                        try:
-                            tail = (proc.stderr.read() or "")[-300:].strip()
-                        except Exception:
-                            pass
-                        self.bridge.log.emit(
-                            f"[auto] xray probe failed: core exited "
-                            f"code={proc.returncode} "
-                            f"profile={getattr(profile, 'name', '?')} {tail}")
-                        break
-                    remaining = slice_deadline - _time.monotonic()
-                    if remaining <= 0:
-                        break
-                    if verify_through_socks(
-                            socks_port, timeout=min(4.0, remaining)):
-                        remaining = overall_deadline - _time.monotonic()
+                    upstream = resolve_xray_upstream(profile)
+                    config = build_xray_config(
+                        profile, tuning=tuning,
+                        upstream_address=upstream, socks_port=socks_port,
+                        http_port=http_port)
+                    config_file.write_text(_json.dumps(config),
+                                           encoding="utf-8")
+                    try:
+                        _os.chmod(config_file, 0o600)
+                    except OSError:
+                        pass
+                    proc = _subprocess.Popen(
+                        [str(binary), "run", "-config", str(config_file)],
+                        cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
+                        stderr=_subprocess.PIPE,
+                        env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
+                        creationflags=getattr(
+                            _subprocess, "CREATE_NO_WINDOW", 0))
+                    with procs_lock:
+                        procs[index] = proc
+                    while _time.monotonic() < batch_deadline:
+                        if proc.poll() is not None:
+                            break
+                        remaining = batch_deadline - _time.monotonic()
                         if remaining <= 0:
                             break
-                        ping = socks_ping_ms(
-                            socks_port, timeout=min(8.0, remaining))
-                        if ping is None:
-                            _time.sleep(0.5)
-                            continue
-                        probe_ms = int(
-                            (_time.monotonic() - started) * 1000)
-                        if not lock:
-                            verified += 1
-                            self._auto_xray_profile_id = str(
-                                getattr(profile, "id", "") or "")
-                            self.bridge.log.emit(
-                                f"[auto] xray screened={screened} "
-                                f"verified={verified} remapped={remapped}")
-                            return ProbeOutcome(ping, "", probe_ms, True)
-                        outcome = probe_outcome(socks_port, ping, lock)
-                        if outcome is None:
-                            self.bridge.log.emit(
-                                f"[auto] xray config "
-                                f"{getattr(profile, 'name', '?')} exit "
-                                f"!= lock {lock}; screening next")
-                            break
-                        verified += 1
-                        self._auto_xray_profile_id = str(
-                            getattr(profile, "id", "") or "")
-                        self.bridge.log.emit(
-                            f"[auto] xray screened={screened} "
-                            f"verified_{lock}={verified} "
-                            f"remapped={remapped}")
-                        return ProbeOutcome(outcome.ping_ms,
-                                            outcome.exit_country,
-                                            probe_ms, True)
-                    _time.sleep(0.5)
-            except Exception as exc:
-                self.bridge.log.emit(
-                    f"[auto] xray probe failed: "
-                    f"{type(exc).__name__}: {exc}")
-            finally:
-                if proc is not None:
+                        if verify_through_socks(
+                                socks_port, timeout=min(4.0, remaining)):
+                            remaining = overall_deadline - _time.monotonic()
+                            if remaining <= 0:
+                                break
+                            ping = socks_ping_ms(
+                                socks_port, timeout=min(8.0, remaining))
+                            if ping is None:
+                                _time.sleep(0.3)
+                                continue
+                            if not lock:
+                                results.put((profile, ping, ""))
+                                return
+                            outcome = probe_outcome(socks_port, ping, lock)
+                            if outcome is None:
+                                self.bridge.log.emit(
+                                    f"[auto] xray config "
+                                    f"{getattr(profile, 'name', '?')} exit "
+                                    f"!= lock {lock}; screening next")
+                                break
+                            results.put((profile, outcome.ping_ms,
+                                         outcome.exit_country))
+                            return
+                        _time.sleep(0.3)
+                except Exception as exc:
+                    self.bridge.log.emit(
+                        f"[auto] xray probe failed: "
+                        f"{type(exc).__name__}: {exc}")
+                finally:
+                    if proc is not None:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=3)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+                    try:
+                        config_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                results.put(None)
+
+            threads = []
+            for offset, profile in enumerate(batch):
+                screened += 1
+                thread = _threading.Thread(
+                    target=_screen_one,
+                    args=(batch_index * batch_size + offset, profile),
+                    name="auto-xray-screen", daemon=True)
+                thread.start()
+                threads.append(thread)
+            winner = None
+            finished = 0
+            while finished < len(batch) and winner is None:
+                wait = batch_deadline - _time.monotonic()
+                if wait <= 0:
+                    break
+                try:
+                    item = results.get(timeout=min(0.5, wait))
+                except _queue.Empty:
+                    continue
+                finished += 1
+                if item is not None:
+                    winner = item
+            if winner is not None:
+                # Terminate the rest of the batch; do not wait for
+                # slow losers to time out on their own.
+                with procs_lock:
+                    losers = list(procs.values())
+                for proc in losers:
                     try:
                         proc.terminate()
-                        proc.wait(timeout=3)
                     except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
-                try:
-                    config_file.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                        pass
+                profile, ping, exit_country = winner
+                verified += 1
+                self._auto_xray_profile_id = str(
+                    getattr(profile, "id", "") or "")
+                probe_ms = int((_time.monotonic() - started) * 1000)
+                self.bridge.log.emit(
+                    f"[auto] xray screened={screened}/{plan['total']} "
+                    f"verified={verified} remapped={remapped}"
+                    + (f" exit={exit_country}" if exit_country else ""))
+                return ProbeOutcome(ping, exit_country, probe_ms, True)
             if _time.monotonic() >= overall_deadline:
                 break
         self.bridge.log.emit(
-            f"[auto] xray screening done screened={screened} "
-            f"verified={verified} remapped={remapped}"
+            f"[auto] xray screening done screened={screened}"
+            f"/{plan['total']} verified={verified} remapped={remapped}"
             + (f" lock={lock}" if lock else "")
             + f" within {timeout:.0f}s")
         return None
@@ -7139,7 +7200,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
         from .paths import DATA_DIR
         controller = getattr(self, "direct_controller", None)
         if controller is None or controller.busy:
-            return None
+            # Honest instant skip, not a start-then-instant-fail.
+            raise ProbeSkip("busy")
         statuses = []
         coordinator = DirectCoordinator(
             DATA_DIR / "direct-probe", DATA_DIR / "pow",
@@ -7155,10 +7217,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
         started = _time.monotonic()
         try:
             preferences = self.global_settings.snapshot()
-            from dataclasses import replace as _dc_replace2
-            settings = _dc_replace2(
-                preferences.for_direct(controller.store.settings()),
-                scan_mode="turbo")
+            # Upstream-identical: the user's stored Direct settings
+            # (scan mode, provider, profile memory) exactly as a
+            # manual connect — no forced turbo variant that probes
+            # one way and connects another.
+            settings = preferences.for_direct(
+                controller.store.settings())
             lock = str(lock or "").strip().upper()
             if lock:
                 # Skip upfront, honestly, when this Direct provider
@@ -7229,21 +7293,24 @@ class MainWindow(LogsPageMixin, QMainWindow):
     def _auto_probe_pow(self, timeout, lock=""):
         import time as _time
         from dataclasses import replace as _replace
-        from .auto_mode import socks_ping_ms
+        from .auto_mode import ProbeSkip, socks_ping_ms
         from .pow.coordinator import PowCoordinator
         from .pow.status import PowStatusStore
         controller = getattr(self, "pow_controller", None)
         if controller is None or controller.busy:
-            return None
+            raise ProbeSkip("busy")
         coordinator = PowCoordinator(
             controller.data_dir, controller.store, PowStatusStore(),
             log=lambda text: self.bridge.log.emit(f"[auto-probe] {text}"))
         started = _time.monotonic()
         try:
             preferences = self.global_settings.snapshot()
+            # Stored settings exactly as manual/upstream (scan mode,
+            # strategy, provider memory); only kill-switch/LAN-share
+            # are forced off for a SOCKS-only probe.
             settings = _replace(
                 preferences.for_pow(controller.store.snapshot()),
-                kill_switch=False, lan_share=False, scan_mode="turbo")
+                kill_switch=False, lan_share=False)
             lock = str(lock or "").strip().upper()
             if lock:
                 # Session-only Psiphon region (chain unless psiphon-only
@@ -7306,6 +7373,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             outcome = probe_outcome(coordinator.exit_port, ping, lock)
             return ProbeOutcome(outcome.ping_ms, outcome.exit_country,
                                 elapsed, True) if outcome else None
+        except ProbeSkip:
+            raise
         except Exception:
             return None
         finally:
@@ -7347,7 +7416,12 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 port = int(self.pow_controller.coordinator.exit_port or 0)
             elif engine == ENGINE_DIRECT:
                 status = self.direct_controller.coordinator.status
-                port = int(getattr(status, "socks_port", 0) or 0)
+                # The verified route's SOCKS is probe_port (the same
+                # port Direct itself verifies/reads its exit through);
+                # socks_port can be the TUN/paused slot — exit lookup
+                # through it measured the wrong path.
+                port = int(getattr(status, "probe_port", 0)
+                           or getattr(status, "socks_port", 0) or 0)
             else:
                 port = int(getattr(self.engine, "probe_socks_port", 0)
                            or getattr(self.engine, "socks_port", 0) or 0)
@@ -7425,6 +7499,34 @@ class MainWindow(LogsPageMixin, QMainWindow):
         except Exception:
             pass
         return info
+
+    def _auto_fast_direct(self, lock, timeout_s):
+        """Fast upstream-like priority: TIP Direct MASQUE+WARP
+        without Psiphon, session-only settings, stored settings
+        untouched. Provider automatic + no exit country + WireGuard
+        over Direct is exactly the upstream simple path (MASQUE
+        carrier, WARP exit, no Psiphon helper); scan mode/profile
+        memory stay the user's stored ones. Raises on failure or by
+        the deadline; the racer verifies a US lock's real exit
+        through the active SOCKS and falls back on any mismatch."""
+        from dataclasses import replace as _replace
+        from .direct.store import PROVIDER_AUTOMATIC
+        controller = getattr(self, "direct_controller", None)
+        if controller is None or controller.busy:
+            raise RuntimeError("TIP Direct busy")
+        store = controller.store
+        original = store.settings()
+        store.save_settings(_replace(
+            original, provider=PROVIDER_AUTOMATIC,
+            exit_country_code="", wireguard_over_direct=True))
+        try:
+            self.bridge.log.emit(
+                "[auto] fast Direct: MASQUE+WARP, no Psiphon "
+                f"(scan={original.scan_mode}, upstream-identical)")
+            return self._auto_connect_engine(
+                ENGINE_DIRECT, "", timeout_s=timeout_s)
+        finally:
+            store.save_settings(original)
 
     def _auto_memory_connect(self, record, timeout_s):
         """Fast-reconnect attempt: restore remembered config, connect
@@ -7646,7 +7748,29 @@ class MainWindow(LogsPageMixin, QMainWindow):
             _time.sleep(0.5)
         raise RuntimeError(f"{engine} connect timed out")
 
-    def _auto_background_scan(self, operator, report=None, lock=None):
+    def _auto_background_scan(self, operator, report=None, lock=None,
+                              stop=None, connected=False):
+        """Single-flight shell: duplicate scans for the same
+        operator+location join the running one instead of racing it
+        (and the winner) with an identical second scan."""
+        from .auto_mode import SingleFlight
+        flight = getattr(self, "_clean_scan_flight", None)
+        if flight is None:
+            flight = self._clean_scan_flight = SingleFlight()
+        carrier = str((operator or {}).get("class") or "unknown")
+        key = f"scan|{carrier}|{str(lock or '').strip().upper()}"
+        result, shared = flight.run(
+            key, lambda: self._auto_background_scan_inner(
+                operator, report, lock, stop, connected))
+        if shared:
+            self.bridge.log.emit(
+                "[auto] clean scan already running; joined it "
+                "(single-flight, no duplicate scan)")
+        return result
+
+    def _auto_background_scan_inner(self, operator, report=None,
+                                    lock=None, stop=None,
+                                    connected=False):
         """Parallel clean-IP/config scan during the Auto race.
 
         Generalized per selected location AND per operator (any locked
@@ -7671,7 +7795,7 @@ class MainWindow(LogsPageMixin, QMainWindow):
             except Exception:
                 lock = ""
         lock = str(lock or "").strip().upper()
-        plan = scan_plan(carrier, lock)
+        plan = scan_plan(carrier, lock, connected=connected)
         fake = ""
         try:
             fake = self.storage.tuning.pattern_fake_sni or "chatgpt.com"
@@ -7726,7 +7850,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self._clean_ip_cache(), carrier, fake, seeds,
             sample=int(plan["sample"]), workers=int(plan["workers"]),
             budget=float(plan["budget_s"]), top=int(plan["top"]),
-            location=lock,
+            location=lock, cancel=stop,
+            widen=not connected,
             log=lambda m: self.bridge.log.emit(m),
             progress=_progress)
         good = [r for r in results if getattr(r, "ok", False)]
@@ -7750,60 +7875,77 @@ class MainWindow(LogsPageMixin, QMainWindow):
         return note
 
     def _start_stability_watchdog(self, engine):
-        """Periodic rescan + quality watchdog while connected (Armin).
+        """Quality watchdog while Auto-connected (Armin).
 
-        Every 10 min: background clean-IP rescan for the operator.
-        Every 60 s: real ping through the live SOCKS port; two bad
-        checks in a row trigger a seamless Auto-race reconnect to a
-        verified clean IP/config instead of waiting for a drop.
-        Auto-reconnect stays governed by the existing auto_connect
-        setting (verified default off on Windows desktop; the race
-        itself always re-verifies real traffic).
-        """
+        Background rescans are PAUSED while the link is healthy —
+        they only steal the winner's bandwidth (connected speed
+        drops). Every 20 s a real ping through the active SOCKS;
+        first degraded sample (missing, >1500 ms, or >3x this
+        link's own baseline) runs one throttled preparation scan
+        and rechecks in 10 s; a second degraded sample switches via
+        a fresh Auto race BEFORE the tunnel drops. Ends when the
+        active engine is no longer this Auto winner (manual
+        connect/disconnect), so it can never tear down a manual
+        session."""
         import threading as _threading
         import time as _time
         token = object()
         self._stability_token = token
 
         def work():
-            from .auto_mode import socks_ping_ms, detect_operator, \
-                network_fingerprint
-            bad = 0
-            last_scan = _time.monotonic()
+            from .auto_mode import (StabilityTracker,
+                                    connected_rescan_due,
+                                    detect_operator,
+                                    network_fingerprint,
+                                    socks_ping_ms)
+            tracker = StabilityTracker()
+            last_scan = 0.0
+            delay = 20
             while getattr(self, "_stability_token", None) is token:
-                _time.sleep(60)
+                _time.sleep(delay)
+                delay = 20
                 if getattr(self, "_stability_token", None) is not token:
                     return
                 if getattr(self, "_closing", False):
                     return
+                if self._active_location_engine() != engine:
+                    return  # manual/other session: watchdog ends
                 port = self._auto_socks_port(engine)
-                if not port or not self._engine_busy():
-                    return  # disconnected: watchdog ends
+                if not port:
+                    return
                 ping = socks_ping_ms(port, timeout=8.0)
-                if ping is None or ping > 1500:
-                    bad += 1
+                verdict = tracker.observe(ping)
+                if verdict == "ok":
+                    continue  # healthy: scans stay paused
+                self.bridge.log.emit(
+                    f"[stability] quality degraded "
+                    f"({tracker.bad_streak}/2) ping={ping} "
+                    f"baseline={tracker.baseline_ms} · کیفیت افت کرده")
+                if verdict == "switch":
                     self.bridge.log.emit(
-                        f"[stability] quality check bad ({bad}/2) "
-                        f"ping={ping}")
-                else:
-                    bad = 0
-                if _time.monotonic() - last_scan >= 600:
-                    last_scan = _time.monotonic()
-                    try:
-                        operator = detect_operator(network_fingerprint())
-                        self._auto_background_scan(operator)
-                    except Exception as exc:
-                        self.bridge.log.emit(
-                            f"[stability] rescan failed: {exc}")
-                if bad >= 2:
-                    self.bridge.log.emit(
-                        "[stability] switching to verified clean "
-                        "IP/config before drop")
+                        "[stability] switching before drop · "
+                        "تعویض قبل از قطع شدن")
                     self._stability_token = None
                     self.bridge.auto_gui_request.emit(
                         {"action": "stability_reconnect",
                          "engine": engine, "done": None})
                     return
+                # First degraded sample: confirm quickly, and prepare
+                # a verified clean IP with a throttled scan only.
+                delay = 10
+                now = _time.monotonic()
+                if connected_rescan_due(True, now - last_scan):
+                    last_scan = now
+                    try:
+                        operator = detect_operator(
+                            network_fingerprint())
+                        from .auto_mode import get_store
+                        self._auto_background_scan(
+                            operator, lock=get_store().locked_country,
+                            connected=True)
+                    except Exception as exc:
+                        self.bridge.log.emit(
+                            f"[stability] throttled rescan failed: {exc}")
 
         _threading.Thread(target=work, name="stability-watchdog",
                           daemon=True).start()
@@ -7854,7 +7996,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
             verify_exit=self._auto_verify_exit,
             memory_connect=self._auto_memory_connect,
             success_info=self._auto_success_info,
-            background_scan=self._auto_background_scan)
+            background_scan=self._auto_background_scan,
+            fast_direct_connect=self._auto_fast_direct)
         self._auto_racer = racer
 
         def work():
@@ -12488,6 +12631,10 @@ class MainWindow(LogsPageMixin, QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def toggle_connection(self, *, automatic=False):
+        if not automatic:
+            # Manual connect/disconnect is upstream-identical: no
+            # Auto scan/watchdog may ride along or tear it down.
+            self._stability_token = None
         if getattr(self, "_auto_race_running", False) and not getattr(
                 self, "_auto_race_connecting", False):
             racer = getattr(self, "_auto_racer", None)
