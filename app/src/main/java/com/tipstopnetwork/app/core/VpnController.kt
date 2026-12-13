@@ -3,7 +3,9 @@ package com.tipstopnetwork.app.core
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.tipstopnetwork.app.engine.direct.DirectEngineSettings
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
+import com.tipstopnetwork.app.engine.direct.DirectExitProvider
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.vpn.UacVpnService
 
@@ -62,9 +64,32 @@ object VpnController {
     }
 
     fun selectDirectExit(context: Context, countryCode: String) {
+        updateDirectExit(context) { current ->
+            when (current.exitProvider) {
+                DirectExitProvider.RISEUP -> current.copy(riseupCountry = countryCode)
+                DirectExitProvider.VPN_GATE -> current.copy(gateCountry = countryCode)
+                DirectExitProvider.PSIPHON -> current.copy(exitCountryCode = countryCode)
+                // Home country picker under AUTOMATIC: an explicit country
+                // only exists on the Psiphon chain, so select it honestly
+                // instead of silently ignoring the pick.
+                DirectExitProvider.AUTOMATIC -> current.copy(
+                    exitProvider = DirectExitProvider.PSIPHON,
+                    exitCountryCode = countryCode,
+                )
+            }
+        }
+    }
+
+    fun selectDirectProvider(context: Context, provider: DirectExitProvider) =
+        updateDirectExit(context) { it.copy(exitProvider = provider, wireGuardOverDirect = true) }
+
+    private fun updateDirectExit(
+        context: Context,
+        change: (DirectEngineSettings) -> DirectEngineSettings,
+    ) {
         val store = DirectEngineStore.get(context)
         val current = store.snapshot()
-        val next = current.copy(wireGuardOverDirect = true, exitCountryCode = countryCode).validated()
+        val next = change(current).copy(wireGuardOverDirect = true).validated()
         if (next == current) return
         store.save(next)
         val state = ConnectionStateStore.state.value

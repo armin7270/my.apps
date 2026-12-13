@@ -1,3 +1,10 @@
+// UAC Direct integration additions.
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC Direct contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// The license identifier and additional terms cover UAC Direct contributions only.
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Pre-existing and third-party authorship, rights, and licenses are preserved.
+
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -198,6 +205,18 @@ pub fn load(path: &str) -> Result<Option<Identity>> {
             }))
         }
     }
+}
+
+#[cfg(any(feature = "direct-support", feature = "pow-diagnostics"))]
+pub fn load_verified_masque_read_only(path: &str) -> Result<Identity> {
+    let unusable = || AetherError::Other("Verified HTTP/2 identity is missing or invalid".into());
+    let text = std::fs::read_to_string(path).map_err(|_| unusable())?;
+    let persisted: PersistedIdentity = toml::from_str(&text).map_err(|_| unusable())?;
+    let identity = Identity::try_from(persisted).map_err(|_| unusable())?;
+    if !identity.has_masque_credentials() {
+        return Err(unusable());
+    }
+    Ok(identity)
 }
 
 fn write_private(path: &str, contents: &str) -> Result<()> {

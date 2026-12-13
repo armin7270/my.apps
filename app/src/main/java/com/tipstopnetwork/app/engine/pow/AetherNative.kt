@@ -20,7 +20,7 @@ object AetherNative {
     val available: Boolean get() = libraryLoad.value == null
 
     val unavailableReason: String
-        get() = libraryLoad.value ?: "UAC PoW native libraries are not packaged for this ABI"
+        get() = libraryLoad.value ?: "TIP PoW native libraries are not packaged for this ABI"
 
     data class TunnelAddresses(
         val ipv4: String,
@@ -139,6 +139,8 @@ object AetherNative {
         checkAvailable()
         return nativeStartProxy(config)
     }
+
+    internal fun lastResult(): String = nativeLastResult()
 
     fun stop(): Int {
         if (!loaded) return 0

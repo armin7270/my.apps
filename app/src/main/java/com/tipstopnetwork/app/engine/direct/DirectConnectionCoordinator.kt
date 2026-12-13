@@ -1,10 +1,15 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 package com.tipstopnetwork.app.engine.direct
 
 import android.content.Context
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -12,6 +17,7 @@ import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
+import com.tipstopnetwork.app.vpn.AutoProbeOutcome
 import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
 import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.SocksDnsProbe
@@ -26,10 +32,8 @@ import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -51,12 +55,51 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     private val dnsProbe = SocksDnsProbe()
     private val dnsSelector = DirectDnsSelector(dnsProbe)
     private var selectedDns: DirectDnsSelection? = null
+    private val memory = DirectPathMemory(context)
+    private var sessionSettings = DirectEngineSettings.DEFAULT
+    private var sessionNetwork: String? = null
+    @Volatile private var autoProbeMode = false
+    private var nativePort: Int? = null
+    private var learnedRoute: String? = null
+    private var rememberTraffic = false
+    private var savedTag: String? = null
+    private var statsReadAt = -1_000L
+    private var foreignRx = 0L
+    private var foreignTx = 0L
+    private val routeBytes = mutableMapOf<String, Long>()
+    private val dnsKey get() = "dns/${sessionSettings.wireGuardOverDirect}/${sessionSettings.exitProvider.id}/${sessionSettings.requestedCountry}"
     private var up = 0L
     private var down = 0L
     @Volatile private var port = 0
-    @Volatile private var autoProbeMode = false
     private val wireGuard = DirectWireGuard(context)
     private val countryExit = DirectCountryExit(context)
+    private var gate: GateExit? = null
+    private fun exitRunning() = when (sessionSettings.exitProvider) {
+        DirectExitProvider.VPN_GATE, DirectExitProvider.RISEUP -> gate?.isRunning() == true
+        DirectExitProvider.PSIPHON -> countryExit.isRunning()
+        DirectExitProvider.AUTOMATIC -> true
+    }
+
+    private suspend fun startExit(base: Int, port: Int, country: String = sessionSettings.requestedCountry, previous: String? = null): String = when (sessionSettings.exitProvider) {
+        DirectExitProvider.VPN_GATE, DirectExitProvider.RISEUP -> GateExit(context, sessionSettings.exitProvider).also { gate = it }
+            .let { exit ->
+                val key = "relay/${sessionSettings.exitProvider.id}/$country"
+                val preferred = if (sessionSettings.learnRoutes) memory.recall(sessionNetwork, key) else null
+                val observed = exit.start(base, port, country, sessionSettings.gateCacheHours, previous, preferred)
+                if (sessionSettings.learnRoutes && sessionNetwork == memory.network()) {
+                    exit.activeRelay?.let { memory.remember(sessionNetwork, key, it) }
+                }
+                observed
+            }
+        DirectExitProvider.PSIPHON -> countryExit.start(base, sessionSettings.exitCountryCode.uppercase(java.util.Locale.US), port)
+        DirectExitProvider.AUTOMATIC -> error("Automatic has no secondary exit")
+    }
+
+    private suspend fun stopExit() {
+        gate?.stop()
+        gate = null
+        countryExit.stop()
+    }
     private var exitSocksPort: Int? = null
     private var exitCountryCode = ""
 
@@ -76,9 +119,12 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         ) {
             // Direct's locked exit rides the Psiphon chain; with no
             // Psiphon egress there (e.g. TR) fail instantly instead of
-            // spending ~30s bringing Aether up for a rejected exit.
+            // spending ~30s bringing the carrier up for a rejected exit.
             throw IllegalStateException("Psiphon has no exit in $lock")
         }
+        // BPB blocklist (ours): refresh in background, snapshot is
+        // applied to the Xray config in DirectXrayConfig.
+        BlockLists.refresh(context)
         val stored = DirectEngineStore.get(context).snapshot()
         // Auto country lock: the exit country only exists on the
         // WireGuard+Psiphon chain, so force that chain and the region
@@ -88,18 +134,29 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         } else {
             stored.copy(
                 wireGuardOverDirect = true,
+                exitProvider = DirectExitProvider.PSIPHON,
                 exitCountryCode = lockCountry.trim().lowercase(),
             ).validated()
         }
         val s = advanced.validated()
         stop()
+        sessionSettings = settings
+        AppLogRepository.info(
+            LogSource.XRAY,
+            "Direct session: scan=${settings.scanMode.id} auto_dns=${settings.autoSelectDns} " +
+                "mode=${if (proxyMode) "proxy" else "vpn"} mtu=${s.tunMtu} cloud_transport=${settings.wireGuardOverDirect}",
+        )
+        probeTimeoutMs = PROBE_TIMEOUT_MS
+        sessionNetwork = memory.network()
+        learnedRoute = if (!settings.wireGuardOverDirect && settings.learnRoutes)
+            memory.recall(sessionNetwork, "route") else null
         verifyDirectStartup(
             start = { skipIp -> startAndVerify(settings, s, proxyMode, establishTun, skipIp) },
             selectedCarrier = { if (settings.wireGuardOverDirect) wireGuard.selectedCarrierIp() else null },
             prepareRetry = { failedCarrier, detail ->
                 AppLogRepository.warning(
                     LogSource.XRAY,
-                    "UAC Direct startup verification failed via $failedCarrier; trying another route: $detail",
+                    "TIP Direct startup verification failed via $failedCarrier; trying another route: $detail",
                 )
                 // Keep capturing VPN traffic while the replacement carrier starts.
                 stopConnection(keepTun = true)
@@ -159,33 +216,34 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         proxyMode: Boolean,
         establishTun: () -> ParcelFileDescriptor?,
         excludedCarrierIp: String?,
-    ): ProbeResult {
+    ): ProbeResult = coroutineScope {
         DirectStatusStore.setDnsSelection(null)
         val chainedPort = if (settings.wireGuardOverDirect) {
             val detail = if (excludedCarrierIp == null) "Preparing WireGuard over Direct" else "Trying another route"
             DirectStatusStore.update(DirectPhase.BUILDING, 10, detail)
             wireGuard.start(settings, excludedCarrierIp)
         } else null
-        val region = if (chainedPort != null) PowRegions.egressRegion(settings.exitCountryCode) else null
-        val selectedExitPort = if (region != null) countryExit.allocatePort() else chainedPort
+        nativePort = chainedPort
+        val extraExit = chainedPort != null && settings.exitProvider != DirectExitProvider.AUTOMATIC
+        val selectedExitPort = if (extraExit) countryExit.allocatePort() else chainedPort
+        val region = if (extraExit) {
+            DirectStatusStore.update(DirectPhase.STARTING, 35, "Connecting " + settings.exitProvider.id)
+            startExit(checkNotNull(chainedPort), checkNotNull(selectedExitPort))
+        } else null
         val dns = if (settings.autoSelectDns) {
-            if (chainedPort != null && region != null && selectedExitPort != null) {
-                DirectStatusStore.update(DirectPhase.STARTING, 35, "Connecting selected exit")
-                countryExit.start(chainedPort, region, selectedExitPort)
-            }
             DirectStatusStore.update(DirectPhase.STARTING, 45, "Testing secure DNS")
             val resolverProxy = selectedExitPort?.let { Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", it)) }
                 ?: Proxy.NO_PROXY
-            dnsSelector.select(resolverProxy).also {
+            dnsSelector.select(resolverProxy, if (settings.learnRoutes) memory.recall(sessionNetwork, dnsKey) else null).also {
                 DirectStatusStore.setDnsSelection(it)
                 AppLogRepository.info(
                     LogSource.XRAY,
-                    it?.let { "UAC Direct DNS selected: ${it.resolver.id} ${it.latencyMs}ms" }
-                        ?: "UAC Direct DNS selection: no resolver passed, using configured DNS",
+                    it?.let { "TIP Direct DNS selected: ${it.resolver.id} ${it.latencyMs}ms" }
+                        ?: "TIP Direct DNS selection: no resolver passed, using configured DNS",
                 )
             }
         } else null
-        synchronized(this) {
+        synchronized(this@DirectConnectionCoordinator) {
             selectedDns = dns
             exitSocksPort = selectedExitPort
             exitCountryCode = region.orEmpty()
@@ -193,7 +251,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             if (chainedPort == null) DirectStatusStore.update(DirectPhase.BUILDING, 20, "Building direct TLS routes")
             AppLogRepository.info(
                 LogSource.XRAY,
-                "UAC Direct: adaptive=${settings.adaptiveClientHello} manual=${settings.fragmentEnabled}",
+                "TIP Direct: adaptive=${settings.adaptiveClientHello} manual=${settings.fragmentEnabled}",
             )
             val detail = when {
                 chainedPort != null -> "WireGuard handshake and data verified via Direct"
@@ -202,18 +260,14 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             DirectStatusStore.update(DirectPhase.STARTING, 50, detail)
             val attempt = runCatching { start(settings, s, proxyMode, noise = true, establishTun) }
             if (attempt.isFailure && settings.udpNoise) {
-                AppLogRepository.warning(LogSource.XRAY, "UAC Direct: retrying startup without UDP noise", attempt.exceptionOrNull())
-                stopLocked(keepTun = excludedCarrierIp != null)
+                AppLogRepository.warning(LogSource.XRAY, "TIP Direct: retrying startup without UDP noise", attempt.exceptionOrNull())
+                stopLocked(keepTun = true)
                 start(settings, s, proxyMode, noise = false, establishTun)
             } else {
                 attempt.getOrThrow()
             }
         }
 
-        if (!settings.autoSelectDns && chainedPort != null && region != null && selectedExitPort != null) {
-            DirectStatusStore.update(DirectPhase.STARTING, 60, "Connecting Psiphon exit $region through WireGuard")
-            countryExit.start(chainedPort, region, selectedExitPort)
-        }
         DirectStatusStore.update(DirectPhase.CHECKING, 75, "Checking DNS and HTTPS payload")
         val rounds = when {
             autoProbeMode -> 1 // Auto probe: one DNS/HTTPS round, fast-fail bad edge
@@ -239,54 +293,153 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             delay(if (region != null) 1_000 else 300)
             result = verifyRound(round + 1)
         }
-        if (result.ok) {
-            if (chainedPort != null) {
-                wireGuard.rememberVerifiedCompatibilityRoute()
-                wireGuard.rememberVerifiedPeer()
+        if (!result.ok) {
+            val repaired = try {
+                repair(s, proxyMode, result)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogRepository.warning(LogSource.XRAY, "Direct startup layer repair failed", e)
+                null
             }
-            AppLogRepository.success(LogSource.XRAY, "UAC Direct DNS and HTTPS verified: ${result.detail}")
+            if (repaired != null) result = repaired
         }
+        if (result.ok) {
+            if (settings.learnRoutes && sessionNetwork != null && sessionNetwork == memory.network()) {
+                selectedDns?.let { memory.remember(sessionNetwork, dnsKey, it.resolver.id) }
+            }
+            if (chainedPort != null && settings.learnRoutes) wireGuard.rememberVerifiedCompatibilityRoute()
+            AppLogRepository.success(LogSource.XRAY, "TIP Direct DNS and HTTPS verified: ${result.detail}")
+        }
+        result
+    }
+
+    data class ProbeResult(val ok: Boolean, val detail: String, val dnsOk: Boolean? = null, val latencyMs: Long? = null)
+
+    private suspend fun probeLayer(label: String, port: Int, host: String = "127.0.0.1"): ProbeResult {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
+        val quick = probe(PAYLOAD_DIAGNOSTIC_URL, proxy, timeoutMs = DIAGNOSTIC_TIMEOUT_MS)
+        val result = if (quick.ok) quick else probe(PROBE_URLS.first(), proxy, timeoutMs = probeTimeoutMs)
+        AppLogRepository.debug(LogSource.XRAY, "Direct payload layer=$label ok=${result.ok} ${result.detail}")
         return result
     }
 
-    data class ProbeResult(val ok: Boolean, val detail: String)
+    @Volatile private var probeTimeoutMs = PROBE_TIMEOUT_MS
+
+    private suspend fun diagnosePayloadFailure(
+        nativePort: Int,
+        exitPort: Int?,
+        settings: AdvancedSettingsData,
+        dnsOk: Boolean?,
+    ) = coroutineScope {
+        val native = async(Dispatchers.IO) { probeLayer("native_after_xray", nativePort) }
+        val xray = async(Dispatchers.IO) { probeLayer("xray", settings.socksPort, settings.socksAddress) }
+        val exit = exitPort?.takeIf { it != nativePort }?.let {
+            async(Dispatchers.IO) { probeLayer("country_exit", it) }
+        }
+        val nativeOk = native.await().ok
+        val xrayOk = xray.await().ok
+        val exitOk = exit?.await()?.ok
+        val stage = failedDirectLayer(nativeOk, exitOk, xrayOk, dnsOk)
+        AppLogRepository.warning(LogSource.XRAY, "Direct payload check: layer=$stage native=$nativeOk xray=$xrayOk exit=$exitOk")
+        stage
+    }
+
+    /** The service serializes runtime repair with pause, recovery and disconnect. */
+    suspend fun repair(settings: AdvancedSettingsData, proxyMode: Boolean, failure: ProbeResult): ProbeResult? {
+        if (VpnPauseStore.isPaused()) return null
+        val native = nativePort
+        val exit = exitSocksPort
+        val stage = when {
+            native != null && !wireGuard.isRunning() -> return null
+            native != null && exitCountryCode.isNotEmpty() && !exitRunning() -> FailedLayer.EXIT
+            native != null -> diagnosePayloadFailure(native, exit, settings, failure.dnsOk)
+            failure.dnsOk == false -> FailedLayer.DNS
+            else -> FailedLayer.XRAY
+        }
+        when (stage) {
+            FailedLayer.HEALTHY -> return ProbeResult(true, "Direct HTTPS payload recovered; DNS verified", true)
+            FailedLayer.CARRIER -> return null
+            FailedLayer.EXIT -> {
+                if (native == null || exit == null || exitCountryCode.isEmpty()) return null
+                val previous = gate?.activeRelay
+                val country = if (gate != null) exitCountryCode else sessionSettings.requestedCountry
+                stopExit()
+                exitCountryCode = startExit(native, exit, country, previous)
+            }
+            FailedLayer.DNS, FailedLayer.XRAY -> {
+                if (stage == FailedLayer.DNS && sessionSettings.autoSelectDns) {
+                    val proxy = exit?.let { Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", it)) }
+                        ?: Proxy(Proxy.Type.SOCKS, InetSocketAddress(settings.socksAddress, settings.socksPort))
+                    val alternate = dnsSelector.select(proxy, excluded = selectedDns?.resolver?.id)
+                    if (alternate == null) return null
+                    selectedDns = alternate
+                    DirectStatusStore.setDnsSelection(selectedDns)
+                }
+                if (stage == FailedLayer.XRAY) synchronized(this) {
+                    if (learnedRoute != null) {
+                        memory.forget(sessionNetwork, "route")
+                        learnedRoute = null
+                        routeBytes.clear()
+                        savedTag = null
+                    }
+                }
+                reloadForPause(settings, proxyMode)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return verify(settings)
+    }
 
     suspend fun verify(settings: AdvancedSettingsData, tryLightCheck: Boolean = false): ProbeResult = coroutineScope {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(settings.socksAddress, settings.socksPort))
+        val targets = PROBE_URLS
         if (tryLightCheck) {
-            val light = withContext(Dispatchers.IO) { probe(PROBE_URLS.last(), proxy, timeoutMs = 2_000) }
+            val light = withContext(Dispatchers.IO) { probe(targets.last(), proxy, timeoutMs = 2_000) }
             if (light.ok) return@coroutineScope light
         }
-        val dns = async { dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS) }
-        val https = PROBE_URLS.map { url -> async(Dispatchers.IO) { probe(url, proxy) } }.awaitAll()
+        val timeout = probeTimeoutMs
+        val dns = async {
+dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS)
+        }
+        val https = firstVerified(targets, 200, ProbeResult::ok) { url -> probe(url, proxy, timeoutMs = timeout) }
+        https.latencyMs?.let { probeTimeoutMs = (it * 3).coerceIn(PROBE_TIMEOUT_MS.toLong(), 12_000L).toInt() }
         val dnsResult = dns.await()
         ProbeResult(
-            dnsResult.success && https.any { it.ok },
-            "DNS=${if (dnsResult.success) "OK" else dnsResult.detail}; ${https.joinToString(" ") { it.detail }}",
+            dnsResult.success && https.ok,
+            "DNS=${if (dnsResult.success) "OK" else dnsResult.detail} " +
+                "dns_elapsed_ms=${dnsResult.latencyMs ?: "unknown"} dns_rcode=${dnsResult.rcode} " +
+                "dns_answers=${dnsResult.answerCount}; ${https.detail}",
+            dnsOk = dnsResult.success,
         )
     }
 
-    private fun probe(url: String, proxy: Proxy, timeoutMs: Int = PROBE_TIMEOUT_MS): ProbeResult {
+    private suspend fun probe(url: String, proxy: Proxy, timeoutMs: Int = PROBE_TIMEOUT_MS): ProbeResult {
         val target = URL(url)
         val started = android.os.SystemClock.elapsedRealtime()
+        var stage = "connect_or_response"
         return runCatching {
-            val conn = target.openConnection(proxy) as HttpsURLConnection
-            try {
+            withDirectHttps(target, proxy) { conn ->
                 conn.connectTimeout = timeoutMs
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = false
                 conn.useCaches = false
                 conn.setRequestProperty("Connection", "close")
                 val status = conn.responseCode
+                stage = "payload_read"
                 val payload = if (status in 200..299) conn.inputStream.use { it.read(ByteArray(256)) } else 0
                 val ms = android.os.SystemClock.elapsedRealtime() - started
-                ProbeResult(payload > 0, "${target.host}=$status/${payload.coerceAtLeast(0)}B/${ms}ms")
-            } finally {
-                conn.disconnect()
+                ProbeResult(payload > 0, "${target.host}=$status/${payload.coerceAtLeast(0)}B/${ms}ms", latencyMs = ms.takeIf { payload > 0 })
             }
         }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
             val failure = it.cause?.message ?: it.message
-            ProbeResult(false, "${target.host}=${it.javaClass.simpleName} ${failure.orEmpty().lineSequence().firstOrNull().orEmpty().take(120)}")
+            val elapsed = SystemClock.elapsedRealtime() - started
+            ProbeResult(
+                false,
+                "${target.host}=${it.javaClass.simpleName} stage=$stage elapsed_ms=$elapsed " +
+                    failure.orEmpty().lineSequence().firstOrNull().orEmpty().take(120),
+            )
         }
     }
 
@@ -305,7 +458,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         val tun = descriptor ?: checkNotNull(establishTun()) { "VpnService.Builder.establish returned null" }
         descriptor = tun
         startController(config, tun)
-        AppLogRepository.info(LogSource.TUN, "UAC Direct TUN started (MTU ${s.tunMtu}, noise=$noise)")
+        AppLogRepository.info(LogSource.TUN, "TIP Direct TUN started (MTU ${s.tunMtu}, noise=$noise)")
     }
 
     private fun writeConfig(
@@ -316,7 +469,6 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     ): String {
         DomesticDirect.ensure(context)
         DomesticDirect.applyEnabled(NetworkGuardStore.get(context).snapshot().iranDirect)
-        BlockLists.refresh(context)
         stopMasks()
         val masks = if (exitSocksPort == null && settings.adaptiveClientHello && !VpnPauseStore.isPaused()) {
             startMasks(settings.ipv6)
@@ -327,6 +479,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             wireGuardSocksPort = exitSocksPort,
             countryExit = exitCountryCode.isNotEmpty(),
             sessionDns = selectedDns?.resolver,
+            learnedRoute = learnedRoute,
         ).also { File(context.filesDir, "xray-direct.json").writeText(it) }
     }
 
@@ -398,20 +551,14 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         check(core.isRunning) { "Native Xray core did not enter running state" }
     }
 
-    private fun startProcess() {
+    private fun startProcess(inMemory: String? = null) {
         val binary = File(context.applicationInfo.nativeLibraryDir, "libxray.so")
         check(binary.isFile) { "Xray binary missing" }
         val config = File(context.filesDir, "xray-direct.json")
-        val p = ProcessBuilder(binary.absolutePath, "run", "-config", config.absolutePath)
-            .directory(context.filesDir).redirectErrorStream(true)
-            .also { pb ->
-                // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
-                // GeoAssets.ensure() extracted the dat files into filesDir.
-                // Without this the core looks next to libxray.so and dies.
-                pb.environment()["XRAY_LOCATION_ASSET"] = context.filesDir.absolutePath
-            }
-            .start()
+        val p = ProcessBuilder(binary.absolutePath, "run", "-config", if (inMemory == null) config.absolutePath else "stdin:")
+            .directory(context.filesDir).redirectErrorStream(true).start()
         process = p
+        if (inMemory != null) p.outputStream.bufferedWriter().use { it.write(inMemory) }
         Thread {
             runCatching { p.inputStream.bufferedReader().useLines { it.forEach { line -> AppLogRepository.info(LogSource.XRAY, line) } } }
         }.apply { isDaemon = true }.start()
@@ -425,7 +572,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     @Synchronized
     fun reloadKeepingTun(advanced: AdvancedSettingsData) {
         val tun = checkNotNull(descriptor) { "Direct TUN is not established" }
-        val settings = DirectEngineStore.get(context).snapshot()
+        val settings = sessionSettings
         val s = advanced.validated()
         val config = writeConfig(settings, s, proxyMode = false, noise = settings.udpNoise)
         val paused = VpnPauseStore.isPaused()
@@ -449,9 +596,9 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             reloadKeepingTun(advanced)
             return
         }
-        val settings = DirectEngineStore.get(context).snapshot()
+        val settings = sessionSettings
         val s = advanced.validated()
-        writeConfig(settings, s, proxyMode = true, noise = settings.udpNoise)
+        val config = writeConfig(settings, s, proxyMode = true, noise = settings.udpNoise)
         stopProcess()
         startProcess()
         AppLogRepository.info(
@@ -460,28 +607,35 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         )
     }
 
-    fun markConnected() = DirectStatusStore.update(
-        DirectPhase.CONNECTED, 100,
-        when {
-            exitCountryCode.isNotEmpty() -> "WireGuard over Direct · verified exit $exitCountryCode"
-            exitSocksPort != null -> "Direct carrier · data verified"
-            else -> "Direct · HTTPS reachability verified"
-        },
-        usingWireGuard = exitSocksPort != null,
-        exitCountryCode = exitCountryCode,
-    )
+    @Synchronized
+    fun markConnected() {
+        // Drain startup diagnostics before using outbound counters for learning.
+        tunStats()
+        rememberTraffic = true
+        DirectStatusStore.update(
+            DirectPhase.CONNECTED, 100,
+            when {
+                exitCountryCode.isNotEmpty() -> "WireGuard over Direct · verified exit $exitCountryCode"
+                exitSocksPort != null -> "WireGuard over Direct · data verified"
+                else -> "Direct · HTTPS reachability verified"
+            },
+            usingWireGuard = exitSocksPort != null,
+            exitCountryCode = exitCountryCode,
+        )
+    }
 
     suspend fun stop() = stopConnection(keepTun = false)
 
     private suspend fun stopConnection(keepTun: Boolean) {
         synchronized(this) {
             stopLocked(keepTun)
+            nativePort = null
             exitSocksPort = null
             exitCountryCode = ""
             selectedDns = null
         }
         try {
-            countryExit.stop()
+            stopExit()
         } finally {
             wireGuard.stop()
         }
@@ -496,6 +650,12 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         }
         stopProcess()
         stopMasks()
+        statsReadAt = -1_000L
+        foreignTx = 0L
+        foreignRx = 0L
+        savedTag = null
+        routeBytes.clear()
+        rememberTraffic = false
         up = 0L
         down = 0L
     }
@@ -518,7 +678,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
 
     @Synchronized
     fun isRunning(): Boolean = (exitSocksPort == null || wireGuard.isRunning()) &&
-        (exitCountryCode.isEmpty() || countryExit.isRunning()) &&
+        (exitCountryCode.isEmpty() || exitRunning()) &&
         (controller?.isRunning == true || process?.let { isAliveCompat(it) } == true)
 
     fun socksPort(): Int = port
@@ -527,12 +687,40 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     fun tunStats(): TunStats {
         val core = controller ?: return TunStats.ZERO
         for (tag in DirectXrayConfig.trafficTags) {
-            up += runCatching { core.queryStats(tag, "uplink") }.getOrDefault(0L).coerceAtLeast(0L)
-            down += runCatching { core.queryStats(tag, "downlink") }.getOrDefault(0L).coerceAtLeast(0L)
+            val tx = runCatching { core.queryStats(tag, "uplink") }.getOrDefault(0L).coerceAtLeast(0L)
+            val rx = runCatching { core.queryStats(tag, "downlink") }.getOrDefault(0L).coerceAtLeast(0L)
+            up += tx
+            down += rx
+            val adaptive = tag == DirectXrayConfig.TAG_WEB_PLAIN || tag.startsWith(DirectXrayConfig.ADAPTIVE_PREFIX)
+            if (tag == DirectXrayConfig.TAG_WIREGUARD || adaptive || tag == DirectXrayConfig.TAG_TLS) {
+                foreignTx += tx
+                foreignRx += rx
+            }
+            if (rememberTraffic && sessionSettings.learnRoutes && nativePort == null && adaptive && rx > 0 &&
+                !VpnPauseStore.isPaused() && savedTag == null) {
+                val total = (routeBytes[tag] ?: 0L) + rx
+                routeBytes[tag] = total
+                if (total >= 256 * 1024 && sessionNetwork != null && sessionNetwork == memory.network()) {
+                    memory.remember(sessionNetwork, "route", tag)
+                    savedTag = tag
+                }
+            }
         }
+        statsReadAt = SystemClock.elapsedRealtime()
         return TunStats(0L, up, 0L, down)
     }
 
+
+    @Synchronized
+    fun foreignTraffic(afterProbe: Boolean = false): Pair<Long, Long>? {
+        if (controller == null) return null
+        if (afterProbe || SystemClock.elapsedRealtime() - statsReadAt >= 1_000L) tunStats()
+        return foreignTx to foreignRx
+    }
+
+    fun setBackgroundIdle(idle: Boolean) {
+        if (nativePort != null) DirectNative.setIdle(idle)
+    }
 
     private fun waitForProcess(proc: Process, timeoutMs: Long) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -550,6 +738,10 @@ class DirectConnectionCoordinator(private val context: VpnService) {
 
     companion object {
         private const val PROBE_TIMEOUT_MS = 4_000
+        // IP literals avoid a system DNS lookup during startup. The second origin is only
+        // contacted when the first has not yet supplied a verified HTTPS payload.
+        private const val DIAGNOSTIC_TIMEOUT_MS = 1_500
+        private const val PAYLOAD_DIAGNOSTIC_URL = "https://1.1.1.1/cdn-cgi/trace"
         private val PROBE_URLS = listOf(
             "https://m.youtube.com/robots.txt",
             "https://x.com/robots.txt",
@@ -569,6 +761,17 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     }
 }
 
+internal enum class FailedLayer { CARRIER, EXIT, DNS, XRAY, HEALTHY }
+
+internal fun failedDirectLayer(nativeOk: Boolean, exitOk: Boolean?, xrayOk: Boolean, dnsOk: Boolean?): FailedLayer =
+    when {
+        xrayOk && dnsOk == true -> FailedLayer.HEALTHY
+        xrayOk && dnsOk == false -> FailedLayer.DNS
+        !nativeOk && exitOk != true -> FailedLayer.CARRIER
+        exitOk == false -> FailedLayer.EXIT
+        else -> FailedLayer.XRAY
+    }
+
 internal suspend fun verifyDirectStartup(
     start: suspend (excludedCarrierIp: String?) -> DirectConnectionCoordinator.ProbeResult,
     selectedCarrier: () -> String?,
@@ -578,9 +781,9 @@ internal suspend fun verifyDirectStartup(
     if (first.ok) return
 
     val failedCarrier = selectedCarrier()
-        ?: error("UAC Direct DNS or HTTPS check failed (${first.detail})")
+        ?: error("TIP Direct DNS or HTTPS check failed (${first.detail})")
     prepareRetry(failedCarrier, first.detail)
     currentCoroutineContext().ensureActive()
     val alternate = start(failedCarrier)
-    check(alternate.ok) { "UAC Direct DNS or HTTPS check failed on the alternate route (${alternate.detail})" }
+    check(alternate.ok) { "TIP Direct DNS or HTTPS check failed on the alternate route (${alternate.detail})" }
 }

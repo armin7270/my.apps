@@ -16,13 +16,16 @@ def start_country(directory: Path, carrier_port: int, port: int, region: str,
                   cancel: threading.Event, log: Callable[[str], None]) -> PsiphonProcess:
     region = region.upper()
     last_error = ""
-    for strategy in strategy_ladder(direct=False):
+    # Native strategy first: the Direct carrier is MASQUE-H2, the shape
+    # upstream's native Psiphon strategy is proven on; F/A remain fallback.
+    for strategy in strategy_ladder(direct=False, mode="native",
+                                    outer_protocol="masque", outer_transport="h2"):
         ensure_active(cancel)
         process = PsiphonProcess()
         succeeded = False
         try:
-            log(f"Direct country exit {region} trying Psiphon strategy {strategy.name}")
-            process.start(psiphon_config(port, str(directory), region, strategy, upstream_port=carrier_port), directory)
+            log(f"Direct country exit {region or 'any'} trying Psiphon strategy {strategy.name}")
+            process.start(psiphon_config(port, str(directory), region or None, strategy, upstream_port=carrier_port), directory)
             deadline = time.monotonic() + 30
             while process.running and time.monotonic() < deadline:
                 ensure_active(cancel)
@@ -36,11 +39,13 @@ def start_country(directory: Path, carrier_port: int, port: int, region: str,
                 raise OSError("Psiphon bound an unexpected SOCKS port")
             observed = trace(port).get("loc")
             ensure_active(cancel)
-            if observed != region:
+            if region and observed != region:
                 raise OSError(f"Requested exit {region}, verified {observed or 'no country'}")
+            if not region and not observed:
+                raise OSError("Psiphon exit country could not be verified")
             if not process.running or not process.connected.is_set():
                 raise OSError("Psiphon stopped during the country check")
-            log(f"Direct country exit verified {region}")
+            log(f"Direct country exit verified {observed or region}")
             succeeded = True
             return process
         except (OSError, RuntimeError, http.client.HTTPException) as error:
@@ -50,4 +55,4 @@ def start_country(directory: Path, carrier_port: int, port: int, region: str,
         finally:
             if not succeeded:
                 process.stop()
-    raise RuntimeError(f"Could not verify the selected exit {region}. {last_error}")
+    raise RuntimeError(f"Could not verify the selected exit {region or 'any'}. {last_error}")

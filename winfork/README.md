@@ -12,6 +12,8 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](#دانلود-و-شروع-سریع)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
+<p dir="rtl">نسخه 2.8.0: پورت هسته بالادستی 1.1.4 — استراتژی نیتیو سایفون روی MASQUE-H2، SNI قابل تنظیم (پیش‌فرض chatgpt.com)، کانفیگ شخصی سایفون، حامل نیتیو Direct با حافظه پروفایل و گیت مسیر MASQUE تأییدشده.</p>
+
 <p dir="rtl"><b>فارسی</b> · <a href="./README.en.md">English</a></p>
 
 <img src="assets/readme/engine1-home.png" width="860" alt="صفحه خانه موتور ۱">

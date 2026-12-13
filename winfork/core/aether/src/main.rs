@@ -39,6 +39,8 @@ pub struct StartOptions {
     pub forced_peer: Option<SocketAddr>,
     #[cfg(feature = "direct-support")]
     pub direct_retry_skip_ip: Option<std::net::IpAddr>,
+    #[cfg(feature = "direct-support")]
+    pub direct_h2_sni: Option<String>,
     pub scan_mode: ScanMode,
     pub ip_scan: IpScan,
     pub obfuscation_profile: Option<String>,
@@ -47,6 +49,7 @@ pub struct StartOptions {
     pub endpoint_cache_path: Option<String>,
     pub endpoint_discovery: EndpointDiscovery,
     pub masque_transport: MasqueTransport,
+    pub pow_h2_sni: Option<String>,
     pub h2_carrier_peer: Option<SocketAddr>,
     pub h2_carrier_config: Option<String>,
     pub tls_curve_preset: TlsCurvePreset,
@@ -184,6 +187,8 @@ impl StartOptions {
             forced_peer: None,
             #[cfg(feature = "direct-support")]
             direct_retry_skip_ip: None,
+            #[cfg(feature = "direct-support")]
+            direct_h2_sni: None,
             scan_mode: ScanMode::Balanced,
             ip_scan: IpScan::V4,
             obfuscation_profile: None,
@@ -192,6 +197,7 @@ impl StartOptions {
             endpoint_cache_path: None,
             endpoint_discovery: EndpointDiscovery::Cache,
             masque_transport: MasqueTransport::H3,
+            pow_h2_sni: None,
             h2_carrier_peer: None,
             h2_carrier_config: None,
             tls_curve_preset: TlsCurvePreset::Chrome,
@@ -257,6 +263,58 @@ async fn run_pow_config(path: &std::path::Path) -> Result<()> {
         return Ok(());
     }
     start(options).await
+}
+
+/// A diagnostic subprocess reads one immutable route and streams actual CONNECT responses.
+pub async fn run_sni_probe() -> Result<()> {
+    #[derive(Deserialize)]
+    struct Request {
+        peer: SocketAddr,
+        config: serde_json::Value,
+        names: Vec<String>,
+    }
+    use std::io::Read;
+    let mut raw = String::new();
+    std::io::stdin().take(262_144).read_to_string(&mut raw)?;
+    let bad_config = |error: String| AetherError::Other(error);
+    let request: Request = serde_json::from_str(&raw).map_err(|error| bad_config(error.to_string()))?;
+    if request.names.is_empty() || request.names.len() > 512 || request.peer.port() == 0 {
+        return Err(bad_config("Invalid SNI probe request".into()));
+    }
+    let names = request.names.iter().map(|name| normalize_h2_sni(name))
+        .collect::<std::result::Result<Vec<_>, _>>().map_err(bad_config)?;
+    let options = crate::ffi::decode_options(&request.config.to_string()).map_err(bad_config)?;
+    if options.protocol != Protocol::Masque || options.masque_transport != MasqueTransport::H2 {
+        return Err(bad_config("The probe requires a MASQUE H2 route".into()));
+    }
+    apply_runtime_options(&options);
+    crate::ffi::set_log_path(None);
+    let identity = config::load_verified_masque_read_only(&masque_config_path(&options))?;
+    let identity = &identity;
+    let peer = request.peer;
+    let probes = futures::stream::iter(names.into_iter().map(|name| async move {
+        let mut cfg = saved_h2_config(identity, peer);
+        cfg.sni.clone_from(&name);
+        let outcome = tokio::time::timeout(Duration::from_secs(12), async {
+            authenticate_configured_h2(&mut cfg).await;
+            masque_h2::connect_ip_response(&cfg).await
+        }).await;
+        match outcome {
+            Ok(Ok((status, elapsed))) => serde_json::json!({
+                "name": name, "status": status, "ms": elapsed.as_millis()
+            }),
+            Ok(Err(AetherError::Io(error))) if error.kind() == std::io::ErrorKind::TimedOut => {
+                serde_json::json!({ "name": name, "timeout": true })
+            }
+            Ok(Err(error)) => serde_json::json!({ "name": name, "error": error.to_string() }),
+            Err(_) => serde_json::json!({ "name": name, "timeout": true }),
+        }
+    })).buffer_unordered(3);
+    futures::pin_mut!(probes);
+    while let Some(result) = probes.next().await {
+        println!("{result}");
+    }
+    Ok(())
 }
 
 pub async fn run_cli() -> Result<()> {
@@ -988,6 +1046,7 @@ async fn select_peer(
             log::info!("[*] hunting for a working MASQUE gateway (deep connect-ip verification)");
             crate::ffi::record_log("Finding a verified MASQUE gateway");
             let probe = prober::MasqueProbe {
+                h2_sni: resolved_pow_h2_sni(options),
                 sni: consts::CONNECT_SNI.to_string(),
                 authority: quic::default_authority().to_string(),
                 path: quic::default_path().to_string(),
@@ -1726,6 +1785,31 @@ enum PassOutcome {
     Exhausted,
 }
 
+pub(crate) fn normalize_h2_sni(raw: &str) -> std::result::Result<String, String> {
+    let raw = raw.trim();
+    let name = raw.strip_suffix('.').unwrap_or(raw).to_ascii_lowercase();
+    let valid = name.len() <= 253
+        && name.rsplit_once('.').is_some_and(|(_, last)| last.bytes().any(|b| b.is_ascii_alphabetic()))
+        && name.split('.').all(|label| {
+            !label.is_empty() && label.len() <= 63
+                && !label.starts_with('-') && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    if valid {
+        Ok(name)
+    } else {
+        Err("MASQUE H2 SNI must be a DNS hostname".into())
+    }
+}
+
+/// Resolved H2 SNI for this start: `auto` races to chatgpt.com first
+/// (upstream pow_h2_names head); absent keeps the legacy constant.
+pub(crate) fn resolved_pow_h2_sni(options: &StartOptions) -> Option<String> {
+    options.pow_h2_sni.as_deref().map(|name| {
+        if name == "auto" { "chatgpt.com".to_owned() } else { name.to_owned() }
+    })
+}
+
 fn saved_h2_config(identity: &account::Identity, peer: SocketAddr) -> masque_h2::H2TunnelConfig {
     masque_h2::H2TunnelConfig {
         peer,
@@ -2137,6 +2221,7 @@ async fn hunt_masque_peer(
         mode.label()
     ));
     let probe = prober::MasqueProbe {
+                h2_sni: resolved_pow_h2_sni(options),
         sni: consts::CONNECT_SNI.to_string(),
         authority: quic::default_authority().to_string(),
         path: quic::default_path().to_string(),
@@ -2773,18 +2858,26 @@ async fn start_scan_tunnel<S>(
     Ok(running)
 }
 
+/// Keep the same authenticated H2 policy used by the Direct carrier.
+pub(crate) async fn authenticate_configured_h2(cfg: &mut masque_h2::H2TunnelConfig) {
+    cfg.pin_endpoint = true;
+    cfg.expected_pins = consts::MASQUE_PINS.iter().map(|pin| pin.to_vec()).collect();
+    if let Ok(pin) = tls::authenticate_h2_carrier(cfg.peer, &cfg.sni, &cfg.cert_pem, &cfg.key_pem).await {
+        cfg.expected_pins.push(pin.to_vec());
+    }
+}
+
 pub async fn open_scan_carrier(
     identity: &account::Identity,
     peer: SocketAddr,
     trace: Option<std::sync::Arc<masque_h2::CarrierStartupTrace>>,
+    sni: Option<&str>,
 ) -> Result<ScanTunnel<crate::h3_carrier::Carrier>> {
     let mut cfg = saved_h2_config(identity, peer);
-    cfg.pin_endpoint = true;
-    cfg.expected_pins = consts::MASQUE_PINS.iter().map(|pin| pin.to_vec()).collect();
-    match tls::authenticate_h2_carrier(peer, &cfg.sni, &cfg.cert_pem, &cfg.key_pem).await {
-        Ok(pin) => cfg.expected_pins.push(pin.to_vec()),
-        Err(error) => log::debug!("H2 carrier {peer} Web PKI: {error}"),
+    if let Some(name) = sni {
+        cfg.sni = name.to_owned();
     }
+    authenticate_configured_h2(&mut cfg).await;
     let (channels, internals) = quic::channels();
     let (addr_tx, addr_rx) = tokio::sync::mpsc::channel(8);
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -2967,7 +3060,7 @@ async fn run_h3_over_h2(options: &StartOptions) -> Result<()> {
         let carriers = futures::stream::iter(batch.iter().copied().map(|peer| {
             let outer_identity = &outer_identity;
             async move {
-                match open_scan_carrier(outer_identity, peer, None).await {
+                match open_scan_carrier(outer_identity, peer, None, None).await {
                     Ok(carrier) => Some((peer, carrier)),
                     Err(error) => {
                         log::debug!("H2 carrier {peer} rejected: {error}");
@@ -3156,9 +3249,10 @@ async fn run_masque_tunnel(
 
     let use_h2 = !experimental_h3 && masque_h2::enabled();
     let mut tunnel_task = if use_h2 {
-        let h2cfg = masque_h2::H2TunnelConfig {
+        let mut h2cfg = masque_h2::H2TunnelConfig {
             peer: masque_h2::h2_peer(peer),
-            sni: consts::L4_CONNECT_SNI.to_string(),
+            sni: resolved_pow_h2_sni(options)
+                .unwrap_or_else(|| consts::L4_CONNECT_SNI.to_string()),
             authority: quic::default_authority().to_string(),
             path: quic::default_path().to_string(),
             cert_pem: identity.cert_pem.clone(),
@@ -3168,7 +3262,10 @@ async fn run_masque_tunnel(
             pin_endpoint: false,
             expected_pins: Vec::new(),
         };
-        log::info!("[+] MASQUE transport: HTTP/2 (TCP) to {}", h2cfg.peer);
+        log::info!("[+] MASQUE transport: HTTP/2 (TCP) to {} SNI {}", h2cfg.peer, h2cfg.sni);
+        if options.pow_h2_sni.is_some() {
+            authenticate_configured_h2(&mut h2cfg).await;
+        }
         tokio::spawn(masque_h2::run(
             h2cfg,
             internals,

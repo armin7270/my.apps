@@ -1,3 +1,9 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 package com.tipstopnetwork.app.engine.direct
 
 import android.net.VpnService
@@ -24,7 +30,7 @@ internal class DirectCountryExit(private val service: VpnService) {
 
     fun allocatePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
-    suspend fun start(wireGuardPort: Int, region: String, port: Int) {
+    suspend fun start(wireGuardPort: Int, region: String, port: Int): String {
         val dataDir = service.getDir("uac-direct-exit", 0).absolutePath
         var lastFailure: Exception? = null
         for (strategy in PowPsiphonProtocols.ladder(direct = false)) {
@@ -64,8 +70,8 @@ internal class DirectCountryExit(private val service: VpnService) {
                 } ?: error("Psiphon did not connect to $region")
                 check(boundPort == port) { "Psiphon bound an unexpected SOCKS port" }
                 val observed = verifyCountry(boundPort)
-                check(observed == region) { "Requested exit $region, verified $observed" }
-                return
+                check(region.isEmpty() || observed == region) { "Requested exit $region, verified $observed" }
+                return observed
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) { stop() }
                 throw cancelled

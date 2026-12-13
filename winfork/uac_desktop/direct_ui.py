@@ -53,6 +53,17 @@ class DirectPanel(QObject):
         self._choice(connection, "scan_mode", "عمق اسکن", "Scan depth", (
             ("turbo", "سریع", "Turbo"), ("balanced", "متعادل", "Balanced"), ("thorough", "عمیق", "Deep"),
         ), hint=("برای کشف مسیر وایرگارد استفاده می‌شود.", "Used for WireGuard route discovery."))
+        self._choice(connection, "provider", "ارائه‌دهنده", "Provider", (
+            ("automatic", "خودکار (MASQUE + وارپ)", "Automatic (MASQUE + WARP)"),
+            ("psiphon", "سایفون", "Psiphon"),
+            ("vpngate", "VPN Gate (به‌زودی)", "VPN Gate (coming soon)"),
+            ("riseup", "Riseup (به‌زودی)", "Riseup (coming soon)"),
+        ), hint=("خودکار سریع‌ترین مسیر است؛ سایفون لایه کشور را اجباری می‌کند.",
+                 "Automatic is the fastest path; Psiphon forces the country layer."))
+        self._choice(connection, "masque_h2_sni", "SNI ماسک H2", "MASQUE H2 SNI",
+                     tuple((value, value, value) for value in
+                           ("chatgpt.com", "www.chatgpt.com", "chat.openai.com",
+                            "www.cloudflare.com", "github.com")))
         dns = SettingsCard(w, "سامانهٔ نام دامنه", "DNS resolvers", icon="database")
         self._toggle(dns, "auto_select_dns", "انتخاب خودکار DNS", "Automatic DNS selection")
         self._field(dns, "unfiltered_dns", "DNS جایگزین", "Fallback DNS",

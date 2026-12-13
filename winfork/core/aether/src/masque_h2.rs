@@ -735,6 +735,39 @@ async fn response_snippet(response: &mut http::Response<h2::RecvStream>) -> Stri
     text.trim().to_string()
 }
 
+async fn request_connect_ip(
+    cfg: &H2TunnelConfig,
+    extended: bool,
+) -> Result<(AbortOnDrop, h2::SendStream<Bytes>, http::Response<h2::RecvStream>, Duration)> {
+    let tls = connect_tls(cfg, None).await?;
+    let builder = h2_builder();
+    let (h2, connection) = builder.handshake(tls)
+        .await
+        .map_err(|e| AetherError::Masque(format!("h2 handshake: {e}")))?;
+    let driver = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let driver = AbortOnDrop(driver);
+    let mut h2 = h2
+        .ready()
+        .await
+        .map_err(|e| AetherError::Masque(format!("h2 ready: {e}")))?;
+    let req = build_connect_request_shape(cfg, extended)?;
+    let sent_at = Instant::now();
+    let (resp_fut, send_stream) = h2
+        .send_request(req, false)
+        .map_err(|e| AetherError::Masque(format!("send_request: {e}")))?;
+    let response = resp_fut
+        .await
+        .map_err(|e| AetherError::Masque(format!("await response: {e}")))?;
+    Ok((driver, send_stream, response, sent_at.elapsed()))
+}
+
+/// The response is measured from sending CONNECT to receiving its headers.
+pub(crate) async fn connect_ip_response(cfg: &H2TunnelConfig) -> Result<(u16, Duration)> {
+    let (_driver, _send, response, elapsed) = request_connect_ip(cfg, false).await?;
+    Ok((response.status().as_u16(), elapsed))
+}
 pub async fn verify_h2(cfg: &H2TunnelConfig, timeout: Duration) -> Result<Duration> {
     verify_h2_shape(cfg, timeout, false).await
 }

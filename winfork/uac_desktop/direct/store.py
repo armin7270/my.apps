@@ -10,9 +10,25 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..pow.regions import normalize_region
+from ..sni_catalog import DEFAULT_H2_SNI, normalize_sni
 from .resolvers import BUILTIN_RESOLVERS, parse_resolver, resolver_catalog
 
 STARTUP_BUDGET = {"turbo": 75, "balanced": 90, "thorough": 105}
+#: Direct provider model (upstream Android parity). AUTOMATIC = MASQUE-H2
+#: native carrier + WireGuard/WARP exit (Aether fallback); PSIPHON forces
+#: the Psiphon country layer; VPN Gate / Riseup are recognized values with
+#: no Windows transport yet — they fail honestly instead of faking a route.
+PROVIDER_AUTOMATIC = "automatic"
+PROVIDER_PSIPHON = "psiphon"
+PROVIDER_VPN_GATE = "vpngate"
+PROVIDER_RISEUP = "riseup"
+DIRECT_PROVIDERS = (PROVIDER_AUTOMATIC, PROVIDER_PSIPHON, PROVIDER_VPN_GATE, PROVIDER_RISEUP)
+PROVIDER_LABELS = {
+    PROVIDER_AUTOMATIC: ("خودکار", "Automatic"),
+    PROVIDER_PSIPHON: ("سایفون", "Psiphon"),
+    PROVIDER_VPN_GATE: ("VPN Gate", "VPN Gate"),
+    PROVIDER_RISEUP: ("Riseup", "Riseup"),
+}
 DEFAULT_UNFILTERED_DNS = "https://1.1.1.1/dns-query"
 H2_OPTIONS = (
     "h2_fragmentation", "h2_fingerprint", "tls_curve_preset",
@@ -51,6 +67,8 @@ class DirectSettings:
     scan_mode: str = "balanced"
     auto_select_dns: bool = True
     exit_country_code: str = ""
+    masque_h2_sni: str = DEFAULT_H2_SNI
+    provider: str = PROVIDER_AUTOMATIC
     fragment_enabled: bool = False
     variant: str = "A"
     hello_lengths: str = "6,98,1"
@@ -105,6 +123,9 @@ class DirectSettings:
         if values["routing_mode"] not in ("all", "bypass", "only"):
             values["routing_mode"] = defaults.routing_mode
         values["exit_country_code"] = normalize_region(values["exit_country_code"])
+        values["masque_h2_sni"] = normalize_sni(values["masque_h2_sni"]) or DEFAULT_H2_SNI
+        if values["provider"] not in DIRECT_PROVIDERS:
+            values["provider"] = defaults.provider
         values["variant"] = "B" if values["variant"] == "B" else "A"
         values["hello_lengths"] = ",".join(
             part if int(part.split("-", 1)[0]) else "1"
@@ -194,11 +215,12 @@ class DirectStore:
     def _profile_path(self, source: str) -> Path:
         return self.directory / f"verified-{source}-h2.json"
 
-    def find_profile(self, network: str, excluded_ip: str | None = None) -> VerifiedProfile | None:
+    def find_profile(self, network: str, excluded_ip: str | None = None,
+                     *, sources=("direct", "pow")) -> VerifiedProfile | None:
         if not network:
             return None
         now = time.time()
-        for source in ("direct", "pow"):
+        for source in sources:
             value = read_json(self._profile_path(source))
             verified = value.get("verified_at")
             raw_peer = value.get("peer")
@@ -280,6 +302,40 @@ class DirectStore:
                       "at": now, "reason": str(reason or "")[:80]})
         write_json(path, {"edges": edges[-32:]})
         return True
+
+    # -- resolver memory (firstVerified winner per network) ----------------
+    def remembered_resolver(self, network: str) -> str:
+        value = read_json(self.directory / "resolver-memory.json")
+        if value.get("network") == network and isinstance(value.get("url"), str):
+            try:
+                return parse_resolver(value["url"]).url
+            except ValueError:
+                return ""
+        return ""
+
+    def remember_resolver(self, network: str, url: str) -> None:
+        if not network or not url:
+            return
+        try:
+            url = parse_resolver(url).url
+        except ValueError:
+            return
+        write_json(self.directory / "resolver-memory.json",
+                   {"network": network, "url": url, "at": time.time()})
+
+    # -- learned Xray route pin ---------------------------------------------
+    def pin_learned_route(self, network: str, peer: str, carrier: str) -> None:
+        """Pin the verified carrier peer Xray chained through, per network,
+        so the next connect reuses the learned route first."""
+        if not network or not peer:
+            return
+        write_json(self.directory / "learned-route.json",
+                   {"network": network, "peer": peer, "carrier": carrier,
+                    "at": time.time()})
+
+    def learned_route(self, network: str) -> dict:
+        value = read_json(self.directory / "learned-route.json")
+        return value if value.get("network") == network else {}
 
     def compatibility_hint(self, network: str) -> str | None:
         value = read_json(self.directory / "compatibility.json")

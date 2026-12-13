@@ -15,16 +15,16 @@ from ..pow.coordinator import _physical_uplink_mtu, detect_network
 from ..pow.kill_switch import VpnKillSwitch
 from ..pow.network_watch import NetworkNotifications
 from ..pow.psiphon import PsiphonProcess, find_helper
-from .carrier import AetherAttempt, AetherCarrier, DirectCancelled, DirectCarrier, NativeAttempt, ensure_active, loopback_port
+from .carrier import AetherAttempt, AetherCarrier, CarrierError, DirectCancelled, DirectCarrier, NativeAttempt, ensure_active, loopback_port
 from .country import start_country
 from .output import (
     DIRECT_MASK, DIRECT_NATIVE, DIRECT_XRAY, OwnedHelper, OutputError,
     require_admin, start_masks, start_tun, start_xray, verify_tun,
 )
 from ..traffic import loopback_ports, SessionTraffic, xray_traffic
-from .probe import ProbeResult, select_dns, trace, verify_http_proxy, verify_https, verify_payload
+from .probe import ProbeResult, first_verified_dns, trace, verify_http_proxy, verify_https, verify_payload
 from .resolvers import parse_resolver
-from .store import DirectSettings, DirectStore
+from .store import PROVIDER_PSIPHON, PROVIDER_RISEUP, PROVIDER_VPN_GATE, DirectSettings, DirectStore
 from ..application_settings import ConnectionPreferences
 from ..engine import WindowsProxy
 from .xray import build_config
@@ -119,18 +119,36 @@ class DirectCoordinator:
         self._system_proxy_requested = False
         self._status = DirectStatus()
         self._pow_directory = Path(pow_directory)
-        # Primary carrier is the Aether session (Android build #75 parity);
-        # the legacy H2-only native carrier remains as fallback for installs
-        # where aether.exe is missing.
+        # Phase 3: the native libDirect H2 carrier (verified-profile memory
+        # per network) is primary again, as upstream; our Aether session
+        # carrier remains the fallback when the native path cannot come up.
         from ..pow.runner import find_aether_binary
 
         self._aether_binary = find_aether_binary()
-        if self._aether_binary is not None:
-            self._carrier = AetherCarrier(
-                self._pow_directory, log, store=self.store,
-                network=_network_key)
-        else:
-            self._carrier = DirectCarrier(self.store, identity_path(pow_directory), _network_key, log)
+        self._native_carrier = DirectCarrier(
+            self.store, identity_path(pow_directory), _network_key, log)
+        self._aether_carrier = AetherCarrier(
+            self._pow_directory, log, store=self.store, network=_network_key)
+        self._carrier = self._native_carrier
+
+    def sni_probe_profile(self, network: str) -> tuple[str, dict] | None:
+        return self._native_carrier.sni_probe_profile(network)
+
+    def _start_carrier(self, settings: DirectSettings, skip: str | None):
+        try:
+            attempt = self._native_carrier.start(settings, self._stop, skip)
+            self._carrier = self._native_carrier
+            return attempt
+        except DirectCancelled:
+            raise
+        except CarrierError as error:
+            if self._aether_binary is None:
+                raise
+            self._log(f"Direct native carrier failed ({error}); "
+                      "falling back to Aether · برگشت به حامل Aether")
+            attempt = self._aether_carrier.start(settings, self._stop, skip)
+            self._carrier = self._aether_carrier
+            return attempt
 
     @property
     def status(self) -> DirectStatus:
@@ -267,6 +285,7 @@ class DirectCoordinator:
                     http_port = loopback_port()
                 recovered = False
                 was_paused = False
+                excluded_ip = None
                 while True:
                     ensure_active(self._stop)
                     with self._lock:
@@ -284,7 +303,7 @@ class DirectCoordinator:
                             psiphon = find_helper()
                             if psiphon is None:
                                 raise OutputError("Direct VPN protection requires the packaged Psiphon helper")
-                            carrier_binary = self._aether_binary if self._aether_binary is not None else DIRECT_NATIVE
+                            carrier_binary = DIRECT_NATIVE
                             guard = VpnKillSwitch(BIN / "uac-direct-guard.exe", carrier_binary, psiphon,
                                                   direct_helpers=(DIRECT_XRAY, DIRECT_MASK))
                             self._publish(protected=True)
@@ -292,7 +311,9 @@ class DirectCoordinator:
                     network = _network_key()
                     with ExitStack() as active:
                         route = self._connect_route(active, settings, options, directory, socks_port,
-                                                    http_port, self._paused, allow)
+                                                    http_port, self._paused, allow,
+                                                    excluded_ip=excluded_ip)
+                        excluded_ip = None
                         ensure_active(self._stop)
                         proxy = WindowsProxy(self._log)
                         active.callback(self._restore_system_proxy, proxy)
@@ -305,7 +326,11 @@ class DirectCoordinator:
                             raise OutputError("Direct helper stopped before output activation")
                         if route.carrier:
                             try:
-                                self._carrier.remember_verified(route.carrier)
+                                if isinstance(route.carrier, NativeAttempt):
+                                    self._native_carrier.remember_verified(route.carrier)
+                                elif route.carrier.selected_peer:
+                                    self.store.pin_learned_route(
+                                        network, route.carrier.selected_peer, "aether")
                             except OSError as error:
                                 self._log(f"Direct could not save the verified route: {error}")
                         self._publish(phase="paused" if self._paused else "connected", progress=100,
@@ -323,6 +348,11 @@ class DirectCoordinator:
                             raise OutputError(f"Direct recovery stopped: {reason}")
                         else:
                             recovered = True
+                            if route.carrier and (detail := route.carrier.stopped_detail()):
+                                self._log(f"Direct carrier stopped: {detail}")
+                                excluded_ip = route.carrier.stale_peer(detail)
+                                if excluded_ip:
+                                    self._log(f"Direct recovery will skip stale carrier {excluded_ip}")
                             self._log(f"Direct recovering: {reason}")
                         self._publish(phase="recovering", detail="Applying the selected DNS" if reason == "dns" else reason, progress=5)
                     if reason not in ("pause", "dns"):
@@ -368,8 +398,9 @@ class DirectCoordinator:
 
     def _connect_route(self, active: ExitStack, settings: DirectSettings, options: DirectOptions,
                        directory: Path, socks_port: int, http_port: int, paused: bool,
-                       allow_tunnel: Callable[[bool], None]) -> _Route:
-        skip = None
+                       allow_tunnel: Callable[[bool], None], *,
+                       excluded_ip: str | None = None) -> _Route:
+        skip = excluded_ip
         for _ in range(2):
             with ExitStack() as attempt:
                 try:
@@ -410,12 +441,18 @@ class DirectCoordinator:
         resolve = None
         region = ""
         exit_port = 0
+        if settings.provider in (PROVIDER_VPN_GATE, PROVIDER_RISEUP):
+            raise OutputError(
+                f"Direct provider {settings.provider} has no Windows transport yet · "
+                "این ارائه‌دهنده هنوز در ویندوز پشتیبانی نمی‌شود")
         if settings.wireguard_over_direct and not paused:
             self._publish(detail="Trying another carrier" if skip else "Preparing WireGuard over Direct")
-            carrier = self._carrier.start(settings, self._stop, skip)
+            carrier = self._start_carrier(settings, skip)
             stack.callback(carrier.close)
             exit_port = carrier.port
             region = settings.exit_country_code.upper()
+            if settings.provider == PROVIDER_PSIPHON and not region:
+                region = "ANY"
             self._publish(carrier=carrier.selected_peer or "", dns_udp_supported=not region)
             if region:
                 exit_port = loopback_port()
@@ -423,7 +460,8 @@ class DirectCoordinator:
         def country_exit():
             self._publish(progress=60 if not settings.auto_select_dns else 35,
                           detail=f"Connecting selected exit {region}")
-            helper = start_country(self.store.directory / "country", carrier.port, exit_port, region,
+            helper = start_country(self.store.directory / "country", carrier.port, exit_port,
+                                   "" if region == "ANY" else region,
                                    self._stop, self._log)
             stack.callback(helper.stop)
             return helper
@@ -432,9 +470,13 @@ class DirectCoordinator:
             if region:
                 country = country_exit()
             self._publish(progress=45, detail="Testing secure DNS")
-            selection = select_dns(exit_port, self._stop)
+            network = _network_key()
+            selection = first_verified_dns(
+                exit_port, self._stop,
+                remembered_url=self.store.remembered_resolver(network))
             if selection:
                 resolve, latency = selection
+                self.store.remember_resolver(network, resolve.url)
                 self._publish(resolver=resolve.label, resolver_address=resolve.url, dns_ms=latency)
             else:
                 self._log("Direct resolver selection had no usable result; using configured DNS")
@@ -469,18 +511,26 @@ class DirectCoordinator:
                     raise
                 self._log("Direct retrying Xray startup with UDP noise disabled")
         tun = None
+        tun_cleanup = stack.enter_context(ExitStack())
+
+        def open_tun(route_hosts=()):
+            helper = start_tun(directory, settings, socks, options.dns_server, options.routing_mode,
+                               options.processes, options.mtu, _physical_uplink_mtu(), self._stop,
+                               self._log, allow_tunnel, privacy=options.privacy, proxy_port=http,
+                               route_hosts=route_hosts)
+            tun_cleanup.callback(helper.close)
+            tun_cleanup.callback(allow_tunnel, False)
+            return helper
+
         if options.vpn and not paused:
-            tun = start_tun(directory, settings, socks, options.dns_server, options.routing_mode,
-                            options.processes, options.mtu, _physical_uplink_mtu(), self._stop,
-                            self._log, allow_tunnel, privacy=options.privacy, proxy_port=http)
-            stack.callback(tun.close)
-            stack.callback(allow_tunnel, False)
+            tun = open_tun()
         if region and not settings.auto_select_dns:
             country = country_exit()
 
         self._publish(phase="checking", progress=75, detail="Checking DNS and HTTPS payload")
         rounds = 8 if region else 3 if settings.adaptive_client_hello else 2
         dns_failures = 0
+        repaired_tun = False
         for index in range(rounds):
             result = verify_payload(probe_port, options.dns_server, self._stop)
             if result.ok and http:
@@ -488,7 +538,18 @@ class DirectCoordinator:
                 result = ProbeResult(output.ok, f"{result.detail}; {output.detail}")
             if result.ok and tun:
                 output = verify_tun(probe_port, options.dns_server, bool(carrier), self._stop)
-                result = ProbeResult(output.ok, f"{result.detail}; {output.detail}")
+                if output.route_mismatch and not repaired_tun and 0 < len(output.route_hosts) <= 8:
+                    repaired_tun = True
+                    self._log(f"Direct TUN repairing conflicting HTTPS routes: {', '.join(output.route_hosts)}")
+                    tun_cleanup.close()
+                    tun = open_tun(output.route_hosts)
+                    output = verify_http_proxy(http) if http else ProbeResult(True, "")
+                    if output.ok:
+                        output = verify_tun(probe_port, options.dns_server, bool(carrier), self._stop)
+                if output.route_mismatch:
+                    raise OutputError(output.detail)
+                result = ProbeResult(output.ok, f"{result.detail}; {output.detail}",
+                                     dns_ok=result.dns_ok, https_ok=output.ok)
             if result.ok:
                 break
             self._log(f"Direct startup check {index + 1}/{rounds} failed: {result.detail}")
@@ -510,7 +571,7 @@ class DirectCoordinator:
             peer = carrier.selected_peer if carrier else None
             raise _PayloadFailure(result, peer.partition(":")[0] if peer else None)
         self._log(f"Direct DNS and HTTPS verified: {result.detail}")
-        self._read_exit(probe_port, region)
+        self._read_exit(probe_port, "" if region == "ANY" else region)
         traffic = SessionTraffic()
         counts = xray_traffic(DIRECT_XRAY, stats_port)
         if counts is not None:

@@ -463,6 +463,7 @@ struct Strategy {
 
 #[derive(Clone)]
 pub struct MasqueProbe {
+    pub h2_sni: Option<String>,
     pub sni: String,
     pub authority: String,
     pub path: String,
@@ -718,9 +719,9 @@ async fn verify_one(
     };
     crate::ffi::record_log(format!("Scanning {ip}:{port} via {transport}"));
     if crate::masque_h2::enabled() {
-        let cfg = crate::masque_h2::H2TunnelConfig {
+        let mut cfg = crate::masque_h2::H2TunnelConfig {
             peer: SocketAddr::new(ip, port),
-            sni: crate::consts::L4_CONNECT_SNI.to_string(),
+            sni: probe.h2_sni.as_deref().unwrap_or(crate::consts::L4_CONNECT_SNI).to_owned(),
             authority: probe.authority.clone(),
             path: probe.path.clone(),
             cert_pem: probe.cert_pem.to_vec(),
@@ -730,6 +731,9 @@ async fn verify_one(
             pin_endpoint: false,
             expected_pins: Vec::new(),
         };
+        if probe.h2_sni.is_some() {
+            crate::app::authenticate_configured_h2(&mut cfg).await;
+        }
         return match crate::masque_h2::verify_h2(&cfg, timeout).await {
             Ok(rtt) => {
                 crate::ffi::record_log(format!("Accepted {ip}:{port} ({rtt:?})"));

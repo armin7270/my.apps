@@ -1,3 +1,10 @@
+// UAC Direct integration additions.
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC Direct contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// The license identifier and additional terms cover UAC Direct contributions only.
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Pre-existing and third-party authorship, rights, and licenses are preserved.
+
 package com.tipstopnetwork.app.engine.pow
 
 import com.tipstopnetwork.app.engine.EngineMode
@@ -69,10 +76,7 @@ class PowEngineIsolationTest {
         assertEquals(EngineMode.TOR_WEBTUNNEL, EngineMode.XRAY_CF.next())
         assertEquals(EngineMode.UAC_POW, EngineMode.TOR_WEBTUNNEL.next())
         assertEquals(EngineMode.UAC_DIRECT, EngineMode.UAC_POW.next())
-        assertEquals(EngineMode.GEPH, EngineMode.UAC_DIRECT.next())
-        assertEquals(EngineMode.PANEL, EngineMode.GEPH.next())
-        assertEquals(EngineMode.SSH, EngineMode.PANEL.next())
-        assertEquals(EngineMode.XRAY_CF, EngineMode.SSH.next())
+        assertEquals(EngineMode.XRAY_CF, EngineMode.UAC_DIRECT.next())
     }
 
     @Test

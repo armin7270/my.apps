@@ -1,4 +1,11 @@
-﻿package com.tipstopnetwork.app.engine.pow
+// UAC Direct integration additions.
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC Direct contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// The license identifier and additional terms cover UAC Direct contributions only.
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Pre-existing and third-party authorship, rights, and licenses are preserved.
+
+package com.tipstopnetwork.app.engine.pow
 
 import android.content.Context
 import android.net.ConnectivityManager
@@ -15,7 +22,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.system.Os
 import com.tipstopnetwork.app.core.ConnectionStateStore
-import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
@@ -23,10 +29,10 @@ import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.settings.CONNECTION_MODE_PROXY
 import com.tipstopnetwork.app.settings.TunBackend
-import com.tipstopnetwork.app.vpn.ExitIpInfoRepository
-import com.tipstopnetwork.app.vpn.LivePing
 import com.tipstopnetwork.app.vpn.TunStats
 import com.tipstopnetwork.app.vpn.VpnPauseStore
+import com.tipstopnetwork.app.vpn.NetworkFingerprintResolver
+import com.tipstopnetwork.app.engine.direct.DirectH2Profiles
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
@@ -42,7 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -50,7 +56,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -58,11 +63,14 @@ class PowConnectionCoordinator(
     private val service: VpnService,
 ) {
     private val appContext = service.applicationContext
+    private val h2NetworkResolver by lazy { NetworkFingerprintResolver(appContext) }
     private var tunBackend = TunBackend.HEV
     private val store = PowEngineStore.get(appContext)
     private val lifecycle = Mutex()
     private val retuneMutex = Mutex()
-    private val qualityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val probeMutex = Mutex()
+    private val networkVerificationMutex = Mutex()
+    @Volatile private var qualityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stopRequested = AtomicBoolean(false)
     private val retuning = AtomicBoolean(false)
     private val innerCallbacksArmed = AtomicBoolean(true)
@@ -70,12 +78,12 @@ class PowConnectionCoordinator(
     private val crashRecovers = AtomicInteger(0)
     private val sessionGeneration = AtomicInteger(0)
     private val psiphonGeneration = AtomicInteger(0)
+    private val psiphonClientGeneration = AtomicInteger(0)
+    private val masquePath = PowMasquePath()
     private val txBytes = AtomicLong(0L)
     private val rxBytes = AtomicLong(0L)
     private val txPackets = AtomicLong(0L)
     private val rxPackets = AtomicLong(0L)
-    private val ladderActive = AtomicBoolean(false)
-    private val callbacks = PsiphonCallbacks()
     @Volatile private var psiphon: PowPsiphonClient? = null
     @Volatile private var lastPsiphonConfig = ""
     private val sidecar by lazy {
@@ -112,26 +120,25 @@ class PowConnectionCoordinator(
     @Volatile private var proxyMode = false
     @Volatile private var socksPort = PowCoreConfig.SOCKS_PORT
     @Volatile private var outerThread: Thread? = null
+    @Volatile private var masquePeerSelectedAtMs: Long? = null
     @Volatile private var outerCommitted = false
     @Volatile private var directPsiphon = false
     @Volatile private var warpOnly = false
     /** User picked 'Psiphon only': no Aether/WARP leg at all, for connect and every retune. */
     @Volatile private var psiphonOnly = false
     @Volatile private var innerReady = false
+    @Volatile private var lockStrictCountry = ""
     @Volatile private var routing = false
     @Volatile private var activeTunnelProtocol = ""
     @Volatile private var regionPhase = false
     @Volatile private var regionPhaseTried = ""
     @Volatile private var regionPhaseBias = false
-    /** Auto country lock: never fall back to all countries. */
-    @Volatile private var lockStrictCountry = ""
     @Volatile private var ladderIndex = 0
     @Volatile private var ladderAttempts = 0
     @Volatile private var connectedSignal: CompletableDeferred<Unit>? = null
-    @Volatile private var ladderJob: Job? = null
+    @Volatile private var innerAttempt: InnerAttempt? = null
     @Volatile private var currentSettings = PowEngineSettings.DEFAULT
     @Volatile private var startupSelecting = false
-    @Volatile private var innerStarted = false
     @Volatile private var sessionMtu = PowTunRelayConfig.DEFAULT_MTU
     @Volatile private var qualityJob: Job? = null
     @Volatile private var watchdogJob: Job? = null
@@ -213,9 +220,9 @@ class PowConnectionCoordinator(
     /**
      * [probeOnly] is the Auto-race probe: the caller passes proxy-mode
      * settings, so no TUN is opened, and the session-keeping side effects
-     * (markConnected, watchers, page-turbo, DNS warm, sidecar) are skipped —
-     * the probe measures a ping through the SOCKS port and stops. With the
-     * default false this is exactly the existing connect flow.
+     * (markConnected, watchers, page-turbo, sidecar) are skipped — the
+     * probe measures a ping through the SOCKS port and stops. With the
+     * default false this is exactly the upstream connect flow.
      */
     suspend fun connect(
         settings: AdvancedSettingsData,
@@ -224,12 +231,15 @@ class PowConnectionCoordinator(
         probeOnly: Boolean = false,
         lockCountry: String = "",
     ) {
-        lifecycle.withLock { stopLocked() }
+        stop()
+        coroutineContext.ensureActive()
+        qualityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         tunBackend = backend
         DomesticDirect.ensure(appContext)
         val iranOn = NetworkGuardStore.get(appContext).snapshot().iranDirect
         DomesticDirect.applyEnabled(iranOn)
         PowSocksConnectOnly.setDomesticDirect(iranOn)
+        PowDnsWarm.resetSchedule()
         stopRequested.set(false)
         sessionGeneration.incrementAndGet()
         txBytes.set(0L)
@@ -237,7 +247,6 @@ class PowConnectionCoordinator(
         txPackets.set(0L)
         rxPackets.set(0L)
         innerReady = false
-        innerStarted = false
         psiphonTunnelCount.set(0)
         cancelZeroTunnelTimeout()
         routing = false
@@ -251,6 +260,8 @@ class PowConnectionCoordinator(
         wonTransport = ""
         wonIp = ""
         baselineRttMs = 0L
+        recentSamples = mutableListOf()
+        lastStableAt = SystemClock.elapsedRealtime()
         lastRetuneAt = 0L
         qualityRetunes.set(0)
         crashRecovers.set(0)
@@ -299,7 +310,7 @@ class PowConnectionCoordinator(
                         "Dropped $expired stale WARP endpoint cache(s) so the next hop can be measured again",
                     )
                 }
-                PowStatusStore.update(PowPhase.STARTING, 5, "Starting UAC PoW")
+                PowStatusStore.update(PowPhase.STARTING, 5, "Starting TIP PoW")
                 if (!proxyMode) {
                     PowTun2Socks.selectPrivateAddress()
                     sessionMtu = PowTunRelayConfig.mtuForChain(
@@ -353,15 +364,7 @@ class PowConnectionCoordinator(
                     if (directPsiphon) "Starting Psiphon directly" else "Starting Psiphon through $outerName",
                     outerLabel = outerName,
                 )
-                connectedSignal = CompletableDeferred()
-                startPsiphonTunnel()
-                ladderJob = launch {
-                    watchLadder()
-                }
-                val connected = connectedSignal ?: error("Psiphon connect was not started")
-                try {
-                    withTimeout(INNER_CONNECT_TIMEOUT_MS) { connected.await() }
-                } catch (timeout: TimeoutCancellationException) {
+                if (!connectPsiphonThroughLadder()) {
                     if (experimentalH3 && !directPsiphon) {
                         AppLogRepository.warning(LogSource.POW, "H3 diagnostic: D Psiphon timed out after H3 payload validation")
                     }
@@ -376,7 +379,7 @@ class PowConnectionCoordinator(
                 if (!proxyMode) {
                     openDeviceTun(establishTun)
                     val fd = tunFd ?: error("VPN interface missing")
-                    PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through UAC PoW")
+                    PowStatusStore.update(PowPhase.BRIDGING, 90, "Routing device traffic through TIP PoW")
                     if (!PowSocksConnectOnly.start(PowCoreConfig.TUN_SOCKS_PORT, socksPort)) {
                         error("Could not start whole-device routing")
                     }
@@ -402,15 +405,25 @@ class PowConnectionCoordinator(
                 if (!probeOnly) maybeStartSidecar()
                 if (!probeOnly) rememberConnectedMode()
                 val ready = when {
-                    proxyMode -> "UAC PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
-                    warpOnly -> "UAC PoW ready · Tunnel VPN through WARP"
-                    directPsiphon -> "UAC PoW ready · Tunnel VPN through Psiphon"
-                    else -> "UAC PoW ready · Tunnel VPN through Psiphon over WARP"
+                    proxyMode -> "TIP PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
+                    warpOnly -> "TIP PoW ready · Tunnel VPN through WARP"
+                    directPsiphon -> "TIP PoW ready · Tunnel VPN through Psiphon"
+                    else -> "TIP PoW ready · Tunnel VPN through Psiphon over WARP"
                 }
                 if (!probeOnly) {
                     PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outerName)
                 }
                 AppLogRepository.success(LogSource.POW, if (probeOnly) "TIP PoW probe ready" else ready)
+                if (!warpOnly && currentSettings.psiphonStrategy != "auto") {
+                    val port = socksPort
+                    val client = psiphonClientGeneration.get()
+                    qualityScope.launch {
+                        val result = PowPathProbe.verifyManualHttps(port)
+                        if (client == psiphonClientGeneration.get() && !stopRequested.get()) {
+                            AppLogRepository.info(LogSource.POW, "Psiphon HTTPS test: $result")
+                        }
+                    }
+                }
                 // Arm before markConnected: VPN-up callbacks race the service's second
                 // markConnected and must not treat TUN bring-up as path loss.
                 connectGraceUntilMs = SystemClock.elapsedRealtime() + CONNECT_GRACE_MS
@@ -419,7 +432,6 @@ class PowConnectionCoordinator(
             if (!probeOnly) {
                 startSessionWatch()
                 PowPageTurbo.kick(qualityScope, socksPort, keepWarm = true)
-                kickDnsWarm(force = true)
             }
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { stop() }
@@ -428,24 +440,37 @@ class PowConnectionCoordinator(
             PowStatusStore.update(
                 PowPhase.FAILED,
                 0,
-                error.message.orEmpty().ifBlank { "UAC PoW connect failed" },
+                error.message.orEmpty().ifBlank { "TIP PoW connect failed" },
             )
             withContext(NonCancellable) { stop() }
             throw error
         }
     }
 
+    suspend fun stop() {
+        PowPageTurbo.cancel()
+        signalStop()
+        sessionGeneration.incrementAndGet()
+        cancelNetworkRestore()
+        cancelQualityWork()
+        connectedSignal?.cancel()
+        unregisterNetworkCallback()
+        qualityScope.coroutineContext[Job]?.cancelAndJoin()
+        lifecycle.withLock { stopLocked() }
+    }
+
+
     /**
      * Auto-race probe: bring the full chain up SOCKS-only (proxy-mode
      * settings copy, [connect] with probeOnly so nothing marks Connected or
-     * starts session watchers), measure one real ping through the SOCKS
-     * port, then stop cleanly. Returns ping ms or null. PoW and TIP Direct
-     * share the Aether core — the race treats them as variants of one family.
+     * starts watchers), measure one real ping through the SOCKS port, then
+     * stop cleanly. Returns ping ms or null. PoW and TIP Direct probes are
+     * mutually exclusive with a live session (the service stops first).
      */
     suspend fun probe(
         settings: AdvancedSettingsData,
         lockCountry: String = "",
-    ): AutoProbeOutcome? {
+    ): com.tipstopnetwork.app.vpn.AutoProbeOutcome? {
         val lockPrecheck = lockCountry.trim().uppercase()
         if (lockPrecheck.isNotEmpty() &&
             !PowRegions.hasEgress(lockPrecheck, store.availableRegions())
@@ -462,14 +487,16 @@ class PowConnectionCoordinator(
                 proxySettings, tunBackend, { _, _ -> null },
                 probeOnly = true, lockCountry = lockCountry,
             )
-            val ping = LivePing.measure("127.0.0.1", socksPort(), LivePing.TIMEOUT_MS)
-                ?: return null
+            val ping = com.tipstopnetwork.app.vpn.LivePing.measure(
+                "127.0.0.1", socksPort(), com.tipstopnetwork.app.vpn.LivePing.TIMEOUT_MS,
+            ) ?: return null
             val lock = lockCountry.trim().uppercase()
             if (lock.isEmpty()) {
-                AutoProbeOutcome(ping)
+                com.tipstopnetwork.app.vpn.AutoProbeOutcome(ping)
             } else {
                 val verified = withContext(Dispatchers.IO) {
-                    ExitIpInfoRepository.get(appContext).lookupViaBlocking(socksPort())
+                    com.tipstopnetwork.app.vpn.ExitIpInfoRepository.get(appContext)
+                        .lookupViaBlocking(socksPort())
                 }
                 val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
                 if (country != lock) {
@@ -480,7 +507,7 @@ class PowConnectionCoordinator(
                     )
                     null
                 } else {
-                    AutoProbeOutcome(ping, country)
+                    com.tipstopnetwork.app.vpn.AutoProbeOutcome(ping, country)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -493,39 +520,10 @@ class PowConnectionCoordinator(
         }
     }
 
-    suspend fun stop() {
-        signalStop()
-        cancelNetworkRestore()
-        cancelQualityWork()
-        PowPageTurbo.cancel()
-        PowDnsWarm.cancel()
-        connectedSignal?.cancel()
-        unregisterNetworkCallback()
-        lifecycle.withLock { stopLocked() }
-    }
-
     /**
-     * Non-blocking stop signal. Safe from any thread and idempotent: marks the session as
-     * stopping and asks the native core to abort an in-flight prepare (key race / cert
-     * renewal) or outer tunnel right away, so loops and joins unwind instead of finishing
-     * their current step first.
-     */
-    fun signalStop() {
-        stopRequested.set(true)
-        cancelZeroTunnelTimeout()
-        psiphonTunnelCount.set(0)
-        ladderActive.set(false)
-        connectedSignal?.cancel()
-        retuneSignal?.cancel()
-        runCatching { AetherNative.abortPrepare() }
-        runCatching { AetherNative.stop() }
-    }
-
-    /**
-     * Last-resort teardown used when a normal stop did not finish within the service's hard
-     * timeout. Never suspends and never takes [lifecycle]; the slow parts run on a daemon
-     * thread with their own bounds. The regular [stop] may still complete later; every step
-     * here is idempotent with it.
+     * Last-resort release when stop() itself timed out (service watchdog):
+     * signal everything down and reap the native legs on a daemon thread
+     * without waiting on the lifecycle lock.
      */
     fun forceRelease() {
         signalStop()
@@ -535,7 +533,6 @@ class PowConnectionCoordinator(
         PowPageTurbo.cancel()
         PowDnsWarm.cancel()
         unregisterNetworkCallback()
-        ladderJob?.cancel()
         runCatching { sidecar.forceRelease() }
         ghostServing = false
         runCatching { ghostInner.forceRelease() }
@@ -554,17 +551,35 @@ class PowConnectionCoordinator(
             if (client != null && forcedSession == sessionGeneration.get()) {
                 runCatching {
                     kotlinx.coroutines.runBlocking {
-                        kotlinx.coroutines.withTimeoutOrNull(FORCE_NATIVE_EXIT_MS) { client.stop() }
+                        kotlinx.coroutines.withTimeoutOrNull(5_000L) { client.stop() }
                     }
                 }
             }
-        }, "uac-pow-force-release")
+        }, "tip-pow-force-release")
         reaper.isDaemon = true
         reaper.start()
         if (PowStatusStore.status.value.phase != PowPhase.FAILED) {
             PowStatusStore.reset()
         }
-        AppLogRepository.warning(LogSource.POW, "UAC PoW force-released after stop timeout")
+        AppLogRepository.warning(LogSource.POW, "TIP PoW force-released after stop timeout")
+    }
+
+    /**
+     * Non-blocking stop signal. Safe from any thread and idempotent: marks the session as
+     * stopping and asks the native core to abort an in-flight prepare (key race / cert
+     * renewal) or outer tunnel right away, so loops and joins unwind instead of finishing
+     * their current step first.
+     */
+    fun signalStop() {
+        stopRequested.set(true)
+        cancelZeroTunnelTimeout()
+        psiphonTunnelCount.set(0)
+        masquePath.reportUnavailable()
+        innerAttempt?.connected?.cancel()
+        connectedSignal?.cancel()
+        retuneSignal?.cancel()
+        runCatching { AetherNative.abortPrepare() }
+        runCatching { AetherNative.stop() }
     }
 
     fun notifyPathLost(reason: String) {
@@ -581,7 +596,7 @@ class PowConnectionCoordinator(
                 !restoreWaiting.get() &&
                 crashRecovers.incrementAndGet() > PowQualityPolicy.MAX_CRASH_RECOVERS
             ) {
-                AppLogRepository.warning(LogSource.POW, "UAC PoW path refresh limit reached")
+                AppLogRepository.warning(LogSource.POW, "TIP PoW path refresh limit reached")
                 return@withLock false
             }
             // Outer must accept SOCKS and actually forward traffic — isRunning alone can be a zombie.
@@ -736,7 +751,7 @@ class PowConnectionCoordinator(
         cancelQualityWork()
         publishReconnecting(reason)
         registerNetworkCallback()
-        AppLogRepository.warning(LogSource.POW, "UAC PoW waiting to reconnect: $reason")
+        AppLogRepository.warning(LogSource.POW, "TIP PoW waiting to reconnect: $reason")
         scheduleRestoreAttempt(reason, immediate = false)
     }
 
@@ -760,7 +775,7 @@ class PowConnectionCoordinator(
             } else {
                 AppLogRepository.warning(
                     LogSource.POW,
-                    "UAC PoW reconnect missed ($reason); waiting for the next attempt",
+                    "TIP PoW reconnect missed ($reason); waiting for the next attempt",
                 )
                 if (!stopRequested.get() && restoreWaiting.get()) {
                     scheduleRestoreAttempt(reason, immediate = false)
@@ -774,9 +789,7 @@ class PowConnectionCoordinator(
         restoreAttempts.set(0)
         crashRecovers.set(0)
         restoreJob = null
-        // The network callback stays registered for the session — push-based, costs nothing.
         publishConnected()
-        startSessionWatch()
     }
 
     private fun cancelNetworkRestore() {
@@ -808,13 +821,14 @@ class PowConnectionCoordinator(
             PowCoreConfig.outerLabel(lastOuterProtocol.ifBlank { store.rememberedOuterProtocol().orEmpty() })
         }
         val ready = when {
-            proxyMode -> "UAC PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
-            warpOnly -> "UAC PoW ready · Tunnel VPN through WARP"
-            directPsiphon -> "UAC PoW ready · Tunnel VPN through Psiphon"
-            else -> "UAC PoW ready · Tunnel VPN through Psiphon over WARP"
+            proxyMode -> "TIP PoW ready · Proxy SOCKS 127.0.0.1:$socksPort"
+            warpOnly -> "TIP PoW ready · Tunnel VPN through WARP"
+            directPsiphon -> "TIP PoW ready · Tunnel VPN through Psiphon"
+            else -> "TIP PoW ready · Tunnel VPN through Psiphon over WARP"
         }
         PowStatusStore.update(PowPhase.CONNECTED, 100, ready, outerLabel = outer)
         notificationSink?.invoke(true)
+        startSessionWatch()
     }
 
     private suspend fun retuneInnerOnly(reason: String): Boolean {
@@ -825,20 +839,19 @@ class PowConnectionCoordinator(
         dropGhost("inner rebuild")
         innerReady = false
         return try {
-            innerCallbacksArmed.set(false)
-            innerStarted = false
-            withContext(Dispatchers.IO) { runCatching { innerClient().stop() } }
+            discardPsiphonClient()
             if (stopRequested.get()) return false
             delay(400)
             armRegionPhase(retune = true); ladderIndex = rememberedLadderStart(); ladderAttempts = 0
-            ladderActive.set(false); ladderJob?.cancel()
             val keepExit = PowRegions.egressRegion(currentSettings.exitCountryCode) != null
-            val connected = CompletableDeferred<Unit>()
-            retuneSignal = connected
-            innerCallbacksArmed.set(true)
-            startPsiphonTunnel(keepExit = keepExit)
-            ladderJob = qualityScope.launch { watchLadder() }
-            withTimeout(PowQualityPolicy.INNER_RETUNE_TIMEOUT_MS) { connected.await() }
+            if (!connectPsiphonThroughLadder(keepExit, retune = true)) {
+                if (psiphonOnly) {
+                    AppLogRepository.warning(LogSource.POW, "Psiphon-only rebuild timed out")
+                    return false
+                }
+                AppLogRepository.warning(LogSource.POW, "Inner-only rebuild timeout — escalating to full handover")
+                return retuneLocked(reason, quality = false)
+            }
             if (stopRequested.get()) return false
             lastRetuneAt = SystemClock.elapsedRealtime()
             val sample = PowPathProbe.measureMsLite(socksPort)
@@ -851,14 +864,12 @@ class PowConnectionCoordinator(
                 "Inner-only path rebuilt" + if (sample > 0L) " ${sample}ms" else "",
             )
             true
-        } catch (_: TimeoutCancellationException) {
-            AppLogRepository.warning(LogSource.POW, "Inner-only rebuild timeout — escalating to full handover")
-            retuneLocked(reason, quality = false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Throwable) {
             AppLogRepository.warning(LogSource.POW, "Inner-only failed: ${e.message}")
             false
         } finally {
-            retuneSignal = null
             innerCallbacksArmed.set(true)
             PowSocksConnectOnly.setFailFast(false)
             setRetuning(false)
@@ -920,6 +931,15 @@ class PowConnectionCoordinator(
     fun onNativeEvent(json: String) {
         val event = runCatching { JSONObject(json) }.getOrNull() ?: return
         when (event.optString("type")) {
+            "status" -> when (event.optString("status")) {
+                "connected" -> if (!stopRequested.get()) masquePath.reportReady()
+                "starting", "connecting" -> masquePath.reportUnavailable()
+                "masque_peer_selected" -> masquePeerSelectedAtMs = SystemClock.elapsedRealtime()
+                "masque_peer_released" -> {
+                    masquePeerSelectedAtMs = null
+                    masquePath.reportUnavailable()
+                }
+            }
             "log" -> {
                 val message = event.optString("message")
                 if (message.isNotBlank()) {
@@ -1005,9 +1025,13 @@ class PowConnectionCoordinator(
                 retune = retune && !scansCarriedH3,
                 scanMode = attemptScan,
             )
-            if (AetherNative.isRunning()) {
-                stopOuterLeg()
-            }
+            val peerStartupMs = if (retune && forcedPeer == null && protocol == "masque" && plan.masqueTransport == "h2") {
+                MASQUE_H2_PEER_STARTUP_MS
+            } else 0L
+            val timeBudget = if (peerStartupMs > 0) {
+                "${budget / 1000}s scan, up to ${peerStartupMs / 1000}s for selected peer"
+            } else "${budget / 1000}s"
+            if ((AetherNative.isRunning() || outerThread?.isAlive == true) && !stopOuterLeg()) return null
             if (!silent) {
                 PowStatusStore.update(
                     PowPhase.OUTER,
@@ -1018,7 +1042,7 @@ class PowConnectionCoordinator(
             }
             AppLogRepository.info(
                 LogSource.POW,
-                "Outer attempt ${offset + 1}/${ordered.size}: $label (${budget / 1000}s, $attemptScan)" +
+                "Outer attempt ${offset + 1}/${ordered.size}: $label ($timeBudget, $attemptScan)" +
                     if (retune) " fresh" else "",
             )
             val baseConfig = if (chainPort == PowCoreConfig.CHAIN_SOCKS_PORT) {
@@ -1033,8 +1057,13 @@ class PowConnectionCoordinator(
             } else {
                 PowGhostHandover.shadowChainJson(appContext, protocol, currentSettings, chainPort, mci)
             }
-            val config = if (forcedPeer == null) baseConfig else JSONObject(baseConfig)
-                .put("forced_peer", forcedPeer).toString()
+            val h2Network = if (protocol == "masque" && plan.masqueTransport == "h2") {
+                runCatching { h2NetworkResolver.capture() }.getOrNull()?.takeIf { it.networkHandle >= 0 }
+            } else null
+            val config = if (forcedPeer == null && h2Network == null) baseConfig else JSONObject(baseConfig).apply {
+                forcedPeer?.let { put("forced_peer", it) }
+                h2Network?.let { put("pow_h2_network", it.exactStorageKey()) }
+            }.toString()
             val prepared = try {
                 Result.success(AetherNative.prepareCancellable(config))
             } catch (cancelled: CancellationException) {
@@ -1048,7 +1077,7 @@ class PowConnectionCoordinator(
                     LogSource.POW,
                     "$label could not be prepared: ${AetherNative.lastError()}",
                 )
-                stopOuterLeg()
+                if (!stopOuterLeg()) return null
                 continue
             }
             val generation = sessionGeneration.get()
@@ -1062,17 +1091,25 @@ class PowConnectionCoordinator(
                             "$label ended: ${AetherNative.lastError().ifBlank { "exit $result" }}",
                         )
                         qualityScope.launch {
-                            onOuterLegDied(label)
+                            if (generation == sessionGeneration.get()) onOuterLegDied(label)
                         }
                     }
                 } catch (error: Throwable) {
                     AppLogRepository.warning(LogSource.POW, "$label threw: ${error.message}")
+                } finally {
+                    if (outerThread === Thread.currentThread()) masquePath.reportUnavailable()
                 }
             }, "uac-pow-outer-$protocol")
             thread.isDaemon = true
             outerThread = thread
+            masquePath.reportUnavailable()
+            masquePeerSelectedAtMs = null
+            val scanStartedAtMs = SystemClock.elapsedRealtime()
             thread.start()
-            if (awaitOuterProxy(budget, chainPort)) {
+            if (awaitOuterProxy(scanStartedAtMs, budget, chainPort, peerStartupMs)) {
+                if (h2Network != null) {
+                    DirectH2Profiles.rememberPow(appContext, h2Network, config, AetherNative.lastLog())
+                }
                 store.saveOuterProtocol(protocol)
                 lastOuterProtocol = protocol
                 wonTransport = if (protocol == "masque") plan.masqueTransport else ""
@@ -1082,8 +1119,9 @@ class PowConnectionCoordinator(
                 return label
             }
             if (stopRequested.get()) return null
-            AppLogRepository.warning(LogSource.POW, "$label did not come up in ${budget / 1000}s")
-            stopOuterLeg()
+            val waitedMs = SystemClock.elapsedRealtime() - scanStartedAtMs
+            AppLogRepository.warning(LogSource.POW, "$label did not come up after ${waitedMs}ms ($timeBudget)")
+            if (!stopOuterLeg()) return null
             if (protocol == "masque") {
                 AppLogRepository.warning(
                     LogSource.POW,
@@ -1126,23 +1164,28 @@ class PowConnectionCoordinator(
             "${PowCoreConfig.outerLabel(PowCoreConfig.candidates(currentSettings).first())} could not carry Psiphon"
         }
 
-    private suspend fun awaitOuterProxy(budgetMs: Long, chainPort: Int = PowCoreConfig.CHAIN_SOCKS_PORT): Boolean {
-        val startedAt = SystemClock.elapsedRealtime()
-        val deadline = startedAt + budgetMs
-        while (SystemClock.elapsedRealtime() < deadline) {
+    private suspend fun awaitOuterProxy(
+        startedAtMs: Long,
+        budgetMs: Long,
+        chainPort: Int,
+        peerStartupMs: Long,
+    ): Boolean {
+        val scanDeadlineMs = startedAtMs + budgetMs
+        while (true) {
             coroutineContext.ensureActive()
             if (stopRequested.get()) return false
-            val elapsed = SystemClock.elapsedRealtime() - startedAt
-            if (elapsed > OUTER_START_GRACE_MS && !AetherNative.isRunning()) return false
-            if (AetherNative.isReady() && outerProxyAccepts(chainPort)) return true
-            delay(300)
+            val nowMs = SystemClock.elapsedRealtime()
+            val remainingMs = powOuterStartupRemainingMs(nowMs, scanDeadlineMs, masquePeerSelectedAtMs, peerStartupMs)
+            if (remainingMs == 0L) return false
+            if (nowMs - startedAtMs > OUTER_START_GRACE_MS && !AetherNative.isRunning()) return false
+            if (AetherNative.isReady() && outerProxyAccepts(chainPort, minOf(1_000L, remainingMs).toInt())) return true
+            delay(minOf(300L, remainingMs))
         }
-        return false
     }
 
-    private fun outerProxyAccepts(port: Int = PowCoreConfig.CHAIN_SOCKS_PORT): Boolean = runCatching {
+    private fun outerProxyAccepts(port: Int = PowCoreConfig.CHAIN_SOCKS_PORT, timeoutMs: Int = 1_000): Boolean = runCatching {
         Socket().use { probe ->
-            probe.connect(InetSocketAddress("127.0.0.1", port), 1_000)
+            probe.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
         }
     }.isSuccess
 
@@ -1152,25 +1195,27 @@ class PowConnectionCoordinator(
         return sample > 0L
     }
 
-    private suspend fun stopOuterLeg() {
+    private suspend fun stopOuterLeg(waitForExit: Boolean = false): Boolean {
         outerCommitted = false
+        masquePath.reportUnavailable()
         AetherNative.abortPrepare()
         AetherNative.stop()
         val thread = outerThread
         val deadline = SystemClock.elapsedRealtime() + OUTER_STOP_GRACE_MS
-        while (
-            (AetherNative.isRunning() || thread?.isAlive == true) &&
-            SystemClock.elapsedRealtime() < deadline
-        ) {
+        var reportedBusy = false
+        while (AetherNative.isRunning() || thread?.isAlive == true) {
+            if (!reportedBusy && SystemClock.elapsedRealtime() >= deadline) {
+                AppLogRepository.warning(LogSource.POW, "PoW native worker still stopping; keeping the route paused")
+                if (!waitForExit) return false
+                reportedBusy = true
+            }
             // The outer thread may not have entered the native core yet when the first
             // stop was sent (aether_stop ignores a core that is not RUNNING), so repeat it.
             AetherNative.stop()
-            delay(200)
+            delay(if (reportedBusy) 1_000L else 200L)
         }
-        if (thread?.isAlive == true) {
-            AppLogRepository.warning(LogSource.POW, "Outer leg thread still alive after stop grace; detaching it")
-        }
-        outerThread = null
+        if (outerThread === thread) outerThread = null
+        return true
     }
 
     private fun openDeviceTun(
@@ -1204,7 +1249,7 @@ class PowConnectionCoordinator(
 
     /** Bounded startup-only comparison of existing H2 peers and Psiphon strategies. */
     private suspend fun selectStartupDownloadPath() {
-        if (!currentSettings.startupSpeedTest) return
+        if (!currentSettings.startupSpeedTest || currentSettings.psiphonStrategy != "auto") return
         if (directPsiphon || lastOuterProtocol != "masque" || wonTransport != "h2") return
         val peer = runCatching {
             PowPathMemory.parseTomlPeer(PowCoreConfig.lastconnPath(appContext).readText())
@@ -1213,7 +1258,7 @@ class PowConnectionCoordinator(
         // Keep the actual connected country's scope identical for every trial.
         val country = JSONObject(lastPsiphonConfig).optString("EgressRegion").ifBlank { null }
         val memory = appContext.getSharedPreferences("pow_startup_download_v1", Context.MODE_PRIVATE)
-        val key = "${PowNetworkScoreboard.networkKey(appContext)}|${currentSettings.exitCountryCode}|${currentSettings.masqueIpVersion}|${currentSettings.h2Fingerprint}"
+        val key = "${PowNetworkScoreboard.networkKey(appContext)}|${currentSettings.exitCountryCode}|${currentSettings.masqueIpVersion}|${currentSettings.h2Fingerprint}|${currentSettings.masqueH2Sni}"
         val remembered = runCatching {
             val entry = JSONObject(memory.getString(key, "")!!)
             if (System.currentTimeMillis() - entry.getLong("at") !in 0..PowStartupSpeedPicker.MEMORY_TTL_MS) null
@@ -1235,6 +1280,7 @@ class PowConnectionCoordinator(
                 strategy = strategy,
                 optimizedMode = currentSettings.optimizedMode,
                 direct = false,
+                warpChain = true,
             )
         }
         AppLogRepository.info(LogSource.POW, "Startup download pick: ${candidates.size + 1} existing path recipes; no new scan")
@@ -1272,20 +1318,12 @@ class PowConnectionCoordinator(
             if (stopRequested.get()) throw CancellationException("Session stopped")
             val index = activeLadder().indexOfFirst { it.name == route.strategy }
             if (index < 0) return@withTimeoutOrNull false
-            ladderActive.set(false)
-            ladderJob?.cancel()
             innerReady = false
-            innerCallbacksArmed.set(false)
             psiphonGeneration.set(-1)
             cancelZeroTunnelTimeout()
-            val old = psiphon
-            psiphon = null
-            withContext(Dispatchers.IO + NonCancellable) {
-                try { old?.stop() } finally { old?.close() }
-            }
+            discardPsiphonClient()
             // The old Android service destroys its process on unbind.
             delay(1_200)
-            innerStarted = false
             psiphonTunnelCount.set(0)
             val livePeer = runCatching {
                 PowPathMemory.parseTomlPeer(PowCoreConfig.lastconnPath(appContext).readText())
@@ -1307,14 +1345,19 @@ class PowConnectionCoordinator(
             lastPsiphonConfig = config
             psiphonGeneration.set(sessionGeneration.get())
             innerCallbacksArmed.set(true)
-            innerStarted = true
-            innerClient().start(config)
+            if (!innerClient().start(config) { !stopRequested.get() && AetherNative.isReady() }) {
+                discardPsiphonClient()
+                return@withTimeoutOrNull false
+            }
             signal.await()
             psiphonTunnelCount.get() > 0 && AetherNative.isReady()
         } ?: false
     }
 
-    private suspend fun startPsiphonTunnel(keepExit: Boolean = false, socks: Int = socksPort) {
+    private suspend fun startPsiphonTunnel(
+        keepExit: Boolean = false,
+        mayStart: () -> Boolean = { !stopRequested.get() },
+    ): Boolean {
         val generation = sessionGeneration.get()
         val ladder = activeLadder()
         val strategy = ladder.getOrElse(ladderIndex) { ladder.first() }
@@ -1325,23 +1368,23 @@ class PowConnectionCoordinator(
             else -> null
         }
         val configJson = PowPsiphonProtocols.buildConfig(
-            socksPort = socks,
+            socksPort = socksPort,
             dataDirectory = innerDataDirectory(),
             preferredRegion = preferred,
             strategy = strategy,
             optimizedMode = currentSettings.optimizedMode,
             direct = directPsiphon,
             regionBias = bias,
+            warpChain = !directPsiphon,
         )
         psiphonGeneration.set(generation)
         lastPsiphonConfig = configJson
-        innerStarted = true
+        if (!innerClient().start(configJson, mayStart)) return false
         AppLogRepository.info(LogSource.POW, "Starting Psiphon inner hop in :uacpow")
         AppLogRepository.info(
             LogSource.POW,
             "Psiphon tunnels: " + if (sidecarWanted()) "2 (each service pinned to one tunnel)" else "1",
         )
-        innerClient().start(configJson)
         val protocolList = runCatching {
             JSONObject(configJson).optJSONArray("LimitTunnelProtocols")?.toString()
         }.getOrNull().orEmpty()
@@ -1357,6 +1400,7 @@ class PowConnectionCoordinator(
                     ) +
                 (if (protocolList.isNotBlank()) " protocols=$protocolList" else ""),
         )
+        return true
     }
 
     private fun innerDataDirectory(): String {
@@ -1364,64 +1408,113 @@ class PowConnectionCoordinator(
         return dir.absolutePath
     }
 
-    private suspend fun watchLadder() {
-        while (!stopRequested.get() && !innerReady) {
-            ladderActive.set(true)
-            val strategy = activeLadder().getOrElse(ladderIndex) { return }
-            val nearby = regionPhase && regionPhaseBias
-            val seconds = if (nearby) {
-                strategy.timeoutSeconds
-            } else if (regionPhase && PowRegions.egressRegion(currentSettings.exitCountryCode) != null) {
-                PowPsiphonProtocols.REGION_PHASE_TIMEOUT_SECONDS
-            } else if (directPsiphon && strategy.preferredProtocols.all { it.startsWith("FRONTED-") }) {
-                90
-            } else {
-                strategy.timeoutSeconds
-            }
-            delay((seconds.toLong() + if (nearby) 3L else 8L) * 1_000L)
-            if (stopRequested.get() || innerReady || !ladderActive.get()) return
-            escalateLadder()
-        }
+    private class InnerAttempt(val path: PowMasquePath.Lease?) {
+        val connected = CompletableDeferred<Boolean>()
     }
 
-    private suspend fun escalateLadder() {
-        if (stopRequested.get() || innerReady) return
-        if (!ladderActive.compareAndSet(true, false)) return
+    private suspend fun connectPsiphonThroughLadder(keepExit: Boolean = false, retune: Boolean = false): Boolean {
+        val usesMasque = !directPsiphon && lastOuterProtocol == "masque"
+        if (retune && !usesMasque) return runPsiphonLadder(usesMasque, keepExit, retune)
+        val retuneMs = PowQualityPolicy.INNER_RETUNE_TIMEOUT_MS
+        val totalMs = if (retune) retuneMs * 2 + MASQUE_PATH_RECOVERY_MS else INNER_CONNECT_TIMEOUT_MS
+        return withTimeoutOrNull(totalMs) { runPsiphonLadder(usesMasque, keepExit, retune) } ?: false
+    }
+
+    private suspend fun runPsiphonLadder(usesMasque: Boolean, keepExit: Boolean, retune: Boolean): Boolean {
+        while (!stopRequested.get()) {
+            val path = if (usesMasque) {
+                masquePath.awaitRecovery(
+                    scanMs = MASQUE_PATH_RECOVERY_MS,
+                    peerStartupMs = if (wonTransport == "h2") MASQUE_H2_PEER_STARTUP_MS else 0L,
+                    nowMs = SystemClock::elapsedRealtime,
+                    peerSelectedAtMs = { masquePeerSelectedAtMs },
+                    verify = { AetherNative.isReady() && outerProxyAccepts(timeoutMs = 250) },
+                ) ?: run {
+                    AppLogRepository.warning(LogSource.POW, "MASQUE did not validate within the recovery window; Psiphon remains stopped")
+                    if (!retune) error("WARP MASQUE path did not recover in time")
+                    return false
+                }
+            } else null
+            val attemptStarted = SystemClock.elapsedRealtime()
+            val attempt = InnerAttempt(path)
+            val timeoutMs = if (retune) PowQualityPolicy.INNER_RETUNE_TIMEOUT_MS else psiphonStrategyTimeoutMs()
+            innerAttempt = attempt
+            innerCallbacksArmed.set(true)
+            val connect: suspend () -> Boolean = {
+                startPsiphonTunnel(keepExit) { canUseInnerPath(path) } &&
+                    (withTimeoutOrNull(timeoutMs) { attempt.connected.await() } ?: false)
+            }
+            var accepted = false
+            val result = try {
+                val connected = if (path == null) connect() else masquePath.runWhileCurrent(path, connect)
+                coroutineContext.ensureActive()
+                if (connected == true && canUseInnerPath(path)) {
+                    if (currentSettings.psiphonStrategy != "auto") {
+                        AppLogRepository.info(LogSource.POW, "Manual method ${currentSettings.psiphonStrategy} established in ${SystemClock.elapsedRealtime() - attemptStarted}ms")
+                    }
+                    publishPsiphonConnected()
+                    accepted = true
+                    return true
+                }
+                connected
+            } finally {
+                if (!accepted) discardPsiphonClient()
+                if (innerAttempt === attempt) innerAttempt = null
+            }
+            if (stopRequested.get()) return false
+            if (path != null && (result == null || !canUseInnerPath(path))) {
+                AppLogRepository.info(LogSource.POW, "MASQUE path interrupted; Psiphon will retry the same strategy after validation")
+            } else {
+                if (retune) return false
+                advancePsiphonLadder()
+            }
+            // The previous Psiphon Android service tears down its process on unbind.
+            delay(1_200)
+        }
+        return false
+    }
+
+    private fun canUseInnerPath(path: PowMasquePath.Lease?): Boolean =
+        !stopRequested.get() && (path == null || masquePath.isCurrent(path) && AetherNative.isReady())
+
+    private fun psiphonStrategyTimeoutMs(): Long {
+        val strategy = activeLadder()[ladderIndex]
+        val nearby = regionPhase && regionPhaseBias
+        val seconds = when {
+            nearby -> strategy.timeoutSeconds
+            regionPhase && PowRegions.egressRegion(currentSettings.exitCountryCode) != null ->
+                PowPsiphonProtocols.REGION_PHASE_TIMEOUT_SECONDS
+            directPsiphon && strategy.preferredProtocols.all { it.startsWith("FRONTED-") } -> 90
+            else -> strategy.timeoutSeconds
+        }
+        return (seconds.toLong() + if (nearby) 3L else 8L) * 1_000L
+    }
+
+    private fun advancePsiphonLadder() {
         val ladder = activeLadder()
         if (regionPhase) {
             regionPhase = false
             val nearby = regionPhaseBias
             regionPhaseBias = false
             if (lockStrictCountry.isNotEmpty()) {
-                // Under the Auto country lock «trying all countries»
+                // Under the Auto country lock "trying all countries"
                 // would only produce a wrong-country exit the lock
                 // rejects; fail now and let the race move on.
-                AppLogRepository.warning(
-                    LogSource.POW,
-                    "Psiphon could not exit in locked country " +
-                        "$lockStrictCountry; not trying other countries",
-                )
-                val error = IllegalStateException(
-                    "Psiphon could not exit in $lockStrictCountry",
-                )
-                connectedSignal?.completeExceptionally(error)
-                retuneSignal?.completeExceptionally(error)
-                return
+                error("Psiphon could not exit in $lockStrictCountry")
             }
             AppLogRepository.info(
                 LogSource.POW,
                 (if (nearby) "Nearby country " else "Preferred country ") +
                     "${PowRegions.name(regionPhaseTried)} did not connect — trying all countries",
             )
-            restartPsiphonController()
             return
         }
         ladderAttempts += 1
         if (ladderAttempts >= ladder.size) {
-            val error = IllegalStateException("Could not connect on this carrier. Try Wi-Fi or another SIM.")
-            connectedSignal?.completeExceptionally(error)
-            retuneSignal?.completeExceptionally(error)
-            return
+            if (currentSettings.psiphonStrategy != "auto") {
+                error("Psiphon method ${currentSettings.psiphonStrategy}: no tunnel established within its attempt budget")
+            }
+            error("Could not connect on this carrier. Try Wi-Fi or another SIM.")
         }
         ladderIndex = (ladderIndex + 1) % ladder.size
         val next = ladder[ladderIndex]
@@ -1429,39 +1522,35 @@ class PowConnectionCoordinator(
         if (!retuning.get()) {
             PowStatusStore.update(PowPhase.INNER, 60, "Trying ${next.label}")
         }
-        restartPsiphonController()
     }
 
-    private suspend fun restartPsiphonController() {
-        // onConnected may race a ladder escalate: never tear down a tunnel that
-        // already published ready / is serving traffic.
-        if (innerReady || stopRequested.get()) {
-            AppLogRepository.debug(LogSource.POW, "Psiphon restart skipped (ready=$innerReady)")
-            return
+    private suspend fun discardPsiphonClient() {
+        innerCallbacksArmed.set(false)
+        psiphonClientGeneration.incrementAndGet()
+        val old = psiphon
+        psiphon = null
+        psiphonTunnelCount.set(0)
+        withContext(Dispatchers.IO + NonCancellable) {
+            try { runCatching { old?.stop() } } finally { old?.close() }
         }
-        innerStarted = false
-        withContext(Dispatchers.IO) {
-            runCatching { innerClient().stop() }
-        }
-        delay(1_200)
-        if (stopRequested.get()) return
-        startPsiphonTunnel(
-            keepExit = retuning.get() && PowRegions.egressRegion(currentSettings.exitCountryCode) != null,
-        )
     }
 
     /** Name warm-up for TUN mode only: proxy clients do their own lookups. */
-    private fun kickDnsWarm(force: Boolean) {
-        if (proxyMode || stopRequested.get()) return
+    private fun kickDnsWarm(traffic: TrafficSnapshot) {
+        if (proxyMode || networkVerificationMutex.isLocked) return
+        val session = sessionGeneration.get()
         PowDnsWarm.kick(
             qualityScope,
             appContext,
-            if (warpOnly) PowCoreConfig.CHAIN_SOCKS_PORT else socksPort,
+            qualityProbePort(),
             optimized = currentSettings.optimizedMode,
             exitLabel = if (warpOnly) "WARP" else "Psiphon",
-            powerSave = isPowerSave(),
-            force = force,
-        )
+        ) {
+            session == sessionGeneration.get() &&
+                !networkVerificationMutex.isLocked &&
+                !probeMutex.isLocked &&
+                allowsOptionalQualityWork(traffic, trafficSnapshot())
+        }
     }
 
     private fun winnerIndex(): Int {
@@ -1479,7 +1568,8 @@ class PowConnectionCoordinator(
     }
 
     private fun recordLadderWinner() {
-        if (startupSelecting || warpOnly) return
+        if (startupSelecting || warpOnly || currentSettings.psiphonStrategy != "auto") return
+        if (activeLadder().size == 1) return
         val winner = winnerIndex()
         val shape = PowPsiphonProtocols.signature(directPsiphon)
         val rtt = baselineRttMs
@@ -1487,14 +1577,19 @@ class PowConnectionCoordinator(
         else store.saveStrategyWinner(winner, shape)
     }
 
-    private fun activeLadder(): List<PowPsiphonStrategy> = PowPsiphonProtocols.ladder(directPsiphon)
+    private fun usesMasqueH2(): Boolean = !directPsiphon && lastOuterProtocol == "masque" && wonTransport == "h2"
+
+    private fun activeLadder(): List<PowPsiphonStrategy> =
+        PowPsiphonProtocols.selectedLadder(directPsiphon, currentSettings.psiphonStrategy, masqueH2 = usesMasqueH2())
 
     // RTTs are kept per leg: "c" behind WARP, "d" direct.
     private fun rttKey(strategy: String): String = (if (directPsiphon) "d" else "c") + strategy
 
     /** Remembered winner for this network, or the lower-RTT strategy when both were measured. */
     private fun rememberedLadderStart(): Int {
+        if (currentSettings.psiphonStrategy != "auto") return 0
         val ladder = activeLadder()
+        if (ladder.size == 1) return 0
         val remembered = store.rememberedStrategyIndex(PowPsiphonProtocols.signature(directPsiphon), ladder.size)
         val saved = store.strategyRtts(ladder.map { rttKey(it.name) })
         val rtts = ladder.mapNotNull { strategy -> saved[rttKey(strategy.name)]?.let { strategy.name to it } }.toMap()
@@ -1502,7 +1597,7 @@ class PowConnectionCoordinator(
     }
 
     private fun recordStrategyRtt(rttMs: Long) {
-        if (rttMs <= 0L || warpOnly || !innerReady) return
+        if (currentSettings.psiphonStrategy != "auto" || rttMs <= 0L || warpOnly || !innerReady) return
         val strategy = activeLadder().getOrNull(winnerIndex()) ?: return
         store.saveStrategyRtt(rttKey(strategy.name), rttMs)
     }
@@ -1522,7 +1617,7 @@ class PowConnectionCoordinator(
             regionPhaseTried = currentSettings.exitCountryCode
             return
         }
-        val bias = if (directPsiphon) {
+        val bias = if (directPsiphon || (usesMasqueH2() && currentSettings.psiphonStrategy == "auto")) {
             null
         } else {
             PowRegions.autoBiasRegion(
@@ -1541,7 +1636,7 @@ class PowConnectionCoordinator(
         val start = ladder.getOrNull(ladderIndex)?.name ?: "?"
         AppLogRepository.info(
             LogSource.POW,
-            "Psiphon strategy order (" + (if (directPsiphon) "direct" else "behind WARP") + "): " +
+            "Psiphon selection=${currentSettings.psiphonStrategy}; strategy order (" + (if (directPsiphon) "direct" else "behind WARP") + "): " +
                 ladder.joinToString(" -> ") { "${it.name} ${it.label} ${it.timeoutSeconds}s" } +
                 "; starting at $start",
         )
@@ -1575,35 +1670,26 @@ class PowConnectionCoordinator(
         cancelZeroTunnelTimeout()
         psiphonTunnelCount.set(0)
         cancelQualityWork()
-        PowPageTurbo.cancel()
-        PowDnsWarm.cancel()
         PowLiveExit.reset()
         runCatching { PowDnsWarm.persist(appContext) }
         unregisterNetworkCallback()
         ghostInFlight.set(false)
-        ladderActive.set(false)
-        ladderJob?.cancel()
-        ladderJob = null
+        innerAttempt?.connected?.cancel()
+        innerAttempt = null
         connectedSignal?.cancel()
         connectedSignal = null
         innerReady = false
         setRetuning(false)
-        innerCallbacksArmed.set(true)
+        innerCallbacksArmed.set(false)
         PowSocksConnectOnly.setFailFast(false)
         withContext(Dispatchers.IO + NonCancellable) {
             runCatching { sidecar.stop() }
             ghostServing = false
             runCatching { ghostInner.release("session stopped") }
-            val client = psiphon
-            if (innerStarted || client != null) {
-                runCatching { client?.stop() }
-            }
-            innerStarted = false
-            client?.close()
-            psiphon = null
+            discardPsiphonClient()
             PowTun2Socks.stop()
             PowSocksConnectOnly.stop()
-            stopOuterLeg()
+            stopOuterLeg(waitForExit = true)
             AetherNative.detach()
         }
         if (ownsTun) {
@@ -1634,7 +1720,8 @@ class PowConnectionCoordinator(
     }
 
     private fun innerClient(): PowPsiphonClient {
-        return psiphon ?: PowPsiphonClient(service, callbacks).also { psiphon = it }
+        return psiphon ?: PowPsiphonClient(service, PsiphonCallbacks(psiphonClientGeneration.incrementAndGet()))
+            .also { psiphon = it }
     }
 
     private fun scheduleZeroTunnelTimeout(reason: String) {
@@ -1657,9 +1744,34 @@ class PowConnectionCoordinator(
         zeroTunnelJob = null
     }
 
-    private inner class PsiphonCallbacks : PowPsiphonClient.Callbacks {
+    private fun publishPsiphonConnected() {
+        cancelZeroTunnelTimeout()
+        psiphonTunnelCount.set(1)
+        if (regionPhase) {
+            regionPhase = false
+            AppLogRepository.info(
+                LogSource.POW,
+                (if (regionPhaseBias) "Connected in nearby country " else "Connected in preferred country ") +
+                    PowRegions.name(regionPhaseTried),
+            )
+        }
+        innerReady = true
+        connectedSignal?.complete(Unit)
+        retuneSignal?.complete(Unit)
+        if (ghostServing) qualityScope.launch { finishGhost() }
+        AppLogRepository.success(
+            LogSource.POW,
+            if (directPsiphon) "Psiphon connected" else "Psiphon connected through WARP",
+        )
+        maybeStartSidecar()
+    }
+
+    private inner class PsiphonCallbacks(private val clientGeneration: Int) : PowPsiphonClient.Callbacks {
+        private fun current(): Boolean = clientGeneration == psiphonClientGeneration.get() &&
+            psiphonGeneration.get() == sessionGeneration.get()
+
         override fun onConnecting() {
-            if (psiphonGeneration.get() != sessionGeneration.get()) return
+            if (!current()) return
             if (!innerCallbacksArmed.get()) return
             AppLogRepository.info(LogSource.POW, "Psiphon connecting")
             if (!startupSelecting && innerReady && !retuning.get() && !stopRequested.get() && !restoreWaiting.get()) {
@@ -1668,40 +1780,23 @@ class PowConnectionCoordinator(
         }
 
         override fun onConnected() {
-            if (psiphonGeneration.get() != sessionGeneration.get()) return
-            if (!innerCallbacksArmed.get()) return
-            cancelZeroTunnelTimeout()
-            psiphonTunnelCount.set(1)
-            ladderActive.set(false)
-            ladderJob?.cancel()
-            if (regionPhase) {
-                regionPhase = false
-                AppLogRepository.info(
-                    LogSource.POW,
-                    (if (regionPhaseBias) "Connected in nearby country " else "Connected in preferred country ") +
-                        PowRegions.name(regionPhaseTried),
-                )
-            }
-            innerReady = true
-            connectedSignal?.complete(Unit)
-            retuneSignal?.complete(Unit)
-            if (ghostServing) qualityScope.launch { finishGhost() }
-            AppLogRepository.success(
-                LogSource.POW,
-                if (directPsiphon) "Psiphon connected" else "Psiphon connected through WARP",
-            )
-            maybeStartSidecar()
+            if (!current() || !innerCallbacksArmed.get() || stopRequested.get()) return
+            val attempt = innerAttempt
+            if (attempt == null) publishPsiphonConnected()
+            else if (canUseInnerPath(attempt.path)) attempt.connected.complete(true)
         }
 
         override fun onExiting() {
+            if (!current()) return
+            val attempt = innerAttempt
+            if (attempt != null && innerCallbacksArmed.get() && !stopRequested.get()) {
+                attempt.connected.complete(false)
+                return
+            }
             if (startupSelecting) return
-            if (psiphonGeneration.get() != sessionGeneration.get()) return
             cancelZeroTunnelTimeout()
             psiphonTunnelCount.set(0)
             if (stopRequested.get() || retuning.get() || !innerCallbacksArmed.get()) return
-            if (!innerReady && ladderActive.get()) {
-                AppLogRepository.warning(LogSource.POW, "Psiphon exited before connect; trying the next strategy")
-            }
             if (innerReady) {
                 AppLogRepository.warning(LogSource.POW, "Psiphon tunnel stopped; waiting to reconnect")
                 notifyPathLost("psiphon exited")
@@ -1709,7 +1804,7 @@ class PowConnectionCoordinator(
         }
 
         override fun onListeningSocksProxyPort(port: Int) {
-            if (psiphonGeneration.get() != sessionGeneration.get()) return
+            if (!current()) return
             socksPort = port
             // While the ghost carries traffic, tunnel 1 must not take the relay back before it connects.
             if (!ghostServing) PowSocksConnectOnly.setUpstreamPort(port)
@@ -1717,6 +1812,7 @@ class PowConnectionCoordinator(
         }
 
         override fun onDiagnosticMessage(message: String) {
+            if (!current()) return
             val text = message.ifBlank { return }
             if (text.startsWith("Tunnels:")) {
                 runCatching {
@@ -1745,6 +1841,7 @@ class PowConnectionCoordinator(
         }
 
         override fun onBytesTransferred(sent: Long, received: Long) {
+            if (!current()) return
             if (sent > 0) {
                 txBytes.addAndGet(sent)
                 txPackets.incrementAndGet()
@@ -1760,6 +1857,7 @@ class PowConnectionCoordinator(
         }
 
         override fun onConnectedServerRegion(region: String) {
+            if (!current() || !innerCallbacksArmed.get() || !canUseInnerPath(innerAttempt?.path)) return
             PowStatusStore.update(
                 PowStatusStore.status.value.phase,
                 PowStatusStore.status.value.progressPercent,
@@ -1792,8 +1890,12 @@ class PowConnectionCoordinator(
         }
 
         override fun onStartFailed(message: String) {
-            if (psiphonGeneration.get() != sessionGeneration.get()) return
-            if (!innerCallbacksArmed.get()) return
+            if (!current() || !innerCallbacksArmed.get() || stopRequested.get()) return
+            val attempt = innerAttempt
+            if (attempt != null) {
+                if (canUseInnerPath(attempt.path)) attempt.connected.completeExceptionally(IllegalStateException(message))
+                return
+            }
             connectedSignal?.completeExceptionally(IllegalStateException(message))
             retuneSignal?.completeExceptionally(IllegalStateException(message))
         }
@@ -1884,23 +1986,18 @@ class PowConnectionCoordinator(
     }
 
     private fun cancelQualityWork() {
+        PowDnsWarm.cancel()
         passiveJob?.cancel()
         passiveJob = null
         qualityJob?.cancel()
         qualityJob = null
         watchdogJob?.cancel()
         watchdogJob = null
+        innerAttempt?.connected?.cancel()
         retuneSignal?.cancel()
         retuneSignal = null
     }
-    /**
-     * Battery-friendly quality watch for optimized mode.
-     *
-     * The RTT signal comes from the SOCKS relay itself, which already sits in the data
-     * path of every user connection — timing connect to first byte costs zero extra
-     * radio energy. An active probe is fired only when the relay has been quiet for a
-     * while, and it is the cheap single-target header-only variant.
-     */
+    /** Optimized mode prefers first-payload timing from independent windows of user traffic. */
     private fun startPassiveWatch() {
         passiveJob?.cancel()
         passiveJob = qualityScope.launch {
@@ -1914,69 +2011,83 @@ class PowConnectionCoordinator(
         }
     }
 
-    private suspend fun watchPassiveQuality() {
-        delay(PowQualityPolicy.SETTLE_MS)
-        if (stopRequested.get() || !innerReady) return
-        var badStreak = 0
-        var busyLogged = false
-        var busySkips = 0
-        var lastBytes = tunByteTotal()
-        var lastBytesAt = SystemClock.elapsedRealtime()
-        while (!stopRequested.get()) {
-            val screenOn = isScreenOn()
-            val idle = PowSocksConnectOnly.msSinceLastActivity() > PowQualityPolicy.IDLE_PROBE_AFTER_MS
-            delay(
-                if (screenOn) PowQualityPolicy.PASSIVE_INTERVAL_MS
-                else PowQualityPolicy.PASSIVE_INTERVAL_IDLE_MS,
-            )
-            val intervalBytes = tunByteTotal()
-            val intervalAt = SystemClock.elapsedRealtime()
-            val intervalRate = PowQualityPolicy.bytesPerSecond(intervalBytes - lastBytes, intervalAt - lastBytesAt)
-            lastBytes = intervalBytes
-            lastBytesAt = intervalAt
-            if (stopRequested.get() || retuning.get() || !innerReady) continue
-            // Screen off: liveness only. No probes, the radio stays asleep.
-            if (!screenOn) continue
+    private data class TrafficSnapshot(val bytes: Long, val atMs: Long) {
+        fun rateSince(before: TrafficSnapshot): Long =
+            PowQualityPolicy.bytesPerSecond(bytes - before.bytes, atMs - before.atMs)
+    }
 
-            // Busy gate: the interval average plus a short look at right now.
-            delay(PowQualityPolicy.BUSY_SPOT_WINDOW_MS)
-            val spotBytes = tunByteTotal()
-            val spotAt = SystemClock.elapsedRealtime()
-            val spotRate = PowQualityPolicy.bytesPerSecond(spotBytes - lastBytes, spotAt - lastBytesAt)
-            lastBytes = spotBytes
-            lastBytesAt = spotAt
-            if (stopRequested.get() || retuning.get() || !innerReady) continue
-            val rate = maxOf(intervalRate, spotRate)
-            val streams = PowSocksConnectOnly.activeStreamCount()
-            if (PowQualityPolicy.isBusy(rate, streams)) {
+    private fun hasRelayTelemetry(): Boolean =
+        if (proxyMode) warpOnly && socksPort != PowCoreConfig.CHAIN_SOCKS_PORT else !warpOnly
+
+    private fun trafficSnapshot(): TrafficSnapshot = TrafficSnapshot(
+        if (hasRelayTelemetry()) PowSocksConnectOnly.relayedPayloadBytes() else tunByteTotal(),
+        SystemClock.elapsedRealtime(),
+    )
+
+    private fun qualityProbePort(): Int = when {
+        warpOnly -> PowCoreConfig.CHAIN_SOCKS_PORT
+        ghostServing -> PowSocksConnectOnly.activeUpstreamPort()
+        else -> socksPort
+    }
+
+    private fun allowsOptionalQualityWork(
+        before: TrafficSnapshot,
+        now: TrafficSnapshot,
+        rate: Long = now.rateSince(before),
+    ): Boolean {
+        if (!innerReady || stopRequested.get() || retuning.get() ||
+            restoreWaiting.get() || VpnPauseStore.isPaused()
+        ) return false
+        val recentlyActive = if (hasRelayTelemetry()) {
+            PowSocksConnectOnly.msSinceLastActivity() <= PowQualityPolicy.RECENT_ACTIVITY_MS
+        } else {
+            now.bytes > before.bytes && now.atMs - before.atMs <= PowQualityPolicy.RECENT_ACTIVITY_MS
+        }
+        return PowQualityPolicy.allowsOptionalWork(
+            isScreenOn(), isPowerSave(), recentlyActive, rate, PowSocksConnectOnly.activeStreamCount(),
+        )
+    }
+
+    private suspend fun lightTrafficWindow(before: TrafficSnapshot, after: TrafficSnapshot): TrafficSnapshot? {
+        val intervalRate = after.rateSince(before)
+        if (!allowsOptionalQualityWork(before, after, intervalRate)) return null
+        delay(PowQualityPolicy.BUSY_SPOT_WINDOW_MS)
+        val now = trafficSnapshot()
+        val rate = maxOf(intervalRate, now.rateSince(after))
+        return now.takeIf { allowsOptionalQualityWork(before, it, rate) }
+    }
+
+    private suspend fun watchPassiveQuality() {
+        var interval = PowQualityPolicy.SETTLE_MS
+        var lastTraffic = trafficSnapshot()
+        var badStreak = 0
+        var lastSampleAt = 0L
+        while (!stopRequested.get()) {
+            val before = lastTraffic
+            delay(interval)
+            interval = if (isScreenOn() && !isPowerSave()) PowQualityPolicy.PASSIVE_INTERVAL_MS
+            else PowQualityPolicy.PASSIVE_INTERVAL_IDLE_MS
+            lastTraffic = trafficSnapshot()
+            val traffic = lightTrafficWindow(before, lastTraffic)
+            if (traffic == null) {
                 badStreak = 0
-                busySkips += 1
                 PowSocksConnectOnly.discardPassiveSamples()
-                val message = "Quality check skipped: busy (${rate / 1024L} KB/s, $streams streams)"
-                if (!busyLogged) {
-                    busyLogged = true
-                    AppLogRepository.info(LogSource.POW, message)
-                } else {
-                    AppLogRepository.debug(LogSource.POW, message)
-                }
                 continue
             }
-            if (busyLogged) {
-                AppLogRepository.info(
-                    LogSource.POW,
-                    "Quality check resumed after $busySkips busy skip(s) (${rate / 1024L} KB/s, $streams streams)",
-                )
-                busyLogged = false
-                busySkips = 0
+            lastTraffic = traffic
+            val samples = PowSocksConnectOnly.takeRecentLatencies()
+            val sample = when {
+                samples.isNotEmpty() -> PowQualityPolicy.p25(samples)
+                hasRelayTelemetry() -> null
+                else -> measureOptionalQualityProbe(before, lite = true)
             }
-
-            val samples = PowSocksConnectOnly.recentLatencies()
-            val sample = if (samples.isEmpty() || idle) {
-                measureQualityProbeLite()
-            } else {
-                PowQualityPolicy.p25(samples)
+            if (sample == null) {
+                kickDnsWarm(traffic)
+                continue
             }
-            val jitterHigh = PowQualityPolicy.isJitterHigh(samples + sample)
+            if (traffic.atMs - lastSampleAt > PowQualityPolicy.PASSIVE_SAMPLE_MAX_AGE_MS) badStreak = 0
+            lastSampleAt = traffic.atMs
+            val jitterHigh = PowQualityPolicy.isJitterHigh(samples)
             PowAdaptiveObfuscation.onProbe(sample > 0L, jitterHigh)
             if (jitterHigh && sample > 0L) {
                 PowAdaptiveObfuscation.shouldEnableFragmentation(appContext, true)
@@ -2004,25 +2115,50 @@ class PowConnectionCoordinator(
                 }
             }
 
-            if (badStreak < PowQualityPolicy.PASSIVE_BAD_STREAK) continue
+            if (badStreak < PowQualityPolicy.PASSIVE_BAD_STREAK) {
+                if (badStreak == 0) kickDnsWarm(traffic)
+                continue
+            }
             val elapsed = SystemClock.elapsedRealtime() - lastRetuneAt
             if (lastRetuneAt > 0L && elapsed < PowQualityPolicy.RETUNE_COOLDOWN_MS) continue
             if (qualityRetunes.get() >= PowQualityPolicy.PASSIVE_MAX_RETUNES) continue
             badStreak = 0
+            if (samples.isNotEmpty()) {
+                // A slow origin can raise user TTFB while the tunnel is healthy.
+                val verification = measureOptionalQualityProbe(before, lite = true) ?: continue
+                if (!PowQualityPolicy.isDegraded(baselineRttMs, verification)) continue
+            }
+            if (!allowsOptionalQualityWork(before, trafficSnapshot())) continue
             requestQualityRetune(
-                "passive rtt p25 ${sample}ms vs ${baselineRttMs}ms, ${PowQualityPolicy.PASSIVE_BAD_STREAK} strikes",
+                "quality sample ${sample}ms vs ${baselineRttMs}ms, ${PowQualityPolicy.PASSIVE_BAD_STREAK} strikes",
             )
         }
     }
 
-    private suspend fun measureQualityProbeLite(): Long {
+    private suspend fun measureOptionalQualityProbe(before: TrafficSnapshot, lite: Boolean): Long? {
+        if (networkVerificationMutex.isLocked || PowDnsWarm.isWarming() || !probeMutex.tryLock()) return null
+        return try {
+            if (networkVerificationMutex.isLocked || PowDnsWarm.isWarming() ||
+                !allowsOptionalQualityWork(before, trafficSnapshot())
+            ) return null
+            measureQualityProbe(lite)
+        } finally {
+            probeMutex.unlock()
+        }
+    }
+
+    private suspend fun measureQualityProbe(lite: Boolean): Long {
         PowUiProbeGate.beginEngineProbe()
         return try {
-            PowPathProbe.measureMsLite(socksPort)
+            val port = qualityProbePort()
+            if (lite) PowPathProbe.measureMsLite(port) else PowPathProbe.measureMs(port)
         } finally {
             PowUiProbeGate.endEngineProbe()
         }
     }
+
+    private suspend fun measureQualityProbeLite(): Long =
+        probeMutex.withLock { measureQualityProbe(lite = true) }
 
     /** True while Engine-3 is supposed to be serving traffic (not paused / idle). */
     private fun sessionSupposedUp(): Boolean {
@@ -2084,13 +2220,12 @@ class PowConnectionCoordinator(
             cancelQualityWork()
 
             // 1) Stop Psiphon first so it cannot hammer a dying outer SOCKS.
-            innerCallbacksArmed.set(false)
-            innerStarted = false
-            withContext(Dispatchers.IO) {
-                runCatching { innerClient().stop() }
-            }
+            discardPsiphonClient()
             // 2) Tear outer MASQUE/WARP.
-            stopOuterLeg()
+            if (!stopOuterLeg()) {
+                beginNetworkRestore("sim-switch:$reason")
+                return
+            }
 
             val forgotten = PowCoreConfig.forgetPathMemory(appContext)
             var keyDropped = false
@@ -2185,11 +2320,11 @@ class PowConnectionCoordinator(
         PowSocksConnectOnly.dropRelays()
         innerReady = false
         cancelQualityWork()
-        innerCallbacksArmed.set(false)
-        withContext(Dispatchers.IO) {
-            runCatching { innerClient().stop() }
+        discardPsiphonClient()
+        if (!stopOuterLeg()) {
+            beginNetworkRestore("outer-died:$label")
+            return
         }
-        stopOuterLeg()
         runCatching { AetherNative.attach(service) }
         delay(500)
         if (stopRequested.get() || VpnPauseStore.isPaused()) return
@@ -2235,18 +2370,29 @@ class PowConnectionCoordinator(
      * onLost is not proof the tunnel died — the default network may simply have
      * changed. Probe once; only enter the restore waiter if the path is dead.
      */
-        private suspend fun verifyPathAfterNetworkChange() {
+    private suspend fun verifyPathAfterNetworkChange() {
         if (SystemClock.elapsedRealtime() < connectGraceUntilMs) {
             AppLogRepository.debug(LogSource.POW, "Network change ignored during connect grace")
             return
         }
-        if (!isHealthyPath()) {
-            beginNetworkRestore("network changed")
-            return
-        }
-        val sample = measureQualityProbeLite()
-        if (sample <= 0L && !retuning.get() && !stopRequested.get() && !VpnPauseStore.isPaused()) {
-            beginNetworkRestore("network lost")
+        if (!networkVerificationMutex.tryLock()) return
+        try {
+            val session = sessionGeneration.get()
+            val sample = probeMutex.withLock {
+                if (session != sessionGeneration.get() || !sessionSupposedUp() || retuning.get()) return
+                if (!isHealthyPath()) {
+                    beginNetworkRestore("network changed")
+                    return
+                }
+                measureQualityProbe(lite = true)
+            }
+            if (sample <= 0L && session == sessionGeneration.get() &&
+                sessionSupposedUp() && !retuning.get()
+            ) {
+                beginNetworkRestore("network lost")
+            }
+        } finally {
+            networkVerificationMutex.unlock()
         }
     }
 
@@ -2301,50 +2447,41 @@ class PowConnectionCoordinator(
         }
     }
 
-    private suspend fun measureQualityProbe(): Long {
-        PowUiProbeGate.beginEngineProbe()
-        return try {
-            PowPathProbe.measureMs(socksPort)
-        } finally {
-            PowUiProbeGate.endEngineProbe()
-        }
-    }
-
     private fun setRetuning(active: Boolean) {
         retuning.set(active)
+        PowSocksConnectOnly.discardPassiveSamples()
+        if (active) PowDnsWarm.cancel()
         PowUiProbeGate.setRetuning(active)
         PowLiveExit.updatePath { it.copy(retuning = active) }
     }
 
     private suspend fun watchQuality() {
-        delay(PowQualityPolicy.SETTLE_MS)
-        if (stopRequested.get() || !innerReady) return
-        val opening = mutableListOf<Long>()
-        repeat(PowQualityPolicy.BASELINE_SAMPLES) { index ->
-            while (retuning.get() && !stopRequested.get()) delay(350)
-            if (stopRequested.get() || !innerReady) return
-            val sample = measureQualityProbe()
-            if (sample > 0L) opening += sample
-            PowAdaptiveObfuscation.onProbe(sample > 0, false)
-            if (index + 1 < PowQualityPolicy.BASELINE_SAMPLES) delay(550)
-        }
-        baselineRttMs = PowQualityPolicy.median(opening)
-        if (baselineRttMs > 0L) {
-            AppLogRepository.info(LogSource.POW, "UAC PoW path baseline ${baselineRttMs}ms")
-            recordStrategyRtt(baselineRttMs)
-        }
-        recentSamples = opening.takeLast(3).toMutableList()
-        lastStableAt = SystemClock.elapsedRealtime()
+        var interval = PowQualityPolicy.SETTLE_MS
+        var lastTraffic = trafficSnapshot()
         var badStreak = 0
+        var lastSampleAt = 0L
         while (!stopRequested.get()) {
-            val interval = PowQualityPolicy.adaptiveIntervalMs(isScreenOn(), isPowerSave())
+            val before = lastTraffic
             delay(interval)
-            if (stopRequested.get() || retuning.get()) continue
-            if (!innerReady) continue
+            interval = PowQualityPolicy.adaptiveIntervalMs(isScreenOn(), isPowerSave())
+            lastTraffic = trafficSnapshot()
+            val traffic = lightTrafficWindow(before, lastTraffic)
+            if (traffic == null) {
+                badStreak = 0
+                recentSamples = mutableListOf()
+                continue
+            }
+            lastTraffic = traffic
+            val sample = measureOptionalQualityProbe(before, lite = false) ?: continue
+            if (!allowsOptionalQualityWork(before, trafficSnapshot())) continue
+            if (traffic.atMs - lastSampleAt > PowQualityPolicy.PASSIVE_SAMPLE_MAX_AGE_MS) {
+                badStreak = 0
+                recentSamples = mutableListOf()
+            }
+            lastSampleAt = traffic.atMs
             // Adaptive obfuscation check
             val elapsedStable = SystemClock.elapsedRealtime() - lastStableAt
             PowAdaptiveObfuscation.shouldDisableFragmentation(appContext, elapsedStable)
-            val sample = measureQualityProbe()
             val jitterHigh = PowQualityPolicy.isJitterHigh(recentSamples + sample)
             PowAdaptiveObfuscation.onProbe(sample > 0L, jitterHigh)
             if (jitterHigh && sample > 0L) {
@@ -2362,14 +2499,12 @@ class PowConnectionCoordinator(
                 lastStableAt = SystemClock.elapsedRealtime()
                 if (baselineRttMs <= 0L) {
                     baselineRttMs = sample
+                    AppLogRepository.info(LogSource.POW, "TIP PoW path baseline ${sample}ms")
+                    recordStrategyRtt(sample)
                 } else if (sample < baselineRttMs) {
                     baselineRttMs = (baselineRttMs * 3L + sample) / 4L
                 }
-                // Re-prime page turbo on recovery
-                if (recentSamples.count { it <= 0L } >= 2) {
-                    PowPageTurbo.kick(qualityScope, socksPort)
-                    kickDnsWarm(force = false)
-                }
+                kickDnsWarm(traffic)
                 continue
             }
             badStreak += 1
@@ -2387,7 +2522,7 @@ class PowConnectionCoordinator(
     private suspend fun requestQualityRetune(reason: String) {
         if (!retuneMutex.tryLock()) return
         try {
-            if (stopRequested.get() || qualityRetunes.get() >= PowQualityPolicy.MAX_QUALITY_RETUNES) return
+            if (stopRequested.get() || ghostServing || qualityRetunes.get() >= PowQualityPolicy.MAX_QUALITY_RETUNES) return
             qualityRetunes.incrementAndGet()
             // Make-before-break: a second Psiphon comes up beside the live one. If it
             // fails, the live tunnel is kept as is and the ladder is not restarted.
@@ -2444,13 +2579,9 @@ class PowConnectionCoordinator(
             AppLogRepository.success(LogSource.POW, "Ghost handover: traffic moved to the new tunnel (${ghostMs}ms)")
             // Rebuild tunnel 1 while the ghost serves; when it connects, onConnected flips back.
             innerReady = false
-            innerCallbacksArmed.set(false)
-            innerStarted = false
-            withContext(Dispatchers.IO) { runCatching { innerClient().stop() } }
+            discardPsiphonClient()
             if (stopRequested.get()) return true
             delay(400)
-            ladderActive.set(false)
-            ladderJob?.cancel()
             val keepExit = PowRegions.egressRegion(currentSettings.exitCountryCode) != null
             val connected = CompletableDeferred<Unit>()
             retuneSignal = connected
@@ -2481,20 +2612,35 @@ class PowConnectionCoordinator(
     private suspend fun finishGhost() {
         if (!ghostServing || !ghostFinishing.compareAndSet(false, true)) return
         try {
-            PowSocksConnectOnly.setUpstreamPort(socksPort)
-            ghostServing = false
-            val sample = PowPathProbe.measureMsLite(socksPort)
-            if (sample > 0L) {
-                baselineRttMs = sample
-                recordStrategyRtt(sample)
-            }
-            AppLogRepository.success(
-                LogSource.POW,
-                "Ghost handover done; tunnel 1 serves again" + if (sample > 0L) " ${sample}ms" else "",
+            val session = sessionGeneration.get()
+            val primaryPort = socksPort
+            val switched = PowGhostHandover.verifiedHandback(
+                primaryPort = primaryPort,
+                isCurrent = {
+                    ghostServing && innerReady && psiphonTunnelCount.get() > 0 && !stopRequested.get() &&
+                        !VpnPauseStore.isPaused() && sessionGeneration.get() == session &&
+                        socksPort == primaryPort
+                },
+                probe = { port -> PowPathProbe.measureMsLite(port) },
+                switch = { port, sample ->
+                    PowSocksConnectOnly.setUpstreamPort(port)
+                    ghostServing = false
+                    baselineRttMs = sample
+                    recordStrategyRtt(sample)
+                    AppLogRepository.success(
+                        LogSource.POW, "Ghost handover done; tunnel 1 verified ($sample ms)",
+                    )
+                },
             )
+            if (!switched) {
+                if (ghostServing && sessionGeneration.get() == session) {
+                    AppLogRepository.debug(LogSource.POW, "Tunnel 1 failed verification; keeping the working ghost")
+                }
+                return
+            }
             // Give streams opened on the ghost a moment before it goes.
             delay(GHOST_DRAIN_MS)
-            if (!ghostServing) ghostInner.release("handover finished")
+            if (!ghostServing && sessionGeneration.get() == session) ghostInner.release("handover finished")
         } finally {
             ghostFinishing.set(false)
         }
@@ -2554,14 +2700,10 @@ class PowConnectionCoordinator(
                     AppLogRepository.info(LogSource.POW, "Cleared $forgotten cached WARP endpoint(s) for a fresh hop")
                 }
             }
-            innerCallbacksArmed.set(false)
-            innerStarted = false
-            withContext(Dispatchers.IO) {
-                runCatching { innerClient().stop() }
-            }
+            discardPsiphonClient()
             delay(350)
             if (stopRequested.get()) return false
-            stopOuterLeg()
+            if (!stopOuterLeg()) return false
             // Re-bind VpnService.protect to the active network after tearing
             // the outer leg (SIM switch / radio change / mid-session death).
             runCatching { AetherNative.attach(service) }
@@ -2591,17 +2733,8 @@ class PowConnectionCoordinator(
             armRegionPhase(retune = true)
             ladderIndex = rememberedLadderStart()
             ladderAttempts = 0
-            ladderActive.set(false)
-            ladderJob?.cancel()
             val keepExit = PowRegions.egressRegion(currentSettings.exitCountryCode) != null
-            val connected = CompletableDeferred<Unit>()
-            retuneSignal = connected
-            innerCallbacksArmed.set(true)
-            startPsiphonTunnel(keepExit = keepExit)
-            ladderJob = qualityScope.launch { watchLadder() }
-            try {
-                withTimeout(PowQualityPolicy.INNER_RETUNE_TIMEOUT_MS) { connected.await() }
-            } catch (_: TimeoutCancellationException) {
+            if (!connectPsiphonThroughLadder(keepExit, retune = true)) {
                 AppLogRepository.warning(LogSource.POW, "Psiphon did not reconnect through the new hop in time")
                 return false
             }
@@ -2615,20 +2748,17 @@ class PowConnectionCoordinator(
                 recentSamples = mutableListOf(sample)
                 lastStableAt = SystemClock.elapsedRealtime()
             }
-            PowPageTurbo.kick(qualityScope, socksPort, keepWarm = true)
-            kickDnsWarm(force = false)
             AppLogRepository.success(
                 LogSource.POW,
-                "UAC PoW path refreshed via $outer" + if (sample > 0L) " (${sample}ms)" else "",
+                "TIP PoW path refreshed via $outer" + if (sample > 0L) " (${sample}ms)" else "",
             )
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            AppLogRepository.warning(LogSource.POW, "UAC PoW path refresh failed: ${error.message}")
+            AppLogRepository.warning(LogSource.POW, "TIP PoW path refresh failed: ${error.message}")
             false
         } finally {
-            retuneSignal = null
             innerCallbacksArmed.set(true)
             PowSocksConnectOnly.setFailFast(false)
             setRetuning(false)
@@ -2661,9 +2791,23 @@ class PowConnectionCoordinator(
     companion object {
         private const val CONNECT_GRACE_MS = 8_000L
         private const val OUTER_START_GRACE_MS = 4_000L
+        // The native H2 setup timeout is 10s; leave room for handing off to SOCKS.
+        private const val MASQUE_H2_PEER_STARTUP_MS = 12_000L
+        private const val MASQUE_PATH_RECOVERY_MS = 45_000L
         private const val OUTER_STOP_GRACE_MS = 4_000L
-        private const val FORCE_NATIVE_EXIT_MS = 2_000L
         private const val INNER_CONNECT_TIMEOUT_MS = 8 * 60_000L
         private const val GHOST_DRAIN_MS = 3_000L
     }
+}
+
+internal fun powOuterStartupRemainingMs(
+    nowMs: Long,
+    scanDeadlineMs: Long,
+    peerSelectedAtMs: Long?,
+    peerStartupMs: Long,
+): Long {
+    val deadlineMs = if (peerSelectedAtMs != null && peerSelectedAtMs <= scanDeadlineMs) {
+        maxOf(scanDeadlineMs, peerSelectedAtMs + peerStartupMs)
+    } else scanDeadlineMs
+    return (deadlineMs - nowMs).coerceAtLeast(0L)
 }

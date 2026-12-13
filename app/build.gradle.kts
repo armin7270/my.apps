@@ -337,13 +337,31 @@ tasks.register("copyTvApkNextToDebug") {
 
 val generatedPowAars = layout.buildDirectory.dir("generated/pow-aars")
 
+// Psiphon AAR (43MB) exceeds GitHub blob API; fetch pinned upstream 2.1.5 at build time, SHA-verified.
+val fetchPsiphonAar = tasks.register("fetchPsiphonAar") {
+    val dst = file("libs/psiphontunnel-2.0.44.aar")
+    outputs.file(dst)
+    doLast {
+        if (!dst.exists() || dst.length() == 0L) {
+            dst.parentFile.mkdirs()
+            java.net.URI("https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar").toURL().openStream().use { input ->
+                dst.outputStream().use { input.copyTo(it) }
+            }
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(dst.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        check(digest == "aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93") { "Psiphon AAR SHA mismatch: $digest" }
+    }
+}
+
 val isolatePsiphonAar = tasks.register<Exec>("isolatePsiphonAar") {
+    dependsOn(fetchPsiphonAar)
     val out = generatedPowAars.map { it.file("psiphontunnel-isolated.aar") }
-    inputs.file(file("libs/psiphontunnel-2.0.39.aar"))
+    inputs.file(file("libs/psiphontunnel-2.0.44.aar"))
     inputs.file(rootProject.file("scripts/isolate_psiphon_aar.py"))
     outputs.file(out)
     commandLine("python", rootProject.file("scripts/isolate_psiphon_aar.py").absolutePath)
-    environment("POW_PSIPHON_SRC", file("libs/psiphontunnel-2.0.39.aar").absolutePath)
+    environment("POW_PSIPHON_SRC", file("libs/psiphontunnel-2.0.44.aar").absolutePath)
     environment("POW_PSIPHON_DST", out.get().asFile.absolutePath)
 }
 

@@ -1,3 +1,9 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 package com.tipstopnetwork.app.engine.direct
 
 import android.net.VpnService
@@ -8,11 +14,26 @@ internal object DirectNative {
         System.loadLibrary("direct_jni")
     }.exceptionOrNull()
 
+    private var idle = false
+
+    @Synchronized
     fun attach(service: VpnService) {
-        check(loadError == null) { "UAC Direct native core failed to load: ${loadError?.message}" }
+        check(loadError == null) { "TIP Direct native core failed to load: ${loadError?.message}" }
         nativeAttach(service)
+        nativeSetIdle(false)
+        idle = false
     }
 
+    @Synchronized
+    fun setIdle(value: Boolean) {
+        if (idle != value) {
+            nativeSetIdle(value)
+            idle = value
+        }
+    }
+
+    @JvmStatic external fun nativeGateStack(fd: Int, address: Int, mtu: Int, port: Int): Int
+    @JvmStatic private external fun nativeSetIdle(idle: Boolean)
     fun detach() = nativeDetach()
     fun startProxy(config: String): Int = nativeStart(config)
     fun stop(): Int = nativeStop()

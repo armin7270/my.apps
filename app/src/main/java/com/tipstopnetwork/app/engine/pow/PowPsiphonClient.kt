@@ -17,11 +17,16 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.RemoteException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class PowPsiphonClient(
     private val vpn: VpnService,
@@ -44,6 +49,7 @@ internal class PowPsiphonClient(
 
     private val incomingThread = HandlerThread("uac-pow-psiphon-ipc", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val incoming = Messenger(Handler(incomingThread.looper, ::onIncoming))
+    private val lifecycle = Mutex()
     private val started = AtomicBoolean(false)
     private val bound = AtomicBoolean(false)
     private val dead = AtomicBoolean(false)
@@ -68,24 +74,28 @@ internal class PowPsiphonClient(
         }
     }
 
-    suspend fun start(configJson: String) {
+    suspend fun start(configJson: String, mayStart: () -> Boolean = { true }): Boolean = lifecycle.withLock {
         dead.set(false)
         ensureBound()
+        if (!mayStart()) return@withLock false
         val payload = Bundle().apply {
             putString(PowPsiphonIpc.KEY_CONFIG, configJson)
         }
         send(PowPsiphonIpc.MSG_START, payload)
+        true
     }
 
-    suspend fun stop() {
+    suspend fun stop() = lifecycle.withLock {
         val waiter = CompletableDeferred<Unit>()
         stopWaiter = waiter
-        runCatching { send(PowPsiphonIpc.MSG_STOP) }
-        runCatching {
-            withTimeout(STOP_TIMEOUT_MS) { waiter.await() }
-        }
-        stopWaiter = null
-        unbindOnMain()
+        completePsiphonStop(
+            sendStop = { send(PowPsiphonIpc.MSG_STOP) },
+            awaitAck = { withTimeoutOrNull(STOP_TIMEOUT_MS) { waiter.await() } },
+            cleanup = {
+                stopWaiter = null
+                unbindOnMain()
+            },
+        )
     }
 
     fun close() {
@@ -98,6 +108,8 @@ internal class PowPsiphonClient(
         bindWaiter = waiter
         val intent = serviceIntent()
         withContext(Dispatchers.Main) {
+            // A stop must release a service request even before onServiceConnected arrives.
+            started.set(true)
             runCatching { vpn.startService(intent) }
             val ok = vpn.bindService(
                 intent,
@@ -112,11 +124,10 @@ internal class PowPsiphonClient(
             withTimeout(BIND_TIMEOUT_MS) { waiter.await() }
         } catch (timeout: TimeoutCancellationException) {
             unbindOnMain()
-            throw IllegalStateException("UAC PoW inner hop did not start")
+            throw IllegalStateException("TIP PoW inner hop did not start")
         } finally {
             bindWaiter = null
         }
-        started.set(true)
     }
 
     private suspend fun unbindOnMain() {
@@ -140,7 +151,7 @@ internal class PowPsiphonClient(
     }
 
     private fun send(what: Int, extras: Bundle? = null) {
-        val target = outgoing ?: throw IllegalStateException("UAC PoW inner hop is not bound")
+        val target = outgoing ?: throw IllegalStateException("TIP PoW inner hop is not bound")
         val message = Message.obtain(null, what).apply {
             replyTo = incoming
             if (extras != null) data = extras
@@ -148,9 +159,9 @@ internal class PowPsiphonClient(
         try {
             target.send(message)
         } catch (error: android.os.TransactionTooLargeException) {
-            throw IllegalStateException("UAC PoW inner hop IPC payload is too large", error)
+            throw IllegalStateException("TIP PoW inner hop IPC payload is too large", error)
         } catch (error: RemoteException) {
-            throw IllegalStateException("UAC PoW inner hop died", error)
+            throw IllegalStateException("TIP PoW inner hop died", error)
         }
     }
 
@@ -230,5 +241,25 @@ internal class PowPsiphonClient(
     companion object {
         private const val BIND_TIMEOUT_MS = 15_000L
         private const val STOP_TIMEOUT_MS = 8_000L
+    }
+}
+
+internal suspend fun completePsiphonStop(
+    sendStop: () -> Unit,
+    awaitAck: suspend () -> Unit,
+    cleanup: suspend () -> Unit,
+) {
+    try {
+        try {
+            sendStop()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            // Binder can already be unbound or dead. No acknowledgement can arrive.
+            return
+        }
+        awaitAck()
+    } finally {
+        withContext(NonCancellable) { cleanup() }
     }
 }

@@ -1,3 +1,9 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 package com.tipstopnetwork.app.engine.direct
 
 import android.content.Context
@@ -9,6 +15,13 @@ import kotlinx.coroutines.flow.asStateFlow
 class DirectEngineStore private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    init {
+        if (!prefs.contains(KEY_MASQUE_H2_SNI)) {
+            prefs.edit().putString(KEY_MASQUE_H2_SNI, DirectEngineSettings.DEFAULT.masqueH2Sni).apply()
+        }
+    }
+
     private val mutable = MutableStateFlow(load())
     val settings: StateFlow<DirectEngineSettings> = mutable.asStateFlow()
 
@@ -20,14 +33,24 @@ class DirectEngineStore private constructor(context: Context) {
         val v = value.copy(adaptiveClientHello = true).validated()
         NetworkGuardStore.get(appContext).setIranDirect(v.iranDirect)
         prefs.edit()
+            .remove("openRungCellular")
+            .remove("openRungCountry")
+            .remove("openRung")
             .remove("googleFronting")
             .remove("echEnabled")
             .remove("adaptiveClientHello")
             .remove("wireGuardOverDirect")
             .putBoolean(UNLOCKED_CONNECTION_METHOD, v.wireGuardOverDirect)
+            .putString(KEY_MASQUE_H2_SNI, v.masqueH2Sni)
             .remove("scanRangesByLatency")
             .putString("scanMode", v.scanMode.id)
+            .putBoolean("strictDns", v.strictDns)
+            .putBoolean("learnRoutes", v.learnRoutes)
             .putBoolean("autoSelectDns", v.autoSelectDns)
+            .putString("exitProvider", v.exitProvider.id)
+            .putString("riseupCountry", v.riseupCountry)
+            .putString("gateCountry", v.gateCountry)
+            .putInt("gateCacheHours", v.gateCacheHours)
             .putString("exitCountryCode", v.exitCountryCode)
             .putBoolean("fragmentEnabled", v.fragmentEnabled)
             .putString("variant", v.variant)
@@ -62,8 +85,15 @@ class DirectEngineStore private constructor(context: Context) {
             .getOrElse { b("iranDirect", d.iranDirect) }
         return DirectEngineSettings(
             wireGuardOverDirect = b(UNLOCKED_CONNECTION_METHOD, d.wireGuardOverDirect),
+            masqueH2Sni = s(KEY_MASQUE_H2_SNI, d.masqueH2Sni),
             scanMode = DirectScanMode.fromStored(prefs.getString("scanMode", null), b("scanRangesByLatency", false)),
+            strictDns = b("strictDns", d.strictDns),
+            learnRoutes = b("learnRoutes", d.learnRoutes),
             autoSelectDns = b("autoSelectDns", d.autoSelectDns),
+            exitProvider = DirectExitProvider.stored(prefs.getString("exitProvider", null), s("exitCountryCode", "")),
+            riseupCountry = s("riseupCountry", ""),
+            gateCountry = s("gateCountry", ""),
+            gateCacheHours = prefs.getInt("gateCacheHours", 6),
             exitCountryCode = prefs.getString("exitCountryCode", d.exitCountryCode) ?: d.exitCountryCode,
             fragmentEnabled = b("fragmentEnabled", d.fragmentEnabled),
             variant = s("variant", d.variant),
@@ -89,6 +119,7 @@ class DirectEngineStore private constructor(context: Context) {
 
     companion object {
         private const val PREFS = "engine_direct_v2"
+        private const val KEY_MASQUE_H2_SNI = "masqueH2Sni"
         // Only choices made after the connection menu became hidden may override the default.
         private const val UNLOCKED_CONNECTION_METHOD = "unlockedWireGuardOverDirect"
         @Volatile private var instance: DirectEngineStore? = null

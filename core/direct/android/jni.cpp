@@ -1,3 +1,9 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 #include <jni.h>
 
 #include <mutex>
@@ -5,6 +11,8 @@
 extern "C" {
 int direct_start(const char* config);
 int direct_stop();
+int direct_gate_stack(int, unsigned int, int, int);
+void direct_set_idle(int idle);
 int direct_is_running();
 int direct_is_ready();
 const char* direct_last_error();
@@ -44,7 +52,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* java_vm, void*) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeAttach(JNIEnv* env, jclass, jobject service) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeAttach(JNIEnv* env, jclass, jobject service) {
     const jclass service_class = env->GetObjectClass(service);
     if (service_class == nullptr) return;
     const jmethodID method = env->GetMethodID(service_class, "protectSocket", "(I)Z");
@@ -63,7 +71,7 @@ Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeAttach(JNIEnv* env,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeDetach(JNIEnv* env, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeDetach(JNIEnv* env, jclass) {
     direct_set_socket_protector(nullptr);
     std::lock_guard<std::mutex> lock(vpn_mutex);
     if (vpn_service != nullptr) env->DeleteGlobalRef(vpn_service);
@@ -72,7 +80,7 @@ Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeDetach(JNIEnv* env,
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStart(JNIEnv* env, jclass, jstring config) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStart(JNIEnv* env, jclass, jstring config) {
     if (config == nullptr) return -1;
     const char* text = env->GetStringUTFChars(config, nullptr);
     if (text == nullptr) return -1;
@@ -82,26 +90,36 @@ Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStart(JNIEnv* env, 
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStop(JNIEnv*, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStop(JNIEnv*, jclass) {
     return direct_stop();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsRunning(JNIEnv*, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsRunning(JNIEnv*, jclass) {
     return direct_is_running() != 0;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsReady(JNIEnv*, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsReady(JNIEnv*, jclass) {
     return direct_is_ready() != 0;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastError(JNIEnv* env, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastError(JNIEnv* env, jclass) {
     return env->NewStringUTF(direct_last_error());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastLog(JNIEnv* env, jclass) {
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastLog(JNIEnv* env, jclass) {
     return env->NewStringUTF(direct_last_log());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeSetIdle(JNIEnv*, jclass, jboolean idle) {
+    direct_set_idle(idle == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeGateStack(JNIEnv*, jclass, jint fd, jint addr, jint mtu, jint port) {
+    return direct_gate_stack(fd, static_cast<unsigned int>(addr), mtu, port);
 }

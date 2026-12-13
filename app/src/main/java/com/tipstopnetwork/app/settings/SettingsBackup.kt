@@ -15,6 +15,7 @@ import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.canChangeEngineMode
 import com.tipstopnetwork.app.engine.direct.DirectEngineSettings
 import com.tipstopnetwork.app.engine.direct.DirectEngineStore
+import com.tipstopnetwork.app.engine.direct.DirectExitProvider
 import com.tipstopnetwork.app.engine.direct.DirectScanMode
 import com.tipstopnetwork.app.engine.pow.PowAdaptiveObfuscation
 import com.tipstopnetwork.app.engine.pow.PowCoreConfig
@@ -852,6 +853,10 @@ object SettingsBackup {
             socketProtectEnabled = bag.bool("${p}socket_protect_enabled", current.socketProtectEnabled),
             h2Fingerprint = bag.choice("${p}adv_h2_fingerprint", current.h2Fingerprint, d.h2Fingerprint, PowEngineSettings.H2_FP_CHOICES.toSet()),
             masqueIpVersion = bag.choice("${p}adv_masque_ip_version", current.masqueIpVersion, d.masqueIpVersion, PowEngineSettings.MASQUE_IP_CHOICES.toSet()),
+            psiphonStrategy = bag.choice("${p}psiphon_strategy", current.psiphonStrategy, d.psiphonStrategy, setOf("auto", "A", "F", "U", "S"), lower = false),
+            masqueH2Sni = bag.text("${p}masque_h2_sni", current.masqueH2Sni) { raw ->
+                PowEngineSettings.normalizeMasqueH2Sni(raw)
+            } ?: d.masqueH2Sni,
         ).validated().also { validated ->
             bag.noteDerivedBool("${p}chain_psiphon", validated.chainPsiphon)
         }
@@ -919,6 +924,18 @@ object SettingsBackup {
             scanMode = scanMode,
             autoSelectDns = bag.bool("${p}autoSelectDns", current.autoSelectDns),
             exitCountryCode = bag.country("${p}exitCountryCode", current.exitCountryCode, PowRegions::normalize),
+            exitProvider = if (bag.has("${p}exitProvider")) DirectExitProvider.stored(bag.choice(
+                "${p}exitProvider", current.exitProvider.id, d.exitProvider.id, DirectExitProvider.entries.map { it.id }.toSet()))
+            else DirectExitProvider.stored(null,
+                bag.country("${p}exitCountryCode", "", PowRegions::normalize)),
+            gateCountry = bag.country("${p}gateCountry", current.gateCountry, PowRegions::normalize),
+            riseupCountry = bag.country("${p}riseupCountry", current.riseupCountry, PowRegions::normalize),
+            gateCacheHours = bag.num("${p}gateCacheHours", current.gateCacheHours, d.gateCacheHours) { it in listOf(1, 6, 24) },
+            strictDns = bag.bool("${p}strictDns", current.strictDns),
+            learnRoutes = bag.bool("${p}learnRoutes", current.learnRoutes),
+            masqueH2Sni = bag.text("${p}masqueH2Sni", current.masqueH2Sni) { raw ->
+                com.tipstopnetwork.app.engine.normalizeSniHostname(raw)
+            } ?: d.masqueH2Sni,
             fragmentEnabled = bag.bool("${p}fragmentEnabled", current.fragmentEnabled),
             variant = bag.choice("${p}variant", current.variant, d.variant, setOf(DirectEngineSettings.VARIANT_A, DirectEngineSettings.VARIANT_B), lower = false),
             helloLengths = lengths("${p}helloLengths", current.helloLengths, d.helloLengths),
@@ -1028,6 +1045,8 @@ object SettingsBackup {
         settings.putTyped("${p}socket_protect_enabled", "bool", value.socketProtectEnabled)
         settings.putTyped("${p}adv_h2_fingerprint", "string", value.h2Fingerprint)
         settings.putTyped("${p}adv_masque_ip_version", "string", value.masqueIpVersion)
+        settings.putTyped("${p}psiphon_strategy", "string", value.psiphonStrategy)
+        settings.putTyped("${p}masque_h2_sni", "string", value.masqueH2Sni)
     }
 
     private fun putTor(settings: JSONObject, value: TorEngineSettings) {
@@ -1066,6 +1085,13 @@ object SettingsBackup {
         settings.putTyped("${p}scanMode", "string", value.scanMode.id)
         settings.putTyped("${p}autoSelectDns", "bool", value.autoSelectDns)
         settings.putTyped("${p}exitCountryCode", "string", value.exitCountryCode)
+        settings.putTyped("${p}exitProvider", "string", value.exitProvider.id)
+        settings.putTyped("${p}gateCountry", "string", value.gateCountry)
+        settings.putTyped("${p}riseupCountry", "string", value.riseupCountry)
+        settings.putTyped("${p}gateCacheHours", "int", value.gateCacheHours)
+        settings.putTyped("${p}strictDns", "bool", value.strictDns)
+        settings.putTyped("${p}learnRoutes", "bool", value.learnRoutes)
+        settings.putTyped("${p}masqueH2Sni", "string", value.masqueH2Sni)
         settings.putTyped("${p}fragmentEnabled", "bool", value.fragmentEnabled)
         settings.putTyped("${p}variant", "string", value.variant)
         settings.putTyped("${p}helloLengths", "string", value.helloLengths)
@@ -1172,6 +1198,7 @@ object SettingsBackup {
         "${POW}adv_logcat_mirror", "${POW}adv_h2_obfuscation", "${POW}adv_tun_mtu",
         "${POW}adv_h2_fragment_mode", "${POW}socket_protect_enabled",
         "${POW}adv_h2_fingerprint", "${POW}adv_masque_ip_version",
+        "${POW}psiphon_strategy", "${POW}masque_h2_sni",
         "${TOR}bridge_lines", "${TOR}socks_port", "${TOR}control_port", "${TOR}fragment_mode",
         "${TOR}fragment_packet", "${TOR}fragment_length", "${TOR}fragment_delay",
         "${TOR}exit_country", "${TOR}exit_strict", "${TOR}fast_exit", "${TOR}block_udp",
@@ -1180,6 +1207,8 @@ object SettingsBackup {
         "${TOR}dual_guards", "${TOR}throughput_scoring", "${TOR}big_buffers", "${TOR}fast_relays",
         "${TOR}multi_circuit", "${TOR}slow_circuit_swap", "${TOR}tun_mtu",
         "${DIRECT}adaptiveClientHello", "${DIRECT}wireGuardOverDirect", "${DIRECT}exitCountryCode",
+        "${DIRECT}exitProvider", "${DIRECT}riseupCountry", "${DIRECT}gateCountry", "${DIRECT}gateCacheHours",
+        "${DIRECT}strictDns", "${DIRECT}learnRoutes", "${DIRECT}masqueH2Sni",
         "${DIRECT}scanMode", "${DIRECT}scanRangesByLatency", "${DIRECT}autoSelectDns",
         "${DIRECT}fragmentEnabled",
         "${DIRECT}variant", "${DIRECT}helloLengths", "${DIRECT}helloDelays", "${DIRECT}helloMaxSplit",

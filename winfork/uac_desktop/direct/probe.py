@@ -8,6 +8,7 @@ import ssl
 import struct
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from io import BytesIO
@@ -25,6 +26,7 @@ PROBE_URLS = (
     "https://m.youtube.com/robots.txt", "https://x.com/robots.txt",
     "https://www.google.com/robots.txt", "https://www.cloudflare.com/cdn-cgi/trace",
 )
+TRACE_HOST = "www.cloudflare.com"
 
 
 
@@ -37,6 +39,8 @@ class ProbeResult:
     # None = not measured / not applicable.
     dns_ok: bool | None = None
     https_ok: bool | None = None
+    route_mismatch: bool = False
+    route_hosts: tuple[str, ...] = ()
 
 
 def recv_exact(sock: socket.socket, count: int) -> bytes:
@@ -92,16 +96,53 @@ def connect_socks(port: int, host: str, target_port: int, timeout: float) -> soc
     return sock
 
 
+def _connect_ipv4_on_route(host: str, port: int, timeout: float, expected_source: str | None,
+                           check_destination: Callable[[str], None] | None = None) -> socket.socket:
+    addresses = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    last_error = None
+    deadline = time.monotonic() + timeout
+    for _family, _kind, _proto, _name, (address, _) in addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if check_destination:
+            check_destination(address)
+        try:
+            sock = socket.create_connection((address, port), timeout=remaining)
+        except OSError as error:
+            last_error = error
+            continue
+        try:
+            source = sock.getsockname()[0]
+            if expected_source and source != expected_source:
+                raise OSError(f"Windows routed {address}:{port} from {source}, expected {expected_source}")
+            if check_destination:
+                check_destination(address)
+            return sock
+        except BaseException:
+            sock.close()
+            raise
+    raise OSError(f"No IPv4 connection to {host}:{port}: {last_error or 'timeout'}") from last_error
+
+
 class _HTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, host: str, port: int, socks_port: int, timeout: float, context: ssl.SSLContext) -> None:
+    def __init__(self, host: str, port: int, socks_port: int, timeout: float, context: ssl.SSLContext,
+                 expected_source: str | None = None,
+                 check_destination: Callable[[str], None] | None = None) -> None:
         super().__init__(host, port, timeout=timeout, context=context)
         self._socks_port = socks_port
+        self._expected_source = expected_source
+        self._check_destination = check_destination
 
     def connect(self) -> None:
-        if not self._socks_port:
+        if self._socks_port:
+            raw = connect_socks(self._socks_port, self.host, self.port, self.timeout)
+        elif self._expected_source or self._check_destination:
+            raw = _connect_ipv4_on_route(self.host, self.port, self.timeout, self._expected_source,
+                                        self._check_destination)
+        else:
             super().connect()
             return
-        raw = connect_socks(self._socks_port, self.host, self.port, self.timeout)
         try:
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
         except BaseException:
@@ -252,19 +293,66 @@ def scan_dns(resolvers, socks_port: int, cancel: threading.Event, *, rounds=2, p
     return sorted(results, key=lambda item: item.rank)
 
 
+def first_verified_dns(socks_port: int, cancel: threading.Event, resolvers=RESOLVERS,
+                       remembered_url: str = "") -> tuple[Resolver, int] | None:
+    """First resolver to fully verify wins (upstream firstVerified).
+
+    The remembered winner for this network is tried in the same race;
+    losers are abandoned instead of awaited, so a dead resolver cannot
+    tax the connect. Verification itself is unchanged: every test host
+    must answer with a public IPv4.
+    """
+    ordered = list(resolvers)
+    if remembered_url:
+        ordered.sort(key=lambda r: 0 if r.url == remembered_url else 1)
+    if not ordered:
+        return None
+    context = ssl.create_default_context()
+    hosts = _DNS_TEST_HOSTS
+
+    def measure(resolver: Resolver) -> ResolverMeasurement:
+        samples = []
+        for host in hosts:
+            ensure_active(cancel)
+            query = _query(host, secrets.randbelow(65536))
+            started = time.monotonic()
+            try:
+                reply = _dns_exchange(resolver, socks_port, query, context)
+                if answers_with_public_ipv4(query, reply):
+                    samples.append(max(1, round((time.monotonic() - started) * 1000)))
+            except (OSError, http.client.HTTPException, ValueError):
+                continue
+        return ResolverMeasurement(resolver, tuple(samples), len(hosts))
+
+    pool = ThreadPoolExecutor(max_workers=min(8, len(ordered)))
+    try:
+        futures = [pool.submit(measure, resolver) for resolver in ordered]
+        for future in as_completed(futures):
+            ensure_active(cancel)
+            result = future.result()
+            if len(result.samples) == result.attempts:
+                return result.resolver, result.latency
+        return None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def select_dns(socks_port: int, cancel: threading.Event, resolvers=RESOLVERS) -> tuple[Resolver, int] | None:
-    results = scan_dns(resolvers, socks_port, cancel, rounds=1)
-    return next(((result.resolver, result.latency) for result in results
-                 if len(result.samples) == result.attempts), None)
+    return first_verified_dns(socks_port, cancel, resolvers)
 
 
-def verify_dns(socks_port: int, server: str, timeout: float = 4) -> ProbeResult:
+def verify_dns(socks_port: int, server: str, timeout: float = 4, *,
+               expected_source: str | None = None) -> ProbeResult:
     started = time.monotonic()
     transaction = secrets.randbelow(65536)
     query = _query("connectivitycheck.gstatic.com", transaction)
     try:
-        connection = (connect_socks(socks_port, server, 53, timeout) if socks_port
-                      else socket.create_connection((server, 53), timeout=timeout))
+        if socks_port:
+            connection = connect_socks(socks_port, server, 53, timeout)
+        elif expected_source:
+            connection = _connect_ipv4_on_route(server, 53, timeout, expected_source)
+        else:
+            connection = socket.create_connection((server, 53), timeout=timeout)
         with connection as sock:
             sock.sendall(struct.pack("!H", len(query)) + query)
             length = struct.unpack("!H", recv_exact(sock, 2))[0]
@@ -286,11 +374,12 @@ def verify_dns(socks_port: int, server: str, timeout: float = 4) -> ProbeResult:
 
 
 def verify_https(url: str, socks_port: int, timeout: float = 4, *,
-                 context: ssl.SSLContext | None = None) -> ProbeResult:
+                 context: ssl.SSLContext | None = None,
+                 expected_source: str | None = None) -> ProbeResult:
     target = urlsplit(url)
     started = time.monotonic()
     connection = _HTTPSConnection(target.hostname, target.port or 443, socks_port, timeout,
-                                  context or ssl.create_default_context())
+                                  context or ssl.create_default_context(), expected_source)
     try:
         path = target.path or "/"
         if target.query:
@@ -362,9 +451,11 @@ def verify_payload(socks_port: int, dns_server: str, cancel: threading.Event) ->
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def trace(socks_port: int, timeout: float = 5) -> dict[str, str]:
-    host = "www.cloudflare.com"
-    connection = _HTTPSConnection(host, 443, socks_port, timeout, ssl.create_default_context())
+def trace(socks_port: int, timeout: float = 5, *,
+          check_destination: Callable[[str], None] | None = None) -> dict[str, str]:
+    host = TRACE_HOST
+    connection = _HTTPSConnection(host, 443, socks_port, timeout, ssl.create_default_context(),
+                                  check_destination=check_destination)
     try:
         connection.request("GET", "/cdn-cgi/trace", headers={"Connection": "close"})
         with connection.getresponse() as response:

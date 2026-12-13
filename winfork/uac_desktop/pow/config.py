@@ -20,6 +20,8 @@ import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..sni_catalog import DEFAULT_H2_SNI, normalize_sni
+
 # ---------------------------------------------------------------------------
 # Ports
 # ---------------------------------------------------------------------------
@@ -186,7 +188,7 @@ CHAINABLE = [
     "SSH",
 ]
 ALTERNATE_DNS = ["208.67.222.222:5353", "9.9.9.9:9953", "208.67.220.220:5353"]
-REGION_PHASE_TIMEOUT_SECONDS = 12  # preferred country: fall back sooner (was 25+8s wait)
+REGION_PHASE_TIMEOUT_SECONDS = 25  # upstream 1.1.4 / Android native window
 #: Automatic exit: a short first try in a nearby country, then any country.
 NEARBY_PHASE_TIMEOUT_SECONDS = 12
 #: Behind WARP the light protocols get a short first window before meek.
@@ -238,25 +240,46 @@ STRATEGY_F = PsiphonStrategy(
     preferred_protocols=list(FAST_DIRECT),
 )
 #: Ladder order matches mobile ``PowPsiphonProtocols.LADDER``.
+#: Native strategy: no LimitTunnelProtocols at all — Psiphon picks its own
+#: protocol mix, as upstream Android does on MASQUE-H2 (33 s window).
+STRATEGY_N = PsiphonStrategy(
+    name="N", label="native (Psiphon defaults)", timeout_seconds=33,
+    preferred_protocols=[],
+)
 STRATEGY_LADDER = (STRATEGY_A, STRATEGY_F)
 
+PSIPHON_STRATEGY_AUTO = "auto"
+PSIPHON_STRATEGY_NATIVE = "native"
+PSIPHON_STRATEGY_LADDER = "ladder"
+PSIPHON_STRATEGIES = (PSIPHON_STRATEGY_AUTO, PSIPHON_STRATEGY_NATIVE, PSIPHON_STRATEGY_LADDER)
 
-def strategy_ladder(direct: bool) -> list[PsiphonStrategy]:
+
+def strategy_ladder(direct: bool, mode: str = PSIPHON_STRATEGY_AUTO,
+                    outer_protocol: str = "", outer_transport: str = "") -> list[PsiphonStrategy]:
     """Strategy order for this leg (mirrors mobile ``PowPsiphonProtocols.ladder``).
 
     Direct Psiphon keeps the original order (fronted meek first). Behind WARP
     the light TLS-OSSH/OSSH/SSH/SS set goes first with a shorter timeout and
-    fronted meek is the fallback.
+    fronted meek is the fallback. ``auto`` (default) puts the native
+    no-limit strategy first when the outer leg is MASQUE-H2 — the shape
+    upstream proves fast — and keeps the F/A ladder as fallback; ``native``
+    forces it on any chained leg; ``ladder`` restores F/A only.
     """
     if direct:
         return list(STRATEGY_LADDER)
     light = replace(STRATEGY_F, timeout_seconds=CHAINED_LIGHT_TIMEOUT_SECONDS)
-    heavy = replace(STRATEGY_A, timeout_seconds=25)
-    return [light, heavy]
+    ladder = [light, STRATEGY_A]
+    mode = (mode or PSIPHON_STRATEGY_AUTO).strip().lower()
+    masque_h2 = outer_protocol == "masque" and outer_transport in ("", "h2")
+    if mode == PSIPHON_STRATEGY_NATIVE or (mode == PSIPHON_STRATEGY_AUTO and masque_h2):
+        return [STRATEGY_N, *ladder]
+    return ladder
 
 
-def strategy_signature(direct: bool | None = None) -> str:
-    ladder = STRATEGY_LADDER if direct is None else strategy_ladder(direct)
+def strategy_signature(direct: bool | None = None, mode: str = PSIPHON_STRATEGY_AUTO,
+                       outer_protocol: str = "", outer_transport: str = "") -> str:
+    ladder = STRATEGY_LADDER if direct is None else strategy_ladder(
+        direct, mode, outer_protocol, outer_transport)
     return ",".join(strategy.name for strategy in ladder)
 
 
@@ -314,6 +337,8 @@ class PowSettings:
     # Auto country lock: Psiphon must exit exactly here — never fall
     # back to "any country" after the region phase.
     strict_exit_country: bool = False
+    masque_h2_sni: str = DEFAULT_H2_SNI
+    psiphon_strategy: str = PSIPHON_STRATEGY_AUTO
     outer_transport: str = OUTER_AUTO
     obfuscation_profile: str = "balanced"
     h2_fragmentation: bool = True
@@ -360,6 +385,8 @@ class PowSettings:
         from .regions import normalize_region
 
         country = normalize_region(self.exit_country_code)
+        sni = (self.masque_h2_sni or "").strip().lower()
+        strategy_mode = (self.psiphon_strategy or "").strip().lower()
         transport = (self.outer_transport or "").strip().lower() or OUTER_AUTO
         obfuscation = (self.obfuscation_profile or "").strip().lower() or "balanced"
         firewall = (self.firewall_profile or "").strip().lower()
@@ -369,6 +396,8 @@ class PowSettings:
         return PowSettings(
             exit_country_code=country,
             strict_exit_country=bool(self.strict_exit_country) and bool(country),
+            masque_h2_sni="auto" if sni == "auto" else normalize_sni(sni) or DEFAULT_H2_SNI,
+            psiphon_strategy=strategy_mode if strategy_mode in PSIPHON_STRATEGIES else PSIPHON_STRATEGY_AUTO,
             outer_transport=transport if (transport == OUTER_AUTO or transport in OUTER_LADDER) else OUTER_AUTO,
             obfuscation_profile=obfuscation if obfuscation in OBFUSCATION_PROFILES else "balanced",
             h2_fragmentation=bool(self.h2_fragmentation),
@@ -736,6 +765,8 @@ def chain_outer_json(
         "api_relay": ",".join(relay_urls(data_dir)),
         "gateway": False,
     }
+    if protocol == "masque" and transport == "h2":
+        payload["pow_h2_sni"] = settings.masque_h2_sni
     return json.dumps(payload)
 
 
@@ -801,7 +832,11 @@ def psiphon_config(
     }
     if not direct:
         config["UpstreamProxyURL"] = f"socks5://127.0.0.1:{upstream_port}"
-    if strategy.name == "A":
+    if strategy.name == "N":
+        # Native: leave protocol selection to Psiphon (no Limit* keys).
+        config["ConnectionWorkerPoolSize"] = 6
+        config["NetworkLatencyMultiplier"] = 1.0
+    elif strategy.name == "A":
         config["InitialLimitTunnelProtocols"] = list(FRONTED)
         config["InitialLimitTunnelProtocolsCandidateCount"] = 24
         config["LimitTunnelProtocols"] = list(FRONTED)
@@ -812,8 +847,8 @@ def psiphon_config(
     else:
         config["LimitTunnelProtocols"] = list(FAST_DIRECT)
         config["InitialLimitTunnelProtocols"] = list(FAST_DIRECT)
-        config["InitialLimitTunnelProtocolsCandidateCount"] = 24
-        config["ConnectionWorkerPoolSize"] = 10
+        config["InitialLimitTunnelProtocolsCandidateCount"] = 16
+        config["ConnectionWorkerPoolSize"] = 6
         config["NetworkLatencyMultiplier"] = 1.0
     config["EstablishTunnelTimeoutSeconds"] = strategy.timeout_seconds
     if preferred_region:
@@ -826,7 +861,7 @@ def psiphon_config(
                 config["EstablishTunnelTimeoutSeconds"] = NEARBY_PHASE_TIMEOUT_SECONDS
             else:
                 config["EstablishTunnelTimeoutSeconds"] = REGION_PHASE_TIMEOUT_SECONDS
-    if direct:
+    if direct and strategy.name != "N":
         meek_only = all(p.startswith("FRONTED-") for p in strategy.preferred_protocols)
         if meek_only:
             protocols = ["FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import socket
@@ -18,6 +19,7 @@ from .store import DirectSettings, DirectStore, STARTUP_BUDGET, VerifiedProfile,
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _BUDGET_EXPIRED = "Direct carrier startup budget expired"
 _SELECTED = re.compile(r"Direct IP (\S+) (?:known|range) selected(?: \d+)?$")
+_STALE_TUNNEL = "wireguard tunnel stale: no valid data from peer"
 
 
 class CarrierError(RuntimeError):
@@ -126,6 +128,22 @@ class NativeAttempt:
     def running(self) -> bool:
         return self._process.poll() is None
 
+    def stopped_detail(self) -> str:
+        code = self._process.poll()
+        if code is None:
+            return ""
+        self._reader.join(timeout=0.5)
+        return self._failure or f"Direct native helper exited (code {code})"
+
+    def stale_peer(self, detail: str) -> str | None:
+        if _STALE_TUNNEL not in detail.lower() or not self.selected_peer:
+            return None
+        host, _, _port = self.selected_peer.rpartition(":")
+        try:
+            return str(ipaddress.ip_address(host.strip("[]")))
+        except ValueError:
+            return None
+
     def wait_ready(self, cancel: threading.Event, budget: float) -> None:
         deadline = time.monotonic() + budget
         while True:
@@ -164,6 +182,21 @@ class DirectCarrier:
         self._network = network
         self._log = log
         self._binary = binary
+        self._last_scan_route: tuple[str, str, dict] | None = None
+
+    def sni_probe_profile(self, network: str) -> tuple[str, dict] | None:
+        observed = self._last_scan_route
+        if observed and observed[0] == network:
+            return observed[1], observed[2].copy()
+        profile = self._store.find_profile(network, sources=("direct",))
+        if profile:
+            return profile.peer, {
+                **profile.options,
+                "config_path": str(self._directory / "carrier.toml"),
+                "protocol": "masque",
+                "masque_transport": "h2",
+            }
+        return None
 
     def start(self, settings: DirectSettings, cancel: threading.Event,
               excluded_ip: str | None = None) -> NativeAttempt:
@@ -245,6 +278,7 @@ class DirectCarrier:
         config.update({
             "config_path": str(config_path), "wireguard_config_path": str(self._directory / "wireguard.toml"),
             "protocol": "masque", "masque_transport": "h2", "scan_mode": settings.scan_mode,
+            "direct_h2_sni": settings.masque_h2_sni,
             "listen": f"127.0.0.1:{port}", "endpoint_cache_path": str(self._pow_identity),
             "h2_fragmentation": fragmentation, "api_camo": "auto", "log_level": "info",
         })
@@ -268,6 +302,8 @@ class DirectCarrier:
     def remember_verified(self, attempt: NativeAttempt) -> None:
         if not attempt.selected_peer or not attempt.network or self._network() != attempt.network:
             return
+        self._last_scan_route = (attempt.network, attempt.selected_peer, attempt.config.copy())
+        self._store.pin_learned_route(attempt.network, attempt.selected_peer, "native")
         if attempt.profile != "verified_pow_h2":
             self._store.save_verified("direct", attempt.network, attempt.selected_peer, attempt.config)
         if attempt.profile == "compatibility":
@@ -301,6 +337,14 @@ class AetherAttempt:
 
     def running(self) -> bool:
         return self._process.running
+
+    def stopped_detail(self) -> str:
+        if self._process.running:
+            return ""
+        return self._process.exit_detail() or "Direct Aether carrier stopped"
+
+    def stale_peer(self, detail: str) -> str | None:
+        return None
 
     def close(self) -> None:
         self._process.stop()
@@ -351,7 +395,8 @@ class AetherCarrier:
         snapshot = PowStore(self._pow_directory).snapshot()
         # Direct always negotiates with the auto recipe/ladder; a PoW recipe
         # pinned to MASQUE/H2 would reintroduce the dead H2 path.
-        forced = _replace(snapshot, outer_transport=OUTER_AUTO, link_recipe=RECIPE_AUTO).validated()
+        forced = _replace(snapshot, outer_transport=OUTER_AUTO, link_recipe=RECIPE_AUTO,
+                          masque_h2_sni=settings.masque_h2_sni).validated()
         mci = uses_mci_firewall(forced)
         ladder = ["masque"] + [p for p in candidates(forced, mci) if p != "masque"]
         last_error: Exception | None = None

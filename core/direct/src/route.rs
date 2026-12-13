@@ -1,3 +1,9 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Third-party rights and attributions are preserved.
+
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -5,10 +11,11 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use route_support::direct_support::{
     apply_runtime_options, certificate_retry_peers, connect_tcp, direct_range_peers, establish_wg,
-    join_outcome, load_clean_h2, load_or_provision_masque, load_or_provision_warp, mark_ready,
-    masque_config_path, masque_scan_peers, open_scan_carrier, record_log, remember_clean_h2, serve,
-    unique_scan_peers, use_extended_connect, warp_config_path, Carrier, CarrierStartupStage,
-    CarrierStartupTrace, ForwarderGuard, INNER_MTU, MASQUE_SEEDS, MAX_DATAGRAM_SIZE,
+    join_outcome, load_clean_h2, load_or_provision_masque, load_or_provision_warp,
+    load_verified_masque_read_only, mark_ready, masque_config_path, masque_scan_peers,
+    open_scan_carrier_cached, record_log, remember_clean_h2, serve, unique_scan_peers,
+    use_extended_connect, warp_config_path, Carrier, CarrierStartupStage, CarrierStartupTrace,
+    CarrierVerifier, ForwarderGuard, INNER_MTU, MASQUE_SEEDS, MAX_DATAGRAM_SIZE,
 };
 use route_support::error::{AetherError as CoreError, Result};
 use route_support::{initialize, IpScan, ScanMode, StartOptions};
@@ -36,8 +43,15 @@ impl CandidateDiagnostic {
 
 impl Drop for CandidateDiagnostic {
     fn drop(&mut self) {
+        let h2_failure = self
+            .trace
+            .h2_failure()
+            .map_or_else(String::new, |(kind, code)| {
+                let code = code.map_or_else(|| "none".into(), |value| value.to_string());
+                format!(" h2_error={kind} h2_code={code}")
+            });
         record_log(format!(
-            "Direct candidate {} {} stage={} result={} elapsed_ms={} http_status={} reason={}",
+            "Direct candidate {} {} stage={} result={} elapsed_ms={} http_status={} reason={}{}",
             self.peer,
             self.source,
             self.trace.stage(),
@@ -45,6 +59,7 @@ impl Drop for CandidateDiagnostic {
             self.started.elapsed().as_millis(),
             self.trace.http_status(),
             self.reason,
+            h2_failure,
         ));
     }
 }
@@ -65,8 +80,15 @@ fn safe_failure_reason(error: &CoreError) -> &'static str {
         CoreError::Masque(message) if message.starts_with("h2 connect-ip status ") => {
             "request_rejected"
         }
+        CoreError::Masque(message) if message.starts_with("send_request:") => "h2_request_failed",
+        CoreError::Masque(message) if message.starts_with("await response:") => {
+            "h2_response_failed"
+        }
         CoreError::Masque(_) => "masque_error",
-        CoreError::Other(message) if message.contains("dataplane verify timed out") => {
+        CoreError::Other(message)
+            if message.contains("dataplane verify timed out")
+                || message.contains("dataplane timeout") =>
+        {
             "wireguard_data_timeout"
         }
         CoreError::Other(message)
@@ -154,7 +176,14 @@ pub async fn run(options: StartOptions) -> Result<()> {
     apply_runtime_options(&options);
     initialize();
     record_log("Direct startup stage=masque_identity");
-    let masque = load_or_provision_masque(&masque_config_path(&options), false).await?;
+    let masque = match (&options.forced_peer, &options.masque_config_path) {
+        (Some(_), Some(path)) => {
+            let identity = load_verified_masque_read_only(path)?;
+            record_log("Direct H2 identity source=verified_pow mode=read_only");
+            identity
+        }
+        _ => load_or_provision_masque(&masque_config_path(&options), false).await?,
+    };
     record_log("Direct startup stage=wireguard_identity");
     let wireguard = load_or_provision_warp(&warp_config_path(&options)).await?;
     use_extended_connect(false);
@@ -180,15 +209,27 @@ pub async fn run(options: StartOptions) -> Result<()> {
                 .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 443))),
         );
     let skip_ip = options.direct_retry_skip_ip;
-    let (known, sampled) = plan_carriers(
-        eligible_carriers(saved_peers, skip_ip),
-        eligible_carriers(
-            masque_scan_peers(ScanMode::Turbo, &[443], IpScan::V4),
-            skip_ip,
-        ),
-    );
-    let range_peers: Vec<_> =
-        eligible_carriers(range_candidates(options.scan_mode), skip_ip).collect();
+    let (known, sampled, range_peers) = if let Some(peer) = options.forced_peer {
+        let known: Vec<_> = eligible_carriers([peer], skip_ip)
+            .filter(|peer| peer.is_ipv4() && peer.port() == 443)
+            .collect();
+        if known.is_empty() {
+            return Err(CoreError::Other(
+                "Invalid remembered Direct HTTP/2 peer".into(),
+            ));
+        }
+        (known, Vec::new(), Vec::new())
+    } else {
+        let (known, sampled) = plan_carriers(
+            eligible_carriers(saved_peers, skip_ip),
+            eligible_carriers(
+                masque_scan_peers(ScanMode::Turbo, &[443], IpScan::V4),
+                skip_ip,
+            ),
+        );
+        let range_peers = eligible_carriers(range_candidates(options.scan_mode), skip_ip).collect();
+        (known, sampled, range_peers)
+    };
     let rank_addresses = !range_peers.is_empty();
     record_log(format!(
         "Direct startup stage=carrier_search known={} sampled={} range={} shared_h2_hints={shared_hints}",
@@ -198,6 +239,9 @@ pub async fn run(options: StartOptions) -> Result<()> {
     ));
     let masque = &masque;
     let wireguard = &wireguard;
+    let verifier = CarrierVerifier::new();
+    let verifier = &verifier;
+    let sni = options.direct_h2_sni.as_deref();
     let probe = |(peer, source, ping): (SocketAddr, &'static str, Option<Duration>)| async move {
         let mut diagnostic = CandidateDiagnostic {
             peer,
@@ -208,12 +252,13 @@ pub async fn run(options: StartOptions) -> Result<()> {
             reason: "attempt_ended",
         };
         record_check(peer, source, "https");
-        let carrier = open_scan_carrier(masque, peer, Some(diagnostic.trace.clone()))
-            .await
-            .inspect_err(|error| {
-                diagnostic.failure(error);
-                record_check(peer, source, "https_failed");
-            })?;
+        let carrier =
+            open_scan_carrier_cached(masque, peer, Some(diagnostic.trace.clone()), verifier, sni)
+                .await
+                .inspect_err(|error| {
+                    diagnostic.failure(error);
+                    record_check(peer, source, "https_failed");
+                })?;
         record_check(peer, source, "wireguard");
         diagnostic
             .trace
@@ -239,22 +284,39 @@ pub async fn run(options: StartOptions) -> Result<()> {
         relay.0.push(tunnel.abort_handle());
         Ok::<_, CoreError>((peer, source, ping, carrier, relay, stack, tunnel))
     };
+    let warm = options.direct_preferred_peer.filter(|p| {
+        p.is_ipv4()
+            && p.port() == 443
+            && Some(p.ip()) != skip_ip
+            && options.forced_peer.is_none()
+            && options.scan_mode != ScanMode::Thorough
+    });
+    let selected = async {
+    let search = async {
+    if warm.is_some() { tokio::time::sleep(Duration::from_millis(900)).await; }
     let mut last_error = None;
     let selected = if rank_addresses {
+        let scan_started = Instant::now();
+        let scanned = range_peers.len();
         let ranked = rank_ranges(range_peers).await;
         let validation_seconds = if options.scan_mode == ScanMode::Thorough {
-            24
+            38
         } else {
-            8
+            28
         };
-        // Keep validation in ping order, while checking several routes concurrently.
+        record_log(format!(
+            "Direct range summary: tcp_checked={scanned} tcp_reachable={} elapsed_ms={} validation_budget_s={validation_seconds}",
+            ranked.len(),
+            scan_started.elapsed().as_millis(),
+        ));
+        // Ping orders launches. A stalled handshake must not hold a validated route.
         let checks = futures::stream::iter(
             ranked
                 .into_iter()
                 .map(|(peer, ping)| (peer, "range", Some(ping))),
         )
-        .map(|candidate| tokio::time::timeout(Duration::from_secs(6), probe(candidate)))
-        .buffered(8);
+        .map(|candidate| tokio::time::timeout(Duration::from_secs(28), probe(candidate)))
+        .buffer_unordered(4);
         tokio::time::timeout(
             Duration::from_secs(validation_seconds),
             checks
@@ -293,8 +355,22 @@ pub async fn run(options: StartOptions) -> Result<()> {
             }
         }
     };
+    Ok::<_, CoreError>(selected)
+    };
+    tokio::pin!(search);
+    if let Some(peer) = warm {
+        let remembered = probe((peer, "known", None));
+        tokio::pin!(remembered);
+        tokio::select! {
+            result = &mut remembered => match result { Ok(route) => Ok(route), Err(_) => search.await },
+            result = &mut search => match result { Ok(route) => Ok(route), Err(_) => remembered.await },
+        }
+    } else { search.await }
+    }.await.map_err(|e| CoreError::DirectRoute {
+        code: safe_failure_reason(&e), detail: e.to_string(),
+    })?;
     let (peer, source, ping, mut carrier, _relay, stack, mut tunnel) = selected;
-    let ping = if rank_addresses && ping.is_none() {
+    let ping = if Some(peer) != warm && rank_addresses && ping.is_none() {
         let start = Instant::now();
         tokio::time::timeout(Duration::from_millis(650), connect_tcp(peer))
             .await

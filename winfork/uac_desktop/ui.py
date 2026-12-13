@@ -5729,6 +5729,17 @@ class MainWindow(LogsPageMixin, QMainWindow):
         button = getattr(self, "pow_country_button", None)
         if controller is None or button is None:
             return
+        if controller.store.personal_psiphon():
+            title = self.tr("کانفیگ شخصی سایفون", "Personal Psiphon config")
+            subtitle = self.tr("انتخاب‌شده برای اتصال بعدی", "Selected for the next connection")
+            button.set_value(bolt_badge(38), title, subtitle)
+            button.setToolTip(title)
+            self._set_bilingual(
+                self.country_description,
+                "با اتصال مجدد، برنامه از سرور کانفیگ شخصی استفاده می‌کند.",
+                "Reconnect to use the server from your personal config.",
+            )
+            return
         if selected is None:
             selected = controller.store.snapshot().exit_country_code
         code = (selected or "").strip().upper()
@@ -5775,15 +5786,18 @@ class MainWindow(LogsPageMixin, QMainWindow):
         except Exception:
             remembered = None
         current = controller.store.snapshot().exit_country_code
-        dialog = PowCountryPicker(self, current, remembered)
-        if dialog.exec() and dialog.selected_code is not None:
+        dialog = PowCountryPicker(self, current, remembered, personal_store=controller.store)
+        if not dialog.exec():
+            return
+        if dialog.selected_code is not None:
             code = dialog.selected_code
+            controller.store.select_personal_psiphon(False)
             self._pow_setting(exit_country_code=code)
-            self._update_pow_country_selector()
             if code:
                 self.bridge.log.emit(f"PoW exit country set to {code.upper()}")
             else:
                 self.bridge.log.emit("PoW exit country set to Automatic (nearby first)")
+        self._update_pow_country_selector()
 
     def _restore_xray_home_controls(self):
         self._pow_home_loading = True

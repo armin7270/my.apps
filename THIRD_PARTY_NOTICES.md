@@ -57,6 +57,11 @@ x86_64      494154A10429A43494D14AC1A78F44870206121D6E8AFBEE6ED94CF3CF68999A
 
 ## UAC Direct Core
 
+- Copyright: (c) 2026 Floxu1 (behroozuac), for original UAC-authored contributions only
+- Original project: https://github.com/Floxu1/UAC-SNI-Spoofer-Android
+- Additional terms for those contributions: [core/direct/NOTICE.md](core/direct/NOTICE.md)
+- Third-party code retains its original authorship, copyright notices, and licenses
+
 - Artifact: `libDirect.so` for Engine 4, with a separate Android JNI bridge
 - Source attribution: includes transport primitives adapted from the Aether project
 - Modifications: separated the Engine 4 route and Android entry point on 2026-11-21
@@ -73,9 +78,9 @@ x86_64      494154A10429A43494D14AC1A78F44870206121D6E8AFBEE6ED94CF3CF68999A
 
 ## Psiphon tunnel-core
 
-- Purpose: inner circumvention hop for UAC PoW (`psiphontunnel-2.0.39.aar`)
+- Purpose: inner circumvention hop for UAC PoW (`psiphontunnel-2.0.44.aar`)
 - License: GNU GPL v3
-- Bundled AAR: `app/libs/psiphontunnel-2.0.39.aar`
+- Bundled AAR: `app/libs/psiphontunnel-2.0.44.aar`
 - Upstream: https://github.com/Psiphon-Labs/psiphon-tunnel-core
 
 
@@ -106,3 +111,17 @@ The TIP SSH engine's behavior (local SOCKS over SSH, TOFU host-key
 pinning, keepalive/reconnect, password + keyboard-interactive + key auth)
 mirrors BPB-VPN's SSH mode (bia-pain-bache/BPB-VPN, GPL-3.0). The Kotlin
 implementation here is original; no BPB code is copied.
+
+## OpenVPN for Android
+
+The optional TIP Direct VPN Gate / Riseup exit uses the unmodified OpenVPN 2 executable and library from [OpenVPN for Android 0.7.69](https://github.com/schwabe/ics-openvpn/releases/tag/v0.7.69). The [corresponding source and build configuration](https://github.com/schwabe/ics-openvpn/tree/v0.7.69) include OpenVPN and its linked dependencies. The release archive digest is pinned in `core/direct/prepare-vpngate.py`. Upstream license texts accompany the app in `assets/licenses/openvpn-android.html`.
+
+### Direct preset license compatibility
+
+The upstream [Serverless-for-Iran GPLv3 license](https://github.com/patterniha/Serverless-for-Iran/blob/main/LICENSE)
+and [MITM-DomainFronting GPLv3 license](https://github.com/patterniha/MITM-DomainFronting/blob/main/LICENSE)
+remain applicable to any incorporated material from those projects, including
+historical Direct preset adaptations. Their original authorship is retained;
+Floxu1's copyright notice covers UAC-authored contributions only.
+[AGPL-3.0 section 13](https://spdx.org/licenses/AGPL-3.0-only.html) permits
+combination with GPLv3 without replacing the GPLv3 license on upstream portions.

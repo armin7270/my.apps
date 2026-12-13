@@ -51,7 +51,7 @@ mod zerotrust;
 mod app;
 
 pub use app::{
-    initialize, prepare, run_cli, start, EndpointDiscovery, IpScan, MasqueTransport, Protocol,
+    initialize, prepare, run_cli, run_sni_probe, start, EndpointDiscovery, IpScan, MasqueTransport, Protocol,
     ScanMode, StartOptions, TlsCurvePreset, TunnelAddresses,
 };
 pub use platform::{set_socket_protector, SocketProtector};
@@ -60,7 +60,7 @@ pub use platform::{set_socket_protector, SocketProtector};
 pub mod direct_support {
     pub use crate::app::{
         apply_runtime_options, certificate_retry_peers, establish_wg, join_outcome, load_clean_h2,
-        load_or_provision_masque, load_or_provision_warp, masque_config_path, open_scan_carrier,
+        load_or_provision_masque, load_or_provision_warp, masque_config_path, open_scan_carrier, run_sni_probe,
         remember_clean_h2, unique_scan_peers, warp_config_path, ForwarderGuard, INNER_MTU,
     };
     pub use crate::config::load_verified_masque_read_only;

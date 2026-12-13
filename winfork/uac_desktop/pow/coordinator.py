@@ -54,6 +54,8 @@ from .config import (
     psiphon_wait_seconds,
 )
 from .identity import read_identity
+from .masque_path import PowMasquePath
+from .personal_psiphon import build_personal_config
 from .psiphon import PsiphonProcess
 from .regions import egress_region, region_name
 from .runner import AetherProcess, prepare_identity, tcp_accepts
@@ -177,6 +179,8 @@ class PowCoordinator:
         self._dialing = ""
         # Speed options state (all idle when the toggles are off).
         self._speed = PowSettings()
+        self._personal_psiphon: dict = {}
+        self._masque_path = PowMasquePath()
         self._extras: list = []
         self._router = None
         self._chain_port = CHAIN_SOCKS_PORT
@@ -776,6 +780,8 @@ class PowCoordinator:
         status.update(PowPhase.STARTING, 5, "Starting TIP PoW")
 
         self._speed = settings
+        self._personal_psiphon = self._store.personal_psiphon()
+        self._masque_path.invalidate("new connect")
         try:
             expired = self._store.expire_path_cache()
             if expired:
@@ -790,10 +796,10 @@ class PowCoordinator:
         plan = outer_plan(settings, mci)
         self._log_speed_options(settings, mci)
         experimental = settings.link_recipe in EXPERIMENTAL_H3_RECIPES
-        psiphon_only = settings.exit_mode == EXIT_PSIPHON
+        psiphon_only = bool(self._personal_psiphon) or settings.exit_mode == EXIT_PSIPHON
         outer = None
         fast_direct = (
-            settings.exit_mode == EXIT_CHAIN and not experimental
+            not psiphon_only and settings.exit_mode == EXIT_CHAIN and not experimental
             and settings.direct_psiphon_first and self._try_direct_psiphon_fast(settings)
         )
         if not psiphon_only and not fast_direct:
@@ -803,7 +809,7 @@ class PowCoordinator:
             if outer is not None and not experimental and not self._stop.is_set():
                 self._start_parallel_masque(settings, mci)
         self._ensure_active()
-        chain = settings.exit_mode != EXIT_WARP
+        chain = psiphon_only or settings.exit_mode != EXIT_WARP
         if outer is None and (not chain or (experimental and not psiphon_only)):
             raise PowEngineError("WARP did not come up")
 
@@ -877,6 +883,11 @@ class PowCoordinator:
         if proxy_mode or self._tun_fell_back:
             return f"TIP PoW ready · Proxy 127.0.0.1:{self._exit_port}"
         return ready
+
+    def sni_probe_profile(self, network: str) -> tuple[str, dict] | None:
+        if network == self._network_key:
+            return self._aether.verified_h2_profile()
+        return None
 
     def _remember_h2_for_direct(self) -> None:
         network = self._network_key
@@ -957,6 +968,7 @@ class PowCoordinator:
             self._warp_only = False
             self._last_outer_protocol = ""
             self._won_transport = ""
+            self._masque_path.invalidate("outer leg reset")
             self._won_ip = ""
             if not quiet:
                 try:
@@ -1133,6 +1145,26 @@ class PowCoordinator:
                         return None
                     continue
                 ready = self._aether.wait_ready(CHAIN_SOCKS_PORT, budget, stop)
+            if ready and protocol == "masque":
+                # Phase-4 gate: ready != validated. Require a real HTTPS
+                # payload through the chain SOCKS before Psiphon may ride
+                # this MASQUE path; a dead dataplane fails here instead of
+                # burning the whole Psiphon ladder on it.
+                trace = speed_module.cf_trace(self._chain_port, timeout=6.0)
+                if trace.get("ip"):
+                    self._masque_path.mark_validated(
+                        protocol, plan.masque_transport, self._won_peer,
+                        f"trace ip={trace['ip']} loc={trace.get('loc', '')}")
+                    self._emit_log(
+                        f"MASQUE path validated · مسیر MASQUE تأیید شد "
+                        f"(exit {trace['ip']} {trace.get('loc', '')})")
+                else:
+                    self._masque_path.invalidate("MASQUE dataplane probe failed")
+                    self._emit_log(
+                        f"{label} reported ready but carried no HTTPS payload; "
+                        "not starting Psiphon on an unvalidated MASQUE path · "
+                        "مسیر MASQUE تأیید نشد")
+                    ready = False
             if ready:
                 self._ensure_active()
                 try:
@@ -1160,7 +1192,11 @@ class PowCoordinator:
                 if not self._owner_epoch_stale():
                     self._aether.stop()
                 return None
-            self._emit_log(f"{label} did not come up in {budget // 1000}s")
+            if self._aether.running:
+                reason = "no readiness/validation signal before the deadline"
+            else:
+                reason = f"engine exited ({self._aether.exit_detail()})"
+            self._emit_log(f"{label} startup ended (limit {budget // 1000}s): {reason}")
             try:
                 self._aether.stop()
             except Exception:
@@ -1938,8 +1974,11 @@ class PowCoordinator:
         """(ladder, start index, reason) for this leg and network."""
         from .config import rtt_key, start_index, strategy_ladder, strategy_signature
 
-        ladder = strategy_ladder(direct)
-        shape = strategy_signature(direct)
+        mode = getattr(self._speed, "psiphon_strategy", "auto")
+        outer = "" if direct else self._last_outer_protocol
+        transport = "" if direct else self._won_transport
+        ladder = strategy_ladder(direct, mode, outer, transport)
+        shape = strategy_signature(direct, mode, outer, transport)
         remembered = None
         rtts: dict[str, int] = {}
         try:
@@ -1969,6 +2008,48 @@ class PowCoordinator:
             strategy_signature,
         )
 
+        if self._personal_psiphon:
+            data_dir = self._data_dir / "uac-pow-personal"
+            config = build_personal_config(
+                self._personal_psiphon, data_dir, self._psiphon_port,
+                iran_direct=settings.iran_direct,
+            )
+            self._emit_log("Starting personal Psiphon configuration · کانفیگ شخصی سایفون")
+            with self._lock:
+                self._ensure_active()
+                self._psiphon.start(config, data_dir, bundled_entries=False)
+            timeout = psiphon_wait_seconds(config, 35)
+            if retune:
+                timeout = min(timeout, _INNER_RETUNE_TIMEOUT_S)
+            if not self._psiphon.wait_connected(timeout, self._dial_stop()):
+                self._ensure_active()
+                raise PowEngineError("Personal Psiphon configuration could not connect")
+            self._ensure_active()
+            self._inner_config = config
+            return
+
+        # Phase-4 gate: Psiphon starts/retries only on a validated MASQUE
+        # path. Paths raised outside _raise_outer_leg (parallel promote,
+        # recovery rebuild) re-validate here with a real HTTPS payload.
+        if not self._direct_psiphon and self._last_outer_protocol == "masque":
+            allowed, why = self._masque_path.require()
+            if not allowed:
+                trace = speed_module.cf_trace(self._chain_port, timeout=6.0)
+                if trace.get("ip"):
+                    self._masque_path.mark_validated(
+                        "masque", self._won_transport, self._won_peer,
+                        f"trace ip={trace['ip']} loc={trace.get('loc', '')}")
+                    allowed, why = True, "re-validated"
+                else:
+                    self._masque_path.invalidate("MASQUE dataplane probe failed")
+            if not allowed:
+                self._emit_log(
+                    "Psiphon held: MASQUE path is not validated · "
+                    "سایفون روی مسیر تأییدنشده شروع نمی‌شود")
+                raise PowEngineError(
+                    "MASQUE path not validated; Psiphon not started on a dead dataplane")
+            self._emit_log(f"MASQUE gate open ({why})")
+
         stop = self._dial_stop()
         status = self._status
         direct = self._direct_psiphon
@@ -1979,7 +2060,9 @@ class PowCoordinator:
             self._emit_log(f"Network: {self._network_label} (memory key {network})")
         ladder, start, reason = self._strategy_order(direct, network)
         ordered = ladder[start:] + ladder[:start]
-        shape = strategy_signature(direct)
+        shape = strategy_signature(direct, getattr(settings, 'psiphon_strategy', 'auto'),
+                                   '' if direct else self._last_outer_protocol,
+                                   '' if direct else self._won_transport)
         self._emit_log(
             "Psiphon strategy order ("
             + ("direct" if direct else "behind WARP")
@@ -2260,7 +2343,7 @@ class PowCoordinator:
                 router = self._inner_router
                 router.set_upstreams([self._psiphon_port])
             self._exit_port = router.listen_port
-            if not self._speed.psiphon_tunnel_pool:
+            if self._personal_psiphon or not self._speed.psiphon_tunnel_pool:
                 return
             process = PsiphonProcess()
             self._psiphon_secondary = process
@@ -2384,7 +2467,7 @@ class PowCoordinator:
 
     def _ghost_eligible(self) -> bool:
         return (
-            not self._proxy_mode and not self._paused and self.running and not self._stop.is_set()
+            not self._personal_psiphon and not self._proxy_mode and not self._paused and self.running and not self._stop.is_set()
             and self._tun_process is not None and self._tun_process.poll() is None
             and self._inner_router is not None and not self._speed.psiphon_tunnel_pool
             and self._psiphon_ghost is None and bool(self._inner_config) and self._psiphon.running
@@ -3023,6 +3106,8 @@ class PowCoordinator:
             self._status.note(mapped, failed)
 
     def _on_psiphon_notice(self, kind: str, data: dict) -> None:
+        if self._personal_psiphon and kind != "ConnectedServerRegion":
+            return
         if kind == "log":
             message = str(data.get("message", ""))[:300]
             if message:

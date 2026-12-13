@@ -1,3 +1,11 @@
+// UAC Direct Core
+// Copyright (c) 2026 Floxu1 (behroozuac) - UAC-authored contributions only.
+// SPDX-License-Identifier: AGPL-3.0-only AND GPL-3.0-only
+// Section 7 terms apply to UAC-authored contributions, not to upstream GPL presets.
+// Additional terms: core/direct/NOTICE.md (repository root; AGPL-3.0 sections 7(b), 7(c)).
+// Preset attribution: patterniha projects; see THIRD_PARTY_NOTICES.md.
+// Third-party rights and attributions are preserved.
+
 package com.tipstopnetwork.app.engine.direct
 
 import com.tipstopnetwork.app.engine.bpb.BlockLists
@@ -12,6 +20,7 @@ internal object DirectXrayConfig {
     const val TAG_TLS = "direct-tls"
     const val TAG_TCP = "direct-tcp-frag"
     const val TAG_PLAIN = "direct-plain"
+    const val TAG_WEB_PLAIN = "direct-web-plain"
     const val TAG_UDP = "direct-udp"
     const val TAG_NOISE = "direct-udp-noise"
     const val TAG_WIREGUARD = "direct-wireguard"
@@ -35,7 +44,7 @@ internal object DirectXrayConfig {
         "tcp-small" to fragment("1-1", "32-64", "1-2", 6),
         "tcp-medium" to fragment("1-1", "80-160", "1-2", 5),
     )
-    val trafficTags = listOf(TAG_TLS, TAG_TCP, TAG_PLAIN, TAG_UDP, TAG_NOISE, TAG_WIREGUARD) +
+    val trafficTags = listOf(TAG_TLS, TAG_TCP, TAG_PLAIN, TAG_WEB_PLAIN, TAG_UDP, TAG_NOISE, TAG_WIREGUARD) +
         (adaptiveMasks.keys + localMasks.keys).map { "$ADAPTIVE_PREFIX$it" }
 
     fun build(
@@ -49,9 +58,11 @@ internal object DirectXrayConfig {
         wireGuardSocksPort: Int? = null,
         countryExit: Boolean = false,
         sessionDns: AdaptiveDnsResolver? = null,
+        learnedRoute: String? = null,
     ): String {
-        val s = raw.validated()
-        val paused = VpnPauseStore.isPaused()
+        val gateExit = raw.exitProvider.usesOpenVpn && wireGuardSocksPort != null
+        val s = raw.validated().let { if (gateExit) it.copy(iranDirect = false) else it }
+        val paused = !gateExit && VpnPauseStore.isPaused()
         val chained = wireGuardSocksPort != null && !paused
         val adaptive = s.adaptiveClientHello && !paused && !chained
         val ipStrategy = if (s.ipv6) "ForceIP" else "ForceIPv4"
@@ -70,6 +81,7 @@ internal object DirectXrayConfig {
             if (chained) add("""{"tag":"$TAG_WIREGUARD","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":$wireGuardSocksPort}]}}""")
             if (useFrag) add("""{"tag":"$TAG_TLS","protocol":"freedom","settings":{},"streamSettings":{"finalmask":{"tcp":[$helloStages]},$sockopt}}""")
             if (adaptive) {
+                add("""{"tag":"$TAG_WEB_PLAIN","protocol":"freedom","settings":{},"streamSettings":{$sockopt}}""")
                 for ((name, mask) in adaptiveMasks) {
                     add("""{"tag":"$ADAPTIVE_PREFIX$name","protocol":"freedom","settings":{},"streamSettings":{"finalmask":{"tcp":[$mask]},$sockopt}}""")
                 }
@@ -93,7 +105,10 @@ internal object DirectXrayConfig {
         val tlsTag = if (useFrag) TAG_TLS else TAG_PLAIN
         val dnsRecordTag = if (adaptive && RECORD_SNI in maskPorts) "$ADAPTIVE_PREFIX$RECORD_SNI" else tlsTag
         val dnsOobTag = if (adaptive && "oob" in maskPorts) "${ADAPTIVE_PREFIX}oob" else dnsRecordTag
-        val tlsRoute = if (adaptive) """"balancerTag":"$BALANCER"""" else """"outboundTag":"$tlsTag""""
+        val learned = learnedRoute?.takeIf { adaptive && (it == TAG_WEB_PLAIN ||
+            it.startsWith(ADAPTIVE_PREFIX) && it.removePrefix(ADAPTIVE_PREFIX) in (adaptiveMasks.keys + maskPorts.keys)) }
+        val observe = adaptive && learned == null
+        val tlsRoute = if (learned != null) """"outboundTag":"$learned"""" else if (adaptive) """"balancerTag":"$BALANCER"""" else """"outboundTag":"$tlsTag""""
         val tcpOther = if (s.tcpFragmentEnabled) TAG_TCP else TAG_PLAIN
         val rules = buildList {
             add("""{"type":"field","inboundTag":$inboundTags,"port":"53","outboundTag":"dns-out"}""")
@@ -106,14 +121,14 @@ internal object DirectXrayConfig {
                 add("""{"type":"field","inboundTag":["dns-google"],"outboundTag":"$dnsOobTag"}""")
             }
             add("""{"type":"field","inboundTag":["dns-domestic","dns-fallback"],"outboundTag":"$TAG_PLAIN"}""")
-            // Block-list DNS queries go to blackhole; empty when block is off.
+            // BPB block-list DNS queries go to blackhole; empty when block is off.
             BpbXrayConfig.blockDnsRoutingRuleJson(BlockLists.snapshot())
                 .takeIf { it.isNotEmpty() }?.let(::add)
             if (paused) {
                 add("""{"type":"field","network":"tcp,udp","outboundTag":"$TAG_PLAIN"}""")
             }
             val wlJson = DirectDomainWhitelist.xrayDomainsJson(DirectDomainWhitelist.snapshotOrEmpty())
-            if (wlJson.isNotEmpty()) {
+            if (!gateExit && wlJson.isNotEmpty()) {
                 add("""{"type":"field","network":"tcp,udp","domain":[$wlJson],"outboundTag":"$TAG_PLAIN"}""")
             }
             if (s.iranDirect) {
@@ -124,12 +139,16 @@ internal object DirectXrayConfig {
                 add("""{"type":"field","network":"tcp","ip":[$irIps],"outboundTag":"$TAG_PLAIN"}""")
                 add("""{"type":"field","network":"udp","ip":[$irIps],"outboundTag":"$TAG_UDP"}""")
             }
-            // Block presets after whitelist/Iran-direct (priority); pause's
+            // BPB block presets after whitelist/Iran-direct (priority); pause's
             // catch-all above already matched, so pause stays all-direct.
             addAll(BpbXrayConfig.blockRoutingRulesJson(BlockLists.snapshot(), ""))
             add("""{"type":"field","ip":["10.10.34.0/24"],"outboundTag":"block"}""")
-            add("""{"type":"field","network":"tcp","ip":[$privateIps],"outboundTag":"$TAG_PLAIN"}""")
-            add("""{"type":"field","network":"udp","ip":[$privateIps],"outboundTag":"$TAG_UDP"}""")
+            if (gateExit) {
+                add("""{"type":"field","ip":[$privateIps],"outboundTag":"block"}""")
+            } else {
+                add("""{"type":"field","network":"tcp","ip":[$privateIps],"outboundTag":"$TAG_PLAIN"}""")
+                add("""{"type":"field","network":"udp","ip":[$privateIps],"outboundTag":"$TAG_UDP"}""")
+            }
             if (!s.ipv6) add("""{"type":"field","ip":["::/0"],"outboundTag":"block"}""")
             if (s.blockQuic) {
                 add("""{"type":"field","network":"udp","protocol":["quic"],"outboundTag":"block"}""")
@@ -144,16 +163,11 @@ internal object DirectXrayConfig {
             add("""{"type":"field","network":"tcp","port":"443",$tlsRoute}""")
             add("""{"type":"field","network":"tcp","outboundTag":"$tcpOther"}""")
         }.joinToString(",\n")
-        // ECH exposes a public name in outer SNI. Keep the application's original destination.
-        val sniffing = """"sniffing":{"enabled":true,"destOverride":["tls","http","quic"],"routeOnly":true}"""
-        val inbounds = buildList {
-            add("""{"tag":"socks-in","listen":"${q(socksAddress)}","port":$socksPort,"protocol":"socks","settings":{"auth":"noauth","udp":true,"ip":"${q(socksAddress)}","userLevel":8},$sniffing}""")
-            if (nativeTun) add("""{"tag":"tun-in","protocol":"tun","settings":{"name":"xray0","MTU":$tunMtu,"userLevel":8},$sniffing}""")
-        }.joinToString(",\n")
+        val inbounds = inbounds(socksAddress, socksPort, tunMtu, nativeTun)
         val domestic = if (s.iranDirect) listOf(
             """{"tag":"dns-domestic","address":"${q(s.domesticDns)}","domains":[$iranDomains],"timeoutMs":3000,"skipFallback":true,"finalQuery":true}""",
         ) else emptyList()
-        val preferredDns = if (paused) null else sessionDns
+        val preferredDns = sessionDns.takeIf { s.autoSelectDns && !paused }
         val resolverAddress = preferredDns?.url ?: s.unfilteredDns
         val defaultDns = preferredDns == null && s.unfilteredDns == DirectEngineSettings.DEFAULT_UNFILTERED_DNS
         val foreignDns = if (!chained && preferredDns != null && preferredDns.bootstrapHosts.isEmpty()) {
@@ -162,7 +176,8 @@ internal object DirectXrayConfig {
             val host = if (resolverAddress.contains(':')) "[${resolverAddress.trim('[', ']')}]" else resolverAddress
             "tcp://$host"
         } else resolverAddress
-        val customDns = if (defaultDns) emptyList() else listOf(
+        val strict = !s.autoSelectDns && s.strictDns
+        val customDns = if (defaultDns && !strict) emptyList() else listOf(
             """{"tag":"dns-unfiltered","address":"${q(foreignDns)}","timeoutMs":2000}""",
         )
         val youtubeDns = if (chained && s.iranDirect) listOf(
@@ -174,14 +189,14 @@ internal object DirectXrayConfig {
             """{"tag":"dns-unfiltered","address":"https+local://1.1.1.1/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-fallback","address":"${q(s.domesticDns)}","timeoutMs":1200,"unexpectedIPs":["10.10.34.0/24"]}""",
         )
-        // Block-list names fail at the DNS module; after domestic (Iran-direct
-        // priority), before the foreign resolvers. Trailing comma trimmed.
+        // BPB block-list names fail at the DNS module; after domestic
+        // (Iran-direct priority), before the foreign resolvers.
         val blockDns = BpbXrayConfig.blockDnsServerJson(BlockLists.snapshot())
             .removeSuffix(",")
             .takeIf { it.isNotEmpty() }
             ?.let { listOf(it) }
             ?: emptyList()
-        val dnsServers = (youtubeDns + domestic + blockDns + customDns + listOf(
+        val dnsServers = (if (strict) youtubeDns + domestic + blockDns + customDns else youtubeDns + domestic + blockDns + customDns + listOf(
             """{"tag":"dns-cloudflare","address":"https://cloudflare-dns.com/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-google","address":"https://dns.google/dns-query","timeoutMs":1800}""",
             """{"tag":"dns-cloudflare","address":"https://mozilla.cloudflare-dns.com/dns-query","timeoutMs":1800}""",
@@ -195,13 +210,26 @@ internal object DirectXrayConfig {
             "\"${q(host)}\":[$values]"
         }
         val dns = """"dns":{"hosts":{$dnsHosts},"servers":[$dnsServers],"queryStrategy":"${if (s.ipv6) "UseIP" else "UseIPv4"}","serveStale":true,"tag":"dns-query"},"""
-        val stats = if (nativeTun) {
+        val stats = stats(nativeTun)
+        val selector = """["$TAG_WEB_PLAIN","$ADAPTIVE_PREFIX"]"""
+        val balancer = if (observe) ""","balancers":[{"tag":"$BALANCER","selector":$selector,"fallbackTag":"$dnsRecordTag","strategy":{"type":"leastLoad","settings":{"expected":1,"tolerance":0.2}}}]""" else ""
+        val observer = if (observe) ""","burstObservatory":{"subjectSelector":$selector,"pingConfig":{"destination":"$PROBE_URL","interval":"10s","sampling":2,"timeout":"5s","httpMethod":"HEAD"}}""" else ""
+        return """{"log":{"loglevel":"warning","dnsLog":false},$stats$dns"inbounds":[$inbounds],"outbounds":[$outbounds],"routing":{"domainStrategy":"IPOnDemand","rules":[$rules]$balancer}$observer}"""
+    }
+
+    private fun inbounds(socksAddress: String, socksPort: Int, tunMtu: Int, nativeTun: Boolean): String {
+        // ECH exposes a public name in outer SNI. Keep the application's original destination.
+        val sniffing = """"sniffing":{"enabled":true,"destOverride":["tls","http","quic"],"routeOnly":true}"""
+        return buildList {
+            add("""{"tag":"socks-in","listen":"${q(socksAddress)}","port":$socksPort,"protocol":"socks","settings":{"auth":"noauth","udp":true,"ip":"${q(socksAddress)}","userLevel":8},$sniffing}""")
+            if (nativeTun) add("""{"tag":"tun-in","protocol":"tun","settings":{"name":"xray0","MTU":$tunMtu,"userLevel":8},$sniffing}""")
+        }.joinToString(",\n")
+    }
+
+    private fun stats(nativeTun: Boolean): String {
+        return if (nativeTun) {
             """"stats":{},"policy":{"levels":{"8":{"handshake":8,"connIdle":300,"uplinkOnly":2,"downlinkOnly":5}},"system":{"statsInboundUplink":true,"statsInboundDownlink":true,"statsOutboundUplink":true,"statsOutboundDownlink":true}},"""
         } else """"policy":{"levels":{"8":{"handshake":8,"connIdle":300,"uplinkOnly":2,"downlinkOnly":5}}},"""
-        val selector = """["$TAG_PLAIN","$ADAPTIVE_PREFIX"]"""
-        val balancer = if (adaptive) ""","balancers":[{"tag":"$BALANCER","selector":$selector,"fallbackTag":"$dnsRecordTag","strategy":{"type":"leastLoad","settings":{"expected":1,"tolerance":0.2}}}]""" else ""
-        val observer = if (adaptive) ""","burstObservatory":{"subjectSelector":$selector,"pingConfig":{"destination":"$PROBE_URL","interval":"10s","sampling":2,"timeout":"5s","httpMethod":"HEAD"}}""" else ""
-        return """{"log":{"loglevel":"warning","dnsLog":false},$stats$dns"inbounds":[$inbounds],"outbounds":[$outbounds],"routing":{"domainStrategy":"IPOnDemand","rules":[$rules]$balancer}$observer}"""
     }
 
     private fun fragment(packets: String, lengths: String, delays: String, maxSplit: Int): String {

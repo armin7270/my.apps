@@ -198,6 +198,7 @@ pub async fn run(options: StartOptions) -> Result<()> {
                 .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 443))),
         );
     let skip_ip = options.direct_retry_skip_ip;
+    let sni = options.direct_h2_sni.as_deref();
     let (known, sampled, range_peers) = if let Some(peer) = options.forced_peer {
         let known: Vec<_> = eligible_carriers([peer], skip_ip)
             .filter(|peer| peer.is_ipv4() && peer.port() == 443)
@@ -236,7 +237,7 @@ pub async fn run(options: StartOptions) -> Result<()> {
             reason: "attempt_ended",
         };
         record_check(peer, source, "https");
-        let carrier = open_scan_carrier(masque, peer, Some(diagnostic.trace.clone()))
+        let carrier = open_scan_carrier(masque, peer, Some(diagnostic.trace.clone()), sni)
             .await
             .inspect_err(|error| {
                 diagnostic.failure(error);

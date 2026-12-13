@@ -3480,10 +3480,23 @@ class UacVpnService : VpnService() {
                         lastHealthyDirectNetwork?.isSameUnderlyingNetwork(network) == true &&
                         consecutiveLightDirectChecks < MAX_LIGHT_DIRECT_CHECKS
                     consecutiveLightDirectChecks = if (lightCheck) consecutiveLightDirectChecks + 1 else 0
-                    val result = directCoordinator.verify(advancedSettingsStore.snapshot(), tryLightCheck = lightCheck)
+                    directCoordinator.setBackgroundIdle(!isScreenInteractive())
+                    val directSettings = advancedSettingsStore.snapshot()
+                    val result = directCoordinator.verify(directSettings, tryLightCheck = lightCheck)
                     if (token != generation.get() || !resourcesActive) return@launch
                     lastHealthyDirectNetwork = network.takeIf { result.ok }
                     if (result.ok) {
+                        guard.recordHealthy()
+                        continue
+                    }
+                    // Upstream Direct repair: rebuild only the failed layer
+                    // (exit / DNS / Xray route) before a full reconnect.
+                    val repaired = runCatching {
+                        directCoordinator.repair(directSettings, isProxyMode(), result)
+                    }.getOrNull()
+                    if (token != generation.get() || !resourcesActive) return@launch
+                    if (repaired?.ok == true) {
+                        AppLogRepository.info(LogSource.XRAY, "TIP Direct repaired in place: ${repaired.detail}")
                         guard.recordHealthy()
                         continue
                     }
