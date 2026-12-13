@@ -29,6 +29,19 @@ PROVIDER_LABELS = {
     PROVIDER_VPN_GATE: ("VPN Gate", "VPN Gate"),
     PROVIDER_RISEUP: ("Riseup", "Riseup"),
 }
+def country_exit_guaranteed(settings) -> bool:
+    """True only when Direct will run its Psiphon country layer, which
+    targets the selected country and verifies the real exit before
+    Connected. A bare WARP/MASQUE exit guarantees no country (any
+    locked country, not one special case), and VPN Gate/Riseup have
+    no Windows transport yet — those must be skipped upfront under a
+    country lock instead of starting and instantly failing (or worse,
+    silently exiting elsewhere)."""
+    return bool(getattr(settings, "wireguard_over_direct", False)
+                and getattr(settings, "provider", PROVIDER_AUTOMATIC)
+                in (PROVIDER_AUTOMATIC, PROVIDER_PSIPHON))
+
+
 DEFAULT_UNFILTERED_DNS = "https://1.1.1.1/dns-query"
 H2_OPTIONS = (
     "h2_fragmentation", "h2_fingerprint", "tls_curve_preset",
