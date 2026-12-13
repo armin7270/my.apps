@@ -94,6 +94,9 @@ class _FakeAether:
     def stop(self) -> None:
         self.stopped += 1
 
+    def exit_detail(self) -> str:
+        return "fake core exited"
+
     @property
     def running(self) -> bool:
         return False
@@ -141,6 +144,14 @@ def _coordinator(tmp_path, monkeypatch, ready, psiphon_succeed_on=0):
     monkeypatch.setattr(
         "uac_desktop.pow.coordinator.tcp_accepts", lambda *a, **k: True
     )
+    # Validated-MASQUE gate: the fake outer leg carries real HTTPS.
+    monkeypatch.setattr(
+        "uac_desktop.pow.coordinator.speed_module.validate_masque_path",
+        lambda *a, **k: {"ip": "203.0.113.9", "loc": "DE",
+                         "endpoint": "cloudflare-trace"})
+    monkeypatch.setattr(
+        "uac_desktop.pow.coordinator.speed_module.cf_trace",
+        lambda *a, **k: {"ip": "203.0.113.9", "loc": "DE"})
     return coordinator, store, status, aether, psiphon
 
 
