@@ -12,7 +12,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](#download--quick-start)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 
-Version 2.8.0: upstream 1.1.4 core port — native Psiphon strategy on MASQUE-H2, configurable SNI (default chatgpt.com), personal Psiphon config, native Direct carrier with profile memory, and a validated-MASQUE path gate.
+Version 2.8.1: generalized country-lock fixes (any locked country) — location+operator clean-IP/config scan, PoW MASQUE validation fallbacks, honest Direct skip, faster parallel DNS. Version 2.8.0: upstream 1.1.4 core port — native Psiphon strategy on MASQUE-H2, configurable SNI (default chatgpt.com), personal Psiphon config, native Direct carrier with profile memory, and a validated-MASQUE path gate.
 
 [فارسی](./README.md) · **English**
 
