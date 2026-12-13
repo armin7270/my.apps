@@ -12,6 +12,9 @@ import java.nio.ByteOrder
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -25,69 +28,99 @@ data class DnsProbeResult(
 )
 
 class SocksDnsProbe {
+    /**
+     * Race the configured resolver against the known DoH bootstrap
+     * resolvers in parallel (first real answer wins). Previously one
+     * resolver with a 6s socket timeout decided alone: both candidates
+     * in Armin's log timed out at 6s and the route was accepted
+     * dns-degraded. Now a dead resolver loses in parallel, and the
+     * whole check is bounded at [TOTAL_TIMEOUT_MS].
+     */
     suspend fun verify(
         settings: AdvancedSettingsData,
         totalTimeoutMs: Long = TOTAL_TIMEOUT_MS,
         socketTimeoutMs: Int = SOCKET_TIMEOUT_MS,
-    ): DnsProbeResult =
-        withTimeoutOrNull(totalTimeoutMs.coerceAtLeast(500L)) {
-            val started = System.nanoTime()
-            try {
-                val response = runInterruptible(Dispatchers.IO) {
-                    query(settings, socketTimeoutMs.coerceAtLeast(250))
+    ): DnsProbeResult = raceResolvers(settings, totalTimeoutMs) { server ->
+        query(settings, socketTimeoutMs.coerceAtLeast(250), server)
+    }
+
+    private fun resolverServers(settings: AdvancedSettingsData): List<String> = buildList {
+        add(settings.nativeDns)
+        AdaptiveDnsResolvers.ordered(settings.dnsResolverUrl)
+            .forEach { addAll(it.bootstrapHosts.values.flatten()) }
+        AdaptiveDnsResolvers.all.forEach { r ->
+            r.bootstrapHosts.values.firstOrNull()?.firstOrNull()?.let(::add)
+        }
+    }.filter { it.isNotBlank() }.distinct().take(MAX_RACED_RESOLVERS)
+
+    private suspend fun raceResolvers(
+        settings: AdvancedSettingsData,
+        totalTimeoutMs: Long,
+        queryServer: (String) -> DnsProbeResult,
+    ): DnsProbeResult = coroutineScope {
+        val started = System.nanoTime()
+        fun elapsed() = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+        val servers = resolverServers(settings)
+        val results = Channel<DnsProbeResult>(servers.size)
+        val jobs = servers.map { server ->
+            launch(Dispatchers.IO) {
+                val result = try {
+                    runInterruptible { queryServer(server) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    DnsProbeResult(
+                        success = false,
+                        server = server,
+                        detail = "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+                    )
                 }
-                response.copy(
-                    latencyMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                DnsProbeResult(
-                    success = false,
-                    server = settings.nativeDns,
-                    latencyMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L),
-                    detail = "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
-                )
+                results.trySend(result.copy(latencyMs = elapsed()))
             }
-        } ?: DnsProbeResult(
-            success = false,
-            server = settings.nativeDns,
-            detail = "DNS probe timed out after $totalTimeoutMs ms",
-        )
+        }
+        try {
+            withTimeoutOrNull(totalTimeoutMs.coerceAtLeast(500L)) {
+                var failure: DnsProbeResult? = null
+                repeat(servers.size) {
+                    val result = results.receive()
+                    if (result.success) {
+                        return@withTimeoutOrNull result.copy(
+                            detail = result.detail + " raced=${servers.size} winner=${result.server}",
+                        )
+                    }
+                    if (failure == null) failure = result
+                }
+                failure?.copy(
+                    latencyMs = elapsed(),
+                    detail = (failure?.detail.orEmpty()) +
+                        " raced=${servers.size} all resolvers failed",
+                )
+            } ?: DnsProbeResult(
+                success = false,
+                server = settings.nativeDns,
+                latencyMs = elapsed(),
+                detail = "DNS probe timed out after $totalTimeoutMs ms raced=${servers.size}",
+            )
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
 
     suspend fun verifyOnNetwork(
         settings: AdvancedSettingsData,
         network: Network,
         totalTimeoutMs: Long = TOTAL_TIMEOUT_MS,
         socketTimeoutMs: Int = SOCKET_TIMEOUT_MS,
-    ): DnsProbeResult =
-        withTimeoutOrNull(totalTimeoutMs.coerceAtLeast(500L)) {
-            val started = System.nanoTime()
-            try {
-                val response = runInterruptible(Dispatchers.IO) {
-                    queryOnNetwork(settings, network, socketTimeoutMs.coerceAtLeast(250))
-                }
-                response.copy(
-                    latencyMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                DnsProbeResult(
-                    success = false,
-                    server = settings.nativeDns,
-                    latencyMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L),
-                    detail = "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
-                )
-            }
-        } ?: DnsProbeResult(
-            success = false,
-            server = settings.nativeDns,
-            detail = "DNS probe timed out after $totalTimeoutMs ms",
-        )
+    ): DnsProbeResult = raceResolvers(settings, totalTimeoutMs) { server ->
+        queryOnNetwork(settings, network, socketTimeoutMs.coerceAtLeast(250), server)
+    }
 
-    private fun query(settings: AdvancedSettingsData, socketTimeoutMs: Int): DnsProbeResult {
-        val dnsAddress = InetAddress.getByName(settings.nativeDns)
+    private fun query(
+        settings: AdvancedSettingsData,
+        socketTimeoutMs: Int,
+        server: String = settings.nativeDns,
+    ): DnsProbeResult {
+        val dnsAddress = InetAddress.getByName(server)
         val transactionId = SecureRandom().nextInt(65_536)
         val query = buildDnsQuery(transactionId)
         Socket().use { socket ->
@@ -126,11 +159,11 @@ class SocksDnsProbe {
             val success = response && rcode == 0 && answers > 0
             return DnsProbeResult(
                 success = success,
-                server = settings.nativeDns,
+                server = server,
                 answerCount = answers,
                 rcode = rcode,
                 detail = "transport=tcp-over-socks resolver=${AdaptiveDnsResolvers.idFor(settings.dnsResolverUrl)} " +
-                    "server=${settings.nativeDns} response=$response rcode=$rcode answers=$answers",
+                    "server=$server response=$response rcode=$rcode answers=$answers",
             )
         }
     }
@@ -139,8 +172,9 @@ class SocksDnsProbe {
         settings: AdvancedSettingsData,
         network: Network,
         socketTimeoutMs: Int,
+        server: String = settings.nativeDns,
     ): DnsProbeResult {
-        val dnsAddress = InetAddress.getByName(settings.nativeDns)
+        val dnsAddress = InetAddress.getByName(server)
         val transactionId = SecureRandom().nextInt(65_536)
         val query = buildDnsQuery(transactionId)
         network.socketFactory.createSocket().use { socket ->
@@ -159,7 +193,7 @@ class SocksDnsProbe {
                 transactionId = transactionId,
                 responseBytes = responseBytes,
                 transport = "tcp-vpn-network",
-            )
+            ).copy(server = server)
         }
     }
 
@@ -224,7 +258,8 @@ class SocksDnsProbe {
 
     companion object {
         private const val PROBE_HOST = "connectivitycheck.gstatic.com"
-        private const val SOCKET_TIMEOUT_MS = 6_000
-        private const val TOTAL_TIMEOUT_MS = 7_000L
+        private const val SOCKET_TIMEOUT_MS = 2_500
+        private const val TOTAL_TIMEOUT_MS = 3_500L
+        private const val MAX_RACED_RESOLVERS = 4
     }
 }
