@@ -114,15 +114,15 @@ def test_lock_order_pow_before_direct_and_800ms_early_exit(tmp_path, monkeypatch
     racer, _ = _racer(tmp_path, probes, lock_country="NL",
                       verify_exit=lambda _e: "NL")
     result = racer.run()
-    # Lock order, PoW before Direct; verified NL exit at exactly
-    # 800 ms stops the race — Direct/Tor are never probed.
-    assert probed == ["geph", "xray", "pow"]
+    # Lock order: country-capable PoW first; verified NL exit at
+    # exactly 800 ms stops the race — nothing else is probed.
+    assert probed == ["pow"]
     assert result.winner == "pow"
     assert result.reasons["direct"] == "early_exit"
     assert result.reasons["tor"] == "early_exit"
     # Lock-tightened budgets reach the probes.
     assert budgets["pow"] == auto_mode.LOCK_PROBE_TIMEOUTS["pow"]
-    assert budgets["geph"] == auto_mode.LOCK_PROBE_TIMEOUTS["geph"]
+    assert "geph" not in budgets  # early exit before config-dependent engines
 
 
 def test_probe_exception_is_logged_with_reason(tmp_path):
