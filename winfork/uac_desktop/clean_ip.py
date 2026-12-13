@@ -4,6 +4,13 @@ Pure Python (no Qt). Stage 1 re-tests cached good IPs for the carrier, stage 2
 samples Cloudflare ranges. A probe is a TCP connect to :443 followed by a real
 TLS ClientHello carrying the configured fake SNI; only a completed handshake
 (the edge answered with a real ServerHello) counts as success.
+
+The pool is per operator AND per selected location (any locked country):
+cache buckets are keyed ``carrier|LOCATION`` so edges verified for one
+location/operator are never silently reused as another location's pool,
+one scan never probes the same address twice (no duplicate identical
+screening batches), and a locked scan returns a wide pool (top >= 10)
+instead of 3 IPs that screen down to zero verified exits.
 """
 from __future__ import annotations
 
@@ -26,6 +33,14 @@ CLOUDFLARE_RANGES = (
     "198.41.128.0/17", "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
     "103.31.4.0/22", "197.234.240.0/22", "131.0.72.0/22",
 )
+def cache_key(carrier: str, location: str = "") -> str:
+    """Per-operator + per-location cache bucket key."""
+    base = str(carrier or "auto").strip().lower() or "auto"
+    loc = str(location or "").strip().upper()
+    loc = loc if len(loc) == 2 and loc.isalpha() and loc.isascii() else ""
+    return f"{base}|{loc}" if loc else base
+
+
 FAILS_BEFORE_COOLDOWN = 3
 COOLDOWN_SECONDS = 30 * 60
 MAX_CACHE_PER_CARRIER = 60
@@ -136,8 +151,8 @@ class CleanIpCache:
         except Exception:
             pass
 
-    def _bucket(self, carrier: str) -> dict:
-        key = str(carrier or "auto").lower()
+    def _bucket(self, carrier: str, location: str = "") -> dict:
+        key = cache_key(carrier, location)
         bucket = self._data.get(key)
         if not isinstance(bucket, dict):
             bucket = {}
@@ -145,13 +160,14 @@ class CleanIpCache:
         return bucket
 
     def record(self, carrier: str, ip: str, ok: bool, latency_ms: float = 0.0,
-               now: float | None = None, save: bool = True) -> None:
+               now: float | None = None, save: bool = True,
+               location: str = "") -> None:
         ip = valid_ipv4(ip)
         if not ip:
             return
         now = time.time() if now is None else float(now)
         with self._lock:
-            bucket = self._bucket(carrier)
+            bucket = self._bucket(carrier, location)
             entry = bucket.get(ip) if isinstance(bucket.get(ip), dict) else {}
             entry.setdefault("ok", 0); entry.setdefault("fail", 0); entry.setdefault("streak_fail", 0)
             if ok:
@@ -180,21 +196,23 @@ class CleanIpCache:
         with self._lock:
             self._save()
 
-    def entries(self, carrier: str) -> dict:
+    def entries(self, carrier: str, location: str = "") -> dict:
         with self._lock:
-            return json.loads(json.dumps(self._bucket(carrier)))
+            return json.loads(json.dumps(self._bucket(carrier, location)))
 
-    def good_ips(self, carrier: str, now: float | None = None, limit: int = 10) -> list:
+    def good_ips(self, carrier: str, now: float | None = None, limit: int = 10,
+                 location: str = "") -> list:
         now = time.time() if now is None else float(now)
         with self._lock:
-            bucket = self._bucket(carrier)
+            bucket = self._bucket(carrier, location)
             ranked = rank_entries({k: v for k, v in bucket.items() if int(v.get("ok", 0)) > 0}, now)
             return ranked[:limit]
 
-    def is_cooled(self, carrier: str, ip: str, now: float | None = None) -> bool:
+    def is_cooled(self, carrier: str, ip: str, now: float | None = None,
+                  location: str = "") -> bool:
         now = time.time() if now is None else float(now)
         with self._lock:
-            entry = self._bucket(carrier).get(ip) or {}
+            entry = self._bucket(carrier, location).get(ip) or {}
             return float(entry.get("cool_until", 0) or 0) > now
 
 
@@ -229,8 +247,12 @@ def scan(ips: list, fake_sni: str, *, workers: int = 50, deadline: float = 5.0,
          on_result: Callable[[ProbeResult], None] | None = None,
          stop_when: Callable[[list], bool] | None = None,
          source: str = "scan", probe: Callable = probe_ip) -> list:
-    """Probe ips concurrently; returns all finished results. Never raises."""
+    """Probe ips concurrently; returns all finished results. Never raises.
+
+    Duplicate addresses are probed once — a screening batch must never
+    contain the same IP twice."""
     results: list = []
+    ips = list(dict.fromkeys(split_ips(list(ips))))
     if not ips:
         return results
     started = time.monotonic()
@@ -280,12 +302,24 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
                    *, sample: int = 150, workers: int = 50, budget: float = 5.0, top: int = 3,
                    cancel: threading.Event | None = None, log: Callable[[str], None] | None = None,
                    probe: Callable = probe_ip, rng: random.Random | None = None,
-                   progress: Callable[[int, int], None] | None = None) -> list:
+                   progress: Callable[[int, int], None] | None = None,
+                   location: str = "", timeout: float = 2.0) -> list:
     """Return up to `top` ProbeResults (source 'cache' or 'scan'). Never raises.
 
     ``progress(tried, ok)`` fires as real probe results land, so a
     parallel scan can show live counts instead of only a final note.
+    ``location`` (any locked country) keys the cache per
+    operator+location and widens the pool: a locked scan samples more
+    and returns at least 10 verified edges, so remapping onto location
+    configs does not start from a 3-IP pool. No address is probed
+    twice within one call (cached stage and scan stage are disjoint).
     """
+    location = str(location or "").strip().upper()
+    if len(location) != 2 or not location.isalpha():
+        location = ""
+    if location:
+        sample = max(int(sample), 300)
+        top = max(int(top), 10)
     counts = {"tried": 0, "ok": 0}
 
     def _on_result(result) -> None:
@@ -302,33 +336,54 @@ def find_clean_ips(cache: CleanIpCache, carrier: str, fake_sni: str, seeds: Iter
     try:
         started = time.monotonic()
         now = time.time()
-        cached = [ip for ip in cache.good_ips(carrier, now, limit=8)]
+        tried: set = set()
+        cached = [ip for ip in cache.good_ips(
+            carrier, now, limit=max(8, top), location=location)]
         if cached:
             res = scan(cached, fake_sni, workers=len(cached), deadline=min(2.5, budget),
                        cancel=cancel, source="cache", probe=probe,
+                       timeout=timeout,
                        on_result=_on_result,
                        stop_when=_early_stop(started, top, 1.0))
+            tried.update(r.ip for r in res)
             for r in res:
-                cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False)
+                cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False,
+                             location=location)
             cache.flush()
             good = rank_results(res, top)
-            if good:
+            if len(good) >= top:
                 return good
+            # A thin cached pool must not end the scan: fall through
+            # and top it up from a fresh sample (disjoint from tried),
+            # keeping the verified cached edges in the final pool.
+            cached_good = good
+        else:
+            cached_good = []
         remaining = budget - (time.monotonic() - started)
         if remaining <= 0.3 or (cancel is not None and cancel.is_set()):
-            return []
-        seed_ips = [ip for ip in split_ips(list(seeds)) if not cache.is_cooled(carrier, ip, now)]
+            return cached_good
+        seed_ips = [ip for ip in split_ips(list(seeds))
+                    if ip not in tried
+                    and not cache.is_cooled(carrier, ip, now,
+                                            location=location)]
         pool = list(dict.fromkeys(seed_ips + sample_cloudflare(
-            sample, rng, exclude=[*cached, *seed_ips])))
-        pool = [ip for ip in pool if not cache.is_cooled(carrier, ip, now)]
+            sample, rng, exclude=[*tried, *seed_ips])))
+        pool = [ip for ip in pool if ip not in tried
+                and not cache.is_cooled(carrier, ip, now,
+                                        location=location)]
         res = scan(pool, fake_sni, workers=workers, deadline=remaining, cancel=cancel,
                    source="scan", probe=probe, on_result=_on_result,
-                   stop_when=_early_stop(time.monotonic(), top, 1.5))
+                   timeout=timeout,
+                   stop_when=_early_stop(
+                       time.monotonic(),
+                       max(1, top - len(cached_good)), 1.5))
         for r in res:
-            if r.ok or r.ip in seed_ips or r.ip in cached:
-                cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False)
+            if r.ok or r.ip in seed_ips:
+                cache.record(carrier, r.ip, r.ok, r.latency_ms, save=False,
+                             location=location)
         cache.flush()
-        return rank_results(res, top)
+        merged = {r.ip: r for r in [*cached_good, *res] if r.ok}
+        return rank_results(list(merged.values()), top)
     except Exception as exc:
         log(f"CLEAN IP: scanner error {type(exc).__name__}: {exc}; using normal edges")
         return []
