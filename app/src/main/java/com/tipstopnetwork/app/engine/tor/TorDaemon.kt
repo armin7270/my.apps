@@ -246,6 +246,12 @@ class TorDaemon(context: Context) {
     }
 
     fun stop() {
+        // Bounded teardown (<2s): signal, join and process-wait share
+        // one deadline. Previously join(4s) plus an unbounded
+        // process.waitFor() could hold disconnect hostage and leak
+        // the JNI thread past the forced-stop watchdog.
+        val deadlineMs = System.currentTimeMillis() + STOP_BUDGET_MS
+        fun remainingMs(): Long = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
         running.set(false)
         noticePumpRunning.set(false)
         noticeLines = null
@@ -256,19 +262,40 @@ class TorDaemon(context: Context) {
         if (current != null || thread?.isAlive == true) {
             TorControlClient.signalShutdown(lastControlPort, lastControlSocket)
         }
-        if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(4_000) }
+        if (thread != null && thread !== Thread.currentThread() && remainingMs() > 0) {
+            runCatching { thread.join(remainingMs().coerceAtMost(1_200L)) }
             if (thread.isAlive) {
-                AppLogRepository.warning(LogSource.TOR, "Tor JNI thread still running after shutdown")
+                AppLogRepository.warning(
+                    LogSource.TOR,
+                    "Tor JNI thread still running after shutdown signal; " +
+                        "disconnect proceeds, thread is daemon and taints JNI reuse",
+                )
+                jniTainted = true
             }
         }
         if (current != null) {
             current.destroy()
-            runCatching { current.waitFor() }
-            if (current.isAlive) current.destroyForcibly()
+            val waited = remainingMs().coerceAtMost(500L)
+            if (waited > 0) {
+                runCatching {
+                    current.waitFor(waited, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+            }
+            if (current.isAlive) {
+                current.destroyForcibly()
+                val forceWait = remainingMs().coerceAtMost(200L)
+                if (forceWait > 0) {
+                    runCatching {
+                        current.waitFor(forceWait, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                }
+            }
         }
         if (current != null || thread != null) {
-            AppLogRepository.info(LogSource.TOR, "Tor process stopped")
+            AppLogRepository.info(
+                LogSource.TOR,
+                "Tor process stopped in ${STOP_BUDGET_MS - remainingMs()}ms",
+            )
         }
         TorStatusStore.reset()
     }
@@ -783,5 +810,6 @@ class TorDaemon(context: Context) {
         internal const val DIRECT_BOOTSTRAP_TIMEOUT_MS = 30_000L
         internal const val BRIDGE_BOOTSTRAP_TIMEOUT_MS = 90_000L
         private const val MODE_0700 = 448
+        private const val STOP_BUDGET_MS = 1_800L
     }
 }
