@@ -40,6 +40,16 @@ internal class PowMasquePath {
         }
     }
 
+    /**
+     * Wait for a usable MASQUE path. [verify] is live evidence the outer
+     * leg is carrying (native ready + chain SOCKS accepting — the same
+     * evidence that declared "carrying the outer leg"). Previously this
+     * blocked solely on the native "connected" status event: when that
+     * event was missed or revoked by a later starting/connecting event,
+     * a carrying outer leg waited the whole recovery window and Psiphon
+     * never started (Armin's DE log). Carrying evidence now mints the
+     * lease itself; a later reportUnavailable still revokes it.
+     */
     suspend fun awaitRecovery(
         scanMs: Long,
         peerStartupMs: Long,
@@ -48,21 +58,38 @@ internal class PowMasquePath {
         verify: () -> Boolean,
     ): Lease? {
         val scanDeadline = nowMs() + scanMs
-        withTimeoutOrNull(scanMs) { awaitVerified(verify) }?.let { return it }
-
+        fun carryingLease(): Lease? {
+            if (!verify()) return null
+            if (current.value == null) reportReady()
+            return current.value?.takeIf(::isCurrent)
+        }
+        // Real-time bound as well as the caller's clock: never wait
+        // past scanMs even if the clock source stalls.
+        val early = withTimeoutOrNull(scanMs.coerceAtLeast(1L)) {
+            while (true) {
+                carryingLease()?.let { return@withTimeoutOrNull it }
+                val now = nowMs()
+                if (now >= scanDeadline) return@withTimeoutOrNull null
+                delay(minOf(100L, scanDeadline - now))
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+        if (early != null) return early
         val selected = peerSelectedAtMs() ?: return null
         if (selected > scanDeadline) return null
         // Reserve setup time for the peer already selected when the scan budget ran out.
-        while (peerSelectedAtMs() == selected) {
-            val remaining = powOuterStartupRemainingMs(nowMs(), scanDeadline, selected, peerStartupMs)
-            if (remaining == 0L) return null
-            val lease = current.value
-            if (lease != null && verify() && isCurrent(lease) && peerSelectedAtMs() == selected) {
-                return lease
+        return withTimeoutOrNull(peerStartupMs.coerceAtLeast(1L)) {
+            while (peerSelectedAtMs() == selected) {
+                val remaining = powOuterStartupRemainingMs(
+                    nowMs(), scanDeadline, selected, peerStartupMs,
+                )
+                if (remaining == 0L) return@withTimeoutOrNull null
+                carryingLease()?.takeIf { peerSelectedAtMs() == selected }
+                    ?.let { return@withTimeoutOrNull it }
+                delay(minOf(100L, remaining))
             }
-            delay(minOf(100L, remaining))
+            null
         }
-        return null
     }
 
     suspend fun <T : Any> runWhileCurrent(lease: Lease, attempt: suspend () -> T): T? = supervisorScope {
