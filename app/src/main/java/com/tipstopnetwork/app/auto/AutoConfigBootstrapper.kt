@@ -3,6 +3,10 @@ package com.tipstopnetwork.app.auto
 import android.content.Context
 import android.os.SystemClock
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.engine.scanner.CleanIpProbe
+import com.tipstopnetwork.app.engine.scanner.CleanIpRanges
+import com.tipstopnetwork.app.engine.scanner.CleanIpScoring
+import com.tipstopnetwork.app.engine.scanner.CleanIpStore
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.MciEdge
@@ -30,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -38,6 +44,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
+import kotlin.random.Random
 
 /**
  * Engine 1 Auto mode: picks a working Freeport alive config for this network. Runs only inside a connect
@@ -48,19 +55,38 @@ class AutoConfigBootstrapper(context: Context) {
     private val appContext = context.applicationContext
     val store = AutoConfigStore(appContext)
     private val edgePoolStore = ConnectEdgePoolStore(appContext)
+    private val cleanIpStore = CleanIpStore(appContext)
+
+    // Single-flight: the parallel scan and the Xray race probe (and the
+    // stability rescan) share ONE bootstrap per network+location instead
+    // of screening identical 24-config batches twice at the same time
+    // (Armin's DE log: two duplicate batches, both all-timeout).
+    private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val flights = ConcurrentHashMap<String, Deferred<List<AutoRankedEntry>>>()
 
     private data class Prepared(val candidate: AutoCandidate, val profile: ProxyProfile, val direct: DirectCompatProfile)
 
     fun networkKey(snapshot: UnderlyingNetworkSnapshot): String = snapshot.fingerprint.learningKey()
 
-    fun healthy(snapshot: UnderlyingNetworkSnapshot, now: Long = System.currentTimeMillis()): List<AutoRankedEntry> =
-        AutoRanking.healthy(store.ranking(networkKey(snapshot)), now)
+    fun healthy(
+        snapshot: UnderlyingNetworkSnapshot,
+        now: Long = System.currentTimeMillis(),
+        lockCountry: String = "",
+    ): List<AutoRankedEntry> =
+        AutoRanking.healthy(
+            store.ranking(AutoLockScan.rankingKey(networkKey(snapshot), lockCountry)),
+            now,
+        )
 
-    fun recordFailure(snapshot: UnderlyingNetworkSnapshot, uri: String) =
-        store.update(networkKey(snapshot)) { AutoRanking.markFailure(it, uri) }
+    fun recordFailure(snapshot: UnderlyingNetworkSnapshot, uri: String, lockCountry: String = "") =
+        store.update(AutoLockScan.rankingKey(networkKey(snapshot), lockCountry)) {
+            AutoRanking.markFailure(it, uri)
+        }
 
-    fun recordSuccess(snapshot: UnderlyingNetworkSnapshot, uri: String) =
-        store.update(networkKey(snapshot)) { AutoRanking.markSuccess(it, uri) }
+    fun recordSuccess(snapshot: UnderlyingNetworkSnapshot, uri: String, lockCountry: String = "") =
+        store.update(AutoLockScan.rankingKey(networkKey(snapshot), lockCountry)) {
+            AutoRanking.markSuccess(it, uri)
+        }
 
     /** The concrete profile Auto connects with; ECH links get a freshly fetched key. */
     suspend fun profileFor(
@@ -84,20 +110,40 @@ class AutoConfigBootstrapper(context: Context) {
         systemDns: List<InetAddress>,
         lockCountry: String = "",
     ): List<AutoRankedEntry> {
+        val flightKey = AutoLockScan.rankingKey(networkKey(snapshot), lockCountry) +
+            "|" + snapshot.fingerprint.carrierClass
+        val flight = flights.computeIfAbsent(flightKey) {
+            flightScope.async { bootstrapOnce(snapshot, settings, systemDns, lockCountry) }
+        }
+        try {
+            // Awaiting a shared flight: cancelling one caller (race moved
+            // on) does not cancel the scan the other caller still needs.
+            return flight.await()
+        } finally {
+            if (flight.isCompleted) flights.remove(flightKey, flight)
+        }
+    }
+
+    private suspend fun bootstrapOnce(
+        snapshot: UnderlyingNetworkSnapshot,
+        settings: AdvancedSettingsData,
+        systemDns: List<InetAddress>,
+        lockCountry: String = "",
+    ): List<AutoRankedEntry> {
         val fingerprint = snapshot.fingerprint
-        val key = networkKey(snapshot)
+        val key = AutoLockScan.rankingKey(networkKey(snapshot), lockCountry)
 
         // 1. Operator + DPI type
         val carrier = fingerprint.carrierClass.ifBlank { "unknown" }
         AutoBootstrapStore.stage(AutoStage.OPERATOR, AutoStageState.RUNNING, carrier)
         XrayLiveFlow.done(XrayFlowStageId.OPERATOR, carrier, listOf("IPv6" to fingerprint.hasIpv6.toString()))
-        val cachedDpi = store.dpi(key)
+        val cachedDpi = store.dpi(networkKey(snapshot))
         XrayLiveFlow.start(XrayFlowStageId.DPI, if (cachedDpi != null) "از حافظه" else "تست SNI و IP")
         val dpi = cachedDpi ?: run {
             val counts = DpiProbe(snapshot.network).run()
             val decision = DpiDecision.classify(counts.reachable, counts.fragOk, carrier)
             log("AUTO DPI reachable=${counts.reachable} fragOk=${counts.fragOk} carrier=$carrier -> ${decision.dpi} (${decision.confidence}, ${decision.by})")
-            if (decision.dpi != DpiType.UNKNOWN) store.saveDpi(key, decision.dpi)
+            if (decision.dpi != DpiType.UNKNOWN) store.saveDpi(networkKey(snapshot), decision.dpi)
             decision.dpi
         }
         AutoBootstrapStore.stage(AutoStage.OPERATOR, AutoStageState.DONE, "$carrier · ${dpiLabel(dpi)}")
@@ -113,34 +159,38 @@ class AutoConfigBootstrapper(context: Context) {
         // per-network ranked configs we already know instead of failing
         // in 100ms with an empty list.
         val parsedAll = fetched.ifEmpty {
-            healthy(snapshot).mapNotNull { PatternihaList.classify(it.uri) }
+            healthy(snapshot, lockCountry = lockCountry).mapNotNull { PatternihaList.classify(it.uri) }
                 .also { if (it.isNotEmpty()) log("AUTO list mirrors unreachable; using ${it.size} cached ranked configs") }
         }
-        // Auto country lock: keep only candidates whose embedded
-        // country metadata is the locked country BEFORE any screening
-        // core starts; zero candidates fails instantly instead of
-        // screening 24 configs that can never satisfy the lock.
+        // Location-general lock handling (any selected country): keep
+        // metadata matches first, then name/SNI/flag hints for that
+        // country; when neither exists (Cloudflare configs usually
+        // carry no country metadata — 0 of 311 for DE in Armin's log)
+        // screen the full list and let real-exit verification decide.
+        // A hint only reorders; it never admits a wrong-country exit.
         val lock = lockCountry.trim().uppercase()
-        val parsed = if (lock.isEmpty()) {
-            parsedAll
-        } else {
-            parsedAll.filter { candidate ->
-                runCatching {
-                    ProfileUriParser.parse(candidate.uri).country.countryCode
-                }.getOrNull()?.trim()?.uppercase() == lock
-            }.also { kept ->
-                log(
-                    "AUTO country lock $lock: ${kept.size} of " +
-                        "${parsedAll.size} Xray candidates in lock",
-                )
-            }.ifEmpty {
-                // Cloudflare configs carry no country metadata (0 of 268
-                // for DE/US in Armin's log): screening them and verifying
-                // the real exit beats failing instantly. Post-connect
-                // verification tears down a wrong-country exit.
-                log("AUTO country lock $lock: no metadata match; screening all and verifying real exit")
-                parsedAll
-            }
+        val metadataMatch = if (lock.isEmpty()) emptyList() else parsedAll.filter { candidate ->
+            runCatching {
+                ProfileUriParser.parse(candidate.uri).country.countryCode
+            }.getOrNull()?.trim()?.uppercase() == lock
+        }
+        val hintMatch = if (lock.isEmpty()) emptyList() else parsedAll.filter {
+            it !in metadataMatch && AutoLockScan.countryHint(it.uri, lock)
+        }
+        val parsed = when {
+            lock.isEmpty() -> parsedAll
+            metadataMatch.isNotEmpty() || hintMatch.isNotEmpty() ->
+                metadataMatch + hintMatch + parsedAll.filter {
+                    it !in metadataMatch && it !in hintMatch
+                }
+            else -> parsedAll
+        }
+        if (lock.isNotEmpty()) {
+            log(
+                "AUTO country lock $lock operator=$carrier: metadata=${metadataMatch.size} " +
+                    "hint=${hintMatch.size} of ${parsedAll.size} Xray candidates; " +
+                    "screening ${parsed.size} and verifying real $lock exit",
+            )
         }
         if (parsed.isEmpty()) {
             AutoBootstrapStore.fail(
@@ -167,40 +217,96 @@ class AutoConfigBootstrapper(context: Context) {
         XrayLiveFlow.start(XrayFlowStageId.CLEAN_IP)
         coroutineContext.ensureActive()
 
-        // 3. Clean IP copies: FM always; ECH only when Patterniha uses 127.0.0.1:40443
-        // (DirectCompat drops loopback, so those ECH links never reached the probe).
+        // 3. Clean-IP scan for THIS operator + selected location, then
+        // remap eligible configs onto the measured-clean addresses.
+        // Pool sources: per-network champion/pool, the user's own
+        // scanner results, operator-aware seeds, and a deterministic
+        // sample of Cloudflare's published ranges. Every candidate is
+        // measured on the user's line (TCP+TLS+real trace answer, colo
+        // recorded); ingress in the locked country is prioritised.
+        // Previously this was 3 hardcoded IPs, FM-only copies appended
+        // after 311 originals (capped away), and "remapped=0" whenever
+        // no ECH loopback placeholder existed.
         AutoBootstrapStore.stage(AutoStage.CLEAN_IP, AutoStageState.RUNNING)
-        val cleanIps = buildList {
-            edgePoolStore.champion(fingerprint, ProxyProfile.AUTO_ID)?.address?.let(::add)
-            edgePoolStore.pool(fingerprint, ProxyProfile.AUTO_ID)?.map(MciEdge::address)?.let(::addAll)
-            addAll(DEFAULT_CLEAN_IPS)
-        }.filter { !it.contains(':') }.distinct().take(CLEAN_IP_ALTERNATES)
         fun isLoopbackHost(address: String): Boolean =
             address.equals(LocalForwardProfile.HOST, ignoreCase = true) ||
                 address.equals("localhost", ignoreCase = true)
-        val base = PatternihaList.order(parsed, dpi, fingerprint.hasIpv6, MAX_CANDIDATES)
-        val copies = base.filter { it.variant == AutoVariant.FM }.take(CLEAN_IP_SOURCES).flatMap { c ->
-            cleanIps.filter { it != c.address }.take(2).map { ip ->
-                c.copy(uri = PatternihaList.withAddress(c.uri, ip), address = ip, cleanIp = true)
-            }
-        }
-        val echPlaceholders = base.filter { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
-        val echCopies = echPlaceholders.flatMap { c ->
-            cleanIps.take(CLEAN_IP_ALTERNATES).map { ip ->
-                c.copy(uri = PatternihaList.withAddress(c.uri, ip), address = ip, cleanIp = true)
-            }
-        }
-        val stripped = parsed.filterNot { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
-        val ordered = PatternihaList.order(stripped + copies + echCopies, dpi, fingerprint.hasIpv6, MAX_CANDIDATES)
-        log(
-            "AUTO clean-IP: ${cleanIps.size} IPs, FM copies=${copies.size}, " +
-                "ECH placeholders=${echPlaceholders.size} -> remapped=${echCopies.size}",
+        val poolCandidates = buildList {
+            edgePoolStore.champion(fingerprint, ProxyProfile.AUTO_ID)?.address?.let(::add)
+            edgePoolStore.pool(fingerprint, ProxyProfile.AUTO_ID)?.map(MciEdge::address)?.let(::addAll)
+            cleanIpStore.last()?.ips?.let(::addAll)
+            addAll(AutoLockScan.operatorSeeds(carrier))
+            val seed = (key + carrier).hashCode().toLong()
+            addAll(CleanIpRanges.sampleV4(CleanIpRanges.V4, CLEAN_IP_SAMPLE, Random(seed)))
+        }.filter { !it.contains(':') && CleanIpRanges.isIpv4(it) }
+            .distinct().take(CLEAN_IP_POOL)
+        val measured = runCatching {
+            CleanIpProbe.measureAll(
+                poolCandidates,
+                CleanIpProbe.Options(rounds = 1, timeoutMs = CLEAN_IP_TIMEOUT_MS),
+                parallel = 16,
+            ) { }
+        }.getOrDefault(emptyList())
+        val rankedIps = CleanIpScoring.rank(measured).sortedWith(
+            compareByDescending<com.tipstopnetwork.app.engine.scanner.CleanIpResult> {
+                lock.isNotEmpty() && AutoLockScan.coloCountry(it.sample.colo) == lock
+            }.thenByDescending { it.score },
         )
-        AutoBootstrapStore.stage(AutoStage.CLEAN_IP, AutoStageState.DONE, "${cleanIps.size} IP · ${copies.size + echCopies.size}")
+        val cleanIps = rankedIps.map { it.sample.ip }.take(CLEAN_IP_ALTERNATES)
+            .ifEmpty { AutoLockScan.operatorSeeds(carrier).take(CLEAN_IP_ALTERNATES) }
+        log(
+            "AUTO clean-IP scan operator=$carrier lock=${lock.ifBlank { "auto" }}: " +
+                "pool=${poolCandidates.size} measured=${measured.size} " +
+                "clean=${rankedIps.size} using=${cleanIps.size} " +
+                "colo=${rankedIps.take(4).map { it.sample.ip + "/" + (it.sample.colo ?: "?") }}",
+        )
+        val maxCandidates = if (lock.isEmpty()) MAX_CANDIDATES else MAX_LOCK_CANDIDATES
+        // Metadata/hint matches for the selected location must survive
+        // the cap even when variant ordering would push them out.
+        val base = (metadataMatch + hintMatch +
+            PatternihaList.order(parsed, dpi, fingerprint.hasIpv6, maxCandidates))
+            .distinctBy(AutoCandidate::uri).take(maxCandidates)
+        // Remap sources: location-hinted configs first, then FM/ECH/OTHER
+        // Cloudflare-fronted shapes. ECH loopback placeholders MUST remap
+        // (DirectCompat drops loopback); other ECH/FM remap as copies.
+        val hintedFirst = base.sortedByDescending {
+            lock.isNotEmpty() && AutoLockScan.countryHint(it.uri, lock)
+        }
+        val remapSources = hintedFirst.filter { it.variant != AutoVariant.IPV6 }
+            .take(if (lock.isEmpty()) CLEAN_IP_SOURCES else LOCK_CLEAN_IP_SOURCES)
+        val copies = remapSources.flatMap { c ->
+            cleanIps.filter { it != c.address }
+                .take(if (isLoopbackHost(c.address)) CLEAN_IP_ALTERNATES else 2)
+                .map { ip ->
+                    c.copy(uri = PatternihaList.withAddress(c.uri, ip), address = ip, cleanIp = true)
+                }
+        }
+        val echPlaceholders = base.count { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
+        val stripped = parsed.filterNot { it.variant == AutoVariant.ECH && isLoopbackHost(it.address) }
+        // Copies and hinted originals lead the screening order explicitly
+        // (they used to be appended behind the whole list and capped out).
+        val ordered = (copies + hintedFirst + PatternihaList.order(
+            stripped, dpi, fingerprint.hasIpv6, maxCandidates,
+        )).distinctBy(AutoCandidate::uri).take(maxCandidates)
+        val remappedInOrder = ordered.count { it.cleanIp }
+        log(
+            "AUTO clean-IP remap: sources=${remapSources.size} copies=${copies.size} " +
+                "ECH placeholders=$echPlaceholders remapped=$remappedInOrder " +
+                "screening=${ordered.size} for lock=${lock.ifBlank { "auto" }}",
+        )
+        AutoBootstrapStore.stage(
+            AutoStage.CLEAN_IP, AutoStageState.DONE,
+            "${cleanIps.size} IP · $remappedInOrder نسخه",
+        )
         XrayLiveFlow.done(
             XrayFlowStageId.CLEAN_IP,
-            "${cleanIps.size} IP · ${copies.size + echCopies.size} نسخه",
-            listOf("IPs" to cleanIps.take(4).joinToString(", ")),
+            "${cleanIps.size} IP تمیز · $remappedInOrder نسخه" +
+                if (lock.isEmpty()) "" else " · مقصد $lock",
+            listOf(
+                "IPs" to cleanIps.take(4).joinToString(", "),
+                "operator" to carrier,
+                "lock" to lock.ifBlank { "auto" },
+            ),
         )
         XrayLiveFlow.start(XrayFlowStageId.ECH, "UDP type-65 → DoH → cache")
 
@@ -231,39 +337,146 @@ class AutoConfigBootstrapper(context: Context) {
         XrayLiveFlow.progress(0, total, "0/$total")
         val tested = AtomicInteger(0)
         val ok = ArrayList<Pair<AutoCandidate, Long>>()
-        for (batch in prepared.chunked(BATCH_SIZE).take(MAX_BATCHES)) {
+        // Under a lock, screening alone is not enough: verify the real
+        // exit of working candidates (batch core, parallel lookups) and
+        // keep screening further batches until a verified locked exit
+        // is found or the capped batches run out.
+        val verifiedLock = ArrayList<Pair<AutoCandidate, Long>>()
+        val exitChecked = HashSet<String>()
+        val maxBatches = if (lock.isEmpty()) MAX_BATCHES else MAX_LOCK_BATCHES
+        for (batch in prepared.chunked(BATCH_SIZE).take(maxBatches)) {
             coroutineContext.ensureActive()
-            ok += testBatch(batch, settings, depth = 0) {
+            val batchOk = testBatch(batch, settings, depth = 0) {
                 val done = tested.incrementAndGet()
                 ConnectionStateStore.updateConnectRouteProgress(done, total)
                 AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "$done/$total")
                 XrayLiveFlow.progress(done, total, "$done/$total")
             }
+            ok += batchOk
             AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.RUNNING, "${tested.get()}/$total · ${ok.size} OK")
             XrayLiveFlow.start(XrayFlowStageId.BATCH, "${tested.get()}/$total · ${ok.size} OK")
-            if (ok.size >= ENOUGH_WORKING) break
+            if (lock.isEmpty()) {
+                if (ok.size >= ENOUGH_WORKING) break
+            } else if (batchOk.isNotEmpty()) {
+                val toVerify = batchOk.sortedBy { it.second }
+                    .filter { exitChecked.add(it.first.uri) }
+                    .take(LOCK_VERIFY_PER_BATCH)
+                val countries = verifyExitCountries(
+                    toVerify.map { it.first }, prepared, settings,
+                )
+                toVerify.forEach { (candidate, delay) ->
+                    val country = countries[candidate.uri]
+                    log(
+                        "AUTO lock $lock exit verify ${PatternihaList.displayName(candidate.uri)}" +
+                            " -> ${country ?: "unknown"} (${delay}ms)",
+                    )
+                    if (country == lock) verifiedLock += candidate to delay
+                }
+                AutoBootstrapStore.stage(
+                    AutoStage.TEST, AutoStageState.RUNNING,
+                    "${tested.get()}/$total · ${verifiedLock.size} خروجی $lock تأییدشده",
+                )
+                if (verifiedLock.size >= ENOUGH_WORKING) break
+            }
         }
-        if (ok.isEmpty()) {
-            AutoBootstrapStore.fail("هیچ کانفیگ سالمی پیدا نشد", AutoStage.TEST)
-            XrayLiveFlow.fail(XrayFlowStageId.BATCH, "هیچ کانفیگ سالمی پیدا نشد")
+        val winners = if (lock.isEmpty()) ok else verifiedLock
+        if (winners.isEmpty()) {
+            val message = if (lock.isEmpty()) {
+                "هیچ کانفیگ سالمی پیدا نشد"
+            } else {
+                "کانفیگ با خروجی تأییدشده $lock پیدا نشد " +
+                    "(${ok.size} سالم، ${exitChecked.size} بررسی خروجی)"
+            }
+            AutoBootstrapStore.fail(message, AutoStage.TEST)
+            XrayLiveFlow.fail(XrayFlowStageId.BATCH, message)
+            log(
+                "AUTO scan lock=${lock.ifBlank { "auto" }} operator=$carrier: " +
+                    "screened=${tested.get()}/$total working=${ok.size} " +
+                    "exitChecked=${exitChecked.size} verified=${verifiedLock.size}",
+            )
             return emptyList()
         }
         val now = System.currentTimeMillis()
-        val fresh = ok.sortedBy { it.second }.map { (c, delay) -> AutoRankedEntry(c.uri, delay, now) }
+        val fresh = winners.sortedBy { it.second }.map { (c, delay) -> AutoRankedEntry(c.uri, delay, now) }
         val merged = AutoRanking.merge(store.ranking(key), fresh, now)
         store.saveRanking(key, merged)
-        ok.minByOrNull { it.second }?.first?.takeIf { it.cleanIp }?.let { best ->
+        winners.minByOrNull { it.second }?.first?.takeIf { it.cleanIp }?.let { best ->
             edgePoolStore.saveChampion(fingerprint, ProxyProfile.AUTO_ID, MciEdge(best.address, 443, "auto-clean", 1))
         }
-        AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.DONE, "${ok.size} OK · ${fresh.first().delayMs} ms")
-        XrayLiveFlow.done(XrayFlowStageId.BATCH, "${tested.get()}/$total · ${ok.size} OK")
+        AutoBootstrapStore.stage(AutoStage.TEST, AutoStageState.DONE, "${winners.size} OK · ${fresh.first().delayMs} ms")
+        XrayLiveFlow.done(XrayFlowStageId.BATCH, "${tested.get()}/$total · ${winners.size} OK")
         XrayLiveFlow.done(
             XrayFlowStageId.RANKING,
             "${merged.size} کانفیگ · بهترین ${fresh.first().delayMs} ms",
             fresh.take(3).mapIndexed { i, e -> "#${i + 1}" to "${e.delayMs} ms · ${PatternihaList.displayName(e.uri)}" },
         )
-        log("AUTO ranked ${merged.size} configs for network; best=${fresh.first().delayMs}ms ${PatternihaList.displayName(fresh.first().uri)}")
+        log("AUTO ranked ${merged.size} configs for network+lock=${lock.ifBlank { "auto" }} operator=$carrier; best=${fresh.first().delayMs}ms ${PatternihaList.displayName(fresh.first().uri)}")
         return merged
+    }
+
+    /**
+     * Real exit countries of several screened candidates through ONE
+     * throwaway batch core, lookups in parallel. This is the locked
+     * scan's verdict step for any selected country: only a candidate
+     * whose traffic really exits in the lock may be ranked for it.
+     */
+    private suspend fun verifyExitCountries(
+        candidates: List<AutoCandidate>,
+        prepared: List<Prepared>,
+        settings: AdvancedSettingsData,
+    ): Map<String, String?> {
+        val byUri = prepared.associateBy { it.candidate.uri }
+        val targets = candidates.mapNotNull { byUri[it.uri] }
+        if (targets.isEmpty()) return emptyMap()
+        val ports = targets.map { ServerSocket(0).use { s -> s.localPort } }
+        val routes = targets.mapIndexed { i, p ->
+            MciXrayBatchRoute(
+                tag = "exitverify$i",
+                edge = MciEdge(p.direct.address, p.direct.port, "auto", 1),
+                settings = settings.copy(
+                    connectionMode = CONNECTION_MODE_PROXY,
+                    socksAddress = "127.0.0.1",
+                    socksPort = ports[i],
+                    socksUdp = false,
+                ).validated(),
+                runtimeOptions = MciXrayRuntimeOptions(
+                    identityOverride = p.direct.identity,
+                    finalmaskEnabled = false,
+                    preserveEmptyAlpn = true,
+                    preserveTransportFields = true,
+                    quietLogging = true,
+                ),
+            )
+        }
+        val core = MciXrayCore(appContext)
+        return try {
+            core.startBatch(routes, targets.first().profile)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val jobs = targets.mapIndexed { i, p ->
+                    scope.async {
+                        p.candidate.uri to runCatching {
+                            ExitIpInfoRepository.get(appContext)
+                                .lookupViaBlocking(ports[i])
+                                ?.countryCode?.trim()?.uppercase()?.ifBlank { null }
+                        }.getOrNull()
+                    }
+                }
+                withTimeoutOrNull(LOCK_VERIFY_BUDGET_MS) {
+                    jobs.map { it.await() }.toMap()
+                } ?: emptyMap<String, String?>().also {
+                    log("AUTO exit verify budget ${LOCK_VERIFY_BUDGET_MS}ms reached for ${targets.size} candidates")
+                }
+            } finally {
+                scope.cancel()
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log("AUTO exit verify batch failed: ${e.message}")
+            emptyMap()
+        } finally {
+            runCatching { core.stop() }
+        }
     }
 
     /**
@@ -326,15 +539,37 @@ class AutoConfigBootstrapper(context: Context) {
         lockCountry: String,
         onNote: (String) -> Unit,
     ) {
-        onNote("در حال اسکن موازی آی‌پی تمیز و کانفیگ… / Parallel clean-IP & config scan running…")
-        log("AUTO parallel clean-IP/config scan started")
+        val lock = lockCountry.trim().uppercase()
+        val carrier = snapshot.fingerprint.carrierClass.ifBlank { "unknown" }
+        onNote(
+            if (lock.isEmpty()) {
+                "در حال اسکن آی‌پی تمیز و کانفیگ برای اینترنت شما ($carrier)… / " +
+                    "Scanning clean IPs & configs for your network ($carrier)…"
+            } else {
+                "در حال اسکن آی‌پی تمیز و کانفیگ $lock برای اینترنت شما ($carrier)… / " +
+                    "Scanning clean IPs & $lock configs for your network ($carrier)…"
+            },
+        )
+        log("AUTO parallel clean-IP/config scan started lock=${lock.ifBlank { "auto" }} operator=$carrier")
         val ranked = runCatching { bootstrap(snapshot, settings, systemDns, lockCountry) }
             .getOrDefault(emptyList())
         if (ranked.isNotEmpty()) {
-            onNote("اسکن موازی: ${ranked.size} کانفیگ سالم · بهترین ${ranked.first().delayMs}ms / ${ranked.size} verified configs, best ${ranked.first().delayMs}ms")
+            onNote(
+                "اسکن موازی: ${ranked.size} کانفیگ تأییدشده" +
+                    (if (lock.isEmpty()) "" else " با خروجی $lock") +
+                    " · بهترین ${ranked.first().delayMs}ms / ${ranked.size} verified configs" +
+                    (if (lock.isEmpty()) "" else " exiting in $lock") +
+                    ", best ${ranked.first().delayMs}ms",
+            )
             log("AUTO background scan ranked ${ranked.size} configs (best ${ranked.first().delayMs}ms)")
         } else {
-            onNote("اسکن موازی: کانفیگ سالمی پیدا نشد / no verified config found")
+            onNote(
+                if (lock.isEmpty()) {
+                    "اسکن موازی: کانفیگ سالمی پیدا نشد / no verified config found"
+                } else {
+                    "اسکن موازی: کانفیگ با خروجی تأییدشده $lock پیدا نشد / no verified $lock-exit config found"
+                },
+            )
             log("AUTO parallel clean-IP/config scan finished: 0 verified")
         }
     }
@@ -574,10 +809,16 @@ class AutoConfigBootstrapper(context: Context) {
     companion object {
         const val BATCH_SIZE = 24
         const val MAX_BATCHES = 2
+        const val MAX_LOCK_BATCHES = 3
         const val MAX_CANDIDATES = 48
+        const val MAX_LOCK_CANDIDATES = 72
         const val ENOUGH_WORKING = 3
-        const val TEST_BUDGET_MS = 9_000L
-        const val PROBE_TIMEOUT_MS = 7_000
+        const val LOCK_VERIFY_PER_BATCH = 8
+        const val LOCK_VERIFY_BUDGET_MS = 10_000L
+        const val TEST_BUDGET_MS = 7_000L
+        // 7s made every dead config burn a full batch budget twice;
+        // a working tunnel answers generate_204 well inside 4.5s.
+        const val PROBE_TIMEOUT_MS = 4_500
         const val PAGE_PENALTY_MS = 1_500L
         const val PAGE_TIMEOUT_MS = 2_000
         const val SPEED_INTERVAL_MS = 6L * 60 * 60 * 1000
@@ -588,8 +829,12 @@ class AutoConfigBootstrapper(context: Context) {
         /** Set to "debug" to see each batch outbound error in logcat. */
         const val BATCH_LOG_LEVEL = "warning"
         const val CLEAN_IP_SOURCES = 6
-        const val CLEAN_IP_ALTERNATES = 3
+        const val LOCK_CLEAN_IP_SOURCES = 10
+        const val CLEAN_IP_ALTERNATES = 8
+        const val CLEAN_IP_POOL = 40
+        const val CLEAN_IP_SAMPLE = 24
+        const val CLEAN_IP_TIMEOUT_MS = 1_500
         private const val PAGE_HOST = "www.google.com"
-        val DEFAULT_CLEAN_IPS = listOf("104.26.13.100", "104.26.14.40", "104.18.8.83")
+        val DEFAULT_CLEAN_IPS = AutoLockScan.DEFAULT_SEEDS
     }
 }
