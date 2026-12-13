@@ -83,21 +83,34 @@ class Step:
 
 
 def _scan_detail(detail: str) -> tuple[str, str]:
-    """FA/EN live scan counts from a ``tried=N ok=M carrier=X
-    configs=C`` detail (real counts only, copied from the scan)."""
+    """FA/EN live scan counts from a ``tried=N ok=M carrier=X lock=CC
+    configs=C verified_configs=V remapped=R`` detail (real counts
+    only, copied from the scan; lock is any selected country)."""
     tried = re.search(r"tried=(\d+)", detail or "")
     ok = re.search(r"ok=(\d+)", detail or "")
     carrier = re.search(r"carrier=(\S+)", detail or "")
+    lock = re.search(r"lock=(\S+)", detail or "")
     configs = re.search(r"configs=(\d+)", detail or "")
+    verified = re.search(r"verified_configs=(\d+)", detail or "")
+    remapped = re.search(r"remapped=(\d+)", detail or "")
     if not tried:
         text = str(detail or "")
         return text, text
     fa = f"{tried.group(1)} آدرس بررسی شد · {ok.group(1) if ok else 0} سالم"
     en = (f"{tried.group(1)} addresses probed · "
           f"{ok.group(1) if ok else 0} verified")
+    if lock and lock.group(1) != "any":
+        fa += f" · قفل {lock.group(1)}"
+        en += f" · lock {lock.group(1)}"
     if configs:
-        fa += f" · {configs.group(1)} کانفیگ"
-        en += f" · {configs.group(1)} configs"
+        fa += f" · {configs.group(1)} کانفیگ این موقعیت"
+        en += f" · {configs.group(1)} location configs"
+    if verified:
+        fa += f" · {verified.group(1)} تأییدشده"
+        en += f" · {verified.group(1)} verified-route"
+    if remapped:
+        fa += f" · {remapped.group(1)} کانفیگ با آی‌پی تمیز"
+        en += f" · {remapped.group(1)} remapped"
     if carrier:
         fa += f" · {carrier.group(1)}"
         en += f" · {carrier.group(1)}"
@@ -219,8 +232,9 @@ class ConnectStepsModel:
             row = self._row(key)
             if row.detail_fa and row.state in TERMINAL:
                 return False  # reason already recorded from the log line
-            return self._reason(engine, state,
-                                "failed" if state == "failed" else "skipped")
+            reason = detail if detail in auto_mode.LOCK_REASON_TEXT \
+                else ("failed" if state == "failed" else "skipped")
+            return self._reason(engine, state, reason)
         if state == "cached":
             return self._set(key, "running",
                              "برندهٔ قبلی این شبکه؛ اتصال مستقیم…",
@@ -365,10 +379,16 @@ class ConnectStepsModel:
         if m:
             reason_text = m.group(2)
             reason = ("early_exit" if "early exit" in reason_text
-                      else "not_configured" if "not configured" in reason_text
+                      else "not_configured"
+                      if "not configured" in reason_text
+                      else "no_country_guarantee"
+                      if "no country guarantee" in reason_text
+                      or "does not guarantee" in reason_text
                       else "no_probe" if "no probe" in reason_text
                       else "deadline" if "deadline" in reason_text
-                      else "unsupported_country" if "exit" in reason_text
+                      else "unsupported_country"
+                      if "unsupported country" in reason_text
+                      or "exit" in reason_text
                       else "skipped")
             return self._reason(m.group(1), "skipped", reason)
         m = re.match(rf"\[auto\] probe engine=({_ENGINES}) failed \((\w+)\)", text)
