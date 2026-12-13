@@ -6928,17 +6928,21 @@ class MainWindow(LogsPageMixin, QMainWindow):
         import socket as _socket
         import subprocess as _subprocess
         import time as _time
+        from dataclasses import replace as _replace
         from .engine import build_xray_config, resolve_xray_upstream
         from .extra.common import verify_through_socks
         from .paths import BIN, DATA_DIR
         lock = str(lock or "").strip().upper()
-        # Ranked config first (Android speed fix): fresh measured
+        # Ranked configs first (Android speed fix): fresh measured
         # latency, then verified-route/last-ping, selected as a
-        # tie-break — never a stale selected profile ahead of a
-        # known-faster verified one. Under a lock, ranking is
-        # constrained to the locked country; the real exit is still
-        # verified through the probe SOCKS below regardless.
-        from .auto_mode import ranked_xray_profiles
+        # tie-break. Under a lock (any country) ranking is constrained
+        # to the locked country and candidates are screened one by one
+        # — each config once, never a duplicate identical batch — until
+        # one's real exit verifies as the locked country through the
+        # probe SOCKS. Clean edges from the per-operator+location pool
+        # are remapped onto every screened config.
+        from .auto_mode import (ProbeOutcome, ProbeSkip, probe_outcome,
+                                ranked_xray_profiles, socks_ping_ms)
         measured = {}
         try:
             raw = self.storage.settings.get(AUTO_LATENCY_KEY, {})
@@ -6955,119 +6959,182 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.storage.profiles, measured,
             selected_id=str(getattr(self.storage, "selected_id", "") or ""),
             lock=lock)
-        profile = ranked[0] if ranked else None
-        if profile is None and lock:
+        # Dedupe candidates (same profile/URI screened twice was the
+        # duplicate-batch bug) and bound the screening batch.
+        candidates, seen = [], set()
+        for profile in ranked:
+            key = str(getattr(profile, "id", "") or "") \
+                or str(getattr(profile, "source_uri", "") or "")
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(profile)
+            if len(candidates) >= (4 if lock else 2):
+                break
+        if not candidates and lock:
             self.bridge.log.emit(
                 f"[auto] xray: no profile for lock {lock}; skipped")
-            from .auto_mode import ProbeSkip
             raise ProbeSkip("no_config")
-        if profile is None:
-            self.bridge.log.emit("[auto] xray probe failed: no profile selected/verified")
+        if not candidates:
+            self.bridge.log.emit(
+                "[auto] xray probe failed: no profile selected/verified")
             return None
-        self.bridge.log.emit(
-            f"[auto] xray ranked config: {getattr(profile, 'name', '?')}"
-            + (f" lock={lock}" if lock else ""))
         binary = BIN / ("xray.exe" if _os.name == "nt" else "xray")
         if not binary.is_file():
-            self.bridge.log.emit(f"[auto] xray probe failed: binary missing {binary}")
+            self.bridge.log.emit(
+                f"[auto] xray probe failed: binary missing {binary}")
             return None
+        # Remap the per-operator+location clean-IP pool onto the
+        # screened configs (session edge first, then cached pool).
+        tuning = self.storage.tuning
+        carrier = str(getattr(self, "_auto_operator_class", "")
+                      or getattr(tuning, "carrier_mode", "")
+                      or "unknown")
+        clean_edges = []
+        try:
+            clean_edges = self._clean_ip_cache().good_ips(
+                carrier, limit=10, location=lock)
+        except Exception:
+            clean_edges = []
+        session_ip = str(getattr(self, "_clean_ip_session", "") or "")
+        remapped = 0
+        if clean_edges or session_ip:
+            tuning = _replace(
+                tuning,
+                pattern_clean_edges=",".join(clean_edges),
+                pattern_session_edge=session_ip
+                or (clean_edges[0] if clean_edges else ""))
+            remapped = len(candidates)
+        self.bridge.log.emit(
+            f"[auto] xray screening candidates={len(candidates)}"
+            + (f" lock={lock}" if lock else "")
+            + f" carrier={carrier} clean_pool={len(clean_edges)}"
+            + f" remapped={remapped}")
 
         def free_port():
             with _socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 return sock.getsockname()[1]
 
-        socks_port, http_port = free_port(), free_port()
-        config_file = DATA_DIR / "auto-probe-xray.json"
-        proc = None
         started = _time.monotonic()
-        try:
-            upstream = resolve_xray_upstream(profile)
-            config = build_xray_config(
-                profile, tuning=self.storage.tuning,
-                upstream_address=upstream, socks_port=socks_port,
-                http_port=http_port)
-            config_file.write_text(_json.dumps(config), encoding="utf-8")
+        overall_deadline = started + max(1.0, float(timeout))
+        screened = verified = 0
+        for index, profile in enumerate(candidates):
+            remaining_candidates = len(candidates) - index
+            # Fair slice of the remaining budget per candidate, so one
+            # dead config cannot eat the whole screening batch.
+            slice_deadline = min(
+                overall_deadline,
+                _time.monotonic()
+                + max(2.0, (overall_deadline - _time.monotonic())
+                      / remaining_candidates))
+            socks_port, http_port = free_port(), free_port()
+            config_file = DATA_DIR / "auto-probe-xray.json"
+            proc = None
+            screened += 1
             try:
-                _os.chmod(config_file, 0o600)
-            except OSError:
-                pass
-            proc = _subprocess.Popen(
-                [str(binary), "run", "-config", str(config_file)],
-                cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
-                stderr=_subprocess.PIPE,
-                env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
-                creationflags=getattr(_subprocess, "CREATE_NO_WINDOW", 0))
-            deadline = started + max(1.0, float(timeout))
-            while _time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    tail = ""
-                    try:
-                        tail = (proc.stderr.read() or "")[-300:].strip()
-                    except Exception:
-                        pass
-                    self.bridge.log.emit(
-                        f"[auto] xray probe failed: core exited "
-                        f"code={proc.returncode} profile={getattr(profile,'name','?')} {tail}")
-                    return None
-                remaining = deadline - _time.monotonic()
-                if remaining <= 0:
-                    break
-                if verify_through_socks(
-                        socks_port, timeout=min(4.0, remaining)):
-                    from .auto_mode import ProbeOutcome, socks_ping_ms
-                    remaining = deadline - _time.monotonic()
+                upstream = resolve_xray_upstream(profile)
+                config = build_xray_config(
+                    profile, tuning=tuning,
+                    upstream_address=upstream, socks_port=socks_port,
+                    http_port=http_port)
+                config_file.write_text(_json.dumps(config),
+                                       encoding="utf-8")
+                try:
+                    _os.chmod(config_file, 0o600)
+                except OSError:
+                    pass
+                proc = _subprocess.Popen(
+                    [str(binary), "run", "-config", str(config_file)],
+                    cwd=str(DATA_DIR), stdout=_subprocess.DEVNULL,
+                    stderr=_subprocess.PIPE,
+                    env={**_os.environ, "XRAY_LOCATION_ASSET": str(BIN)},
+                    creationflags=getattr(
+                        _subprocess, "CREATE_NO_WINDOW", 0))
+                while _time.monotonic() < slice_deadline:
+                    if proc.poll() is not None:
+                        tail = ""
+                        try:
+                            tail = (proc.stderr.read() or "")[-300:].strip()
+                        except Exception:
+                            pass
+                        self.bridge.log.emit(
+                            f"[auto] xray probe failed: core exited "
+                            f"code={proc.returncode} "
+                            f"profile={getattr(profile, 'name', '?')} {tail}")
+                        break
+                    remaining = slice_deadline - _time.monotonic()
                     if remaining <= 0:
                         break
-                    ping = socks_ping_ms(
-                        socks_port, timeout=min(8.0, remaining))
-                    if ping is None:
-                        # Verified once but the timed request failed:
-                        # never invent a 1 ms ping; keep probing
-                        # inside the budget.
-                        _time.sleep(0.5)
-                        continue
-                    probe_ms = int((_time.monotonic() - started) * 1000)
-                    if not lock:
+                    if verify_through_socks(
+                            socks_port, timeout=min(4.0, remaining)):
+                        remaining = overall_deadline - _time.monotonic()
+                        if remaining <= 0:
+                            break
+                        ping = socks_ping_ms(
+                            socks_port, timeout=min(8.0, remaining))
+                        if ping is None:
+                            _time.sleep(0.5)
+                            continue
+                        probe_ms = int(
+                            (_time.monotonic() - started) * 1000)
+                        if not lock:
+                            verified += 1
+                            self._auto_xray_profile_id = str(
+                                getattr(profile, "id", "") or "")
+                            self.bridge.log.emit(
+                                f"[auto] xray screened={screened} "
+                                f"verified={verified} remapped={remapped}")
+                            return ProbeOutcome(ping, "", probe_ms, True)
+                        outcome = probe_outcome(socks_port, ping, lock)
+                        if outcome is None:
+                            self.bridge.log.emit(
+                                f"[auto] xray config "
+                                f"{getattr(profile, 'name', '?')} exit "
+                                f"!= lock {lock}; screening next")
+                            break
+                        verified += 1
                         self._auto_xray_profile_id = str(
                             getattr(profile, "id", "") or "")
-                        return ProbeOutcome(ping, "", probe_ms, True)
-                    from .auto_mode import probe_outcome
-                    outcome = probe_outcome(socks_port, ping, lock)
-                    if outcome is None:
-                        return None
-                    self._auto_xray_profile_id = str(
-                        getattr(profile, "id", "") or "")
-                    return ProbeOutcome(outcome.ping_ms,
-                                        outcome.exit_country,
-                                        probe_ms, True)
-                _time.sleep(0.5)
-            self.bridge.log.emit(
-                f"[auto] xray probe failed: no verified HTTPS within "
-                f"{timeout:.0f}s profile={getattr(profile,'name','?')}")
-            return None
-        except Exception as exc:
-            self.bridge.log.emit(f"[auto] xray probe failed: {type(exc).__name__}: {exc}")
-            return None
-        finally:
-            if proc is not None:
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=3)
-                except Exception:
+                        self.bridge.log.emit(
+                            f"[auto] xray screened={screened} "
+                            f"verified_{lock}={verified} "
+                            f"remapped={remapped}")
+                        return ProbeOutcome(outcome.ping_ms,
+                                            outcome.exit_country,
+                                            probe_ms, True)
+                    _time.sleep(0.5)
+            except Exception as exc:
+                self.bridge.log.emit(
+                    f"[auto] xray probe failed: "
+                    f"{type(exc).__name__}: {exc}")
+            finally:
+                if proc is not None:
                     try:
-                        proc.kill()
+                        proc.terminate()
+                        proc.wait(timeout=3)
                     except Exception:
-                        pass
-            try:
-                config_file.unlink(missing_ok=True)
-            except OSError:
-                pass
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                try:
+                    config_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if _time.monotonic() >= overall_deadline:
+                break
+        self.bridge.log.emit(
+            f"[auto] xray screening done screened={screened} "
+            f"verified={verified} remapped={remapped}"
+            + (f" lock={lock}" if lock else "")
+            + f" within {timeout:.0f}s")
+        return None
 
     def _auto_probe_direct(self, timeout, lock=""):
         import socket as _socket
         import time as _time
-        from .auto_mode import socks_ping_ms
+        from .auto_mode import ProbeSkip, socks_ping_ms
         from .direct.coordinator import DirectCoordinator, DirectOptions
         from .paths import DATA_DIR
         controller = getattr(self, "direct_controller", None)
@@ -7094,6 +7161,21 @@ class MainWindow(LogsPageMixin, QMainWindow):
                 scan_mode="turbo")
             lock = str(lock or "").strip().upper()
             if lock:
+                # Skip upfront, honestly, when this Direct provider
+                # cannot guarantee the locked country's exit (any
+                # country): VPN Gate/Riseup have no Windows transport,
+                # and a bare WARP exit guarantees no country. Only the
+                # Psiphon country layer (automatic/psiphon provider)
+                # targets + verifies the selected country.
+                from .direct.store import (PROVIDER_AUTOMATIC,
+                                           PROVIDER_PSIPHON)
+                if settings.provider not in (PROVIDER_AUTOMATIC,
+                                             PROVIDER_PSIPHON):
+                    self.bridge.log.emit(
+                        f"[auto] direct skipped: provider "
+                        f"{settings.provider} does not guarantee a "
+                        f"{lock} exit · خروجی {lock} تضمین نمی‌شود")
+                    raise ProbeSkip("no_country_guarantee")
                 # Session-only Psiphon country exit (stored settings
                 # untouched); real exit verified through probe SOCKS.
                 from dataclasses import replace as _dc_replace
@@ -7133,6 +7215,8 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     return None
                 _time.sleep(0.5)
             return None
+        except ProbeSkip:
+            raise  # honest upfront skip reason reaches the racer
         except Exception:
             return None
         finally:
@@ -7562,35 +7646,52 @@ class MainWindow(LogsPageMixin, QMainWindow):
             _time.sleep(0.5)
         raise RuntimeError(f"{engine} connect timed out")
 
-    def _auto_background_scan(self, operator, report=None):
+    def _auto_background_scan(self, operator, report=None, lock=None):
         """Parallel clean-IP/config scan during the Auto race.
 
-        Runs only after the remembered/cached connection failed (the
-        racer launches it with the race). Live tried/ok counts go to
-        ``report`` (visible FA/EN scan step + log evidence); verified
-        clean IPs land in the per-operator cache the Xray/Direct
-        paths read, and the best one becomes the session edge the
-        Xray winner connect applies first. Returns the final note.
-        """
+        Generalized per selected location AND per operator (any locked
+        country, and unlocked Auto): the scan plan sizes the pool from
+        the operator profile (Shatel/Irancell/MCI/Rightel/TCI/…), the
+        clean-IP cache is keyed operator+location, config ranking and
+        counts are constrained to the locked country, and verified
+        edges are remapped onto those location configs (session edge +
+        per-location cache the Xray probe/winner read). Live
+        tried/ok/config/remapped counts go to ``report`` (visible
+        FA/EN scan step + log evidence) — real counts only. Returns
+        the final note."""
         from . import clean_ip as _clean_ip
+        from .auto_mode import (location_config_counts,
+                                ranked_xray_profiles, scan_plan)
         carrier = str((operator or {}).get("class") or "unknown")
         self._auto_operator_class = carrier
+        if lock is None:
+            try:
+                from .auto_mode import get_store
+                lock = get_store().locked_country
+            except Exception:
+                lock = ""
+        lock = str(lock or "").strip().upper()
+        plan = scan_plan(carrier, lock)
         fake = ""
         try:
             fake = self.storage.tuning.pattern_fake_sni or "chatgpt.com"
         except Exception:
             fake = "chatgpt.com"
-        # Config side of the scan: ranked Xray configs for this race.
+        # Config side: ranked configs for THIS location (any country).
         ranked = []
+        counts = {"total": 0, "in_location": 0,
+                  "verified_in_location": 0, "location": lock}
         try:
-            from .auto_mode import ranked_xray_profiles
             ranked = ranked_xray_profiles(
                 self.storage.profiles, {},
                 selected_id=str(getattr(
-                    self.storage, "selected_id", "") or ""))
+                    self.storage, "selected_id", "") or ""),
+                lock=lock)
+            counts = location_config_counts(self.storage.profiles, lock)
         except Exception:
             ranked = []
-        top_config = str(getattr(ranked[0], "name", "") or "") if ranked else ""
+        top_config = str(getattr(ranked[0], "name", "") or "") \
+            if ranked else ""
         seeds = []
         try:
             tuning = self.storage.tuning
@@ -7600,6 +7701,15 @@ class MainWindow(LogsPageMixin, QMainWindow):
             seeds = []
         state = {"tried": 0, "ok": 0, "reported": 0}
 
+        def _detail(tried, ok, good_count=None):
+            ok_value = state["ok"] if good_count is None else good_count
+            remapped = len(ranked) if ok_value else 0
+            return (f"tried={tried} ok={ok_value} carrier={carrier} "
+                    f"lock={lock or 'any'} configs={len(ranked)} "
+                    f"configs_total={counts['total']} "
+                    f"verified_configs={counts['verified_in_location']} "
+                    f"remapped={remapped}")
+
         def _progress(tried, ok):
             state["tried"], state["ok"] = int(tried), int(ok)
             # Live evidence, throttled: first result, every 10 tried,
@@ -7608,30 +7718,34 @@ class MainWindow(LogsPageMixin, QMainWindow):
                     tried == 1 or tried % 10 == 0
                     or (ok == 1 and state["reported"] < tried)):
                 state["reported"] = tried
-                report(f"tried={tried} ok={ok} carrier={carrier} "
-                       f"configs={len(ranked)}")
+                report(_detail(tried, ok))
 
         if report is not None:
-            report(f"tried=0 ok=0 carrier={carrier} "
-                   f"configs={len(ranked)}")
+            report(_detail(0, 0))
         results = _clean_ip.find_clean_ips(
             self._clean_ip_cache(), carrier, fake, seeds,
-            budget=8.0, top=5,
+            sample=int(plan["sample"]), workers=int(plan["workers"]),
+            budget=float(plan["budget_s"]), top=int(plan["top"]),
+            location=lock,
             log=lambda m: self.bridge.log.emit(m),
             progress=_progress)
         good = [r for r in results if getattr(r, "ok", False)]
+        remapped = 0
         if good:
             # Feed verified results to the engines: session edge for
-            # the Xray winner connect + per-operator cache (already
-            # recorded by find_clean_ips) for Direct/next connects.
+            # the Xray winner connect + per-operator+location cache
+            # (already recorded by find_clean_ips) that the Xray
+            # screening probe remaps onto location configs.
             best = str(good[0].ip)
             self._clean_ip_session = best
+            remapped = len(ranked)
             self.bridge.log.emit(
                 f"[auto] clean scan verified feed: ip={best} "
-                f"carrier={carrier} session_edge=xray cache=updated")
-        note = (f"tried={state['tried']} ok={len(good)} "
-                f"ips={','.join(str(r.ip) for r in good) or '-'} "
-                f"carrier={carrier} configs={len(ranked)}"
+                f"carrier={carrier} lock={lock or 'any'} "
+                f"pool={len(good)} remapped={remapped} "
+                f"session_edge=xray cache={plan['cache_key']}")
+        note = (_detail(state["tried"], len(good), len(good))
+                + f" ips={','.join(str(r.ip) for r in good) or '-'}"
                 + (f" top_config={top_config}" if top_config else ""))
         return note
 
@@ -13719,9 +13833,15 @@ class MainWindow(LogsPageMixin, QMainWindow):
             self.bridge.activity.emit(self.tr("\u062f\u0631 \u062d\u0627\u0644 \u067e\u06cc\u062f\u0627 \u06a9\u0631\u062f\u0646 \u0628\u0647\u062a\u0631\u06cc\u0646 IP\u2026", "Finding best IP\u2026"), "running", True)
             seeds = [base_tuning.pattern_connect_ip, *str(base_tuning.pattern_fallback_ips or "").split(",")]
             event = cancel if hasattr(cancel, "is_set") else None
+            try:
+                from .auto_mode import get_store as _get_auto_store
+                _lock = _get_auto_store().locked_country
+            except Exception:
+                _lock = ""
             results = _clean_ip.find_clean_ips(
                 self._clean_ip_cache(), carrier, base_tuning.pattern_fake_sni, seeds,
-                cancel=event, log=self.bridge.log.emit)
+                cancel=event, log=self.bridge.log.emit,
+                location=_lock, top=10 if _lock else 3)
             for r in results:
                 if r.ip in sources:
                     continue
