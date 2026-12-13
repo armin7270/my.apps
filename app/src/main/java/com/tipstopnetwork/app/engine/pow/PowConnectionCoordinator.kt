@@ -470,7 +470,7 @@ class PowConnectionCoordinator(
     suspend fun probe(
         settings: AdvancedSettingsData,
         lockCountry: String = "",
-    ): com.tipstopnetwork.app.vpn.AutoProbeOutcome? {
+    ): com.tipstopnetwork.app.engine.auto.AutoProbeOutcome? {
         val lockPrecheck = lockCountry.trim().uppercase()
         if (lockPrecheck.isNotEmpty() &&
             !PowRegions.hasEgress(lockPrecheck, store.availableRegions())
@@ -492,7 +492,7 @@ class PowConnectionCoordinator(
             ) ?: return null
             val lock = lockCountry.trim().uppercase()
             if (lock.isEmpty()) {
-                com.tipstopnetwork.app.vpn.AutoProbeOutcome(ping)
+                com.tipstopnetwork.app.engine.auto.AutoProbeOutcome(ping)
             } else {
                 val verified = withContext(Dispatchers.IO) {
                     com.tipstopnetwork.app.vpn.ExitIpInfoRepository.get(appContext)
@@ -507,7 +507,7 @@ class PowConnectionCoordinator(
                     )
                     null
                 } else {
-                    com.tipstopnetwork.app.vpn.AutoProbeOutcome(ping, country)
+                    com.tipstopnetwork.app.engine.auto.AutoProbeOutcome(ping, country)
                 }
             }
         } catch (cancelled: CancellationException) {
