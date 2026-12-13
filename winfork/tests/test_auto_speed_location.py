@@ -1,7 +1,7 @@
 """Auto speed + location mirror (Android 2026-12-11 NL-lock log).
 
-Locked race: PoW (544 ms, verified NL) must early-exit at once — Direct
-(~16 s) and Tor (~20 s) are never probed. Unlocked early-exit is 300 ms.
+Locked race: country-capable PoW (544 ms, verified NL) is probed
+first and early-exits at once — nothing else is probed. Unlocked early-exit is 300 ms.
 The verified exit seeds the Home location card for the active engine
 only; lookup failures back off and log at most once a minute.
 """
@@ -47,8 +47,9 @@ def test_locked_pow_early_exit_skips_direct_and_tor(tmp_path):
     assert result.winner == "pow"
     assert result.exit_country == "NL"
     assert result.exit_ip == "172.235.160.84"
-    # PoW before Direct under lock; race stopped at PoW.
-    assert probed == ["panel", "ssh", "geph", "xray", "pow"]
+    # Country-capable PoW first under lock; verified NL early-exits,
+    # so nothing else is probed at all.
+    assert probed == ["pow"]
     assert "direct" not in probed and "tor" not in probed
 
 
@@ -59,7 +60,7 @@ def test_locked_slow_winner_still_races_rest(tmp_path):
               _probe("tor", None, probed)]
     result = _racer(tmp_path, probes, lock="DE",
                     verify_exit=lambda engine: "DE").run()
-    assert probed == ["pow", "direct", "tor"]  # >800 ms: no early exit
+    assert probed == ["pow", "tor", "direct"]  # >800 ms: no early exit
     assert result.winner == "direct"  # ranked by ping
 
 
@@ -79,7 +80,7 @@ def test_unlocked_early_exit_300ms(tmp_path):
 
 def test_lock_order_constant():
     assert auto_mode.LOCK_ENGINE_ORDER == (
-        "panel", "ssh", "geph", "xray", "pow", "direct", "tor")
+        "pow", "xray", "tor", "panel", "ssh", "geph", "direct")
     assert auto_mode.EARLY_EXIT_PING_MS == 300
     assert auto_mode.LOCK_EARLY_EXIT_PING_MS == 800
 
