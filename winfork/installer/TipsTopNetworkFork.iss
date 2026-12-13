@@ -10,7 +10,7 @@
 ; (uac_desktop/__init__.py __version__); the fallback only covers local
 ; manual ISCC runs.
 #ifndef AppVersion
-  #define AppVersion "2.7.8"
+  #define AppVersion "2.8.1"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\TipsTopNetwork"
