@@ -894,16 +894,17 @@ def plan_ech_via_pattern(profile: ProxyProfile, tuning: Tuning, parsed: dict | N
     return core_profile, core_tuning
 
 
-def resolve_xray_upstream(profile: ProxyProfile) -> str:
-    parsed = parse_outbound(profile)
-    host = str(parsed["host"]).strip()
-    try:
-        return str(ipaddress.ip_address(host))
-    except ValueError:
-        pass
+#: Upstream DNS budget: system resolver and DoH race in parallel and
+#: the first real answer wins, capped short — a degrading system
+#: resolver must not stall every Xray connect/probe for its full
+#: timeout (and getaddrinfo has no timeout of its own).
+UPSTREAM_DNS_TIMEOUT_S = 2.5
+
+
+def _system_resolve(host: str, port: int) -> str:
     addresses = []
     for family, _kind, _protocol, _canonical, sockaddr in socket.getaddrinfo(
-            host, int(parsed["port"]), socket.AF_UNSPEC, socket.SOCK_STREAM):
+            host, int(port), socket.AF_UNSPEC, socket.SOCK_STREAM):
         address = str(sockaddr[0]).split("%", 1)[0]
         try:
             normalized = str(ipaddress.ip_address(address))
@@ -913,8 +914,82 @@ def resolve_xray_upstream(profile: ProxyProfile) -> str:
             addresses.append(normalized)
         if family == socket.AF_INET:
             return normalized
-    if addresses:
-        return addresses[0]
+    return addresses[0] if addresses else ""
+
+
+def _doh_resolve(host: str, timeout: float) -> str:
+    """A-record via DoH on an IP-literal endpoint (no DNS needed to
+    reach it). Only globally routable answers count — a poisoned
+    private answer (10.10.34.x style) never wins the race."""
+    try:
+        response = requests.get(
+            "https://1.1.1.1/dns-query",
+            params={"name": host, "type": "A"},
+            headers={"Accept": "application/dns-json"},
+            timeout=max(0.5, float(timeout)))
+        if response.status_code != 200:
+            return ""
+        for answer in response.json().get("Answer", []):
+            if int(answer.get("type", 0)) != 1:
+                continue
+            try:
+                address = ipaddress.ip_address(str(answer.get("data", "")))
+            except ValueError:
+                continue
+            if address.is_global:
+                return str(address)
+    except Exception:
+        return ""
+    return ""
+
+
+def resolve_xray_upstream(profile: ProxyProfile,
+                          timeout: float = UPSTREAM_DNS_TIMEOUT_S) -> str:
+    parsed = parse_outbound(profile)
+    host = str(parsed["host"]).strip()
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    port = int(parsed["port"])
+    results: dict[str, str] = {}
+    lock = threading.Lock()
+    done = threading.Event()
+
+    def _run(name: str, fn) -> None:
+        try:
+            value = fn()
+        except Exception:
+            value = ""
+        with lock:
+            results[name] = value or ""
+            if value:
+                done.set()
+
+    threads = [
+        threading.Thread(target=_run, daemon=True,
+                         args=("system", lambda: _system_resolve(host, port)),
+                         name="upstream-dns-system"),
+        threading.Thread(target=_run, daemon=True,
+                         args=("doh", lambda: _doh_resolve(host, timeout)),
+                         name="upstream-dns-doh"),
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + max(0.5, float(timeout))
+    while time.monotonic() < deadline:
+        if done.wait(timeout=min(0.1, max(0.0, deadline - time.monotonic()))):
+            break
+        with lock:
+            finished = len(results)
+        if finished >= len(threads):
+            break
+    with lock:
+        # Prefer the system answer when both landed; DoH is the
+        # fallback that rescues a hanging/degraded system resolver.
+        address = results.get("system") or results.get("doh") or ""
+    if address:
+        return address
     raise RuntimeError(f"Could not resolve Xray upstream host: {host}")
 
 
