@@ -95,29 +95,42 @@ def verify_through_socks(socks_port: int, timeout: float = 8.0) -> bool:
         return False
 
 
-def exit_info_through_socks(socks_port: int, timeout: float = 8.0):
-    """Real exit IP + country code through the tunnel (ipwho.is over HTTPS).
-
-    Returns (ip, country_code) or None. Parity with the Android app's
-    verified-exit report (build 2.0.104): the UI shows the *verified* exit,
-    not the merely selected one."""
-    import json as _json
+def _https_body_through_socks(socks_port: int, host: str, path: str,
+                              timeout: float) -> str:
+    raw = socks5_connect(socks_port, host, 443, timeout=timeout)
+    ctx = ssl.create_default_context()
+    tls = ctx.wrap_socket(raw, server_hostname=host)
     try:
-        raw = socks5_connect(socks_port, "ipwho.is", 443, timeout=timeout)
-        ctx = ssl.create_default_context()
-        tls = ctx.wrap_socket(raw, server_hostname="ipwho.is")
-        try:
-            tls.sendall(b"GET / HTTP/1.1\r\nHost: ipwho.is\r\nConnection: close\r\n\r\n")
-            buf = b""
-            while len(buf) < 65536:
-                chunk = tls.recv(8192)
-                if not chunk:
-                    break
-                buf += chunk
-        finally:
-            tls.close()
-        body = buf.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in buf else b""
-        text = body.decode("utf-8", "replace")
+        tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+                    "Connection: close\r\n\r\n".encode("ascii"))
+        buf = b""
+        while len(buf) < 65536:
+            chunk = tls.recv(8192)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        tls.close()
+    return buf.split(b"\r\n\r\n", 1)[1].decode("utf-8", "replace") \
+        if b"\r\n\r\n" in buf else ""
+
+
+def exit_info_through_socks(socks_port: int, timeout: float = 8.0):
+    """Real exit IP + country code through the tunnel.
+
+    ipwho.is and the Cloudflare trace endpoint race in parallel with a
+    short per-try cap: one slow/filtered endpoint must not tax every
+    locked probe/connect with its full timeout. Returns
+    (ip, country_code) or None. Parity with the Android app's
+    verified-exit report: the UI shows the *verified* exit, not the
+    merely selected one."""
+    import json as _json
+
+    per_try = max(1.0, min(4.0, float(timeout)))
+
+    def via_ipwho():
+        text = _https_body_through_socks(socks_port, "ipwho.is", "/",
+                                         per_try)
         try:
             data = _json.loads(text)
         except Exception:
@@ -128,8 +141,42 @@ def exit_info_through_socks(socks_port: int, timeout: float = 8.0):
         ip = str(data.get("ip", "")).strip()
         cc = str(data.get("country_code", "")).strip().upper()
         return (ip, cc) if ip else None
-    except Exception:
-        return None
+
+    def via_trace():
+        text = _https_body_through_socks(
+            socks_port, "www.cloudflare.com", "/cdn-cgi/trace", per_try)
+        fields = dict(line.split("=", 1) for line in text.splitlines()
+                      if "=" in line)
+        ip = str(fields.get("ip", "")).strip()
+        cc = str(fields.get("loc", "")).strip().upper()
+        return (ip, cc) if ip else None
+
+    results: dict[str, tuple] = {}
+    lock = threading.Lock()
+    done = threading.Event()
+
+    def _run(name, fn):
+        try:
+            value = fn()
+        except Exception:
+            value = None
+        with lock:
+            if value:
+                results.setdefault(name, value)
+                done.set()
+
+    threads = [threading.Thread(target=_run, args=(name, fn), daemon=True,
+                                 name=f"exit-info-{name}")
+               for name, fn in (("ipwho", via_ipwho), ("trace", via_trace))]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + per_try + 0.5
+    while time.monotonic() < deadline and not done.is_set():
+        done.wait(timeout=min(0.1, max(0.0, deadline - time.monotonic())))
+        if not any(thread.is_alive() for thread in threads):
+            break
+    with lock:
+        return results.get("ipwho") or results.get("trace")
 
 
 def wait_for_socks(socks_port: int, proc: "CoreProcess | None", timeout: float = 20.0) -> bool:
