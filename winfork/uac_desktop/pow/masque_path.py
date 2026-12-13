@@ -4,8 +4,10 @@ Phase 4 of the upstream port: Psiphon may only start (or retry) on a
 MASQUE outer path that has carried a real HTTPS payload, not merely a
 process that reported ready. ``wait_ready`` alone proved false-ready in
 the field (MASQUE up, every DNS/HTTPS request through the SOCKS timing
-out), so the coordinator validates the chain SOCKS with a real trace
-request and records the verdict here; ``require`` is the gate.
+out), so the coordinator validates the chain SOCKS with real HTTPS
+(parallel endpoints, any success counts — one filtered host must
+not hold Psiphon hostage) and records the verdict here;
+``require`` is the gate.
 """
 
 from __future__ import annotations
