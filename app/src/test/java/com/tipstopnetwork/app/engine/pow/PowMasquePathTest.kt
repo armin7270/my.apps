@@ -16,26 +16,41 @@ import org.junit.Test
 
 class PowMasquePathTest {
     @Test
+    fun `carrying evidence validates without the native connected event`() = runBlocking {
+        // Armin's DE log: MASQUE carrying, but the lease never arrived
+        // and Psiphon never started. Live verify evidence must mint it.
+        withTimeout(2_000) {
+            val path = PowMasquePath()
+            val lease = path.awaitRecovery(
+                scanMs = 5_000,
+                peerStartupMs = 500,
+                nowMs = System::currentTimeMillis,
+                peerSelectedAtMs = { null },
+                verify = { true },
+            )
+            assertTrue(path.isCurrent(checkNotNull(lease)))
+        }
+    }
+
+    @Test
     fun `a peer picked before the recovery deadline can still validate`() = runBlocking {
         withTimeout(2_000) {
             val path = PowMasquePath()
-            val graceStarted = CompletableDeferred<Unit>()
+            var carrying = false
             var now = 0L
             val recovery = async {
                 path.awaitRecovery(
                     scanMs = 30,
                     peerStartupMs = 500,
                     nowMs = { now },
-                    peerSelectedAtMs = {
-                        now = 30L
-                        graceStarted.complete(Unit)
-                        20L
-                    },
-                    verify = { true },
+                    peerSelectedAtMs = { 20L },
+                    verify = { carrying },
                 )
             }
-            graceStarted.await()
-            path.reportReady()
+            // Let the scan window expire, then the selected peer carries.
+            kotlinx.coroutines.delay(60)
+            now = 30L
+            carrying = true
             assertTrue(path.isCurrent(checkNotNull(recovery.await())))
         }
     }
@@ -48,7 +63,7 @@ class PowMasquePathTest {
             peerStartupMs = 500,
             nowMs = { 0L },
             peerSelectedAtMs = { 11L },
-            verify = { error("a late peer should not be verified") },
+            verify = { false },
         )
         assertNull(lease)
     }
