@@ -110,33 +110,58 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         establishTun: () -> ParcelFileDescriptor?,
     ) {
         val lock = lockCountry.trim().uppercase()
-        if (lock.isNotEmpty() &&
+        val storedForLock = DirectEngineStore.get(context).snapshot().validated()
+        val gateLike = storedForLock.exitProvider == DirectExitProvider.VPN_GATE ||
+            storedForLock.exitProvider == DirectExitProvider.RISEUP
+        if (lock.isNotEmpty() && !gateLike &&
             !PowRegions.hasEgress(
                 lock,
                 com.tipstopnetwork.app.engine.pow.PowEngineStore.get(context)
                     .availableRegions(),
             )
         ) {
-            // Direct's locked exit rides the Psiphon chain; with no
-            // Psiphon egress there (e.g. TR) fail instantly instead of
-            // spending ~30s bringing the carrier up for a rejected exit.
-            throw IllegalStateException("Psiphon has no exit in $lock")
+            // No guaranteed locked exit: neither a Gate/Riseup relay
+            // for that country nor Psiphon egress there (e.g. TR).
+            // Fail instantly with the reason instead of starting the
+            // carrier and failing after ~30s for a rejected exit.
+            throw IllegalStateException(
+                "Direct has no guaranteed $lock exit " +
+                    "(no Gate/Riseup relay configured, Psiphon has no $lock egress)",
+            )
         }
         // BPB blocklist (ours): refresh in background, snapshot is
         // applied to the Xray config in DirectXrayConfig.
         BlockLists.refresh(context)
-        val stored = DirectEngineStore.get(context).snapshot()
-        // Auto country lock: the exit country only exists on the
-        // WireGuard+Psiphon chain, so force that chain and the region
-        // for this session without touching the user's stored settings.
+        val stored = storedForLock
+        // Auto country lock (any country): route through a provider
+        // that guarantees that exit — the user's configured VPN Gate /
+        // Riseup relay for the locked country when present (GateExit
+        // verifies the relay country), otherwise the WireGuard+Psiphon
+        // chain with the region forced. Stored settings stay untouched.
         val settings = if (lockCountry.isBlank()) {
             stored
+        } else if (gateLike) {
+            stored.copy(
+                wireGuardOverDirect = true,
+                gateCountry = lock.lowercase(),
+                riseupCountry = lock.lowercase(),
+            ).validated().also {
+                AppLogRepository.info(
+                    LogSource.XRAY,
+                    "[DIRECT] lock $lock via ${it.exitProvider.id} relay",
+                )
+            }
         } else {
             stored.copy(
                 wireGuardOverDirect = true,
                 exitProvider = DirectExitProvider.PSIPHON,
-                exitCountryCode = lockCountry.trim().lowercase(),
-            ).validated()
+                exitCountryCode = lock.lowercase(),
+            ).validated().also {
+                AppLogRepository.info(
+                    LogSource.XRAY,
+                    "[DIRECT] lock $lock via Psiphon chain",
+                )
+            }
         }
         val s = advanced.validated()
         stop()
@@ -173,7 +198,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         advanced: AdvancedSettingsData,
         lockCountry: String = "",
     ): AutoProbeOutcome? {
-        autoProbeMode = lockCountry.isBlank()
+        autoProbeMode = true
         return try {
             connect(advanced, proxyMode = true, establishTun = { null }, lockCountry = lockCountry)
             val ping = LivePing.measure(advanced.socksAddress, advanced.socksPort, LivePing.TIMEOUT_MS)
