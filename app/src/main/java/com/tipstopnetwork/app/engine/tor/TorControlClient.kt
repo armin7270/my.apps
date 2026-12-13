@@ -15,7 +15,11 @@ internal object TorControlClient {
     private val PROGRESS = Regex("PROGRESS=(\\d+)")
 
     fun signalShutdown(controlPort: Int, controlSocket: File?): Boolean {
-        return session(controlPort, controlSocket) { writer, reader ->
+        // Tight timeouts: shutdown shares the <2s disconnect budget
+        // (tcp attempt + unix fallback must not eat it alone).
+        return session(
+            controlPort, controlSocket, connectTimeoutMs = 250, soTimeoutMs = 350,
+        ) { writer, reader ->
             if (!authenticate(writer, reader)) return@session false
             writer.write("SIGNAL SHUTDOWN\r\n".toByteArray())
             writer.flush()
