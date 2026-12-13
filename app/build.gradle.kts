@@ -340,20 +340,10 @@ tasks.register("copyTvApkNextToDebug") {
 val generatedPowAars = layout.buildDirectory.dir("generated/pow-aars")
 
 // Psiphon AAR (43MB) exceeds GitHub blob API; fetch pinned upstream 2.1.5 at build time, SHA-verified.
-val fetchPsiphonAar = tasks.register("fetchPsiphonAar") {
+val fetchPsiphonAar = tasks.register<Exec>("fetchPsiphonAar") {
     val dst = file("libs/psiphontunnel-2.0.44.aar")
     outputs.file(dst)
-    doLast {
-        if (!dst.exists() || dst.length() == 0L) {
-            dst.parentFile.mkdirs()
-            URI("https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar").toURL().openStream().use { input ->
-                dst.outputStream().use { input.copyTo(it) }
-            }
-        }
-        val digest = MessageDigest.getInstance("SHA-256").digest(dst.readBytes())
-            .joinToString("") { "%02x".format(it) }
-        check(digest == "aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93") { "Psiphon AAR SHA mismatch: $digest" }
-    }
+    commandLine("bash", "-c", "mkdir -p libs && [ -s libs/psiphontunnel-2.0.44.aar ] || curl -fL -o libs/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar; echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  libs/psiphontunnel-2.0.44.aar' | sha256sum -c -")
 }
 
 val isolatePsiphonAar = tasks.register<Exec>("isolatePsiphonAar") {
