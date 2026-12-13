@@ -2000,7 +2000,18 @@ class PanelCoordinator(SocksEngineCoordinator):
         if selected is not None and selected not in ordered:
             ordered.append(selected)
         ordered += [c for c in configs if c not in ordered]
-        return ordered[:4]
+        # Screen each distinct config once — duplicate imports of the
+        # same URI/endpoint must not form a duplicate identical batch.
+        deduped, seen = [], set()
+        for config in ordered:
+            key = (config.raw_uri
+                   or f"{config.protocol}://{config.server_host}:"
+                      f"{config.server_port}/{config.name}")
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(config)
+        return deduped[:4]
 
     def _verify_timeout(self) -> float:
         return 45.0        # WireGuard/WARP handshakes can be slow to settle
