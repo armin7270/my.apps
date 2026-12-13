@@ -1,5 +1,7 @@
 import java.util.Base64
 import java.util.Properties
+import java.net.URI
+import MessageDigest
 
 plugins {
     id("com.android.application")
@@ -344,11 +346,11 @@ val fetchPsiphonAar = tasks.register("fetchPsiphonAar") {
     doLast {
         if (!dst.exists() || dst.length() == 0L) {
             dst.parentFile.mkdirs()
-            java.net.URI("https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar").toURL().openStream().use { input ->
+            URI("https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar").toURL().openStream().use { input ->
                 dst.outputStream().use { input.copyTo(it) }
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(dst.readBytes())
+        val digest = MessageDigest.getInstance("SHA-256").digest(dst.readBytes())
             .joinToString("") { "%02x".format(it) }
         check(digest == "aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93") { "Psiphon AAR SHA mismatch: $digest" }
     }
