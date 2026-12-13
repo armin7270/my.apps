@@ -1115,6 +1115,10 @@ class PowConnectionCoordinator(
                 wonTransport = if (protocol == "masque") plan.masqueTransport else ""
                 wonIp = PowCoreConfig.ipScanFor(currentSettings, plan, protocol)
                 outerCommitted = true
+                // Carrying evidence (native ready + SOCKS accepting)
+                // mints the MASQUE lease even if the native "connected"
+                // status event was missed/revoked; Psiphon must proceed.
+                if (protocol == "masque") masquePath.reportReady()
                 AppLogRepository.success(LogSource.POW, "$label is carrying the outer leg")
                 return label
             }
@@ -1424,7 +1428,14 @@ class PowConnectionCoordinator(
         while (!stopRequested.get()) {
             val path = if (usesMasque) {
                 masquePath.awaitRecovery(
-                    scanMs = MASQUE_PATH_RECOVERY_MS,
+                    // Under a country lock the race budget is finite:
+                    // a carrying outer validates at once (above), and a
+                    // dead one must not eat the whole Psiphon chance.
+                    scanMs = if (lockStrictCountry.isNotEmpty()) {
+                        MASQUE_LOCK_RECOVERY_MS
+                    } else {
+                        MASQUE_PATH_RECOVERY_MS
+                    },
                     peerStartupMs = if (wonTransport == "h2") MASQUE_H2_PEER_STARTUP_MS else 0L,
                     nowMs = SystemClock::elapsedRealtime,
                     peerSelectedAtMs = { masquePeerSelectedAtMs },
@@ -2794,6 +2805,7 @@ class PowConnectionCoordinator(
         // The native H2 setup timeout is 10s; leave room for handing off to SOCKS.
         private const val MASQUE_H2_PEER_STARTUP_MS = 12_000L
         private const val MASQUE_PATH_RECOVERY_MS = 45_000L
+        private const val MASQUE_LOCK_RECOVERY_MS = 12_000L
         private const val OUTER_STOP_GRACE_MS = 4_000L
         private const val INNER_CONNECT_TIMEOUT_MS = 8 * 60_000L
         private const val GHOST_DRAIN_MS = 3_000L
