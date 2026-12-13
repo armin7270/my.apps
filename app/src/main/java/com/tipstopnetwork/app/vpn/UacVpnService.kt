@@ -2185,9 +2185,9 @@ class UacVpnService : VpnService() {
                         .filterIsInstance<java.net.Inet4Address>()
                 }.getOrDefault(emptyList())
                 runCatching {
-                    autoBootstrapper.backgroundScan(snap, settings, systemDns, lock) { note ->
+                    autoBootstrapper.backgroundScan(snap, settings, systemDns, lock, onNote = { note ->
                         AutoRaceStore.scan(note)
-                    }
+                    })
                 }
             }
         }
