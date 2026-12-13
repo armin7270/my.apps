@@ -24,7 +24,7 @@ from .output import (
 from ..traffic import loopback_ports, SessionTraffic, xray_traffic
 from .probe import ProbeResult, first_verified_dns, trace, verify_http_proxy, verify_https, verify_payload
 from .resolvers import parse_resolver
-from .store import PROVIDER_PSIPHON, PROVIDER_RISEUP, PROVIDER_VPN_GATE, DirectSettings, DirectStore
+from .store import PROVIDER_PSIPHON, PROVIDER_RISEUP, PROVIDER_VPN_GATE, DirectSettings, DirectStore, country_exit_guaranteed
 from ..application_settings import ConnectionPreferences
 from ..engine import WindowsProxy
 from .xray import build_config
@@ -445,6 +445,18 @@ class DirectCoordinator:
             raise OutputError(
                 f"Direct provider {settings.provider} has no Windows transport yet · "
                 "این ارائه‌دهنده هنوز در ویندوز پشتیبانی نمی‌شود")
+        requested_region = str(settings.exit_country_code or "").strip().upper()
+        if requested_region and not paused \
+                and not country_exit_guaranteed(settings):
+            # Skip upfront, honestly: without the Psiphon country
+            # layer the WARP exit is not guaranteed to be the selected
+            # country (any country). Never start-then-instant-fail,
+            # never silently exit elsewhere.
+            raise OutputError(
+                f"Direct cannot guarantee a {requested_region} exit "
+                "without its Psiphon country layer; not started · "
+                f"Direct بدون لایهٔ کشوری سایفون خروجی {requested_region} "
+                "را تضمین نمی‌کند؛ شروع نشد")
         if settings.wireguard_over_direct and not paused:
             self._publish(detail="Trying another carrier" if skip else "Preparing WireGuard over Direct")
             carrier = self._start_carrier(settings, skip)
