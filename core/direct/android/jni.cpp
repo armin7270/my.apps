@@ -52,7 +52,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* java_vm, void*) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeAttach(JNIEnv* env, jclass, jobject service) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeAttach(JNIEnv* env, jclass, jobject service) {
     const jclass service_class = env->GetObjectClass(service);
     if (service_class == nullptr) return;
     const jmethodID method = env->GetMethodID(service_class, "protectSocket", "(I)Z");
@@ -71,7 +71,7 @@ Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeAttach(JNIEnv* env, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeDetach(JNIEnv* env, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeDetach(JNIEnv* env, jclass) {
     direct_set_socket_protector(nullptr);
     std::lock_guard<std::mutex> lock(vpn_mutex);
     if (vpn_service != nullptr) env->DeleteGlobalRef(vpn_service);
@@ -80,7 +80,7 @@ Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeDetach(JNIEnv* env, 
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStart(JNIEnv* env, jclass, jstring config) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStart(JNIEnv* env, jclass, jstring config) {
     if (config == nullptr) return -1;
     const char* text = env->GetStringUTFChars(config, nullptr);
     if (text == nullptr) return -1;
@@ -90,36 +90,80 @@ Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStart(JNIEnv* env, j
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStop(JNIEnv*, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStop(JNIEnv*, jclass) {
     return direct_stop();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsRunning(JNIEnv*, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsRunning(JNIEnv*, jclass) {
     return direct_is_running() != 0;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsReady(JNIEnv*, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsReady(JNIEnv*, jclass) {
     return direct_is_ready() != 0;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastError(JNIEnv* env, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastError(JNIEnv* env, jclass) {
     return env->NewStringUTF(direct_last_error());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastLog(JNIEnv* env, jclass) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastLog(JNIEnv* env, jclass) {
     return env->NewStringUTF(direct_last_log());
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeSetIdle(JNIEnv*, jclass, jboolean idle) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeSetIdle(JNIEnv*, jclass, jboolean idle) {
     direct_set_idle(idle == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeGateStack(JNIEnv*, jclass, jint fd, jint addr, jint mtu, jint port) {
+Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeGateStack(JNIEnv*, jclass, jint fd, jint addr, jint mtu, jint port) {
     return direct_gate_stack(fd, static_cast<unsigned int>(addr), mtu, port);
+}
+
+
+// Legacy upstream class-name aliases (com.uacspoofer.mobile.engine.direct.DirectNative).
+// The TipsTopNetwork class above is the live one; these keep any legacy caller resolving.
+extern "C" JNIEXPORT void JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeAttach(JNIEnv* env, jclass cls, jobject service) {
+    Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeAttach(env, cls, service);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeDetach(JNIEnv* env, jclass cls) {
+    Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeDetach(env, cls);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStart(JNIEnv* env, jclass cls, jstring config) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStart(env, cls, config);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeStop(JNIEnv* env, jclass cls) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeStop(env, cls);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsRunning(JNIEnv* env, jclass cls) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsRunning(env, cls);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeIsReady(JNIEnv* env, jclass cls) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeIsReady(env, cls);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastError(JNIEnv* env, jclass cls) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastError(env, cls);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeLastLog(JNIEnv* env, jclass cls) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeLastLog(env, cls);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeSetIdle(JNIEnv* env, jclass cls, jboolean idle) {
+    Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeSetIdle(env, cls, idle);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_uacspoofer_mobile_engine_direct_DirectNative_nativeGateStack(JNIEnv* env, jclass cls, jint fd, jint addr, jint mtu, jint port) {
+    return Java_com_tipstopnetwork_app_engine_direct_DirectNative_nativeGateStack(env, cls, fd, addr, mtu, port);
 }
