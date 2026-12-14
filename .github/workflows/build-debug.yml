@@ -153,6 +153,27 @@ jobs:
       # ABI download choices (Armin, 2026-12-11): Universal / arm64-v8a /
       # armeabi-v7a / x86_64. Splits+universal already enabled in Gradle;
       # x86 (32-bit Intel) dropped: no aether/Direct/xray/geph libs for it.
+      - name: Verify JNI symbols in universal APK (all ABIs)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/jni-check && mkdir -p /tmp/jni-check
+          unzip -q app/build/outputs/apk/debug/app-universal-debug.apk 'lib/*/libdirect_jni.so' 'lib/*/libaether_jni.so' -d /tmp/jni-check
+          fail=0
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            for sym in nativeAttach nativeDetach nativeStart nativeStop nativeIsRunning nativeIsReady nativeLastError nativeLastLog nativeSetIdle nativeGateStack; do
+              if ! nm -D "/tmp/jni-check/lib/$abi/libdirect_jni.so" | grep -q " T Java_com_tipstopnetwork_app_engine_direct_DirectNative_$sym$"; then
+                echo "::error::Missing JNI symbol $abi DirectNative.$sym"; fail=1
+              fi
+            done
+            for sym in nativeAttach nativeDetach nativeStart nativeStop nativeIsRunning nativeIsReady; do
+              if ! nm -D "/tmp/jni-check/lib/$abi/libaether_jni.so" | grep -q " T Java_com_tipstopnetwork_app_engine_pow_AetherNative_$sym$"; then
+                echo "::error::Missing JNI symbol $abi AetherNative.$sym"; fail=1
+              fi
+            done
+          done
+          [ "$fail" -eq 0 ] && echo "All required JNI symbols present for all ABIs"
+          exit $fail
+
       # app-arm64-v8a-debug.apk name kept for the in-app updater.
       - name: Stage ABI APKs with clear names
         run: |
