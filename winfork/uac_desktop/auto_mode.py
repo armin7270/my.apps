@@ -1769,6 +1769,10 @@ class AutoRacer:
             return self._lock
         try:
             country = normalize_lock(self._verify_exit(engine))
+            if country in ("T1", "A1", "A2", "XX"):
+                # Tor/anonymous geo code, not a country: unknown,
+                # never a lock mismatch (Android parity 2.8.3).
+                country = ""
         except Exception:
             country = ""
         if country and country != self._lock:

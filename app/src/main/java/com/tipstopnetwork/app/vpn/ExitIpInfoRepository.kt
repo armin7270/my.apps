@@ -103,6 +103,10 @@ class ExitIpInfoRepository private constructor(context: Context) {
 
     /** Auto winner when Auto is on, else the stored engine selection. */
     private fun activeEngine(): EngineMode {
+        // Live registered SOCKS wins: during Auto fast-reconnect the
+        // race winner is not published yet, so stored/Xray was used
+        // for Tor lookups and failed on the wrong port.
+        activeSocksEngine?.takeIf { activeSocksPort > 0 }?.let { return it }
         val stored = engineModeStore.snapshot()
         return if (AutoModeStore.get(appContext).snapshot()) {
             AutoRaceStore.snapshot.value.winner ?: stored

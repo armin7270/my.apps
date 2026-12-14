@@ -323,6 +323,11 @@ class TorConnectionCoordinator(
 
     fun tunStats(): TunStats = tunRelay.stats()
 
+    /** NEWNYM for a fresh circuit (e.g. T1/unknown exit geo under a lock). */
+    fun requestNewCircuit() {
+        if (daemon.isRunning()) daemon.signal("NEWNYM")
+    }
+
     suspend fun applyExitCountry(settings: TorEngineSettings) = withContext(Dispatchers.IO) {
         check(daemon.isRunning()) { "Tor is not running" }
         val validated = liveExitSettings(settings)
@@ -595,7 +600,15 @@ class TorConnectionCoordinator(
         TorStatusStore.update(TorPhase.BRIDGING, 0, "Checking WebTunnel bridges")
         AppLogRepository.info(LogSource.TOR, "WebTunnel candidates=${bridges.size}")
         TorLiveFlow.start(TorFlowStageId.SCAN, "TLS reachability probe")
-        val scan = WebTunnelHandshake.scanLive(bridges)
+        // Warm daemon / last-good bridge first: the 6s handshake scan
+        // delayed every Tor start (~7s in Armin's log). Scan only
+        // cold with no last-good; otherwise launch immediately and
+        // let batch fallback handle dead bridges.
+        val scan = if (daemon.isRunning() || engineStore.lastGoodBridge(networkKey).isNotBlank()) {
+            emptyMap()
+        } else {
+            WebTunnelHandshake.scanLive(bridges)
+        }
         if (scan.isNotEmpty()) scoreStore.recordScan(networkKey, scan)
         val best = scan.minByOrNull { it.value }
         TorLiveFlow.done(

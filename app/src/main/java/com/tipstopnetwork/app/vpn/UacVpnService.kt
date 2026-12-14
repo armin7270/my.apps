@@ -1999,6 +1999,24 @@ class UacVpnService : VpnService() {
         // verification. Any failure falls through to the winner cache /
         // race below and counts as a strike against the memory.
         val memory = autoStore.lastConnection()
+        // Remembered slow engines (Tor etc.) must not bypass the
+        // upstream-like Direct MASQUE+WARP fast path for US/no-lock:
+        // try fast first, remembered only if fast fails. Remembered
+        // Direct itself is the fast path, so it stays instant.
+        var fastPathTried = false
+        if ((lock.isEmpty() || lock == "US") && memory != null &&
+            autoMemoryStillValid(memory, lock) && !memory.engine.isDirect
+        ) {
+            fastPathTried = true
+            AutoRaceStore.begin(listOf(EngineMode.UAC_DIRECT, memory.engine))
+            if (tryAutoDirectFastPath(token, settings, lock, networkKey, autoStore)) return
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] Direct fast path did not win; trying remembered ${memory.engine.id}",
+            )
+            runCatching { cleanupRoute() }
+            ConnectionStateStore.markConnecting()
+        }
         if (memory != null && autoMemoryStillValid(memory, lock)) {
             if (tryAutoFastReconnect(memory, token, settings, lock, networkKey)) return
         } else if (memory == null) {
@@ -2017,6 +2035,15 @@ class UacVpnService : VpnService() {
         // Fast path: this network already has a fresh winner (recorded
         // under the same country lock — the cache key includes it).
         val cached = autoStore.cachedWinner(networkKey, lock)
+        if (!fastPathTried && (lock.isEmpty() || lock == "US") &&
+            cached != null && !cached.isDirect
+        ) {
+            fastPathTried = true
+            AutoRaceStore.begin(listOf(EngineMode.UAC_DIRECT, cached))
+            if (tryAutoDirectFastPath(token, settings, lock, networkKey, autoStore)) return
+            runCatching { cleanupRoute() }
+            ConnectionStateStore.markConnecting()
+        }
         if (cached != null) {
             AppLogRepository.info(LogSource.SERVICE, "[AUTO] cached winner=${cached.id} for this network")
             AutoRaceStore.begin(listOf(cached))
@@ -2150,8 +2177,7 @@ class UacVpnService : VpnService() {
         // own DNS/HTTPS gate + ping + exit lookup); only failure,
         // timeout, slow ping or a non-US WARP exit falls back to the
         // full scan/race below. Nothing is removed.
-        var fastPathTried = false
-        if (lock.isEmpty() || lock == "US") {
+        if (!fastPathTried && (lock.isEmpty() || lock == "US")) {
             fastPathTried = true
             if (tryAutoDirectFastPath(token, settings, lock, networkKey, autoStore)) return
             AppLogRepository.info(
@@ -2666,7 +2692,18 @@ class UacVpnService : VpnService() {
         val verified = withContext(Dispatchers.IO) {
             ExitIpInfoRepository.get(this@UacVpnService).lookupCountryFastBlocking(port, 6_000L)
         }
-        val country = verified?.countryCode?.trim()?.uppercase().orEmpty()
+        val rawCountry = verified?.countryCode?.trim()?.uppercase().orEmpty()
+        // T1/A1/A2 are Tor/anonymous-proxy geo codes, not a country:
+        // treat as unknown, never a lock mismatch/teardown/strike.
+        val country = if (rawCountry in setOf("T1", "A1", "A2", "XX", "UNKNOWN")) "" else rawCountry
+        if (country.isEmpty() && rawCountry.isNotEmpty() && engine.isTor) {
+            AppLogRepository.info(
+                LogSource.SERVICE,
+                "[AUTO] Tor exit geo=$rawCountry unknown; ExitNodes={$lock} strict pinned, " +
+                    "requesting new circuit instead of tearing down",
+            )
+            runCatching { torCoordinator.requestNewCircuit() }
+        }
         when {
             country == lock -> AppLogRepository.info(
                 LogSource.SERVICE,
@@ -3589,6 +3626,13 @@ class UacVpnService : VpnService() {
             while (true) {
                 delay(nextDelayMs)
                 if (token != generation.get() || !resourcesActive) return@launch
+                // Intentional teardown (lock mismatch, race cleanup)
+                // stops cores while state is CONNECTING: never
+                // self-heal that; only a published CONNECTED session.
+                if (ConnectionStateStore.state.value != ConnectionState.CONNECTED) {
+                    nextDelayMs = 2_000L
+                    continue
+                }
 
                 if (activeEngine.isTor) {
                     if (!activeCoreRunning()) {
