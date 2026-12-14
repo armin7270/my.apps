@@ -7,6 +7,7 @@
 package com.tipstopnetwork.app.engine.direct
 
 import android.net.VpnService
+import android.util.Log
 
 internal object DirectNative {
     private val loadError = runCatching {
@@ -19,6 +20,16 @@ internal object DirectNative {
     @Synchronized
     fun attach(service: VpnService) {
         check(loadError == null) { "TIP Direct native core failed to load: ${loadError?.message}" }
+        // JNI self-check: resolves every native symbol class-side before attach,
+        // so a package/symbol mismatch fails loudly here, not mid-connect.
+        try {
+            val running = nativeIsRunning()
+            val ready = nativeIsReady()
+            nativeLastError(); nativeLastLog()
+            Log.i("DirectNative", "JNI self-check ok running=$running ready=$ready")
+        } catch (e: UnsatisfiedLinkError) {
+            throw IllegalStateException("TIP Direct JNI symbols unresolved: ${e.message}", e)
+        }
         nativeAttach(service)
         nativeSetIdle(false)
         idle = false
