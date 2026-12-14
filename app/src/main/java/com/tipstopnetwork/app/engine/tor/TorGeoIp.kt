@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.tor
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import java.io.BufferedInputStream
@@ -18,7 +19,7 @@ internal object TorGeoIp {
     const val VERSION = "debian-0.4.9.11-1"
 
     fun install(context: Context): TorGeoIpFiles {
-        val dir = File(context.applicationContext.filesDir, "tor").apply { mkdirs() }
+        val dir = AppFiles.dir(context, "tor")
         val geoip = File(dir, "geoip")
         val geoip6 = File(dir, "geoip6")
         val stamp = File(dir, "geoip.version")
@@ -31,7 +32,7 @@ internal object TorGeoIp {
         }
         extractNamed(context, "geoip", geoip)
         extractNamed(context, "geoip6", geoip6)
-        stamp.writeText(VERSION)
+        AppFiles.writeText(stamp, VERSION)
         AppLogRepository.info(
             LogSource.TOR,
             "Installed Tor geoip v$VERSION ipv4=${geoip.length()} ipv6=${geoip6.length()}",
@@ -40,7 +41,7 @@ internal object TorGeoIp {
     }
 
     private fun extractNamed(context: Context, logicalName: String, destination: File) {
-        destination.parentFile?.mkdirs()
+        check(AppFiles.ensureParent(destination)) { "Tor geoip directory unavailable for ${destination.absolutePath}" }
         val temp = File(destination.parentFile, "${destination.name}.tmp")
         openSource(context, logicalName).use { raw ->
             decode(raw).use { input ->

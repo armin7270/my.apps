@@ -4,6 +4,9 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
+import com.tipstopnetwork.app.core.AppFiles
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.engine.bpb.BlockLists
 import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettingsStore
@@ -95,6 +98,8 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                 throw error
             }
             var config = candidates.first()
+            // fix368: visible config scan at connect, honest counts.
+            EngineScanStore.begin("panel", candidates.size, "panel-configs")
             publish(PanelPhase.STARTING, "در حال راه‌اندازی پنل…", startedAt = started, config = config)
             try {
                 coroutineContext.ensureActive()
@@ -104,8 +109,10 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                 // the next candidate tried (bounded), never kept.
                 var latency: Long? = null
                 var lastFailure: Throwable? = null
+                var scanChecked = 0
                 for (candidate in candidates) {
                     config = candidate
+                    scanChecked += 1
                     try {
                         val ping = startCoreAndVerify(
                             s,
@@ -127,13 +134,30 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                             }
                         }
                         latency = ping
+                        EngineScanStore.report(
+                            EngineScanReport(
+                                "panel", candidates.size, scanChecked, 1,
+                                selected = candidate.name, source = "panel-configs",
+                                detail = "${ping}ms real-traffic verified",
+                            ),
+                        )
                         break
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Throwable) {
                         lastFailure = error
                         stopProcess()
-                        if (lock.isEmpty()) throw error
+                        EngineScanStore.report(
+                            EngineScanReport(
+                                "panel", candidates.size, scanChecked, 0,
+                                source = "panel-configs",
+                                detail = "rejected ${candidate.name}",
+                                running = scanChecked < candidates.size,
+                            ),
+                        )
+                        // fix368: no-lock used to throw on the first config;
+                        // scan the bounded candidate list like the lock path.
+                        if (scanChecked >= candidates.size) throw error
                     }
                 }
                 val verifiedLatency = latency ?: throw (lastFailure
@@ -224,8 +248,8 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Throwable) {
+                        // Scan the bounded candidate list in the probe too.
                         stopProcess()
-                        if (lock.isEmpty()) break
                     }
                 }
                 outcome
@@ -272,7 +296,7 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
                     error,
                 )
                 runCatching {
-                    File(app.filesDir, CONFIG_FILE).writeText(previous)
+                    AppFiles.writeText(AppFiles.file(app, CONFIG_FILE), previous)
                     lastConfig = previous
                     stopProcess()
                     startProcess()
@@ -330,8 +354,8 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
             )
 
     /**
-     * Configs to try, in order. Without a lock: just the selected config
-     * (unchanged behavior). With a lock: configs whose name hints the
+     * Configs to try, in order. Without a lock: selected first, then
+     * the rest (bounded scan). With a lock: configs whose name hints the
      * locked country (flag, ISO code or country name) first, then the
      * selected config, then the rest — bounded so a big subscription
      * cannot stall the race; the verified exit decides, not the name.
@@ -342,7 +366,11 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
             ?: throw IllegalStateException(
                 "No panel config yet — add your panel subscription in TIP Panel settings",
             )
-        if (lock.isEmpty()) return listOf(selected)
+        // Selected first, then the rest (bounded): a dead selected
+        // config no longer fails the whole connect unscanned.
+        if (lock.isEmpty()) return (listOf(selected) + state.configs)
+            .distinctBy { it.id }
+            .take(MAX_LOCK_CANDIDATES)
         val hinted = state.configs.filter { nameHintsCountry(it.name, lock) }
         return (hinted + listOf(selected) + state.configs)
             .distinctBy { it.id }
@@ -376,7 +404,7 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
             paused = VpnPauseStore.isPaused(),
             bpbSettings = BpbSettingsStore.get(app).snapshot(),
         )
-        File(app.filesDir, CONFIG_FILE).writeText(config)
+        AppFiles.writeText(AppFiles.file(app, CONFIG_FILE), config)
         lastConfig = config
     }
 
@@ -435,15 +463,16 @@ internal class PanelConnectionCoordinator(private val service: VpnService) {
     private fun startProcess() {
         val binary = File(app.applicationInfo.nativeLibraryDir, "libxray.so")
         check(binary.isFile) { "Xray binary missing" }
-        val config = File(app.filesDir, CONFIG_FILE)
+        val config = AppFiles.file(app, CONFIG_FILE)
+        val assetDir = GeoAssets.ensure(app)
         val p = ProcessBuilder(binary.absolutePath, "run", "-config", config.absolutePath)
-            .directory(app.filesDir)
+            .directory(config.parentFile ?: assetDir)
             .redirectErrorStream(true)
             .also { pb ->
                 // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
                 // GeoAssets.ensure() extracted the dat files into filesDir.
                 // Without this the core looks next to libxray.so and dies.
-                pb.environment()["XRAY_LOCATION_ASSET"] = app.filesDir.absolutePath
+                pb.environment()["XRAY_LOCATION_ASSET"] = assetDir.absolutePath
             }
             .start()
         process = p

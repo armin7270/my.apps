@@ -1,9 +1,12 @@
 package com.tipstopnetwork.app.engine.geph
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
 import com.tipstopnetwork.app.engine.wireguard.WgProbe
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -90,8 +93,12 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                     "Geph has no usable exit in locked country ${lockCountry.uppercase()}",
                 )
             }
+            // fix368: visible exit scan, honest counts per attempt.
+            EngineScanStore.begin("geph", attempts.size, "geph-exits")
+            var scanChecked = 0
             var lastError: Throwable? = null
             for (exit in attempts) {
+                scanChecked += 1
                 coroutineContext.ensureActive()
                 val label = exit.country ?: "auto"
                 publish(GephPhase.CONNECTING, "اتصال به Geph · ${if (exit.isAuto) "خودکار" else label}")
@@ -128,6 +135,13 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                     session = s
                     GephStatusStore.socksPort = front
                     GephEngine.liveControl = control
+                    EngineScanStore.report(
+                        EngineScanReport(
+                            "geph", attempts.size, scanChecked, 1,
+                            selected = country.ifBlank { label }, source = "geph-exits",
+                            detail = "${latency}ms real-traffic verified",
+                        ),
+                    )
                     publish(GephPhase.CONNECTED, "وصل شد · Geph · ${country.ifBlank { "auto" }}", country, latency)
                     AppLogRepository.success(
                         LogSource.SERVICE,
@@ -160,6 +174,13 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
                     }
                     return@withLock
                 }
+                EngineScanStore.report(
+                    EngineScanReport(
+                        "geph", attempts.size, scanChecked, 0,
+                        source = "geph-exits", detail = "rejected $label",
+                        running = scanChecked < attempts.size,
+                    ),
+                )
                 lastError = result.exceptionOrNull()
                 AppLogRepository.warning(LogSource.SERVICE, "[GEPH] $label failed: ${lastError?.message.orEmpty().take(160)}")
                 exit.country?.let { store.recordPing(it, false, null) }
@@ -220,7 +241,7 @@ internal class GephConnectionCoordinator(private val service: VpnService) {
             allowDirect = allowDirect,
         )
         val cfg = File(GephEngine.dir(app), "config.json")
-        cfg.writeText(GephConfig.build(run).toString())
+        AppFiles.writeText(cfg, GephConfig.build(run).toString())
         process = GephProcess.start(app, "main", cfg, GephEngine.dir(app), onLine = { GephEngine.log(it) }, onExit = { code ->
             if (session != null) AppLogRepository.warning(LogSource.SERVICE, "[GEPH] engine exited ($code)")
         })

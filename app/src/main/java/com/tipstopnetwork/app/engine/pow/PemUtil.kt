@@ -1,4 +1,5 @@
 package com.tipstopnetwork.app.engine.pow
+import com.tipstopnetwork.app.core.AppFiles
 
 /**
  * Normalizes PEM blobs so BoringSSL/OpenSSL never see blank lines inside the
@@ -88,7 +89,7 @@ internal object PemUtil {
             putStr("gateway_proxy", fields["gateway_proxy"].orEmpty())
             putStr("assigned_endpoint", fields["assigned_endpoint"].orEmpty())
         }
-        file.writeText(rebuilt, Charsets.UTF_8)
+        AppFiles.writeText(file, rebuilt, Charsets.UTF_8)
         return true
     }
 }

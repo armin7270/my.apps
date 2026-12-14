@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.pow
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import org.json.JSONObject
 import java.io.File
 
@@ -40,13 +41,13 @@ object PowCoreConfig {
         }
     }
 
-    fun identityPath(context: Context): File = File(context.filesDir, "uac-pow.toml")
+    fun identityPath(context: Context): File = AppFiles.file(context, "uac-pow.toml")
 
-    fun masqueCachePath(context: Context): File = File(context.filesDir, "uac-pow-masque-cache.json")
+    fun masqueCachePath(context: Context): File = AppFiles.file(context, "uac-pow-masque-cache.json")
 
-    fun lastconnPath(context: Context): File = File(context.filesDir, "uac-pow-lastconn.toml")
+    fun lastconnPath(context: Context): File = AppFiles.file(context, "uac-pow-lastconn.toml")
 
-    fun goolLastconnPath(context: Context): File = File(context.filesDir, "uac-pow-gool-lastconn.toml")
+    fun goolLastconnPath(context: Context): File = AppFiles.file(context, "uac-pow-gool-lastconn.toml")
 
     fun pathMemoryFiles(context: Context): List<File> = listOf(
         masqueCachePath(context),
@@ -64,7 +65,7 @@ object PowCoreConfig {
     fun forgetPathMemory(context: Context): Int =
         pathMemoryFiles(context).count { file -> file.isFile && file.delete() }
 
-    fun cleanH2File(context: Context): File = File(context.filesDir, "uac-pow-clean-h2.json")
+    fun cleanH2File(context: Context): File = AppFiles.file(context, "uac-pow-clean-h2.json")
 
     fun cleanH2Peers(context: Context): List<String> {
         val file = cleanH2File(context)

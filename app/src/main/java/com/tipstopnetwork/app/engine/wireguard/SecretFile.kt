@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.wireguard
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
@@ -18,11 +19,13 @@ import javax.crypto.spec.GCMParameterSpec
  * helper that used to live in the deleted CredentialKeys.kt is inlined below so this file stays
  * self-contained.
  */
-internal class SecretFile(context: Context, name: String, private val alias: String) {
-    private val file = File(File(context.applicationContext.noBackupFilesDir, "secrets").apply { mkdirs() }, name)
+internal class SecretFile(context: Context, private val name: String, private val alias: String) {
+    private val appContext = context.applicationContext
+    private fun file(): File = AppFiles.file(appContext, "secrets/$name", AppFiles.NO_BACKUP_FIRST)
 
     @Synchronized
     fun read(): String? {
+        val file = file()
         if (!file.isFile) return null
         val bytes = file.readBytes()
         if (bytes.size < 13) return null
@@ -36,13 +39,15 @@ internal class SecretFile(context: Context, name: String, private val alias: Str
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, credentialKey(alias, create = true))
         val out = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+        val file = file()
+        check(AppFiles.ensureParent(file)) { "Secrets directory unavailable for ${file.absolutePath}" }
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(out)
-        if (!tmp.renameTo(file)) { file.writeBytes(out); tmp.delete() }
+        AppFiles.writeBytes(tmp, out)
+        if (!tmp.renameTo(file)) { AppFiles.writeBytes(file, out); tmp.delete() }
     }
 
     @Synchronized
-    fun delete() { file.delete() }
+    fun delete() { file().delete() }
 
     companion object {
         private val keyLock = Any()

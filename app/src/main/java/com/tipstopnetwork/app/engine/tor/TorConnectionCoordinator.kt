@@ -2,6 +2,8 @@ package com.tipstopnetwork.app.engine.tor
 
 import android.net.VpnService
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.settings.TunBackend
 import com.tipstopnetwork.app.vpn.SocksTunRelay
 import android.os.ParcelFileDescriptor
@@ -604,16 +606,32 @@ class TorConnectionCoordinator(
         // delayed every Tor start (~7s in Armin's log). Scan only
         // cold with no last-good; otherwise launch immediately and
         // let batch fallback handle dead bridges.
-        val scan = if (daemon.isRunning() || engineStore.lastGoodBridge(networkKey).isNotBlank()) {
+        val scanSkippedForCache = daemon.isRunning() || engineStore.lastGoodBridge(networkKey).isNotBlank()
+        val scan = if (scanSkippedForCache) {
             emptyMap()
         } else {
             WebTunnelHandshake.scanLive(bridges)
         }
+        // fix368: honest counts — a warm/last-good start checked 0
+        // bridges this connect; it must not read as "0/N live".
+        EngineScanStore.report(
+            EngineScanReport(
+                "tor_webtunnel", bridges.size,
+                if (scanSkippedForCache) 0 else minOf(bridges.size, WebTunnelHandshake.MAX_PROBE),
+                scan.size,
+                selected = scan.minByOrNull { it.value }?.key?.label.orEmpty(),
+                source = if (scanSkippedForCache) "cache" else "webtunnel-bridges",
+                networkKey = networkKey,
+                detail = if (scanSkippedForCache) "scan skipped: warm/last-good bridge" else "TLS handshake scan",
+            ),
+            LogSource.TOR,
+        )
         if (scan.isNotEmpty()) scoreStore.recordScan(networkKey, scan)
         val best = scan.minByOrNull { it.value }
         TorLiveFlow.done(
             TorFlowStageId.SCAN,
-            "${scan.size}/${minOf(bridges.size, WebTunnelHandshake.MAX_PROBE)} live",
+            if (scanSkippedForCache) "cached bridge · ${bridges.size} candidates"
+            else "${scan.size}/${minOf(bridges.size, WebTunnelHandshake.MAX_PROBE)} live",
             listOf(
                 "probed" to minOf(bridges.size, WebTunnelHandshake.MAX_PROBE).toString(),
                 "live" to scan.size.toString(),

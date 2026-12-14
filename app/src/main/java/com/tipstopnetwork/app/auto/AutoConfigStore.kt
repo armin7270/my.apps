@@ -1,12 +1,14 @@
 package com.tipstopnetwork.app.auto
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import java.io.File
 
 /** Disk state for Auto: per-network ranking and DPI type, ECH keys, and the last good list. */
 class AutoConfigStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val listFile = File(context.applicationContext.filesDir, "auto/${AutoConfigFeed.ID}-configs.txt")
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun listFile(): File = AppFiles.file(appContext, "auto/${AutoConfigFeed.ID}-configs.txt")
 
     @Synchronized
     fun ranking(networkKey: String): List<AutoRankedEntry> = AutoRanking.decode(prefs.getString("rank:${AutoConfigFeed.ID}:$networkKey", null))
@@ -74,18 +76,19 @@ class AutoConfigStore(context: Context) {
         prefs.edit().putString("ech:${domain.lowercase()}", "$key|$now").apply()
     }
 
-    fun cachedList(): String? = listFile.takeIf(File::isFile)?.readText(Charsets.UTF_8)?.takeIf(String::isNotBlank)
+    fun cachedList(): String? = listFile().takeIf(File::isFile)?.readText(Charsets.UTF_8)?.takeIf(String::isNotBlank)
 
     fun listFetchedAt(): Long = prefs.getLong("list_fetched_at:${AutoConfigFeed.ID}", 0L)
 
     fun listEtag(url: String): String? = prefs.getString("etag:${AutoConfigFeed.ID}:$url", null)
 
     fun saveList(text: String, url: String, etag: String?, now: Long) {
-        listFile.parentFile?.mkdirs()
+        val listFile = listFile()
+        check(AppFiles.ensureParent(listFile)) { "Auto config directory unavailable for ${listFile.absolutePath}" }
         val tmp = File(listFile.parentFile, "${listFile.name}.tmp")
-        tmp.writeText(text, Charsets.UTF_8)
+        AppFiles.writeText(tmp, text, Charsets.UTF_8)
         if (!tmp.renameTo(listFile)) {
-            listFile.writeText(text, Charsets.UTF_8)
+            AppFiles.writeText(listFile, text, Charsets.UTF_8)
             tmp.delete()
         }
         prefs.edit().putLong("list_fetched_at:${AutoConfigFeed.ID}", now).putString("list_source:${AutoConfigFeed.ID}", url)

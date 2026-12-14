@@ -30,7 +30,11 @@ internal object DirectH2Profiles {
         val verifiedAt: Long,
     ) {
         fun applyTo(config: JSONObject) {
-            config.put("forced_peer", peer)
+            // fix368: never forced_peer. A single forced peer was the
+            // dead-.32 trap: native scan disabled, payload timeout ate
+            // the whole budget. Preferred = warm candidate raced against
+            // the native parallel scan; real traffic decides.
+            config.put("direct_preferred_peer", peer)
             h2Keys.forEach { key -> settings.opt(key)?.let { config.put(key, it) } }
         }
     }
@@ -62,22 +66,34 @@ internal object DirectH2Profiles {
                 if (source == "direct") put("direct_android_identity", options.optBoolean("direct_android_identity"))
             })
         val preferences = prefs(context)
-        val key = if (source == "direct") "direct/" + network.exactStorageKey() else source
+        // Per-network slot for every source (pow included: one global
+        // "pow" slot meant another operator overwrote the verified
+        // profile), plus the legacy source slot for older readers.
+        val key = "$source/" + network.exactStorageKey()
         val edit = preferences.edit()
-        if (source == "direct" && !preferences.contains(key)) {
-            val direct = preferences.all.filterKeys { it.startsWith("direct/") }
-            if (direct.size >= 16) {
-                direct.minByOrNull { runCatching { JSONObject(it.value.toString()).getLong("at") }.getOrDefault(0L) }
+        if (!preferences.contains(key)) {
+            val sameSource = preferences.all.filterKeys { it.startsWith("$source/") }
+            if (sameSource.size >= 16) {
+                sameSource.minByOrNull { runCatching { JSONObject(it.value.toString()).getLong("at") }.getOrDefault(0L) }
                     ?.let { edit.remove(it.key) }
             }
         }
-        edit.putString(key, entry.toString()).apply()
+        edit.putString(key, entry.toString())
+        edit.putString(source, entry.toString()).apply()
     }
 
     fun find(context: Context, network: NetworkFingerprint?, excludedIp: String?): Profile? {
         if (network == null || network.networkHandle < 0) return null
         val preferences = prefs(context)
-        for (key in listOf("direct/" + network.exactStorageKey(), "direct")) {
+        // fix368: "pow" was saved by rememberPow but never read here, so
+        // PoW's verified H2 profile (peer .226, SNI chatgpt.com) was
+        // recorded and then ignored by every Direct connect.
+        for (key in listOf(
+            "direct/" + network.exactStorageKey(),
+            "pow/" + network.exactStorageKey(),
+            "pow",
+            "direct",
+        )) {
             val source = key.substringBefore('/')
             val entry = runCatching { JSONObject(preferences.getString(key, null) ?: "") }
                 .getOrNull() ?: continue

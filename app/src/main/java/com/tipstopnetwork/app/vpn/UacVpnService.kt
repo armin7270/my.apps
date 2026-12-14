@@ -27,11 +27,14 @@ import com.tipstopnetwork.app.R
 import com.tipstopnetwork.app.ui.CountryFlagResources
 import com.tipstopnetwork.app.core.ConnectionState
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.engine.EngineMode
 import com.tipstopnetwork.app.engine.EngineModeStore
 import com.tipstopnetwork.app.engine.auto.AutoCountryLockException
 import com.tipstopnetwork.app.engine.auto.AutoLockCountries
 import com.tipstopnetwork.app.engine.pow.PowRegions
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.engine.auto.AutoLastConnection
 import com.tipstopnetwork.app.engine.auto.AutoModeStore
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
@@ -201,6 +204,7 @@ class UacVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        AppFiles.selfHeal(this)
         AppLogRepository.info(LogSource.SERVICE, "Connection service created")
         GpsSpoofRuntime.attach(this)
         createNotificationChannel()
@@ -271,6 +275,7 @@ class UacVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AppFiles.selfHeal(this)
         when (intent?.action) {
             ACTION_PAUSE_TOGGLE -> requestPauseToggle()
             ACTION_DISCONNECT -> requestDisconnect()
@@ -1584,6 +1589,20 @@ class UacVpnService : VpnService() {
                         LogSource.ADAPTIVE,
                         "Candidate ${index + 1}/${candidates.size} start ${candidate.summary()}",
                     )
+                    // fix368: visible Xray config/edge scan, honest counts
+                    // (per-operator edge pool + adaptive candidates; the
+                    // clean-IP rescue scan reports separately on exhaust).
+                    EngineScanStore.report(
+                        EngineScanReport(
+                            "xray_cf", candidates.size, index + 1, 0,
+                            selected = "${edge.address}:${edge.port}",
+                            source = routeSource(candidate).lowercase(),
+                            networkKey = fingerprint.learningKey(),
+                            running = true,
+                            detail = candidate.id,
+                        ),
+                        LogSource.ADAPTIVE,
+                    )
                     activeConnectionMode = candidateSettings.connectionMode
                     if (isProxyMode()) {
                         val bpbSettings = BpbSettingsStore.get(this).snapshot()
@@ -1660,6 +1679,16 @@ class UacVpnService : VpnService() {
                     AppLogRepository.info(
                         LogSource.SERVICE,
                         "Connected with ${candidate.label}: score=${report.score}, ${report.http.detail}",
+                    )
+                    EngineScanStore.report(
+                        EngineScanReport(
+                            "xray_cf", candidates.size, index + 1, 1,
+                            selected = "${edge.address}:${edge.port}",
+                            source = routeSource(candidate).lowercase(),
+                            networkKey = fingerprint.learningKey(),
+                            detail = "score=${report.score} real-traffic verified",
+                        ),
+                        LogSource.ADAPTIVE,
                     )
                     AppLogRepository.success(
                         LogSource.ADAPTIVE,

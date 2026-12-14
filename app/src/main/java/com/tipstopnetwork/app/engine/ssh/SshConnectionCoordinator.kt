@@ -15,6 +15,8 @@ import com.jcraft.jsch.SocketFactory
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.engine.tor.TorTunRelayConfig
 import com.tipstopnetwork.app.engine.wireguard.WgProbe
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -112,6 +114,9 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
             val sshSettings = store.snapshot().validated()
             try {
                 checkConfigured(sshSettings)
+                // fix368: one configured server = a 1/1 scan, reported
+                // honestly instead of exempting SSH from the scan step.
+                EngineScanStore.begin("ssh", 1, "configured-server")
                 publish(SshPhase.STARTING, "در حال اتصال SSH به ${sshSettings.serverLabel}…", started, sshSettings)
                 coroutineContext.ensureActive()
                 stopping.set(false)
@@ -161,6 +166,13 @@ internal class SshConnectionCoordinator(private val service: VpnService) {
                     started,
                     sshSettings,
                     latencyMs = latency,
+                )
+                EngineScanStore.report(
+                    EngineScanReport(
+                        "ssh", 1, 1, 1,
+                        selected = sshSettings.serverLabel, source = "configured-server",
+                        detail = "${latency}ms real-traffic verified",
+                    ),
                 )
                 AppLogRepository.success(
                     LogSource.SERVICE,

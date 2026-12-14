@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import com.tipstopnetwork.app.BuildConfig
+import com.tipstopnetwork.app.core.AppFiles
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -83,6 +84,7 @@ object CrashReportStore {
             atMs = System.currentTimeMillis(),
         )
         val target = file(app)
+        AppFiles.ensureParent(target)
         target.outputStream().use { out ->
             out.write(body.toByteArray(Charsets.UTF_8))
             out.flush()
@@ -97,5 +99,5 @@ object CrashReportStore {
             app.applicationInfo.processName.orEmpty()
         }.ifBlank { app.packageName }
 
-    private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE_NAME)
+    private fun file(context: Context): File = AppFiles.file(context, FILE_NAME)
 }

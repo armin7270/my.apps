@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.vpn
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.uacspoofer.mobile.engine.tor.HevSocks5Tunnel
@@ -64,9 +65,8 @@ internal class SocksTunRelay {
             when (backend) {
                 TunBackend.HEV -> {
                     val (path, yaml) = hevConfig()
-                    val file = File(service.filesDir, path)
-                    file.parentFile?.mkdirs()
-                    file.writeText(yaml)
+                    val file = AppFiles.file(service, path)
+                    AppFiles.writeText(file, yaml)
                     active = backend
                     check(HevSocks5Tunnel.TProxyStartService(file.absolutePath, descriptor.fd)) {
                         "HEV did not start"

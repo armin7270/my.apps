@@ -456,6 +456,32 @@ class ConnectStepsModel:
         return False
 
     def _apply_engine_log(self, text: str) -> bool:
+        # fix368 parity: Android's per-engine scan report line
+        # "[SCAN] engine=X checked=a/b accepted=c selected=.. source=.."
+        # renders as the same visible scan step with honest counts.
+        m = re.match(
+            r"\[SCAN\] engine=(\S+) checked=(\d+)/(\d+) accepted=(\d+)"
+            r"(?: selected=(\S+))?(?: source=(\S+))?(?: running=(true|false))?",
+            text)
+        if m:
+            engine, checked, total, accepted, selected, source, running = m.groups()
+            fa = f"{checked}/{total} بررسی شد · {accepted} پذیرفته شد"
+            en = f"{checked}/{total} checked · {accepted} accepted"
+            if selected and selected != "none":
+                fa += f" · {selected}"
+                en += f" · {selected}"
+            if source:
+                fa += f" · {source}"
+                en += f" · {source}"
+            if running == "true":
+                state = "running"
+            elif int(accepted) > 0:
+                state = "done"
+            elif int(checked) == 0 and source == "cache":
+                state = "skipped"
+            else:
+                state = "failed"
+            return self._set("scan", state, fa, en)
         m = re.search(r"DNS failed; edge (\S+) blacklisted", text)
         if m:
             return self._set(

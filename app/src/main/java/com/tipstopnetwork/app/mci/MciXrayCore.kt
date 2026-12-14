@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.engine.bpb.ChainProxy
 import com.tipstopnetwork.app.engine.bpb.BpbSettings
 import com.tipstopnetwork.app.logging.AppLogRepository
@@ -91,9 +92,9 @@ class MciXrayCore(
         BlockLists.refresh(context)
         ChainProxy.refresh(context)
         val configStarted = SystemClock.elapsedRealtime()
-        val config = File(context.filesDir, configName).apply {
-            writeText(configText, Charsets.UTF_8)
-        }
+        val assetDir = GeoAssets.ensure(context)
+        val config = AppFiles.file(context, configName)
+        AppFiles.writeText(config, configText, Charsets.UTF_8)
         val configPrepareMs = SystemClock.elapsedRealtime() - configStarted
         val coreStarted = SystemClock.elapsedRealtime()
         val started = ProcessBuilder(
@@ -101,13 +102,13 @@ class MciXrayCore(
             "run",
             "-config",
             config.absolutePath,
-        ).directory(context.filesDir)
+        ).directory(config.parentFile ?: assetDir)
             .redirectErrorStream(true)
             .also { pb ->
                 // geosite:/geoip: rules resolve against XRAY_LOCATION_ASSET;
                 // GeoAssets.ensure() extracted the dat files into filesDir.
                 // Without this the core looks next to libxray.so and dies.
-                pb.environment()["XRAY_LOCATION_ASSET"] = context.filesDir.absolutePath
+                pb.environment()["XRAY_LOCATION_ASSET"] = assetDir.absolutePath
             }
             .start()
         val coreStartupMs = SystemClock.elapsedRealtime() - coreStarted

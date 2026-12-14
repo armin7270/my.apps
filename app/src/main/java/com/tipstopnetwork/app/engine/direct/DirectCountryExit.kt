@@ -7,6 +7,7 @@
 package com.tipstopnetwork.app.engine.direct
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.engine.pow.PowPsiphonClient
 import com.tipstopnetwork.app.engine.pow.PowPsiphonProtocols
 import kotlinx.coroutines.CancellationException
@@ -36,7 +37,7 @@ internal class DirectCountryExit(private val service: VpnService) {
         port: Int,
         lockBudget: Boolean = false,
     ): String {
-        val dataDir = service.getDir("uac-direct-exit", 0).absolutePath
+        val dataDir = AppFiles.dataDir(service, "uac-direct-exit").absolutePath
         var lastFailure: Exception? = null
         // Auto lock: one long native-window attempt then the light
         // subset (same policy as PoW lock). Manual Psiphon provider

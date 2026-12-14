@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.tor
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.os.Build
 import android.system.Os
 import java.io.File
@@ -18,7 +19,7 @@ internal data class TorInstalledRuntime(
  */
 internal object TorNativeRuntime {
     fun install(context: Context): TorInstalledRuntime {
-        val binDir = File(context.filesDir, "tor/bin").apply { mkdirs() }
+        val binDir = AppFiles.dir(context, "tor/bin")
         return TorInstalledRuntime(
             tor = resolve(context, "libtor.so", File(binDir, "tor")),
             webtunnel = resolve(context, "libwebtunnel.so", File(binDir, "webtunnel")),
@@ -35,6 +36,7 @@ internal object TorNativeRuntime {
     }
 
     private fun materialize(context: Context, nativeName: String, source: File, destination: File) {
+        check(AppFiles.ensureParent(destination)) { "Tor bin directory unavailable for ${destination.absolutePath}" }
         if (source.isFile && source.length() > 0L) {
             source.copyTo(destination, overwrite = true)
         } else {
@@ -52,6 +54,7 @@ internal object TorNativeRuntime {
     }
 
     private fun extractFromApk(context: Context, nativeName: String, destination: File) {
+        check(AppFiles.ensureParent(destination)) { "Tor bin directory unavailable for ${destination.absolutePath}" }
         val abis = Build.SUPPORTED_ABIS
         val apks = buildList {
             add(File(context.applicationInfo.sourceDir))

@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.pow
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.vpn.SocketProtectGate
 import android.util.Base64
 import android.util.Log
@@ -626,8 +627,7 @@ internal object OobKeyFetch {
             append("gateway_proxy = \"").append(esc(gw)).append("\"\n")
             append("assigned_endpoint = \"").append(esc(assigned)).append("\"\n")
         }
-        file.parentFile?.mkdirs()
-        file.writeText(text, StandardCharsets.UTF_8)
+        AppFiles.writeText(file, text, StandardCharsets.UTF_8)
     }
 
     private fun note(msg: String) {

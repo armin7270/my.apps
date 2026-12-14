@@ -7,6 +7,7 @@
 package com.tipstopnetwork.app.engine.direct
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -34,8 +35,7 @@ internal class GateProcess(private val ctx: Context) {
     private val diagnostic = OpenVpnStartupDiagnostic()
 
     suspend fun start(relay: GateRelay, base: Int, port: Int) {
-        val dir = File(ctx.cacheDir, "gate-" + java.util.UUID.randomUUID().toString().take(8))
-        check(dir.mkdir()) { "Could not create private OpenVPN directory" }
+        val dir = AppFiles.tempDir(ctx, "gate-")
         directory = dir
         val path = File(dir, "mgmt").absolutePath
         val socket = LocalSocket().also { bound = it }

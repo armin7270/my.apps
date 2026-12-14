@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.simorgh.flux
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +29,7 @@ data class FluxPrefs(
 class FluxStore private constructor(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val file = File(File(app.noBackupFilesDir, "flux").apply { mkdirs() }, "state.json")
+    private fun file(): File = AppFiles.file(app, "flux/state.json", AppFiles.NO_BACKUP_FIRST)
     private val mutablePrefs = MutableStateFlow(readPrefs())
     val preferences: StateFlow<FluxPrefs> = mutablePrefs.asStateFlow()
     @Volatile private var cached: FluxState? = null
@@ -55,23 +56,25 @@ class FluxStore private constructor(context: Context) {
     }
 
     @Synchronized
-    fun state(): FluxState = cached ?: FluxState.fromJson(runCatching { file.readText() }.getOrNull()).also { cached = it }
+    fun state(): FluxState = cached ?: FluxState.fromJson(runCatching { file().readText() }.getOrNull()).also { cached = it }
 
     @Synchronized
     fun update(transform: (FluxState) -> FluxState) {
         val next = FluxMemory.prune(transform(state()), System.currentTimeMillis())
         cached = next
         runCatching {
+            val file = file()
+            check(AppFiles.ensureParent(file)) { "Flux directory unavailable for ${file.absolutePath}" }
             val tmp = File(file.parentFile, "state.json.tmp")
-            tmp.writeText(next.toJson().toString())
-            if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+            AppFiles.writeText(tmp, next.toJson().toString())
+            if (!tmp.renameTo(file)) { AppFiles.writeText(file, tmp.readText()); tmp.delete() }
         }
     }
 
     @Synchronized
     fun forgetAll() {
         cached = FluxState()
-        runCatching { file.delete() }
+        runCatching { file().delete() }
     }
 
     private fun readPrefs() = FluxPrefs(

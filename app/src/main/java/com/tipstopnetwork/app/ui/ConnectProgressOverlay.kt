@@ -86,6 +86,7 @@ import com.tipstopnetwork.app.engine.direct.DirectPhase
 import com.tipstopnetwork.app.engine.direct.DirectIpScan
 import com.tipstopnetwork.app.engine.direct.DirectIpStage
 import com.tipstopnetwork.app.engine.direct.DirectStatusStore
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import com.tipstopnetwork.app.engine.direct.DirectStatus
 import com.tipstopnetwork.app.engine.tor.TorFlowState
 import com.tipstopnetwork.app.engine.tor.TorLiveFlow
@@ -314,17 +315,30 @@ internal fun ConnectProgressOverlay(
                 }
             }
         }
+        // fix368: visible scan step with honest counts for every engine.
+        val scanReports by EngineScanStore.reports.collectAsStateWithLifecycle()
+        val scanEngineId = when (engine) {
+            ConnectOverlayEngine.TOR -> "tor_webtunnel"
+            ConnectOverlayEngine.POW -> "uac_pow"
+            ConnectOverlayEngine.DIRECT -> "uac_direct"
+            ConnectOverlayEngine.GEPH -> "geph"
+            ConnectOverlayEngine.PANEL -> "panel"
+            ConnectOverlayEngine.SSH -> "ssh"
+            ConnectOverlayEngine.GENERIC -> "xray_cf"
+            ConnectOverlayEngine.AUTO_RACE -> ""
+        }
+        val stepsWithScan = ConnectProgressModel.withScanStep(data.steps, scanReports[scanEngineId])
         val steps = when (mode) {
-            OverlayMode.SUCCESS -> data.steps.map {
+            OverlayMode.SUCCESS -> stepsWithScan.map {
                 if (it.state == MiniStepState.SKIPPED) it else it.copy(state = MiniStepState.DONE)
             }
-            OverlayMode.FAILED -> if (data.steps.none { it.state == MiniStepState.FAILED }) {
-                val f = ConnectProgressModel.focusIndex(data.steps)
-                data.steps.mapIndexed { i, s -> if (i == f) s.copy(state = MiniStepState.FAILED) else s }
+            OverlayMode.FAILED -> if (stepsWithScan.none { it.state == MiniStepState.FAILED }) {
+                val f = ConnectProgressModel.focusIndex(stepsWithScan)
+                stepsWithScan.mapIndexed { i, s -> if (i == f) s.copy(state = MiniStepState.FAILED) else s }
             } else {
-                data.steps
+                stepsWithScan
             }
-            else -> data.steps
+            else -> stepsWithScan
         }
 
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

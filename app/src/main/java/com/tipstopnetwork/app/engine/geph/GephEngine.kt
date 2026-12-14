@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.geph
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.os.SystemClock
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
@@ -19,8 +20,10 @@ object GephEngine {
 
     fun available(context: Context): Boolean = GephProcess.binary(context.applicationContext) != null
 
-    fun dir(context: Context): File = File(context.applicationContext.noBackupFilesDir, "geph").apply { mkdirs() }
-    private fun cacheDir(context: Context) = File(dir(context), "cache").apply { mkdirs() }
+    fun dir(context: Context): File = AppFiles.dir(context, "geph", AppFiles.NO_BACKUP_FIRST)
+    private fun cacheDir(context: Context): File = File(dir(context), "cache").also {
+        check(AppFiles.ensureDir(it)) { "Geph cache directory unavailable at ${it.absolutePath}" }
+    }
     fun cacheFile(context: Context, cred: GephCredential): File = File(cacheDir(context), "db-" + cred.tag())
     internal fun socketPath(context: Context, name: String): String = File(dir(context), "$name.sock").absolutePath
 
@@ -74,7 +77,7 @@ object GephEngine {
             cacheFile = File(cacheDir(app), "query-db").absolutePath,
         )
         val cfg = File(dir(app), "config-query.json")
-        cfg.writeText(GephConfig.build(run).toString())
+        AppFiles.writeText(cfg, GephConfig.build(run).toString())
         val proc = GephProcess.start(app, "query", cfg, dir(app), onLine = { log(it) }, onExit = {})
         val c = GephControl(control)
         val deadline = SystemClock.elapsedRealtime() + 20_000

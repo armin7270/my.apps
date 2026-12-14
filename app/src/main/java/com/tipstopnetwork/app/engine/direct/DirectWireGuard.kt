@@ -8,6 +8,7 @@ package com.tipstopnetwork.app.engine.direct
 
 import android.net.VpnService
 import com.tipstopnetwork.app.engine.pow.OobKeyFetch
+import com.tipstopnetwork.app.core.AppFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import android.os.SystemClock
@@ -39,16 +40,55 @@ internal class DirectWireGuard(private val service: VpnService) {
 
     suspend fun start(settings: DirectEngineSettings, excludedCarrierIp: String?, forcePrimary: Boolean = false): Int {
         pendingVerification = null
-        val directory = File(service.filesDir, "direct-wireguard")
+        val directory = AppFiles.dir(service, "direct-wireguard")
         val androidIdentity = File(directory, "android-carrier.toml")
         val needsEnrollment = !androidIdentity.isFile
         val extra = if (needsEnrollment) 25_000L else 0L
         return withTimeoutOrNull(settings.scanMode.startupTimeoutMs + extra) {
-            if (!forcePrimary) tryRememberedProfile(settings, excludedCarrierIp)?.let { return@withTimeoutOrNull it }
+            // fix368: connect-time peer scan for every Direct start, no
+            // exempt path. The verified H2 profile (PoW's included) is
+            // one candidate among parallel 162.159.198.x peers, never a
+            // single forced peer; the fastest reachable peer becomes the
+            // native warm candidate and the native scan + real-traffic
+            // gate still decide acceptance.
+            val network = captureNetwork()
+            val remembered = if (!forcePrimary && settings.learnRoutes) {
+                DirectH2Profiles.find(service, network, excludedCarrierIp)
+            } else {
+                null
+            }
+            if (remembered == null) {
+                AppLogRepository.debug(LogSource.XRAY, "Direct scan: no verified H2 profile for this network")
+            } else {
+                AppLogRepository.info(
+                    LogSource.XRAY,
+                    "Direct scan: verified ${remembered.source} H2 profile peer=${remembered.peer} " +
+                        "sni=${settings.masqueH2Sni} fragmentation=auto",
+                )
+            }
+            DirectStatusStore.update(DirectPhase.SCANNING, 15, "Scanning Direct peers")
+            val scan = DirectPeerScan.scan(
+                context = service,
+                networkKey = network?.exactStorageKey(),
+                verifiedPeer = remembered?.peer,
+                excludedIp = excludedCarrierIp,
+                sni = settings.masqueH2Sni,
+                budgetMs = when (settings.scanMode) {
+                    DirectScanMode.TURBO -> 3_500L
+                    DirectScanMode.BALANCED -> 5_000L
+                    DirectScanMode.DEEP -> 7_000L
+                },
+            )
             val androidFirst = !forcePrimary && (androidIdentity.isFile || !File(directory, "carrier.toml").isFile)
             suspend fun attempt(android: Boolean): Int {
                 if (android) prepareAndroidIdentity()
-                return startProfile(settings, excludedCarrierIp, androidBootstrap = android)
+                return startProfile(
+                    settings,
+                    excludedCarrierIp,
+                    remembered = remembered,
+                    scannedPeer = scan.selectedPeer,
+                    androidBootstrap = android,
+                )
             }
             startDirectH2WithFallback(
                 allowRetry = true,
@@ -59,8 +99,8 @@ internal class DirectWireGuard(private val service: VpnService) {
     }
 
     private suspend fun prepareAndroidIdentity() {
-        val directory = File(service.filesDir, "direct-wireguard")
-        check(directory.isDirectory || directory.mkdirs()) { "Could not create Direct identity directory" }
+        val directory = AppFiles.dir(service, "direct-wireguard")
+        check(directory.isDirectory && directory.canWrite()) { "Could not create Direct identity directory at ${directory.absolutePath}" }
         val carrier = File(directory, "android-carrier.toml")
         if (carrier.isFile) return
         val temp = File.createTempFile("enroll-", ".tmp", directory)
@@ -81,34 +121,6 @@ internal class DirectWireGuard(private val service: VpnService) {
         }
     }
 
-    private suspend fun tryRememberedProfile(settings: DirectEngineSettings, excludedCarrierIp: String?): Int? {
-        if (!settings.learnRoutes) return null
-        val remembered = DirectH2Profiles.find(service, captureNetwork(), excludedCarrierIp)
-        if (remembered == null) {
-            AppLogRepository.debug(LogSource.XRAY, "Direct fallback decision: no verified H2 profile for this network")
-            return null
-        }
-        currentCoroutineContext().ensureActive()
-        DirectStatusStore.update(DirectPhase.BUILDING, 10, "Trying a verified route")
-        return try {
-            startProfile(settings, excludedCarrierIp, remembered = remembered)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: IllegalStateException) {
-            val reason = when (error.message) {
-                "Network changed before trying verified H2 route" -> "network_changed"
-                "Verified H2 identity is missing or was changed since the last successful connection" -> "identity_changed_or_missing"
-                "other: Verified HTTP/2 identity is missing or invalid" -> "identity_unreadable"
-                else -> "native_startup_failed"
-            }
-            AppLogRepository.warning(
-                LogSource.XRAY,
-                "Direct fallback decision: remembered ${remembered.source} H2 route failed reason=$reason; returning to route search",
-            )
-            null
-        }
-    }
-
     fun rememberVerifiedCompatibilityRoute() {
         val verified = pendingVerification
         pendingVerification = null
@@ -116,6 +128,14 @@ internal class DirectWireGuard(private val service: VpnService) {
             val (original, peer, options) = verified
             val current = captureNetwork()
             if (current != null && original.isSameUnderlyingNetwork(current) && original.key == current.key) {
+                // Real-traffic-verified peer heads the per-network scan cache.
+                runCatching {
+                    DirectPeerScan.rememberRanked(
+                        service,
+                        current.exactStorageKey(),
+                        listOf(peer) + DirectPeerScan.cachedPeers(service, current.exactStorageKey()),
+                    )
+                }
                 runCatching { DirectH2Profiles.save(service, current, "direct", peer, options) }
                     .onSuccess {
                         AppLogRepository.debug(LogSource.XRAY, "Direct learned H2 route: peer=$peer payload_verified=true")
@@ -135,6 +155,7 @@ internal class DirectWireGuard(private val service: VpnService) {
         settings: DirectEngineSettings,
         excludedCarrierIp: String?,
         remembered: DirectH2Profiles.Profile? = null,
+        scannedPeer: String? = null,
         androidBootstrap: Boolean = false,
     ): Int {
         val profile = when {
@@ -143,14 +164,16 @@ internal class DirectWireGuard(private val service: VpnService) {
             excludedCarrierIp != null -> "alternate_carrier"
             else -> "primary"
         }
-        val scanMode = if (androidBootstrap || remembered != null) DirectScanMode.TURBO else settings.scanMode
-        val fragmentation = remembered?.settings?.optBoolean("h2_fragmentation")
-            ?: (!androidBootstrap && (settings.adaptiveClientHello || settings.fragmentEnabled))
-        val startupBudgetMs = when {
-            androidBootstrap -> settings.scanMode.startupTimeoutMs / 2
-            remembered != null -> 20_000L
-            else -> scanMode.startupTimeoutMs / 2
-        }
+        val scanMode = if (androidBootstrap) DirectScanMode.TURBO else settings.scanMode
+        // Fragmentation auto: the verified profile's setting when it
+        // recorded one (optBoolean alone would read "absent" as false),
+        // otherwise the user's adaptive/fragment switches, and on for a
+        // PoW-verified route (the shape that carried in PoW's scan).
+        val fragmentation = remembered?.settings?.takeIf { it.has("h2_fragmentation") }
+            ?.optBoolean("h2_fragmentation")
+            ?: (!androidBootstrap &&
+                (settings.adaptiveClientHello || settings.fragmentEnabled || remembered?.source == "pow"))
+        val startupBudgetMs = scanMode.startupTimeoutMs / 2
         val startedAt = SystemClock.elapsedRealtime()
         val network = captureNetwork()
         if (remembered != null) {
@@ -159,13 +182,14 @@ internal class DirectWireGuard(private val service: VpnService) {
         val preferredPeer = if (settings.learnRoutes && remembered == null && scanMode != DirectScanMode.DEEP)
             DirectH2Profiles.find(service, network, excludedCarrierIp)?.peer else null
         // Public H2 seed already shipped in Aether's MASQUE_SEEDS. Full discovery runs alongside it.
-        val warmPeer = preferredPeer ?: if (androidBootstrap) "162.159.199.2:443" else null
+        val warmPeer = scannedPeer ?: remembered?.peer ?: preferredPeer
+            ?: if (androidBootstrap) "162.159.199.2:443" else null
         AppLogRepository.info(
             LogSource.XRAY,
             "Direct native startup: profile=$profile scan=${scanMode.id} h2_fragmentation=$fragmentation " +
                 "budget_ms=$startupBudgetMs excluded_ip=${excludedCarrierIp ?: "none"} " +
                 "transport=${network?.transport ?: "unknown"} carrier=${network?.carrierClass ?: "unknown"} " +
-                "peer=${remembered?.peer ?: warmPeer ?: "auto"} h2_fingerprint=${remembered?.settings?.optString("h2_fingerprint")?.ifBlank { "default" } ?: "default"} " +
+                "peer=${warmPeer ?: "auto"} verified_peer=${remembered?.peer ?: "none"} h2_fingerprint=${remembered?.settings?.optString("h2_fingerprint")?.ifBlank { "default" } ?: "default"} " +
                 "h2_identity=direct",
         )
         if (network != null) {
@@ -177,8 +201,8 @@ internal class DirectWireGuard(private val service: VpnService) {
         }
         val loopback = InetAddress.getByName("127.0.0.1")
         val port = ServerSocket(0, 1, loopback).use { it.localPort }
-        val directory = File(service.filesDir, "direct-wireguard")
-        check(directory.isDirectory || directory.mkdirs()) { "Could not create the WireGuard identity directory" }
+        val directory = AppFiles.dir(service, "direct-wireguard")
+        check(directory.isDirectory && directory.canWrite()) { "Could not create the WireGuard identity directory at ${directory.absolutePath}" }
         val carrier = File(directory, "android-carrier.toml").takeIf {
             (androidBootstrap || remembered?.settings?.optBoolean("direct_android_identity") == true) && it.isFile
         } ?: File(directory, "carrier.toml")
@@ -203,7 +227,12 @@ internal class DirectWireGuard(private val service: VpnService) {
             .put("h2_fragmentation", fragmentation)
             .put("api_camo", "auto")
             .put("log_level", "info")
-            .apply { remembered?.applyTo(this) }
+            .apply {
+                remembered?.applyTo(this)
+                // Scanned fastest peer wins over the profile peer.
+                warmPeer?.let { put("direct_preferred_peer", it) }
+                remove("forced_peer")
+            }
         val (task, previousLog) = synchronized(nativeWorkerLock) {
             check(nativeWorker?.isAlive != true) { "Previous Direct WireGuard session is still stopping" }
             DirectNative.attach(service)

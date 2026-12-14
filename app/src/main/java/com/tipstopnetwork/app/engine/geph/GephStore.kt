@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.geph
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,11 +60,11 @@ class GephStore private constructor(context: Context) {
     fun saveNetStatus(netStatus: JSONObject) {
         val list = GephExits.parse(netStatus)
         if (list.isEmpty()) return
-        runCatching { exitsFile().writeText(netStatus.toString()) }
+        runCatching { AppFiles.writeText(exitsFile(), netStatus.toString()) }
         mutableExits.value = list
     }
 
-    private fun exitsFile() = File(File(app.noBackupFilesDir, "geph").apply { mkdirs() }, "exits.json")
+    private fun exitsFile() = AppFiles.file(app, "geph/exits.json", AppFiles.NO_BACKUP_FIRST)
 
     private fun read() = GephSettings(
         countryCode = prefs.getString(KEY_COUNTRY, "").orEmpty(),

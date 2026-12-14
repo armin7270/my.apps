@@ -7,6 +7,7 @@
 package com.tipstopnetwork.app.engine.direct
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.util.AtomicFile
 import java.io.File
 import java.net.InetSocketAddress
@@ -35,7 +36,7 @@ internal object GateDirectory {
     }
 
     suspend fun candidates(ctx: Context, basePort: Int, country: String, hours: Int): List<GateRelay> = withContext(Dispatchers.IO) {
-        val directory = AtomicFile(File(ctx.noBackupFilesDir, "direct-gate.csv"))
+        val directory = AtomicFile(AppFiles.file(ctx, "direct-gate.csv", AppFiles.NO_BACKUP_FIRST))
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
         val age = now - p.getLong("updated", 0)
@@ -63,6 +64,9 @@ internal object GateDirectory {
                 }
                 rows = parse(bytes)
                 check(rows.isNotEmpty()) { "VPN Gate directory contained no supported TCP relays" }
+                check(AppFiles.ensureParent(AppFiles.file(ctx, "direct-gate.csv", AppFiles.NO_BACKUP_FIRST))) {
+                    "Gate directory unavailable"
+                }
                 val file = directory.startWrite()
                 try { file.write(bytes); directory.finishWrite(file) } catch (e: Exception) { directory.failWrite(file); throw e }
                 val codes = rows.map { it.country }.toSet()

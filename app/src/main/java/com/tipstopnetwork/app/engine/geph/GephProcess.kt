@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.geph
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.util.Log
 import com.tipstopnetwork.app.engine.tor.TorExec
 import java.io.BufferedReader
@@ -55,6 +56,8 @@ internal class GephProcess private constructor(val name: String, private val pro
             onLine: (String) -> Unit,
             onExit: (Int) -> Unit,
         ): GephProcess {
+            check(AppFiles.ensureDir(workDir)) { "Geph work directory unavailable at ${workDir.absolutePath}" }
+            check(AppFiles.ensureParent(configFile)) { "Geph config directory unavailable for ${configFile.absolutePath}" }
             val bin = binary(context) ?: throw GephMissingException()
             val args = listOf("--config", configFile.absolutePath)
             val attempts = listOfNotNull(
@@ -74,7 +77,7 @@ internal class GephProcess private constructor(val name: String, private val pro
                             put("NO_COLOR", "1")
                             put("TERM", "dumb")
                             put("HOME", workDir.absolutePath)
-                            put("TMPDIR", context.cacheDir.absolutePath)
+                            put("TMPDIR", AppFiles.root(context, AppFiles.CACHE_FIRST).absolutePath)
                         }
                     }.start()
                 }

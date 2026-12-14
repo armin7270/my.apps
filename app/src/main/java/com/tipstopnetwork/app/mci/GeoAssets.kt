@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.mci
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import java.io.File
@@ -33,10 +34,13 @@ object GeoAssets {
         val source: String = SOURCE,
     )
 
+    /** Directory holding the geo dat files (filesDir, with root fallback). */
+    fun dir(context: Context): File = AppFiles.root(context)
+
     /** Idempotent; safe to call on every connect. */
     @Synchronized
     fun ensure(context: Context): File {
-        val dir = context.applicationContext.filesDir
+        val dir = dir(context)
         val geoip = File(dir, GEOIP)
         val geosite = File(dir, GEOSITE)
         var copied = false
@@ -59,8 +63,7 @@ object GeoAssets {
     }
 
     fun status(context: Context): Status {
-        ensure(context)
-        val dir = context.applicationContext.filesDir
+        val dir = ensure(context)
         val stamp = File(dir, STAMP)
         val (tag, at) = if (stamp.isFile) {
             val parts = stamp.readText().trim().split('|')
@@ -82,8 +85,7 @@ object GeoAssets {
      */
     @Synchronized
     fun updateFromNetwork(context: Context): Status {
-        val dir = context.applicationContext.filesDir
-        ensure(context)
+        val dir = ensure(context)
         AppLogRepository.info(LogSource.XRAY, "Geo assets: downloading from $SOURCE …")
         download(GEOIP_URL, File(dir, "$GEOIP.download"))
         download(GEOSITE_URL, File(dir, "$GEOSITE.download"))
@@ -107,11 +109,11 @@ object GeoAssets {
     }
 
     private fun writeStamp(dir: File, tag: String, at: Long) {
-        File(dir, STAMP).writeText("$tag|$at")
+        AppFiles.writeText(File(dir, STAMP), "$tag|$at")
     }
 
     private fun download(url: String, destination: File) {
-        destination.parentFile?.mkdirs()
+        check(AppFiles.ensureParent(destination)) { "Geo asset directory unavailable for ${destination.absolutePath}" }
         if (destination.exists()) destination.delete()
         val temp = File(destination.parentFile, destination.name + ".part")
         if (temp.exists()) temp.delete()
@@ -139,7 +141,7 @@ object GeoAssets {
     }
 
     private fun extract(context: Context, name: String, destination: File) {
-        destination.parentFile?.mkdirs()
+        check(AppFiles.ensureParent(destination)) { "Geo asset directory unavailable for ${destination.absolutePath}" }
         val temp = File(destination.parentFile, "$name.tmp")
         open(context, name).use { input ->
             temp.outputStream().use { out -> input.copyTo(out, BUFFER) }

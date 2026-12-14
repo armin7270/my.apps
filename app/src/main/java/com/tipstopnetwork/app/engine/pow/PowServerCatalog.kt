@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.pow
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import java.io.*
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -34,7 +35,7 @@ internal object PowServerCatalog {
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow(CatalogState())
     val state = mutable.asStateFlow()
-    private fun file(c: Context) = File(c.noBackupFilesDir, "pow-psiphon-catalog-v1")
+    private fun file(c: Context) = AppFiles.file(c, "pow-psiphon-catalog-v1", AppFiles.NO_BACKUP_FIRST)
     private fun seed(c: Context) = c.assets.open(PowPsiphonIpc.ASSET_SERVER_ENTRIES).bufferedReader().use { it.readText().trim() }
 
     // One inode contains both the receipt and payload. Readers never observe a half-updated pair.
@@ -146,6 +147,7 @@ internal object PowServerCatalog {
         require(unique.isNotEmpty())
         val receipt = CatalogStats(System.currentTimeMillis(), received, unique.size, unique.keys.count { it !in old }, duplicates)
         val data = unique.values.joinToString("\n").toByteArray()
+        check(AppFiles.ensureParent(file)) { "Catalog directory unavailable for ${file.absolutePath}" }
         val tmp = File.createTempFile("pow-catalog-", ".tmp", file.parentFile)
         try {
             FileOutputStream(tmp).use { stream ->

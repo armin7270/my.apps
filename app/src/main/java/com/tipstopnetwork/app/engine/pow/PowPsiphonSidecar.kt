@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.pow
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import java.io.File
@@ -153,8 +154,8 @@ internal class PowPsiphonSidecar(
     private fun dataRoot(): String {
         // Its own data root: the Psiphon datastore is a locked bolt file and must
         // not be shared with tunnel 1 (which uses the library's default root).
-        val dir = File(vpn.filesDir, DATA_ROOT_NAME)
-        if (!dir.isDirectory) dir.mkdirs()
+        val dir = AppFiles.dir(vpn, DATA_ROOT_NAME)
+        check(dir.isDirectory && dir.canWrite()) { "Psiphon data directory unavailable at ${dir.absolutePath}" }
         return dir.absolutePath
     }
 

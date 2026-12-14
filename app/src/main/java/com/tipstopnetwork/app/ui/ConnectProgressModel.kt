@@ -9,6 +9,7 @@ import com.tipstopnetwork.app.engine.tor.TorFlowSnapshot
 import com.tipstopnetwork.app.engine.tor.TorFlowStageId
 import com.tipstopnetwork.app.engine.tor.TorFlowState
 import com.tipstopnetwork.app.engine.EngineMode
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
 import com.tipstopnetwork.app.engine.auto.AutoProbeState
 import com.tipstopnetwork.app.engine.auto.AutoRaceSnapshot
 
@@ -309,6 +310,35 @@ object ConnectProgressModel {
         }
 
     /** Index of the step the card highlights. */
+    /**
+     * fix368: the visible connect-time scan step for every engine, from
+     * its honest EngineScanReport counts. Engines that already render a
+     * scan step (Direct/Tor/Auto) get the counts attached to that step;
+     * the rest get it prepended. No report = no step (never faked).
+     */
+    fun scanStep(report: EngineScanReport): MiniStep = MiniStep(
+        key = "scan",
+        english = "Clean IP / config scan",
+        persian = "اسکن آی‌پی تمیز / کانفیگ",
+        state = when {
+            report.running -> MiniStepState.RUNNING
+            report.accepted > 0 -> MiniStepState.DONE
+            report.checked == 0 && report.source == "cache" -> MiniStepState.SKIPPED
+            else -> MiniStepState.FAILED
+        },
+        detail = report.detailEn,
+    )
+
+    fun withScanStep(steps: List<MiniStep>, report: EngineScanReport?): List<MiniStep> {
+        if (report == null) return steps
+        val existing = steps.indexOfFirst { it.key == "scan" || it.key == "bridges" || it.key == "parallel-scan" }
+        return if (existing >= 0) {
+            steps.mapIndexed { i, s -> if (i == existing) s.copy(detail = report.detailEn) else s }
+        } else {
+            listOf(scanStep(report)) + steps
+        }
+    }
+
     fun focusIndex(steps: List<MiniStep>): Int {
         if (steps.isEmpty()) return -1
         steps.indexOfFirst { it.state == MiniStepState.FAILED }.let { if (it >= 0) return it }

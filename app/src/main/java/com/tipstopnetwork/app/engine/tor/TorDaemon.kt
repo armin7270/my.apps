@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.system.Os
 import com.tipstopnetwork.app.logging.AppLogRepository
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.LogSource
 import java.io.BufferedReader
 import java.io.File
@@ -138,14 +139,15 @@ class TorDaemon(context: Context) {
                 "WebTunnel plugin is missing for ${Build.SUPPORTED_ABIS.joinToString()}"
             }
         }
-        val dataDir = preparePrivateDir(File(appContext.filesDir, "tor/data"))
-        // filesDir, not cacheDir: Android must not purge the consensus / microdesc cache.
-        val cacheDir = preparePrivateDir(File(appContext.filesDir, "tor/cache"))
+        val torDir = AppFiles.dir(appContext, "tor")
+        val dataDir = preparePrivateDir(File(torDir, "data"))
+        // App-private files root, not cacheDir: Android must not purge the consensus / microdesc cache.
+        val cacheDir = preparePrivateDir(File(torDir, "cache"))
         lastStartWasCold = !File(cacheDir, "cached-microdesc-consensus").isFile &&
             !File(dataDir, "cached-microdesc-consensus").isFile
-        val rcFile = File(appContext.filesDir, "tor/torrc")
-        val defaultsFile = File(appContext.filesDir, "tor/torrc-defaults")
-        val noticeLog = File(appContext.filesDir, "tor/notice.log")
+        val rcFile = File(torDir, "torrc")
+        val defaultsFile = File(torDir, "torrc-defaults")
+        val noticeLog = File(torDir, "notice.log")
         val controlSocket = File(dataDir, TorLaunchArgs.CONTROL_SOCKET_NAME)
         val countryPinned = settings.validated().exitCountryCode.isNotEmpty()
         val geoIp = try {
@@ -159,8 +161,9 @@ class TorDaemon(context: Context) {
             )
             null
         }
-        rcFile.parentFile?.mkdirs()
-        rcFile.writeText(
+        check(AppFiles.ensureParent(rcFile)) { "Tor directory unavailable for ${rcFile.absolutePath}" }
+        AppFiles.writeText(
+            rcFile,
             TorRcWriter.render(
                 settings = settings,
                 dataDirectory = dataDir,
@@ -175,7 +178,7 @@ class TorDaemon(context: Context) {
             ),
         )
         TorControlClient.controlPassword = password
-        defaultsFile.writeText("# UAC Tor defaults; SocksPort is in torrc\n")
+        AppFiles.writeText(defaultsFile, "# UAC Tor defaults; SocksPort is in torrc\n")
         noticeLog.delete()
         lastControlPort = settings.validated().controlPort
         lastControlSocket = controlSocket
@@ -499,8 +502,8 @@ class TorDaemon(context: Context) {
             .also { builder ->
                 val env = builder.environment()
                 env["LD_LIBRARY_PATH"] = appContext.applicationInfo.nativeLibraryDir
-                env["HOME"] = appContext.filesDir.absolutePath
-                env["TMPDIR"] = appContext.cacheDir.absolutePath
+                env["HOME"] = AppFiles.root(appContext).absolutePath
+                env["TMPDIR"] = AppFiles.root(appContext, AppFiles.CACHE_FIRST).absolutePath
             }
 
     private fun startNoticePump(file: File): ConcurrentLinkedQueue<String> {
@@ -784,7 +787,7 @@ class TorDaemon(context: Context) {
     }
 
     private fun preparePrivateDir(dir: File): File {
-        dir.mkdirs()
+        check(AppFiles.ensureDir(dir)) { "Could not create Tor directory at ${dir.absolutePath}" }
         dir.setReadable(true, true)
         dir.setWritable(true, true)
         dir.setExecutable(true, true)
@@ -795,7 +798,7 @@ class TorDaemon(context: Context) {
     }
 
     private fun installedOrNative(installedName: String, nativeName: String): File? = firstExisting(
-        File(appContext.filesDir, "tor/bin/$installedName"),
+        File(AppFiles.dir(appContext, "tor/bin"), installedName),
         File(appContext.applicationInfo.nativeLibraryDir, nativeName),
     )
 

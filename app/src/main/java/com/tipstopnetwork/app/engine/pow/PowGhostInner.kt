@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.pow
 
 import android.net.VpnService
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import java.io.File
@@ -92,8 +93,8 @@ internal class PowGhostInner(
     }
 
     private fun dataRoot(): String {
-        val dir = File(vpn.filesDir, DATA_ROOT_NAME)
-        if (!dir.isDirectory) dir.mkdirs()
+        val dir = AppFiles.dir(vpn, DATA_ROOT_NAME)
+        check(dir.isDirectory && dir.canWrite()) { "Psiphon data directory unavailable at ${dir.absolutePath}" }
         return dir.absolutePath
     }
 

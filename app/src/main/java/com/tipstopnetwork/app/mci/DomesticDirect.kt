@@ -78,7 +78,7 @@ object DomesticDirect {
     }
 
     fun reloadFromFiles(context: Context) {
-        val geosite = File(context.applicationContext.filesDir, GeoAssets.GEOSITE)
+        val geosite = File(GeoAssets.dir(context), GeoAssets.GEOSITE)
         if (!geosite.isFile) return
         val parsed = parseCategoryIr(geosite)
         synchronized(lock) {

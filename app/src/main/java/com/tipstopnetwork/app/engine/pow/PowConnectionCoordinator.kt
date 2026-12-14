@@ -22,6 +22,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.system.Os
 import com.tipstopnetwork.app.core.ConnectionStateStore
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
@@ -33,6 +34,8 @@ import com.tipstopnetwork.app.vpn.TunStats
 import com.tipstopnetwork.app.vpn.VpnPauseStore
 import com.tipstopnetwork.app.vpn.NetworkFingerprintResolver
 import com.tipstopnetwork.app.engine.direct.DirectH2Profiles
+import com.tipstopnetwork.app.engine.scanner.EngineScanReport
+import com.tipstopnetwork.app.engine.scanner.EngineScanStore
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
@@ -1053,6 +1056,17 @@ class PowConnectionCoordinator(
                 "Outer attempt ${offset + 1}/${ordered.size}: $label ($timeBudget, $attemptScan)" +
                     if (retune) " fresh" else "",
             )
+            // fix368: PoW's native MASQUE scan is the scan step; total is
+            // native-owned (unknown here), counts come from its log lines
+            // via PowStatusStore.scan. Report the attempt honestly.
+            EngineScanStore.report(
+                EngineScanReport(
+                    "uac_pow", ordered.size, offset + 1, 0,
+                    source = "masque-native-scan", running = true,
+                    detail = "$label $attemptScan $timeBudget",
+                ),
+                LogSource.POW,
+            )
             val baseConfig = if (chainPort == PowCoreConfig.CHAIN_SOCKS_PORT) {
                 PowCoreConfig.chainOuterJson(
                     appContext,
@@ -1127,6 +1141,14 @@ class PowConnectionCoordinator(
                 // mints the MASQUE lease even if the native "connected"
                 // status event was missed/revoked; Psiphon must proceed.
                 if (protocol == "masque") masquePath.reportReady()
+                EngineScanStore.report(
+                    EngineScanReport(
+                        "uac_pow", ordered.size, offset + 1, 1,
+                        source = "masque-native-scan",
+                        detail = "$label carrying; verified H2 profile recorded for Direct",
+                    ),
+                    LogSource.POW,
+                )
                 AppLogRepository.success(LogSource.POW, "$label is carrying the outer leg")
                 return label
             }
@@ -1287,7 +1309,7 @@ class PowConnectionCoordinator(
             val strategy = activeLadder().first { it.name == route.strategy }
             configs[route] = PowPsiphonProtocols.buildConfig(
                 socksPort = socksPort,
-                dataDirectory = appContext.getDir("uac-pow-startup-$slot", 0).absolutePath,
+                dataDirectory = AppFiles.dataDir(appContext, "uac-pow-startup-$slot").absolutePath,
                 preferredRegion = country,
                 strategy = strategy,
                 optimizedMode = currentSettings.optimizedMode,
@@ -1426,10 +1448,8 @@ class PowConnectionCoordinator(
         return true
     }
 
-    private fun innerDataDirectory(): String {
-        val dir = appContext.getDir("uac-pow-inner", 0)
-        return dir.absolutePath
-    }
+    private fun innerDataDirectory(): String =
+        AppFiles.dataDir(appContext, "uac-pow-inner").absolutePath
 
     private class InnerAttempt(val path: PowMasquePath.Lease?) {
         val connected = CompletableDeferred<Boolean>()
@@ -1885,7 +1905,7 @@ class PowConnectionCoordinator(
             AppLogRepository.info(LogSource.POW, text.take(300))
             if (!text.contains("updated server")) {
                 runCatching {
-                    java.io.File(appContext.filesDir, "pow-diag.log").appendText(text.take(500) + "\n")
+                    AppFiles.file(appContext, "pow-diag.log").appendText(text.take(500) + "\n")
                 }
             }
         }

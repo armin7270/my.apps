@@ -213,7 +213,7 @@ private object NativeXrayRuntime {
             Seq.setContext(context.applicationContext)
             DomesticDirect.ensure(context)
             DomesticDirect.applyEnabled(NetworkGuardStore.get(context).snapshot().iranDirect)
-            Libv2ray.initCoreEnv(context.filesDir.absolutePath, "dWFjLXNuaS1zcG9vZmVyLW5hdGl2ZS10dW4ta2V5ISE")
+            Libv2ray.initCoreEnv(GeoAssets.ensure(context).absolutePath, "dWFjLXNuaS1zcG9vZmVyLW5hdGl2ZS10dW4ta2V5ISE")
             AppLogRepository.info(LogSource.XRAY, "Loaded ${Libv2ray.checkVersionX()}")
             initialized = true
         }

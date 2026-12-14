@@ -11,10 +11,12 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.bpb.BlockLists
+import com.tipstopnetwork.app.core.AppFiles
 import com.tipstopnetwork.app.engine.pow.PowRegions
 import com.tipstopnetwork.app.logging.AppLogRepository
 import com.tipstopnetwork.app.logging.LogSource
 import com.tipstopnetwork.app.mci.DomesticDirect
+import com.tipstopnetwork.app.mci.GeoAssets
 import com.tipstopnetwork.app.settings.NetworkGuardStore
 import com.tipstopnetwork.app.settings.AdvancedSettingsData
 import com.tipstopnetwork.app.engine.auto.AutoProbeOutcome
@@ -569,7 +571,7 @@ dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS)
             countryExit = exitCountryCode.isNotEmpty(),
             sessionDns = selectedDns?.resolver,
             learnedRoute = learnedRoute,
-        ).also { File(context.filesDir, "xray-direct.json").writeText(it) }
+        ).also { AppFiles.writeText(AppFiles.file(context, "xray-direct.json"), it) }
     }
 
     private fun startMasks(ipv6: Boolean): Map<String, Int> {
@@ -643,9 +645,12 @@ dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS)
     private fun startProcess(inMemory: String? = null) {
         val binary = File(context.applicationInfo.nativeLibraryDir, "libxray.so")
         check(binary.isFile) { "Xray binary missing" }
-        val config = File(context.filesDir, "xray-direct.json")
+        val config = AppFiles.file(context, "xray-direct.json")
+        val assetDir = GeoAssets.ensure(context)
         val p = ProcessBuilder(binary.absolutePath, "run", "-config", if (inMemory == null) config.absolutePath else "stdin:")
-            .directory(context.filesDir).redirectErrorStream(true).start()
+            .directory(config.parentFile ?: assetDir).redirectErrorStream(true)
+            .also { it.environment()["XRAY_LOCATION_ASSET"] = assetDir.absolutePath }
+            .start()
         process = p
         if (inMemory != null) p.outputStream.bufferedWriter().use { it.write(inMemory) }
         Thread {
@@ -844,7 +849,7 @@ dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS)
             synchronized(this) {
                 if (runtimeReady) return
                 Seq.setContext(context.applicationContext)
-                Libv2ray.initCoreEnv(context.filesDir.absolutePath, "dWFjLXNuaS1zcG9vZmVyLW5hdGl2ZS10dW4ta2V5ISE")
+                Libv2ray.initCoreEnv(GeoAssets.ensure(context).absolutePath, "dWFjLXNuaS1zcG9vZmVyLW5hdGl2ZS10dW4ta2V5ISE")
                 runtimeReady = true
             }
         }

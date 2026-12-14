@@ -1,6 +1,7 @@
 package com.tipstopnetwork.app.engine.geph
 
 import android.content.Context
+import com.tipstopnetwork.app.core.AppFiles
 import android.os.SystemClock
 import com.tipstopnetwork.app.engine.wireguard.WgProbe
 import com.tipstopnetwork.app.vpn.LivePing
@@ -35,12 +36,19 @@ object GephProbe {
         val app = context.applicationContext
         check(GephEngine.liveControl == null) { "Geph is connected" }
         val cred = GephAccount.credential(app) ?: throw IllegalStateException("no Geph account")
-        val dir = File(GephEngine.dir(app), "probe").apply { deleteRecursively(); mkdirs() }
+        val dir = File(GephEngine.dir(app), "probe").apply {
+            deleteRecursively()
+            check(AppFiles.ensureDir(this)) { "Geph probe directory unavailable at $absolutePath" }
+        }
         val db = File(dir, "db")
         val main = GephEngine.cacheFile(app, cred)
         listOf("", "-wal", "-shm").forEach { s ->
             val src = File(main.path + s)
-            if (src.exists()) runCatching { src.copyTo(File(db.path + s), overwrite = true) }
+            if (src.exists()) runCatching {
+                val dest = File(db.path + s)
+                check(AppFiles.ensureParent(dest)) { "Geph probe directory unavailable for ${dest.absolutePath}" }
+                src.copyTo(dest, overwrite = true)
+            }
         }
         val store = GephStore.get(app)
         val out = ArrayList<Result>()
@@ -70,7 +78,7 @@ object GephProbe {
             socks5 = "127.0.0.1:$port",
             allowDirect = GephStore.get(app).snapshot().allowDirect,
         )
-        val cfg = File(dir, "config.json").apply { writeText(GephConfig.build(run).toString()) }
+        val cfg = File(dir, "config.json").apply { AppFiles.writeText(this, GephConfig.build(run).toString()) }
         val proc = GephProcess.start(app, "probe", cfg, dir, onLine = {}, onExit = {})
         val c = GephControl(socket)
         return try {
