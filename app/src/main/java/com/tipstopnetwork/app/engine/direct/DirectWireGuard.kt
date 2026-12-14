@@ -37,15 +37,15 @@ internal class DirectWireGuard(private val service: VpnService) {
     private val networkResolver by lazy { NetworkFingerprintResolver(service) }
     private var pendingVerification: Triple<NetworkFingerprint, String, JSONObject>? = null
 
-    suspend fun start(settings: DirectEngineSettings, excludedCarrierIp: String?): Int {
+    suspend fun start(settings: DirectEngineSettings, excludedCarrierIp: String?, forcePrimary: Boolean = false): Int {
         pendingVerification = null
         val directory = File(service.filesDir, "direct-wireguard")
         val androidIdentity = File(directory, "android-carrier.toml")
         val needsEnrollment = !androidIdentity.isFile
         val extra = if (needsEnrollment) 25_000L else 0L
         return withTimeoutOrNull(settings.scanMode.startupTimeoutMs + extra) {
-            tryRememberedProfile(settings, excludedCarrierIp)?.let { return@withTimeoutOrNull it }
-            val androidFirst = androidIdentity.isFile || !File(directory, "carrier.toml").isFile
+            if (!forcePrimary) tryRememberedProfile(settings, excludedCarrierIp)?.let { return@withTimeoutOrNull it }
+            val androidFirst = !forcePrimary && (androidIdentity.isFile || !File(directory, "carrier.toml").isFile)
             suspend fun attempt(android: Boolean): Int {
                 if (android) prepareAndroidIdentity()
                 return startProfile(settings, excludedCarrierIp, androidBootstrap = android)

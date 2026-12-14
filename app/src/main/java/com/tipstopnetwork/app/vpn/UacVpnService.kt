@@ -3265,6 +3265,13 @@ class UacVpnService : VpnService() {
         mtu: Int,
     ): ParcelFileDescriptor? {
         val adopted = adoptEstablishedTun(pfd) ?: return null
+        if (activeEngine.isDirect) {
+            // Upstream-identical Direct: no userspace packet-filter splice
+            // in front of Xray's TUN (sinkhole/WebRTC/QUIC/IPv6 policy is
+            // handled by the Xray config itself for this engine).
+            AppLogRepository.info(LogSource.TUN, "[DIRECT] stage=tun packet_filter=bypassed (upstream-identical)")
+            return adopted
+        }
         TunPacketFilter.applyFlags(networkGuardStore.snapshot())
         // Reject QUIC at the TUN so browsers can immediately fall back to TCP.
         val rejectQuic = activeEngine.isDirect && !VpnPauseStore.isPaused() &&
@@ -4481,7 +4488,7 @@ class UacVpnService : VpnService() {
         private const val AUTO_RACE_DEADLINE_MS = 75_000L
         // Direct MASQUE+WARP fast path: upstream connects in seconds;
         // cap the attempt so a dead path falls back to the race fast.
-        private const val AUTO_FAST_DIRECT_TIMEOUT_MS = 30_000L
+        private const val AUTO_FAST_DIRECT_TIMEOUT_MS = 20_000L
         private const val AUTO_FAST_DIRECT_MAX_PING_MS = 1_500L
         private const val AUTO_LOCK_RACE_DEADLINE_MS = 240_000L
         private const val AUTO_MIN_PROBE_BUDGET_MS = 15_000L

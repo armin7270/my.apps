@@ -192,18 +192,37 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         sessionNetwork = memory.network()
         learnedRoute = if (!settings.wireGuardOverDirect && settings.learnRoutes)
             memory.recall(sessionNetwork, "route") else null
-        verifyDirectStartup(
-            start = { skipIp -> startAndVerify(settings, s, proxyMode, establishTun, skipIp) },
-            selectedCarrier = { if (settings.wireGuardOverDirect) wireGuard.selectedCarrierIp() else null },
-            prepareRetry = { failedCarrier, detail ->
-                AppLogRepository.warning(
-                    LogSource.XRAY,
-                    "TIP Direct startup verification failed via $failedCarrier; trying another route: $detail",
-                )
-                // Keep capturing VPN traffic while the replacement carrier starts.
-                stopConnection(keepTun = true)
-            },
-        )
+        // Ordered carrier attempts, each gated on real traffic through the
+        // native SOCKS before TUN/Xray declare anything: (1) normal,
+        // (2) alternate carrier peer (failed peer excluded), (3) primary
+        // identity/profile (manual Direct only; Auto fast path fails fast
+        // to its fallback after attempt 2).
+        val maxAttempts = if (fastAutomatic || !settings.wireGuardOverDirect) 2 else 3
+        var excluded: String? = null
+        var lastFailure = ""
+        for (attempt in 1..maxAttempts) {
+            val forcePrimary = attempt == 3
+            AppLogRepository.info(
+                LogSource.XRAY,
+                "[DIRECT] stage=attempt attempt=$attempt/$maxAttempts excluded=${excluded ?: "none"} force_primary=$forcePrimary",
+            )
+            val result = runCatching {
+                startAndVerify(settings, s, proxyMode, establishTun, excluded, forcePrimary)
+            }
+            val probe = result.getOrNull()
+            if (probe?.ok == true) return
+            lastFailure = probe?.detail ?: result.exceptionOrNull()?.message.orEmpty()
+            if (result.exceptionOrNull() is kotlinx.coroutines.CancellationException) throw result.exceptionOrNull()!!
+            val failedCarrier = if (settings.wireGuardOverDirect) wireGuard.selectedCarrierIp() else null
+            AppLogRepository.warning(
+                LogSource.XRAY,
+                "[DIRECT] stage=attempt_failed attempt=$attempt carrier=${failedCarrier ?: "unknown"} detail=${lastFailure.take(200)}",
+            )
+            if (attempt == maxAttempts || failedCarrier == null) break
+            excluded = failedCarrier
+            stopConnection(keepTun = true)
+        }
+        error("TIP Direct DNS or HTTPS check failed ($lastFailure)")
     }
 
     /**
@@ -265,12 +284,13 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         proxyMode: Boolean,
         establishTun: () -> ParcelFileDescriptor?,
         excludedCarrierIp: String?,
+        forcePrimary: Boolean = false,
     ): ProbeResult = coroutineScope {
         DirectStatusStore.setDnsSelection(null)
         val chainedPort = if (settings.wireGuardOverDirect) {
             val detail = if (excludedCarrierIp == null) "Preparing WireGuard over Direct" else "Trying another route"
             DirectStatusStore.update(DirectPhase.BUILDING, 10, detail)
-            wireGuard.start(settings, excludedCarrierIp)
+            wireGuard.start(settings, excludedCarrierIp, forcePrimary)
         } else null
         nativePort = chainedPort
         val extraExit = chainedPort != null && settings.exitProvider != DirectExitProvider.AUTOMATIC
@@ -279,11 +299,28 @@ class DirectConnectionCoordinator(private val context: VpnService) {
             DirectStatusStore.update(DirectPhase.STARTING, 35, "Connecting " + settings.exitProvider.id)
             startExit(checkNotNull(chainedPort), checkNotNull(selectedExitPort))
         } else null
+        // Real-traffic gate on the native carrier SOCKS itself, before DNS
+        // selection / TUN / Xray: handshake-ok but data-dead carriers
+        // (Armin 2026-12-14: h2=ok wireguard=ok, then every payload timed
+        // out) fail here in ~3s so the next carrier/profile is tried
+        // instead of burning the whole Auto budget.
+        if (chainedPort != null && !extraExit) {
+            val nativeProbe = probeLayer("native_socks", chainedPort)
+            AppLogRepository.info(
+                LogSource.XRAY,
+                "[DIRECT] stage=native_socks ok=${nativeProbe.ok} detail=${nativeProbe.detail}",
+            )
+            check(nativeProbe.ok) {
+                "Direct carrier data plane dead (native SOCKS payload failed: ${nativeProbe.detail})"
+            }
+        }
         val dns = if (settings.autoSelectDns) {
             DirectStatusStore.update(DirectPhase.STARTING, 45, "Testing secure DNS")
             val resolverProxy = selectedExitPort?.let { Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", it)) }
                 ?: Proxy.NO_PROXY
-            dnsSelector.select(resolverProxy, if (settings.learnRoutes) memory.recall(sessionNetwork, dnsKey) else null).also {
+            kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                dnsSelector.select(resolverProxy, if (settings.learnRoutes) memory.recall(sessionNetwork, dnsKey) else null)
+            }.also {
                 DirectStatusStore.setDnsSelection(it)
                 AppLogRepository.info(
                     LogSource.XRAY,
@@ -320,13 +357,16 @@ class DirectConnectionCoordinator(private val context: VpnService) {
         DirectStatusStore.update(DirectPhase.CHECKING, 75, "Checking DNS and HTTPS payload")
         val rounds = when {
             autoProbeMode -> 1 // Auto probe: one DNS/HTTPS round, fast-fail bad edge
-            region != null -> 8
-            settings.adaptiveClientHello -> 3
+            region != null -> 4
             else -> 2
         }
         suspend fun verifyRound(round: Int): ProbeResult {
             val started = SystemClock.elapsedRealtime()
             val result = verify(s)
+            AppLogRepository.info(
+                LogSource.XRAY,
+                "[DIRECT] stage=xray_verify round=$round/$rounds ok=${result.ok} detail=${result.detail}",
+            )
             if (!result.ok) {
                 AppLogRepository.debug(
                     LogSource.XRAY,
@@ -368,7 +408,7 @@ class DirectConnectionCoordinator(private val context: VpnService) {
     private suspend fun probeLayer(label: String, port: Int, host: String = "127.0.0.1"): ProbeResult {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port))
         val quick = probe(PAYLOAD_DIAGNOSTIC_URL, proxy, timeoutMs = DIAGNOSTIC_TIMEOUT_MS)
-        val result = if (quick.ok) quick else probe(PROBE_URLS.first(), proxy, timeoutMs = probeTimeoutMs)
+        val result = if (quick.ok) quick else probe(PROBE_URLS[1], proxy, timeoutMs = 2_500)
         AppLogRepository.debug(LogSource.XRAY, "Direct payload layer=$label ok=${result.ok} ${result.detail}")
         return result
     }
@@ -792,6 +832,7 @@ dnsProbe.verify(settings, socketTimeoutMs = PROBE_TIMEOUT_MS)
         private const val DIAGNOSTIC_TIMEOUT_MS = 1_500
         private const val PAYLOAD_DIAGNOSTIC_URL = "https://1.1.1.1/cdn-cgi/trace"
         private val PROBE_URLS = listOf(
+            "https://1.1.1.1/cdn-cgi/trace",
             "https://m.youtube.com/robots.txt",
             "https://x.com/robots.txt",
             "https://www.google.com/robots.txt",
