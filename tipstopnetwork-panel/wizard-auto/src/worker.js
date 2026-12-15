@@ -1,9 +1,24 @@
 // TipsTopNetwork Wizard backend — BPB-Wizard-style structure, own implementation.
 // Token is used only in request memory to call api.cloudflare.com; never stored or logged.
-import { PANEL_SCRIPT } from './panel-script.js';
 import { INDEX_HTML } from './frontend.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
+const PANEL_SOURCES = [
+  'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/worker.js',
+  'https://cdn.jsdelivr.net/gh/armin7270/my.apps@main/tipstopnetwork-panel/deploy/worker.js',
+];
+async function fetchPanelScript() {
+  for (const src of PANEL_SOURCES) {
+    try {
+      const r = await fetch(src);
+      if (!r.ok) continue;
+      const t = await r.text();
+      if (t.length > 100000) return t;
+    } catch {}
+  }
+  throw new Error('Panel script download failed, try again');
+}
+
 const hits = new Map();
 function rateLimited(ip) {
   const now = Date.now(), win = hits.get(ip) || [];
@@ -90,7 +105,7 @@ async function deploy(token, accountId, log) {
   };
   const form = new FormData();
   form.append('metadata', JSON.stringify(metadata));
-  form.append('worker.js', new Blob([PANEL_SCRIPT], { type: 'application/javascript+module' }), 'worker.js');
+  form.append('worker.js', new Blob([await fetchPanelScript()], { type: 'application/javascript+module' }), 'worker.js');
   const up = await fetch(`${CF}/accounts/${accountId}/workers/scripts/${name}`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: form });
   if (!up.ok) { let m = `Upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(m); }
   log('success', 'Panel uploaded');
@@ -101,8 +116,7 @@ async function deploy(token, accountId, log) {
   return { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, email };
 }
 
-export default {
-  async fetch(req) {
+async function handle(req) {
     const url = new URL(req.url);
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       return new Response(INDEX_HTML, { headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' } });
@@ -135,5 +149,5 @@ export default {
       return json({ error: 'Not found' }, 404);
     }
     return json({ error: 'Not found' }, 404);
-  },
-};
+}
+export default { async fetch(req) { try { return await handle(req); } catch (e) { return json({ error: 'Wizard error: ' + e.message }, 500); } } };
