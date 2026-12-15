@@ -89,8 +89,8 @@ export async function init(request: Request, env: Env) {
     };
 }
 
-export async function setSettings(env: Env) {
-    const dataset = await getDataset(env);
+export async function setSettings(env: Env, ensureWarp = false) {
+    const dataset = await getDataset(env, ensureWarp);
     kvSettings = dataset.settings;
     warpAccounts = dataset.warpAccounts;
 }

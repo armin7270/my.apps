@@ -10,9 +10,10 @@ import { HttpStatus, respond } from '@common';
 import { SharedSettings } from '#types/settings';
 
 export async function handleSubscriptions(request: Request, env: Env): Promise<Response> {
-    await setSettings(env);
-    const { pathname, client, searchParams } = getGlobals();
+    const { pathname, client: requestedClient, searchParams } = getGlobals();
     const path = pathname.split('/')[3];
+    const client = requestedClient || 'xray';
+    await setSettings(env, path === 'warp' || path === 'warp-pro');
 
     // Per-user subscription (v0.6): ?u=<subToken> emits only that user's
     // credentials; disabled/expired/over-quota users get 403. Legacy
@@ -43,7 +44,7 @@ export async function handleSubscriptions(request: Request, env: Env): Promise<R
                     return getClNormalConfig();
 
                 default:
-                    break;
+                    return unsupportedClient(path, client);
             }
 
         case 'raw':
@@ -53,7 +54,7 @@ export async function handleSubscriptions(request: Request, env: Env): Promise<R
                     return getURLConfigs();
 
                 default:
-                    break;
+                    return unsupportedClient(path, client);
             }
 
         case 'fragment':
@@ -65,7 +66,7 @@ export async function handleSubscriptions(request: Request, env: Env): Promise<R
                     return getSbCustomConfig(true);
 
                 default:
-                    break;
+                    return unsupportedClient(path, client);
             }
 
         case 'warp':
@@ -84,7 +85,7 @@ export async function handleSubscriptions(request: Request, env: Env): Promise<R
                     return getWireguardConfigs(false);
 
                 default:
-                    break;
+                    return unsupportedClient(path, client);
             }
 
         case 'warp-pro':
@@ -103,7 +104,7 @@ export async function handleSubscriptions(request: Request, env: Env): Promise<R
                     return getWireguardConfigs(true);
 
                 default:
-                    break;
+                    return unsupportedClient(path, client);
             }
 
         case 'share-settings':
@@ -131,6 +132,10 @@ async function shareSettings() {
             'Expires': '0'
         }
     });
+}
+
+function unsupportedClient(path: string, client: string): Response {
+    return respond(false, HttpStatus.BAD_REQUEST, `Unsupported subscription client '${client}' for '${path}'. Use ?app=xray, ?app=sing-box or ?app=clash where supported.`);
 }
 
 function warpUnavailable(): Response {

@@ -36,7 +36,8 @@ export async function resolveDNS(domain: string, onlyIPv4 = false): Promise<DnsR
 
 export async function fetchDNSRecords(url: string, recordType: number): Promise<string[]> {
     try {
-        const response = await fetch(url, { headers: { accept: 'application/dns-json' } });
+        const response = await fetch(url, { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(4000) });
+        if (!response.ok) throw new Error(`DNS lookup returned status ${response.status}`);
         const data: any = await response.json();
 
         if (!data.Answer) return [];
@@ -57,7 +58,13 @@ export function getProtocols() {
 
 export async function getConfigAddresses(domain: string, isFragment: boolean): Promise<string[]> {
     const { enableIPv6, customCdnAddrs, cleanIPs } = getSettings();
-    const { ipv4, ipv6 } = await resolveDNS(domain, !enableIPv6);
+    let ipv4: string[] = [], ipv6: string[] = [];
+    try {
+        ({ ipv4, ipv6 } = await resolveDNS(domain, !enableIPv6));
+    } catch {
+        // The domain and clean-IP addresses are still valid config
+        // addresses; a DoH outage must not make config generation fail.
+    }
     const addrs = [
         domain,
         ...ipv4,

@@ -5,7 +5,7 @@ import { safeError } from '@common';
 import { getKvSettings } from '@settings';
 import { setCustomDomain } from '@main';
 
-export async function getDataset(env: Env): Promise<{
+export async function getDataset(env: Env, ensureWarp = false): Promise<{
     settings: KvSettings,
     telegramBot: TelegramBot,
     warpAccounts: WarpAccount[]
@@ -21,10 +21,13 @@ export async function getDataset(env: Env): Promise<{
             settings = kvSettings;
         }
 
-        if (!warpAccounts || warpAccounts.length < 2) {
+        if (ensureWarp && (!warpAccounts || warpAccounts.length < 2)) {
             // May return [] when registration fails (no public fallback);
             // nothing is stored then, so a later request retries.
             warpAccounts = await fetchWarpAccounts(env);
+        }
+        if (!warpAccounts) {
+            warpAccounts = [];
         }
 
         if (VERSION !== settings.panelVersion) {

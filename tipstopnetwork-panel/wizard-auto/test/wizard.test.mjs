@@ -17,6 +17,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('/workers/scripts/') && init.method === 'PUT') { uploads.push(init); return ok({}); }
   if (u.endsWith('/subdomain') && init.method === 'POST') return ok({});
   if (u.includes('tipstopnetwork-panel/deploy/worker.js')) return new Response('x'.repeat(100001));
+  if (/\/panel$/.test(new URL(u).pathname)) return new Response('<title>TipsTopNetwork Panel</title>');
+  if (u.includes('/sub/raw?app=xray')) { const host = new URL(u).host; const configs = [`vless://11111111-2222-4333-8444-555555555555@${host}:443?encryption=none&host=${host}&type=ws&security=tls&path=%2Fvl%2Ftest&sni=${host}#VLESS`, `trojan://secret@${host}:443?host=${host}&type=ws&security=tls&path=%2Ftr%2Ftest&sni=${host}#Trojan`].join('\n'); return new Response(Buffer.from(configs).toString('base64')); }
   throw new Error('unexpected fetch ' + u);
 };
 const req = (path, body) => new Request('https://wizard.example' + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://wizard.example' }, body: JSON.stringify(body) });
@@ -24,7 +26,7 @@ const req = (path, body) => new Request('https://wizard.example' + path, { metho
 test('homepage renders branded wizard', async () => {
   const r = await worker.fetch(new Request('https://wizard.example/'));
   const t = await r.text();
-  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /ساخت خودکار توکن/);
+  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/);
 });
 test('verify returns accounts, no token echo', async () => {
   const r = await worker.fetch(req('/api/verify', { token: TOKEN }));
@@ -39,9 +41,12 @@ test('cross-origin blocked', async () => {
 test('full deploy stream installs panel with secret bindings', async () => {
   const r = await worker.fetch(req('/api/deploy', { token: TOKEN, accountId: ACCT, confirm: true }));
   const t = await r.text();
-  assert.match(t, /Panel is live/);
-  const complete = JSON.parse(t.trim().split('\n').at(-1));
-  const result = JSON.parse(complete.message);
+  const events = t.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.type === 'step' && e.status === 'done').map(e => e.step), ['verify-token','select-account','subdomain','worker-name','kv','panel-script','upload-panel','enable-subdomain','panel-health']);
+  assert.ok(events.every(e => e.time));
+  const complete = events.at(-1); assert.equal(complete.type, 'complete');
+  const result = complete.result;
+  assert.deepEqual(result.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1 });
   assert.match(result.panelUrl, /^https:\/\/tipstopnetwork-panel-[a-z0-9]+\.myname\.workers\.dev\/[A-Za-z0-9]{16}\/panel$/);
   assert.match(result.subUrl, /\/sub\/raw\?app=xray$/);
   assert.ok(!t.includes(TOKEN));

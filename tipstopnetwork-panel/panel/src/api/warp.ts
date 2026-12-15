@@ -51,6 +51,7 @@ async function fetchAccount(key: WarpKeys): Promise<any> {
             'User-Agent': 'insomnia/13.0.2',
             'Content-Type': 'application/json'
         },
+        signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
             install_id: '',
             fcm_token: '',
@@ -64,7 +65,7 @@ async function fetchAccount(key: WarpKeys): Promise<any> {
     });
 
     if (!response.ok) {
-        throw new Error(`API returned status ${response.status}: ${await response.text()}`);
+        throw new Error(`WARP registration API returned status ${response.status}`);
     }
 
     return response.json();

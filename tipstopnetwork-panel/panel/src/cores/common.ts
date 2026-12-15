@@ -114,7 +114,11 @@ export async function getURLConfigs() {
     }
 
     const customConfs = customConfigs.join('\n') + await fetchCustomSubs(customSubs);
-    const configs = base64EncodeUtf8(VLConfs + TRConfs + chainConfig + customConfs);
+    const plainConfigs = VLConfs + TRConfs + chainConfig + customConfs;
+    if (!plainConfigs.trim()) {
+        throw new Error('No VLESS/Trojan configs were generated. Check panel protocols, ports and domain settings.');
+    }
+    const configs = base64EncodeUtf8(plainConfigs);
 
     return new Response(configs, {
         status: 200,
