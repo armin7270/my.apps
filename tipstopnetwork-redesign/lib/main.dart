@@ -5,18 +5,58 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide StepState;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'core/adapters.dart';
 import 'core/engine_contract.dart';
 import 'core/memory_store.dart';
 import 'core/native_bridge.dart';
 import 'core/orchestrator.dart';
 
-/// TipsTopNetwork redesign shell (vertical slice).
-/// Android design language is the master for every platform: vibrant,
-/// premium, Liquid Glass, FA/EN, dark/light. Logo law: pale ice-blue
-/// double peak beside bold white TipsTopNetwork on dark blue — the single
-/// logo for every app. (Asset wired in the full build; text lockup here.)
+/// TipsTopNetwork redesign shell — UI v3, approved by Armin
+/// («اینو خیلی دوست دارم این طراحی رو همینو قرار بده و شروع کن»).
+/// The master design is the previous Android/Windows app design
+/// (colored shadows, pulsing/orbiting power disc, animated dotted
+/// wave, sliding engine indicator) — never the Cloudflare panel theme.
+/// Logo law: pale ice-blue double peak beside bold TipsTopNetwork
+/// with Network in blue — the single logo for every app.
+/// Honesty law: "connected" only after a real request passed the
+/// tunnel; country/IP/ping/traffic show real values or «—», never
+/// invented numbers.
 void main() => runApp(const TipsTopApp());
+
+/// v3 design tokens (dark/light), straight from the approved preview.
+class _T {
+  const _T(this.dark);
+  final bool dark;
+  Color get bg => dark ? const Color(0xFF0B1220) : const Color(0xFFF6F8FB);
+  Color get surface => dark ? const Color(0xFF131C2E) : Colors.white;
+  Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0E1A2B);
+  Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
+  Color get accent => const Color(0xFF2196F3);
+  Color get cyan => const Color(0xFF22D3EE);
+  Color get amber => const Color(0xFFF59E0B);
+  Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
+  Color get red => const Color(0xFFFF3344);
+  Color get border =>
+      dark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
+  Color get disc1 => dark ? const Color(0xFF1B2438) : const Color(0xFFF4F7FA);
+  Color get discA1 => dark ? const Color(0xFF26334F) : Colors.white;
+  Color get discA2 => dark ? const Color(0xFF4A5F8A) : const Color(0xFFD9E4F2);
+  double get shadowA => dark ? 0.55 : 0.22;
+
+  List<BoxShadow> cardShadow(Color glow) => [
+        BoxShadow(
+            color: Colors.black.withValues(alpha: shadowA * 0.65),
+            blurRadius: 34,
+            offset: const Offset(0, 16)),
+        BoxShadow(
+            color: glow.withValues(alpha: 0.30),
+            blurRadius: 26,
+            offset: const Offset(0, 8)),
+      ];
+}
 
 class TipsTopApp extends StatefulWidget {
   const TipsTopApp({super.key});
@@ -28,31 +68,37 @@ class _TipsTopAppState extends State<TipsTopApp> {
   bool fa = true;
   bool dark = true;
 
+  ThemeData _theme(bool isDark) {
+    final t = _T(isDark);
+    return ThemeData(
+      brightness: isDark ? Brightness.dark : Brightness.light,
+      scaffoldBackgroundColor: t.bg,
+      colorScheme: ColorScheme(
+        brightness: isDark ? Brightness.dark : Brightness.light,
+        primary: t.accent,
+        onPrimary: Colors.white,
+        secondary: t.cyan,
+        onSecondary: Colors.white,
+        error: t.red,
+        onError: Colors.white,
+        surface: t.surface,
+        onSurface: t.text,
+      ),
+      // Vazirmatn (OFL, bundled in assets/fonts) for Persian;
+      // Rubik for Latin — declared here, but no valid local Rubik
+      // file exists in the repo yet, so it falls back until bundled.
+      fontFamily: fa ? 'Vazirmatn' : 'Rubik',
+      fontFamilyFallback: const ['Vazirmatn', 'Rubik'],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-      theme: ThemeData(
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFF6F8FB),
-        colorScheme: const ColorScheme.light(
-          surface: Colors.white,
-          onSurface: Color(0xFF0E1A2B),
-          primary: Color(0xFF2196F3),
-        ),
-        fontFamily: 'Vazirmatn',
-      ),
-      darkTheme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0B1220),
-        colorScheme: const ColorScheme.dark(
-          surface: Color(0xFF131C2E),
-          onSurface: Color(0xFFE8EEF7),
-          primary: Color(0xFF2196F3),
-        ),
-        fontFamily: 'Vazirmatn',
-      ),
+      theme: _theme(false),
+      darkTheme: _theme(true),
       home: Directionality(
         textDirection: fa ? TextDirection.rtl : TextDirection.ltr,
         child: HomePage(
@@ -71,6 +117,20 @@ const engines = [
   'TIP Panel', 'TIP SSH', 'Clean IP', 'GameDNS',
 ];
 
+/// Short rail labels + icons + tint per engine (Auto always on top).
+const _railMeta = <String, (String, IconData, Color)>{
+  'Auto': ('Auto', Icons.radar, Color(0xFF2196F3)),
+  'TIP PoW': ('PoW', Icons.shield_outlined, Color(0xFF4FC3F7)),
+  'TIP Direct': ('Direct', Icons.bolt, Color(0xFF64B5F6)),
+  'Xray': ('Xray', Icons.flash_on_outlined, Color(0xFF7EE4FF)),
+  'Geph': ('Geph', Icons.public, Color(0xFF29B6F6)),
+  'Tor+WebTunnel': ('Tor', Icons.language, Color(0xFF90CAF9)),
+  'TIP Panel': ('Panel', Icons.list_alt, Color(0xFF1E88E5)),
+  'TIP SSH': ('SSH', Icons.terminal, Color(0xFF42A5F5)),
+  'Clean IP': ('Clean', Icons.cleaning_services_outlined, Color(0xFF26C6DA)),
+  'GameDNS': ('DNS', Icons.sports_esports_outlined, Color(0xFF5C6BC0)),
+};
+
 class HomePage extends StatefulWidget {
   const HomePage(
       {super.key,
@@ -86,7 +146,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   final List<ConnectionStep> steps = [];
 
   // Real adapters over the 'tipstopnetwork/engine' platform channel.
@@ -113,6 +173,7 @@ class _HomePageState extends State<HomePage> {
           : sshUserController.text.trim(),
     );
   }
+
   final SyncedConnectionMemory memory =
       SyncedConnectionMemory(InMemoryMemoryStore());
 
@@ -121,15 +182,80 @@ class _HomePageState extends State<HomePage> {
   bool busy = false;
   bool connected = false;
   String status = '';
+  int tab = 0;
+
+  // Real result data only — null renders as «—», never invented.
+  String? exitCountry;
+  String? exitIp;
+  String? connectedEngine;
+  int? lastPingMs;
+  final List<int> pingHistory = [];
+  DateTime? connectedAt;
+  Timer? _ticker;
+  Duration elapsed = Duration.zero;
+
+  late final AnimationController _pulse = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 2600))
+    ..repeat();
+  late final AnimationController _orbit = AnimationController(
+      vsync: this, duration: const Duration(seconds: 7))
+    ..repeat();
+  late final AnimationController _breathe = AnimationController(
+      vsync: this, duration: const Duration(seconds: 2))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    _orbit.dispose();
+    _breathe.dispose();
+    _ticker?.cancel();
+    panelController.dispose();
+    sshHostController.dispose();
+    sshUserController.dispose();
+    super.dispose();
+  }
 
   String t(String faText, String enText) => widget.fa ? faText : enText;
+  _T get tk => _T(widget.dark);
+
+  void _startTicker() {
+    _ticker?.cancel();
+    connectedAt = DateTime.now();
+    elapsed = Duration.zero;
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && connectedAt != null) {
+        setState(() => elapsed = DateTime.now().difference(connectedAt!));
+      }
+    });
+  }
+
+  void _stopTicker() {
+    _ticker?.cancel();
+    _ticker = null;
+    connectedAt = null;
+    elapsed = Duration.zero;
+  }
+
+  String get _elapsedText {
+    final s = elapsed.inSeconds;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(s ~/ 3600)}:${two((s % 3600) ~/ 60)}:${two(s % 60)}';
+  }
 
   Future<void> connect() async {
     setState(() {
       busy = true;
+      connected = false;
       steps.clear();
+      pingHistory.clear();
+      lastPingMs = null;
+      exitCountry = null;
+      exitIp = null;
+      connectedEngine = null;
       status = t('در حال اتصال…', 'Connecting…');
     });
+    _stopTicker();
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
     if (!consent) {
@@ -145,7 +271,14 @@ class _HomePageState extends State<HomePage> {
       adapters,
       memory: memory,
       onStep: (s) {
-        if (mounted) setState(() => steps.add(s));
+        if (!mounted) return;
+        setState(() {
+          steps.add(s);
+          if (s.pingMs != null) {
+            lastPingMs = s.pingMs;
+            pingHistory.add(s.pingMs!);
+          }
+        });
       },
     );
     final result = await orchestrator.connect(
@@ -154,11 +287,17 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       busy = false;
       connected = result.connected;
-      status = result.connected
-          ? t('متصل — ${result.exitCountry} ${result.exitIp}',
-              'Connected — ${result.exitCountry} ${result.exitIp}')
-          : t('رد شد: ${result.reason}', 'Rejected: ${result.reason}');
+      if (result.connected) {
+        exitCountry = result.exitCountry;
+        exitIp = result.exitIp;
+        connectedEngine = result.engine;
+        status = t('متصل — ${result.exitCountry} ${result.exitIp}',
+            'Connected — ${result.exitCountry} ${result.exitIp}');
+      } else {
+        status = t('رد شد: ${result.reason}', 'Rejected: ${result.reason}');
+      }
     });
+    if (result.connected) _startTicker();
   }
 
   Future<void> disconnect() async {
@@ -166,162 +305,1455 @@ class _HomePageState extends State<HomePage> {
     // stop() is idempotent on every adapter; stopping all is safe.
     await Future.wait([for (final a in adapters) a.stop()]);
     if (!mounted) return;
+    _stopTicker();
     setState(() {
       busy = false;
       connected = false;
+      exitCountry = null;
+      exitIp = null;
+      connectedEngine = null;
       status = t('قطع شد', 'Disconnected');
     });
   }
 
+  void _onDiscTap() {
+    if (busy) return;
+    if (connected) {
+      disconnect();
+    } else {
+      connect();
+    }
+  }
+
+  String _countryName(String? code) {
+    if (code == null || code.isEmpty) return '—';
+    const faNames = {
+      'US': 'آمریکا', 'DE': 'آلمان', 'NL': 'هلند', 'GB': 'بریتانیا',
+      'FR': 'فرانسه', 'IR': 'ایران', 'TR': 'ترکیه', 'AE': 'امارات',
+      'FI': 'فنلاند', 'SE': 'سوئد', 'CA': 'کانادا', 'JP': 'ژاپن',
+    };
+    const enNames = {
+      'US': 'United States', 'DE': 'Germany', 'NL': 'Netherlands',
+      'GB': 'United Kingdom', 'FR': 'France', 'IR': 'Iran',
+      'TR': 'Turkey', 'AE': 'UAE', 'FI': 'Finland', 'SE': 'Sweden',
+      'CA': 'Canada', 'JP': 'Japan',
+    };
+    final name = (widget.fa ? faNames : enNames)[code.toUpperCase()];
+    return name == null ? code : '$name ($code)';
+  }
+
+  // ------------------------------------------------------------- build
+
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1220),
-        title: const Row(children: [
-          CustomPaint(size: Size(34, 24), painter: DoublePeakPainter()),
-          SizedBox(width: 8),
-          Text('TipsTopNetwork',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-        ]),
-        actions: [
-          TextButton(
-              onPressed: widget.onToggleLang,
-              child: Text(widget.fa ? 'EN' : 'فا',
-                  style: const TextStyle(color: Colors.white))),
-          IconButton(
-              onPressed: widget.onToggleTheme,
-              icon: Icon(widget.dark ? Icons.light_mode : Icons.dark_mode,
-                  color: Colors.white)),
+      backgroundColor: tk.bg,
+      body: Stack(
+        children: [
+          Positioned.fill(child: _background()),
+          SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 980),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+                      child: _header(),
+                    ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 320),
+                        switchInCurve: Curves.easeOutCubic,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                                    begin: const Offset(0, 0.02),
+                                    end: Offset.zero)
+                                .animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: KeyedSubtree(
+                          key: ValueKey(tab),
+                          child: switch (tab) {
+                            0 => _connectTab(),
+                            1 => _activityTab(),
+                            2 => _settingsTab(),
+                            _ => _changelogTab(),
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            start: 18,
+            end: 18,
+            bottom: 12,
+            child: SafeArea(top: false, child: Center(child: _navBar())),
+          ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Wrap(
-            spacing: 8,
+    );
+  }
+
+  Widget _background() {
+    return AnimatedBuilder(
+      animation: _breathe,
+      builder: (context, _) {
+        final v = 0.65 + 0.35 * _breathe.value;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0, -0.25),
+              radius: 1.15,
+              colors: [
+                tk.accent.withValues(alpha: 0.20 * v),
+                tk.cyan.withValues(alpha: 0.07 * v),
+                tk.bg,
+              ],
+              stops: const [0, 0.45, 0.75],
+            ),
+          ),
+          child: Stack(children: [
+            PositionedDirectional(
+              top: -60,
+              end: -40,
+              child: _glow(220, tk.cyan.withValues(alpha: 0.16 * v)),
+            ),
+            PositionedDirectional(
+              bottom: -70,
+              start: -50,
+              child: _glow(240, tk.green.withValues(alpha: 0.12 * v)),
+            ),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _glow(double size, Color color) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
+        ),
+      );
+
+  Widget _header() {
+    return Row(
+      children: [
+        _iconButton(Icons.menu, () => setState(() => tab = 2)),
+        const SizedBox(width: 10),
+        const CustomPaint(size: Size(34, 24), painter: DoublePeakPainter()),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (final e in engines)
-                ChoiceChip(
-                  label: Text(e),
-                  selected: engine == e,
-                  onSelected: (_) => setState(() => engine = e),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: RichText(
+                    text: TextSpan(
+                      style: TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: tk.text,
+                          fontFamily: widget.fa ? 'Vazirmatn' : 'Rubik'),
+                      children: [
+                        const TextSpan(text: 'TipsTop'),
+                        TextSpan(
+                          text: 'Network',
+                          style: TextStyle(color: tk.accent, shadows: [
+                            Shadow(
+                                color: tk.accent.withValues(alpha: 0.75),
+                                blurRadius: 18),
+                          ]),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                'SECURE · FAST · FREE',
+                style: TextStyle(
+                    fontSize: 10.5,
+                    color: tk.muted,
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 5),
+              _shimmerLine(),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        _pillButton(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+        const SizedBox(width: 8),
+        _iconButton(widget.dark ? Icons.light_mode : Icons.dark_mode,
+            widget.onToggleTheme),
+      ],
+    );
+  }
+
+  Widget _shimmerLine() {
+    return AnimatedBuilder(
+      animation: _orbit,
+      builder: (context, _) {
+        final x = -1 + 2 * _orbit.value;
+        return Container(
+          width: 154,
+          height: 2,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(2),
+            gradient: LinearGradient(
+              begin: Alignment(x - 1, 0),
+              end: Alignment(x + 1, 0),
+              colors: [
+                Colors.transparent,
+                tk.accent,
+                Colors.white,
+                tk.cyan,
+                Colors.transparent,
+              ],
+            ),
+            boxShadow: [
+              BoxShadow(color: tk.cyan.withValues(alpha: 0.8), blurRadius: 12)
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _iconButton(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [tk.surface, tk.bg]),
+            border: Border.all(color: tk.border),
+            boxShadow: [
+              BoxShadow(
+                  color: tk.accent.withValues(alpha: 0.35),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8)),
+            ],
+          ),
+          child: Icon(icon, size: 20, color: tk.text),
+        ),
+      ),
+    );
+  }
+
+  Widget _pillButton(String label, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            gradient: LinearGradient(colors: [
+              tk.accent,
+              tk.accent.withValues(alpha: 0.7),
+            ]),
+            border: Border.all(color: tk.amber.withValues(alpha: 0.55)),
+            boxShadow: [
+              BoxShadow(
+                  color: tk.accent.withValues(alpha: 0.45),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8)),
+            ],
+          ),
+          child: Text(label,
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.w700)),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------- connect tab
+
+  Widget _connectTab() {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final narrow = c.maxWidth < 400;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 104),
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _engineRail(narrow: narrow),
+                const SizedBox(width: 14),
+                Expanded(child: _connectMain(narrow: narrow)),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _engineRail({required bool narrow}) {
+    final selIndex = engines.indexOf(engine);
+    double top = 4;
+    for (var i = 0; i < selIndex; i++) {
+      top += 38 + 4;
+    }
+    final railH = 8 + 56 + (engines.length - 1) * (38 + 4);
+    return Container(
+      width: narrow ? 50 : 56,
+      height: railH.toDouble(),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [tk.surface, tk.bg]),
+        border: Border.all(color: tk.border),
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withValues(alpha: tk.shadowA * 0.7),
+              blurRadius: 34,
+              offset: const Offset(0, 16)),
+          BoxShadow(
+              color: tk.accent.withValues(alpha: 0.28),
+              blurRadius: 26,
+              offset: const Offset(0, 6)),
+        ],
+      ),
+      child: Stack(
+        children: [
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutBack,
+            top: top,
+            left: 4,
+            right: 4,
+            height: 56,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                gradient: LinearGradient(colors: [
+                  tk.accent.withValues(alpha: 0.38),
+                  tk.cyan.withValues(alpha: 0.14),
+                ]),
+                border: Border.all(color: tk.accent.withValues(alpha: 0.65)),
+                boxShadow: [
+                  BoxShadow(
+                      color: tk.accent.withValues(alpha: 0.5),
+                      blurRadius: 22,
+                      offset: const Offset(0, 8)),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              children: [
+                for (var i = 0; i < engines.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 4),
+                  _railItem(engines[i]),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _railItem(String name) {
+    final meta = _railMeta[name]!;
+    final sel = engine == name;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: busy ? null : () => setState(() => engine = name),
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+          height: sel ? 56 : 38,
+          width: double.infinity,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(meta.$2,
+                  size: 21,
+                  color: sel ? tk.text : meta.$3,
+                  shadows: [
+                    Shadow(
+                        color: meta.$3.withValues(alpha: 0.8), blurRadius: 8)
+                  ]),
+              if (sel)
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(meta.$1,
+                      style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: tk.text)),
                 ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(children: [
-            Text(t('قفل کشور', 'Country lock')),
-            const SizedBox(width: 12),
-            DropdownButton<String?>(
-              value: lock,
-              items: [
-                DropdownMenuItem(value: null, child: Text(t('بدون قفل', 'No lock'))),
-                const DropdownMenuItem(value: 'US', child: Text('US')),
-                const DropdownMenuItem(value: 'DE', child: Text('DE')),
-                const DropdownMenuItem(value: 'NL', child: Text('NL')),
-              ],
-              onChanged: (v) => setState(() => lock = v),
-            ),
-          ]),
-          const SizedBox(height: 12),
-          TextField(
-            controller: panelController,
-            decoration: InputDecoration(
-              labelText: t('آدرس پنل خودت (TIP Panel)', 'Your panel address (TIP Panel)'),
-              hintText: 'https://…workers.dev',
-              border: const OutlineInputBorder(),
-            ),
+        ),
+      ),
+    );
+  }
+
+  Color get _stateColor =>
+      connected ? tk.green : (busy ? tk.amber : tk.accent);
+
+  Widget _connectMain({required bool narrow}) {
+    final disc = narrow ? 188.0 : 216.0;
+    return Column(
+      children: [
+        _powerDisc(disc),
+        const SizedBox(height: 8),
+        Text(
+          connected
+              ? t('متصل', 'Connected')
+              : busy
+                  ? t('در حال اتصال…', 'Connecting…')
+                  : t('قطع', 'Disconnected'),
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w600,
+            color: _stateColor,
+            shadows: [
+              Shadow(color: _stateColor.withValues(alpha: 0.65), blurRadius: 22)
+            ],
           ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: sshHostController,
-                decoration: InputDecoration(
-                  labelText: t('هاست SSH', 'SSH host'),
-                  border: const OutlineInputBorder(),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          [
+            connectedEngine ?? engine,
+            '${t('قفل کشور', 'Country lock')}: ${lock ?? t('بدون قفل', 'No lock')}',
+            if (connected) _elapsedText,
+          ].join(' · '),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11.5, color: tk.muted),
+        ),
+        if (status.isNotEmpty && !connected && !busy) ...[
+          const SizedBox(height: 6),
+          Text(status,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: tk.red)),
+        ],
+        _wave(),
+        _locationCard(),
+        _trafficRow(),
+        _tiles(),
+        if (steps.isNotEmpty) _stepsCard(),
+      ],
+    );
+  }
+
+  Widget _powerDisc(double size) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_pulse, _orbit, _breathe]),
+        builder: (context, _) {
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              for (final phase in [0.0, 0.5])
+                _pulseRing(size, (_pulse.value + phase) % 1.0),
+              CustomPaint(
+                size: Size(size, size),
+                painter: _OrbitPainter(_orbit.value, tk.cyan),
+              ),
+              Transform.scale(
+                scale: 1 + 0.03 * _breathe.value,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: busy ? null : _onDiscTap,
+                    customBorder: const CircleBorder(),
+                    child: Container(
+                      width: size - 32,
+                      height: size - 32,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          center: const Alignment(-0.3, -0.45),
+                          radius: 1.1,
+                          colors: [tk.discA2, tk.discA1, tk.disc1],
+                          stops: const [0, 0.62, 1],
+                        ),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.4),
+                            width: 1.5),
+                        boxShadow: [
+                          BoxShadow(
+                              color: Colors.black
+                                  .withValues(alpha: tk.shadowA * 0.85),
+                              blurRadius: 56,
+                              offset: const Offset(0, 30)),
+                          BoxShadow(
+                              color: _stateColor.withValues(alpha: 0.55),
+                              blurRadius: 46),
+                          BoxShadow(
+                              color: tk.cyan.withValues(alpha: 0.35),
+                              blurRadius: 34,
+                              offset: const Offset(0, 14)),
+                        ],
+                      ),
+                      child: ClipOval(
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            // Scan sheen sweeping the disc.
+                            Positioned(
+                              top: -size * 0.4 + _pulse.value * size * 1.5,
+                              left: -size * 0.3,
+                              right: -size * 0.3,
+                              height: size * 0.34,
+                              child: Transform.rotate(
+                                angle: 0.31,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.transparent,
+                                        tk.cyan.withValues(alpha: 0.35),
+                                        Colors.transparent,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.power_settings_new,
+                                    size: 58,
+                                    color: _stateColor,
+                                    shadows: [
+                                      Shadow(
+                                          color: _stateColor.withValues(
+                                              alpha: 0.95),
+                                          blurRadius: 14)
+                                    ]),
+                                const SizedBox(height: 4),
+                                Text(
+                                  connected
+                                      ? t('قطع اتصال', 'Disconnect')
+                                      : busy
+                                          ? t('در حال اتصال…', 'Connecting…')
+                                          : t('اتصال', 'Connect'),
+                                  style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: tk.text),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: sshUserController,
-                decoration: InputDecoration(
-                  labelText: t('کاربر SSH', 'SSH username'),
-                  border: const OutlineInputBorder(),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _pulseRing(double size, double v) {
+    final s = size * (0.88 + 0.24 * v);
+    return Container(
+      width: s,
+      height: s,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+            color: _stateColor.withValues(alpha: 0.5 * (1 - v)), width: 2),
+      ),
+    );
+  }
+
+  Widget _wave() {
+    return SizedBox(
+      height: 32,
+      child: AnimatedBuilder(
+        animation: _orbit,
+        builder: (context, _) => CustomPaint(
+          size: const Size(double.infinity, 32),
+          painter: _WavePainter(_orbit.value, tk.accent),
+        ),
+      ),
+    );
+  }
+
+  BoxDecoration _cardDeco(Color glow, {double radius = 20}) =>
+      BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [tk.surface, tk.bg]),
+        border: Border.all(color: tk.border),
+        boxShadow: tk.cardShadow(glow),
+      );
+
+  Widget _locationCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDeco(tk.accent),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_countryName(connected ? exitCountry : null),
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: tk.text)),
+                    const SizedBox(height: 6),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: tk.accent.withValues(alpha: 0.14),
+                          border: Border.all(
+                              color: tk.accent.withValues(alpha: 0.35)),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                                color: tk.accent.withValues(alpha: 0.35),
+                                blurRadius: 14,
+                                offset: const Offset(0, 4))
+                          ],
+                        ),
+                        child: Text(
+                          connected && exitIp != null ? exitIp! : '—',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              color: tk.accent),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: busy ? null : (connected ? disconnect : connect),
-            child: Text(busy
-                ? t('در حال اتصال…', 'Connecting…')
-                : connected
-                    ? t('قطع اتصال', 'Disconnect')
-                    : t('اتصال', 'Connect')),
+              const SizedBox(width: 10),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  lastPingMs == null ? '—' : '$lastPingMs ms',
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    color: tk.green,
+                    shadows: [
+                      Shadow(
+                          color: tk.green.withValues(alpha: 0.6),
+                          blurRadius: 16)
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          if (status.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(status, style: TextStyle(color: cs.onSurface)),
+          if (pingHistory.length >= 2) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 30,
+              width: double.infinity,
+              child: CustomPaint(
+                  painter: _SparkPainter(pingHistory, tk.green)),
+            ),
           ],
-          const SizedBox(height: 16),
-          // Live, real steps only — queued/testing/done/skipped/rejected
-          // with the real reason and ping. No fake steps.
-          for (final s in steps)
-            ListTile(
-              dense: true,
-              leading: Icon(
-                switch (s.state) {
-                  StepState.done => Icons.check_circle,
-                  StepState.rejected => Icons.cancel,
-                  StepState.skipped => Icons.skip_next,
-                  StepState.testing => Icons.hourglass_top,
-                  StepState.queued => Icons.schedule,
-                },
-                color: switch (s.state) {
-                  StepState.done => const Color(0xFF22C55E),
-                  StepState.rejected => const Color(0xFFFF3344),
-                  StepState.testing => const Color(0xFFF59E0B),
-                  _ => cs.onSurface.withValues(alpha: 0.6),
-                },
+        ],
+      ),
+    );
+  }
+
+  Widget _trafficRow() {
+    // No real traffic counters are wired yet — show «—», never a
+    // fabricated speed. Wired counters will fill these in.
+    return Row(
+      children: [
+        Expanded(child: _trafficCard(Icons.arrow_downward, tk.cyan,
+            t('دریافت', 'Download'))),
+        const SizedBox(width: 10),
+        Expanded(child: _trafficCard(Icons.arrow_upward, tk.amber,
+            t('ارسال', 'Upload'))),
+      ],
+    );
+  }
+
+  Widget _trafficCard(IconData icon, Color color, String label) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDeco(color, radius: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(icon, size: 14, color: tk.muted),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: tk.muted)),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text('—',
+                  style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                      shadows: [
+                        Shadow(
+                            color: color.withValues(alpha: 0.65),
+                            blurRadius: 16)
+                      ])),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tiles() {
+    final tiles = <(IconData, String, VoidCallback)>[
+      (Icons.public, t('کشور', 'Country'), () => setState(() => tab = 2)),
+      (Icons.bolt, t('فعالیت', 'Activity'), () => setState(() => tab = 1)),
+      (Icons.list_alt, t('پنل/SSH', 'Panel/SSH'),
+          () => setState(() => tab = 2)),
+      (Icons.settings_outlined, t('تنظیمات', 'Settings'),
+          () => setState(() => tab = 2)),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          for (var i = 0; i < tiles.length; i++) ...[
+            if (i > 0) const SizedBox(width: 10),
+            Expanded(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: tiles[i].$3,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+                    decoration: _cardDeco(tk.accent, radius: 16),
+                    child: Column(
+                      children: [
+                        Icon(tiles[i].$1,
+                            size: 21,
+                            color: tk.accent,
+                            shadows: [
+                              Shadow(
+                                  color: tk.accent.withValues(alpha: 0.8),
+                                  blurRadius: 7)
+                            ]),
+                        const SizedBox(height: 5),
+                        Text(tiles[i].$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tk.text)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              title: Text('${s.engine} · ${s.phase.name}'),
-              subtitle: Text(s.detail),
-              trailing: s.pingMs == null ? null : Text('${s.pingMs} ms'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _stepsCard() {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: _cardDeco(tk.accent, radius: 18),
+      child: Column(
+        children: [
+          for (var i = 0; i < steps.length; i++)
+            _StepTile(
+              key: ValueKey('$i-${steps[i].engine}-${steps[i].phase}'),
+              step: steps[i],
+              index: i,
+              tk: tk,
+              last: i == steps.length - 1,
             ),
         ],
       ),
     );
   }
+
+  // ------------------------------------------------------------- other tabs
+
+  Widget _page(List<Widget> children) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 104),
+      children: children,
+    );
+  }
+
+  Widget _activityTab() {
+    return _page([
+      Text(t('فعالیت', 'Activity'),
+          style: TextStyle(
+              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
+      const SizedBox(height: 4),
+      Text(
+        status.isEmpty
+            ? t('هنوز اتصالی شروع نشده؛ قدم‌های واقعی اتصال اینجا می‌آیند.',
+                'No connection started yet; real connection steps land here.')
+            : status,
+        style: TextStyle(fontSize: 12.5, color: tk.muted),
+      ),
+      if (steps.isNotEmpty) _stepsCard(),
+    ]);
+  }
+
+  Widget _settingsTab() {
+    return _page([
+      Text(t('تنظیمات', 'Settings'),
+          style: TextStyle(
+              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDeco(tk.accent),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _settingRow(
+              t('زبان', 'Language'),
+              _pillButton(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+            ),
+            const SizedBox(height: 12),
+            _settingRow(
+              t('تم', 'Theme'),
+              _pillButton(
+                  widget.dark ? t('روشن', 'Light') : t('تیره', 'Dark'),
+                  widget.onToggleTheme),
+            ),
+            const SizedBox(height: 16),
+            Text(t('قفل کشور', 'Country lock'),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, color: tk.text)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final code in <String?>[null, 'US', 'DE', 'NL'])
+                  ChoiceChip(
+                    label: Text(code ?? t('بدون قفل', 'No lock')),
+                    selected: lock == code,
+                    onSelected:
+                        busy ? null : (_) => setState(() => lock = code),
+                    selectedColor: tk.accent.withValues(alpha: 0.35),
+                    backgroundColor: tk.surface,
+                    side: BorderSide(color: tk.border),
+                    labelStyle: TextStyle(color: tk.text),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDeco(tk.cyan),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('TIP Panel',
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, color: tk.text)),
+            const SizedBox(height: 8),
+            _field(panelController,
+                t('آدرس پنل خودت (TIP Panel)', 'Your panel address (TIP Panel)'),
+                hint: 'https://…workers.dev'),
+            const SizedBox(height: 16),
+            Text('TIP SSH',
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, color: tk.text)),
+            const SizedBox(height: 8),
+            LayoutBuilder(builder: (context, c) {
+              final host = _field(sshHostController, t('هاست SSH', 'SSH host'));
+              final user =
+                  _field(sshUserController, t('کاربر SSH', 'SSH username'));
+              if (c.maxWidth < 420) {
+                return Column(children: [
+                  host,
+                  const SizedBox(height: 8),
+                  user,
+                ]);
+              }
+              return Row(children: [
+                Expanded(child: host),
+                const SizedBox(width: 8),
+                Expanded(child: user),
+              ]);
+            }),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  Widget _settingRow(String label, Widget action) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(label,
+              style:
+                  TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
+        ),
+        action,
+      ],
+    );
+  }
+
+  Widget _field(TextEditingController controller, String label,
+      {String? hint}) {
+    return TextField(
+      controller: controller,
+      style: TextStyle(color: tk.text),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: tk.muted),
+        hintText: hint,
+        hintStyle: TextStyle(color: tk.muted),
+        filled: true,
+        fillColor: tk.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: tk.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: tk.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: tk.accent),
+        ),
+      ),
+    );
+  }
+
+  Widget _changelogTab() {
+    final items = widget.fa
+        ? const [
+            'رابط کاربری v3 تأییدشده: ریل موتورها، دیسک پاور پالس‌دار و ناوبری شناور.',
+            'همه موتورها پشت قرارداد واحد: اسکن، شروع، ترافیک واقعی، اثبات کشور خروجی، TUN.',
+            'کشور/IP/پینگ فقط از نتیجه واقعی اتصال؛ بدون داده ساختگی.',
+          ]
+        : const [
+            'Approved UI v3: engine rail, pulsing power disc, floating nav.',
+            'Every engine behind one contract: scan, start, real traffic, exit-country proof, TUN.',
+            'Country/IP/ping only from the real connection result; no invented data.',
+          ];
+    return _page([
+      Text(t('تغییرات', 'Changelog'),
+          style: TextStyle(
+              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDeco(tk.accent),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text('3.0.0+1',
+                  style: TextStyle(
+                      fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+            ),
+            const SizedBox(height: 8),
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.check_circle, size: 16, color: tk.green),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(item,
+                            style: TextStyle(color: tk.text, height: 1.5))),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  // ------------------------------------------------------------------- nav
+
+  Widget _navBar() {
+    final tabs = <(IconData, String)>[
+      (Icons.shield_outlined, t('اتصال', 'Connect')),
+      (Icons.list_alt, t('فعالیت', 'Activity')),
+      (Icons.settings_outlined, t('تنظیمات', 'Settings')),
+      (Icons.history, t('تغییرات', 'Changelog')),
+    ];
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 640),
+      child: Container(
+        height: 66,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(33),
+          gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [tk.surface, tk.bg]),
+          border: Border.all(color: tk.border),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: tk.shadowA * 0.8),
+                blurRadius: 44,
+                offset: const Offset(0, 22)),
+            BoxShadow(
+                color: tk.accent.withValues(alpha: 0.35), blurRadius: 32),
+          ],
+        ),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final pillW = (c.maxWidth - 12) / 4;
+            return Stack(
+              children: [
+                AnimatedPositionedDirectional(
+                  duration: const Duration(milliseconds: 450),
+                  curve: Curves.easeOutBack,
+                  top: 6,
+                  bottom: 6,
+                  start: 6 + tab * pillW,
+                  width: pillW,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(27),
+                      gradient: LinearGradient(colors: [
+                        tk.accent,
+                        tk.cyan.withValues(alpha: 0.85),
+                      ]),
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.35)),
+                      boxShadow: [
+                        BoxShadow(
+                            color: tk.accent.withValues(alpha: 0.65),
+                            blurRadius: 26,
+                            offset: const Offset(0, 10)),
+                      ],
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (var i = 0; i < tabs.length; i++)
+                      Expanded(
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () => setState(() => tab = i),
+                            borderRadius: BorderRadius.circular(27),
+                            child: SizedBox(
+                              height: 66,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  AnimatedScale(
+                                    scale: tab == i ? 1.14 : 1,
+                                    duration:
+                                        const Duration(milliseconds: 300),
+                                    child: Icon(tabs[i].$1,
+                                        size: 21,
+                                        color: tab == i
+                                            ? Colors.white
+                                            : tk.muted),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(tabs[i].$2,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: tab == i
+                                              ? FontWeight.w700
+                                              : FontWeight.normal,
+                                          color: tab == i
+                                              ? Colors.white
+                                              : tk.muted)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
+/// One real connection step, entering with a staggered rise.
+/// Colors follow state honestly: done green, testing amber with a
+/// pulsing dot, rejected red, queued/skipped muted.
+class _StepTile extends StatefulWidget {
+  const _StepTile(
+      {super.key,
+      required this.step,
+      required this.index,
+      required this.tk,
+      required this.last});
+  final ConnectionStep step;
+  final int index;
+  final _T tk;
+  final bool last;
+  @override
+  State<_StepTile> createState() => _StepTileState();
+}
 
-/// Official logo mark: pale ice-blue double peak with soft glow beside
-/// bold white TipsTopNetwork on dark blue — the single logo for every
-/// app (vector painter, no raster asset needed in the shell).
+class _StepTileState extends State<_StepTile>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 550));
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = Duration(milliseconds: math.min(widget.index, 6) * 90);
+    Future<void>.delayed(delay, () {
+      if (mounted) _c.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.step;
+    final tk = widget.tk;
+    final (icon, color) = switch (s.state) {
+      StepState.done => (Icons.check_circle, tk.green),
+      StepState.rejected => (Icons.cancel, tk.red),
+      StepState.skipped => (Icons.skip_next, tk.muted),
+      StepState.testing => (Icons.hourglass_top, tk.amber),
+      StepState.queued => (Icons.schedule, tk.muted),
+    };
+    final curved =
+        CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+                begin: const Offset(0, 0.35), end: Offset.zero)
+            .animate(curved),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: widget.last
+              ? null
+              : BoxDecoration(
+                  border: Border(bottom: BorderSide(color: tk.border))),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (s.state == StepState.testing)
+                _PulseDot(color: tk.amber)
+              else
+                Icon(icon,
+                    size: 18,
+                    color: color,
+                    shadows: [
+                      Shadow(
+                          color: color.withValues(alpha: 0.7), blurRadius: 10)
+                    ]),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${s.engine} · ${s.phase.name}',
+                        style: TextStyle(fontSize: 13, color: tk.text)),
+                    if (s.detail.isNotEmpty)
+                      Text(s.detail,
+                          style: TextStyle(fontSize: 11.5, color: tk.muted)),
+                  ],
+                ),
+              ),
+              if (s.pingMs != null)
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text('${s.pingMs} ms',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: tk.green)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PulseDot extends StatefulWidget {
+  const _PulseDot({required this.color});
+  final Color color;
+  @override
+  State<_PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<_PulseDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 900))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) => Container(
+        width: 18,
+        height: 18,
+        alignment: Alignment.center,
+        child: Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.color.withValues(alpha: 0.35 + 0.65 * _c.value),
+            boxShadow: [
+              BoxShadow(
+                  color: widget.color.withValues(alpha: 0.95), blurRadius: 12)
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rotating conic arc around the power disc.
+class _OrbitPainter extends CustomPainter {
+  const _OrbitPainter(this.progress, this.color);
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
+      ..shader = SweepGradient(
+        startAngle: 0,
+        endAngle: math.pi * 2,
+        colors: [
+          Colors.transparent,
+          Colors.transparent,
+          color,
+          Colors.white,
+          Colors.transparent,
+        ],
+        stops: const [0, 0.68, 0.84, 0.92, 1],
+        transform: GradientRotation(progress * math.pi * 2),
+      ).createShader(rect);
+    canvas.drawArc(rect.deflate(2), 0, math.pi * 2, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(_OrbitPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+/// Animated dotted wave (pure decoration, carries no data claim).
+class _WavePainter extends CustomPainter {
+  const _WavePainter(this.phase, this.color);
+  final double phase;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    final mid = size.height / 2;
+    final amp = size.height * 0.34;
+    final offset = phase * 32;
+    for (double x = -32; x < size.width + 32; x += 8) {
+      final px = x + offset % 8;
+      final y = mid + math.sin((px / size.width) * math.pi * 6) * amp;
+      canvas.drawCircle(Offset(px, y), 1.6, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) =>
+      old.phase != phase || old.color != color;
+}
+
+/// Sparkline of real measured pings only (drawn when ≥2 samples exist).
+class _SparkPainter extends CustomPainter {
+  const _SparkPainter(this.points, this.color);
+  final List<int> points;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) return;
+    final maxV = points.reduce(math.max).toDouble();
+    final minV = points.reduce(math.min).toDouble();
+    final span = (maxV - minV).abs() < 1 ? 1.0 : maxV - minV;
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final x = size.width * i / (points.length - 1);
+      final y = size.height -
+          3 -
+          ((points[i] - minV) / span) * (size.height - 6);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SparkPainter old) => old.points != points;
+}
+
+/// Official logo mark: pale ice-blue double peak with soft glow —
+/// the single logo for every app (vector painter, no raster asset).
 class DoublePeakPainter extends CustomPainter {
   const DoublePeakPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final glow = Paint()
-      ..color = const Color(0xFF7FD4FF).withValues(alpha: 0.35)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    final peak = Paint()..color = const Color(0xFFBFE9FF);
     final path = Path()
-      ..moveTo(0, size.height)
-      ..lineTo(size.width * 0.34, size.height * 0.18)
-      ..lineTo(size.width * 0.52, size.height * 0.52)
-      ..lineTo(size.width * 0.68, size.height * 0.30)
-      ..lineTo(size.width, size.height)
+      ..moveTo(size.width * 0.09, size.height * 0.87)
+      ..lineTo(size.width * 0.36, size.height * 0.20)
+      ..lineTo(size.width * 0.52, size.height * 0.57)
+      ..lineTo(size.width * 0.66, size.height * 0.30)
+      ..lineTo(size.width * 0.91, size.height * 0.87)
       ..close();
-    canvas.drawPath(path, glow);
-    canvas.drawPath(path, peak);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF22D3EE).withValues(alpha: 0.18)
+        ..style = PaintingStyle.fill,
+    );
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeJoin = StrokeJoin.round
+      ..shader = const LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: [Color(0xFF2196F3), Color(0xFFBFE9FF)],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF22D3EE).withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..strokeJoin = StrokeJoin.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawPath(path, stroke);
   }
 
   @override

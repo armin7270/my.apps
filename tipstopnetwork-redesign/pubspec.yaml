@@ -17,3 +17,18 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    # Vazirmatn UI FD — SIL Open Font License 1.1 (see NOTICE.md).
+    # Rubik is declared as fontFamily in code for Latin text but is
+    # not bundled yet: no valid local Rubik file exists in the repo,
+    # and declaring a missing asset would break the build.
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/vazirmatn_ui_fd_regular.ttf
+          weight: 400
+        - asset: assets/fonts/vazirmatn_ui_fd_medium.ttf
+          weight: 500
+        - asset: assets/fonts/vazirmatn_ui_fd_semibold.ttf
+          weight: 600
+        - asset: assets/fonts/vazirmatn_ui_fd_bold.ttf
+          weight: 700
