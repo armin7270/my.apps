@@ -10,6 +10,9 @@
 // registration block is merged into it. NOT built/verified here — no
 // Flutter/Windows SDK in this environment.
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #ifndef WIN32_LEAN_AND_MEAN
