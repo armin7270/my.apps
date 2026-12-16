@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'engine_contract.dart';
 import 'native_bridge.dart';
 import 'peer_scan.dart';

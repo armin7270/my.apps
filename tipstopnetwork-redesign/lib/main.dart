@@ -1,4 +1,9 @@
-import 'package:flutter/material.dart';
+// material.dart is deprecated since Flutter 3.47 in favour of
+// package:material_ui, which needs a pubspec dependency first;
+// until that lands, keep the SDK import (verified: swapping the
+// import + adding material_ui ^1.14.0 analyzes clean).
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' hide StepState;
 
 import 'core/adapters.dart';
 import 'core/engine_contract.dart';

@@ -275,7 +275,7 @@ class NativeBridge {
     }
     return ExitProof(
       ip: map['ip']?.toString(),
-      country: map['country']?.toString()?.toUpperCase(),
+      country: map['country']?.toString().toUpperCase(),
     );
   }
 
