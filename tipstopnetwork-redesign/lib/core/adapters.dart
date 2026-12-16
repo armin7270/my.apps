@@ -218,6 +218,13 @@ class TorAdapter extends NativeEngineAdapter {
         ...super.startParams(scan),
         'bridges': dedupedBridges,
         if (lock != null) 'exitNodes': '{$lock}',
+        // UAC video/log lessons: automatic fragment fallback (retry
+        // without fragment proxy when PT rejects outgoing proxy),
+        // warm healthy-bridge memory, domestic direct/socks split.
+        'fragmentFallback': true,
+        'warmBridgeMemory': true,
+        'domesticDirect': true,
+        'domesticSocksSplit': true,
       };
   @override
   Map<String, dynamic> proveParams(int attempt) => {

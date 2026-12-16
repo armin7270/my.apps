@@ -116,6 +116,31 @@ class _TipsTopAppState extends State<TipsTopApp> {
   }
 }
 
+/// Country catalog for the lock picker (search + suggested + all),
+/// modelled on the UAC video Armin sent. Code is the ISO exit country
+/// that must be proven through the engine's own path before "connected".
+const _countries = <(String, String, String)>[
+  ('US', 'ایالات متحده', 'United States'), ('DE', 'آلمان', 'Germany'),
+  ('NL', 'هلند', 'Netherlands'), ('GB', 'بریتانیا', 'United Kingdom'),
+  ('FR', 'فرانسه', 'France'), ('CH', 'سوئیس', 'Switzerland'),
+  ('SE', 'سوئد', 'Sweden'), ('CA', 'کانادا', 'Canada'),
+  ('AT', 'اتریش', 'Austria'), ('PL', 'لهستان', 'Poland'),
+  ('FI', 'فنلاند', 'Finland'), ('RO', 'رومانی', 'Romania'),
+  ('BG', 'بلغارستان', 'Bulgaria'), ('CZ', 'چک', 'Czechia'),
+  ('ES', 'اسپانیا', 'Spain'), ('IT', 'ایتالیا', 'Italy'),
+  ('UA', 'اوکراین', 'Ukraine'), ('SG', 'سنگاپور', 'Singapore'),
+  ('JP', 'ژاپن', 'Japan'), ('AU', 'استرالیا', 'Australia'),
+  ('TR', 'ترکیه', 'Turkey'), ('AE', 'امارات', 'UAE'),
+  ('IR', 'ایران', 'Iran'), ('NO', 'نروژ', 'Norway'),
+  ('DK', 'دانمارک', 'Denmark'), ('IE', 'ایرلند', 'Ireland'),
+  ('BE', 'بلژیک', 'Belgium'), ('PT', 'پرتغال', 'Portugal'),
+  ('HU', 'مجارستان', 'Hungary'), ('GR', 'یونان', 'Greece'),
+  ('KR', 'کره جنوبی', 'South Korea'), ('IN', 'هند', 'India'),
+  ('BR', 'برزیل', 'Brazil'), ('MX', 'مکزیک', 'Mexico'),
+  ('ZA', 'آفریقای جنوبی', 'South Africa'), ('NZ', 'نیوزیلند', 'New Zealand'),
+];
+const _suggestedCountries = ['US', 'DE', 'NL', 'GB', 'FR', 'CH', 'SE', 'CA'];
+
 const engines = [
   'Auto', 'TIP PoW', 'TIP Direct', 'Xray', 'Geph', 'Tor+WebTunnel',
   'TIP Panel', 'TIP SSH', 'Clean IP', 'GameDNS',
@@ -521,6 +546,102 @@ class _HomePageState extends State<HomePage>
       disconnect();
     } else {
       connect();
+    }
+  }
+
+  Future<void> _pickCountry() async {
+    var query = '';
+    final picked = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          bool match((String, String, String) c) =>
+              query.isEmpty ||
+              c.$1.toLowerCase().contains(query) ||
+              c.$2.contains(query) ||
+              c.$3.toLowerCase().contains(query);
+          Widget row((String, String, String) c) => ListTile(
+                leading: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: tk.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(c.$1,
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                          color: tk.accent)),
+                ),
+                title: Text(widget.fa ? c.$2 : c.$3,
+                    style: TextStyle(color: tk.text)),
+                trailing: lock == c.$1
+                    ? Icon(Icons.check_circle, color: tk.green)
+                    : null,
+                onTap: () => Navigator.pop(ctx, c.$1),
+              );
+          return AlertDialog(
+            backgroundColor: tk.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24)),
+            title: Text(t('انتخاب کشور', 'Choose country'),
+                style: TextStyle(color: tk.text)),
+            content: SizedBox(
+              width: 420,
+              height: 480,
+              child: Column(children: [
+                TextField(
+                  onChanged: (v) =>
+                      setLocal(() => query = v.trim().toLowerCase()),
+                  style: TextStyle(color: tk.text),
+                  decoration: InputDecoration(
+                    hintText: t('جست‌وجوی کشور', 'Search country'),
+                    prefixIcon: const Icon(Icons.search),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(children: [
+                    ListTile(
+                      leading: const Icon(Icons.auto_awesome),
+                      title: Text(t('خودکار (بدون قفل)', 'Automatic (no lock)'),
+                          style: TextStyle(color: tk.text)),
+                      trailing: lock == null
+                          ? Icon(Icons.check_circle, color: tk.green)
+                          : null,
+                      onTap: () => Navigator.pop(ctx, ''),
+                    ),
+                    if (query.isEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text(t('پیشنهادی', 'Suggested'),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, color: tk.muted)),
+                      ),
+                      for (final c in _countries
+                          .where((c) => _suggestedCountries.contains(c.$1)))
+                        row(c),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text(t('همه کشورها', 'All countries'),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, color: tk.muted)),
+                      ),
+                    ],
+                    for (final c in _countries.where(match)) row(c),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => lock = picked.isEmpty ? null : picked);
     }
   }
 
@@ -1459,22 +1580,13 @@ class _HomePageState extends State<HomePage>
                 style: TextStyle(
                     fontWeight: FontWeight.w700, color: tk.text)),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final code in <String?>[null, 'US', 'DE', 'NL'])
-                  ChoiceChip(
-                    label: Text(code ?? t('بدون قفل', 'No lock')),
-                    selected: lock == code,
-                    onSelected:
-                        busy ? null : (_) => setState(() => lock = code),
-                    selectedColor: tk.accent.withValues(alpha: 0.35),
-                    backgroundColor: tk.surface,
-                    side: BorderSide(color: tk.border),
-                    labelStyle: TextStyle(color: tk.text),
-                  ),
-              ],
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : _pickCountry,
+              icon: const Icon(Icons.public, size: 18),
+              label: Text(lock == null
+                  ? t('خودکار (بدون قفل)', 'Automatic (no lock)')
+                  : _countryName(lock)),
+            ),
             ),
           ],
         ),
