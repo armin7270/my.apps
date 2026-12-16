@@ -12,6 +12,9 @@
 #include "engine_channel_handler.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <chrono>
 #include <future>
 #include <thread>
@@ -132,6 +135,34 @@ void EngineChannelHandler::HandleMethodCall(
   const bool is_phase = method == "scan" || method == "start" ||
                         method == "probeTraffic" || method == "proveExit" ||
                         method == "startTun";
+  if (method == "shareLog") {
+    // Windows: save the (already redacted) log as a .txt file under
+    // Documents/TipsTopNetwork and return its path.
+    std::string filename = StringArg(a, "filename", "tipstopnetwork-log.txt");
+    filename = std::filesystem::path(filename).filename().string();
+    if (filename.empty()) filename = "tipstopnetwork-log.txt";
+    const char* profile = std::getenv("USERPROFILE");
+    std::filesystem::path dir =
+        (profile != nullptr ? std::filesystem::path(profile) / "Documents"
+                            : std::filesystem::temp_directory_path()) /
+        "TipsTopNetwork";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path file = dir / filename;
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      result->Error("SHARE_LOG_FAILED", "cannot write " + file.string());
+      return;
+    }
+    out << StringArg(a, "text");
+    out.close();
+    if (!out) {
+      result->Error("SHARE_LOG_FAILED", "cannot write " + file.string());
+      return;
+    }
+    result->Success(EncodableValue(file.string()));
+    return;
+  }
   if (method == "requestVpnConsent") {
     // Windows has no VPN consent dialog; elevation is the TUN helper's
     // job and surfaces as PERMISSION_DENIED from startTun if missing.

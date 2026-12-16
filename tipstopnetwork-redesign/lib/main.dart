@@ -3,13 +3,16 @@
 // until that lands, keep the SDK import (verified: swapping the
 // import + adding material_ui ^1.14.0 analyzes clean).
 // ignore: deprecated_member_use
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide StepState;
+import 'package:flutter/services.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'core/adapters.dart';
 import 'core/engine_contract.dart';
+import 'core/log_export.dart';
 import 'core/memory_store.dart';
 import 'core/native_bridge.dart';
 import 'core/orchestrator.dart';
@@ -149,6 +152,72 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   final List<ConnectionStep> steps = [];
 
+  /// Timestamped real log lines for the Activity tab (copy/save/share).
+  /// Only real steps, errors and rejection reasons; credentials are
+  /// redacted in log_export.dart before export.
+  final List<String> logLines = [];
+  static const _logChannel = MethodChannel('tipstopnetwork/engine');
+
+  void _log(String line) =>
+      logLines.add('[${logTimestamp(DateTime.now())}] ${sanitizeLogLine(line)}');
+
+  String get _logText => buildLogText(
+        lines: logLines,
+        generatedAt: DateTime.now(),
+        platform: defaultTargetPlatform.name,
+        engine: engine,
+        lock: lock,
+        status: status,
+      );
+
+  void _snack(String faText, String enText) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t(faText, enText))));
+  }
+
+  Future<void> _copyLog() async {
+    await Clipboard.setData(ClipboardData(text: _logText));
+    _snack('لاگ کپی شد', 'Log copied');
+  }
+
+  /// Android: system share sheet with a .txt file.
+  /// Windows: saves the .txt under Documents/TipsTopNetwork.
+  Future<void> _shareLog() async {
+    final now = DateTime.now();
+    try {
+      final saved = await _logChannel.invokeMethod<String>('shareLog', {
+        'filename': logFileName(now),
+        'text': buildLogText(
+          lines: logLines,
+          generatedAt: now,
+          platform: defaultTargetPlatform.name,
+          engine: engine,
+          lock: lock,
+          status: status,
+        ),
+      });
+      if (saved != null && saved.isNotEmpty) {
+        _snack('لاگ ذخیره شد: $saved', 'Log saved: $saved');
+      } else {
+        _snack('پنجره اشتراک‌گذاری باز شد', 'Share sheet opened');
+      }
+    } on MissingPluginException {
+      await _copyLog();
+    } on PlatformException catch (e) {
+      _log('share/save log failed: ${e.code} ${e.message ?? ''}');
+      await _copyLog();
+    }
+  }
+
+  void _clearLog() {
+    setState(() {
+      logLines.clear();
+      steps.clear();
+      status = '';
+    });
+  }
+
   // Real adapters over the 'tipstopnetwork/engine' platform channel.
   // Until the native side is present on a build, every engine reports
   // EngineException(nativeUnavailable) in its step — honestly, with no
@@ -256,10 +325,12 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       status = t('در حال اتصال…', 'Connecting…');
     });
     _stopTicker();
+    _log('connect requested engine=$engine lock=${lock ?? 'none'}');
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
     if (!consent) {
       if (!mounted) return;
+      _log('VPN consent denied');
       setState(() {
         busy = false;
         status = t('رضایت VPN داده نشد', 'VPN consent denied');
@@ -272,6 +343,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       memory: memory,
       onStep: (s) {
         if (!mounted) return;
+        logLines.add(stepLogLine(s, DateTime.now()));
         setState(() {
           steps.add(s);
           if (s.pingMs != null) {
@@ -284,6 +356,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final result = await orchestrator.connect(
         lock: lock, manualEngine: engine == 'Auto' ? null : engine);
     if (!mounted) return;
+    _log(result.connected
+        ? 'connected engine=${result.engine} exit=${result.exitCountry} ${result.exitIp}'
+        : 'rejected: ${result.reason}');
     setState(() {
       busy = false;
       connected = result.connected;
@@ -306,6 +381,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     await Future.wait([for (final a in adapters) a.stop()]);
     if (!mounted) return;
     _stopTicker();
+    _log('disconnected');
     setState(() {
       busy = false;
       connected = false;
@@ -1156,6 +1232,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   }
 
   Widget _activityTab() {
+    final hasLog = logLines.isNotEmpty;
     return _page([
       Text(t('فعالیت', 'Activity'),
           style: TextStyle(
@@ -1168,7 +1245,48 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             : status,
         style: TextStyle(fontSize: 12.5, color: tk.muted),
       ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: hasLog ? _copyLog : null,
+            icon: const Icon(Icons.copy, size: 18),
+            label: Text(t('کپی لاگ', 'Copy log')),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: hasLog ? _shareLog : null,
+            icon: const Icon(Icons.share_outlined, size: 18),
+            label: Text(t('ذخیره / اشتراک‌گذاری لاگ', 'Save / share log')),
+          ),
+          OutlinedButton.icon(
+            onPressed: hasLog ? _clearLog : null,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: Text(t('پاک‌کردن لاگ', 'Clear log')),
+          ),
+        ],
+      ),
       if (steps.isNotEmpty) _stepsCard(),
+      if (hasLog) ...[
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: _cardDeco(tk.cyan, radius: 18),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SelectableText(
+              logLines.join('\n'),
+              style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11.5,
+                  height: 1.55,
+                  color: tk.text),
+            ),
+          ),
+        ),
+      ],
     ]);
   }
 
@@ -1309,11 +1427,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             'رابط کاربری v3 تأییدشده: ریل موتورها، دیسک پاور پالس‌دار و ناوبری شناور.',
             'همه موتورها پشت قرارداد واحد: اسکن، شروع، ترافیک واقعی، اثبات کشور خروجی، TUN.',
             'کشور/IP/پینگ فقط از نتیجه واقعی اتصال؛ بدون داده ساختگی.',
+            'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
             'Approved UI v3: engine rail, pulsing power disc, floating nav.',
             'Every engine behind one contract: scan, start, real traffic, exit-country proof, TUN.',
             'Country/IP/ping only from the real connection result; no invented data.',
+            'Activity tab: copy, save/share and clear the real connection log.',
           ];
     return _page([
       Text(t('تغییرات', 'Changelog'),

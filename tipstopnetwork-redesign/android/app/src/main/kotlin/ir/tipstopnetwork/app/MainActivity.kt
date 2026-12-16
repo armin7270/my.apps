@@ -1,6 +1,8 @@
 package ir.tipstopnetwork.app
 
 import android.content.Intent
+import androidx.core.content.FileProvider
+import java.io.File
 import android.net.VpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -27,6 +29,12 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             if (call.method == "requestVpnConsent") {
                 requestVpnConsent(result)
+            } else if (call.method == "shareLog") {
+                shareLog(
+                    call.argument<String>("filename") ?: "tipstopnetwork-log.txt",
+                    call.argument<String>("text") ?: "",
+                    result,
+                )
             } else {
                 handler.onMethodCall(call, result)
             }
@@ -34,6 +42,32 @@ class MainActivity : FlutterActivity() {
     }
 
     private var consentResult: MethodChannel.Result? = null
+
+    /**
+     * Write the (already redacted) log to a cache .txt file and open the
+     * system share sheet. Returns null on success (sheet opened).
+     */
+    private fun shareLog(filename: String, text: String, result: MethodChannel.Result) {
+        try {
+            val safeName = File(filename).name.ifBlank { "tipstopnetwork-log.txt" }
+            val dir = File(cacheDir, "logs").apply { mkdirs() }
+            val file = File(dir, safeName)
+            file.writeText(text, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file,
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, safeName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, safeName))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("SHARE_LOG_FAILED", e.message, null)
+        }
+    }
 
     /** Real Android VPN consent flow; Dart asks before connect. */
     private fun requestVpnConsent(result: MethodChannel.Result) {
