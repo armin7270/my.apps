@@ -14,7 +14,7 @@
 - نام کانال در هر دو پلتفرم: `tipstopnetwork/engine`
   (Android: `MethodChannel` در `MainActivity.kt`؛ Windows: همان نام در
   `windows/runner/main.cpp` + `engine_channel_handler.*`).
-- شناسه موتورها: `direct` (TIP Direct / MASQUE-WARP)، `xray`، `pow`
+- شناسه موتورها: `tip_direct` (TIP Direct / MASQUE-WARP)، `xray`، `pow`
   (TIP PoW)، `tor` (Tor+WebTunnel)، `geph`، `panel` (TIP Panel)،
   `ssh` (TIP SSH). `auto` موتور بومی نیست؛ مسابقه در ارکستریتور Dart
   است. Clean IP / GameDNS / اشتراک‌ها لایه‌اند، نه موتور.
@@ -162,7 +162,7 @@ placeholder هرگز برگردانده نمی‌شود.
 
 | هسته | Android | Windows |
 |---|---|---|
-| TIP Direct (MASQUE/WARP) | `EngineRegistry.register(DirectEngine)` با نام `direct`؛ سوکت‌های هسته `protect()` می‌شوند | ثبت `direct` در `EngineRegistry` رنر + پروسه helper؛ سوکت‌ها از TUN دور زده می‌شوند |
+| TIP Direct (MASQUE/WARP) | `EngineRegistry.register(DirectEngine) // tip_direct` با نام `direct`؛ سوکت‌های هسته `protect()` می‌شوند | ثبت `direct` در `EngineRegistry` رنر + پروسه helper؛ سوکت‌ها از TUN دور زده می‌شوند |
 | Xray | ثبت `xray`؛ Panel/SSH با نام‌های `panel`/`ssh` روی هسته Xray ولی اسکن/اثبات/دلیل رد جدا | همان، در helper |
 | TIP PoW (Psiphon) | ثبت `pow` | ثبت `pow` در helper |
 | Tor+WebTunnel | ثبت `tor`؛ dedup bridge و مدار جدید بین تلاش‌های اثبات | ثبت `tor` در helper؛ همان dedup |

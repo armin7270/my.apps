@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'core/adapters.dart';
 import 'core/engine_contract.dart';
 import 'core/memory_store.dart';
+import 'core/native_bridge.dart';
 import 'core/orchestrator.dart';
 
 /// TipsTopNetwork redesign shell (vertical slice).
@@ -87,7 +88,26 @@ class _HomePageState extends State<HomePage> {
   // Until the native side is present on a build, every engine reports
   // EngineException(nativeUnavailable) in its step — honestly, with no
   // fake steps. Panel/SSH likewise report "not configured" until filled.
-  final List<EngineAdapter> adapters = buildAdapters();
+  final NativeBridge bridge = NativeBridge();
+  List<EngineAdapter> adapters = buildAdapters();
+  final panelController = TextEditingController();
+  final sshHostController = TextEditingController();
+  final sshUserController = TextEditingController();
+
+  void rebuildAdapters() {
+    adapters = buildAdapters(
+      bridge: bridge,
+      panelUrl: panelController.text.trim().isEmpty
+          ? null
+          : panelController.text.trim(),
+      sshHost: sshHostController.text.trim().isEmpty
+          ? null
+          : sshHostController.text.trim(),
+      sshUsername: sshUserController.text.trim().isEmpty
+          ? null
+          : sshUserController.text.trim(),
+    );
+  }
   final SyncedConnectionMemory memory =
       SyncedConnectionMemory(InMemoryMemoryStore());
 
@@ -105,6 +125,16 @@ class _HomePageState extends State<HomePage> {
       steps.clear();
       status = t('در حال اتصال…', 'Connecting…');
     });
+    rebuildAdapters();
+    final consent = await bridge.requestVpnConsent();
+    if (!consent) {
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        status = t('رضایت VPN داده نشد', 'VPN consent denied');
+      });
+      return;
+    }
     await memory.hydrate('default', lock);
     final orchestrator = Orchestrator(
       adapters,
@@ -145,7 +175,7 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B1220),
         title: const Row(children: [
-          Icon(Icons.terrain, color: Color(0xFFBFE9FF)),
+          CustomPaint(size: Size(34, 24), painter: DoublePeakPainter()),
           SizedBox(width: 8),
           Text('TipsTopNetwork',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
@@ -190,6 +220,37 @@ class _HomePageState extends State<HomePage> {
               onChanged: (v) => setState(() => lock = v),
             ),
           ]),
+          const SizedBox(height: 12),
+          TextField(
+            controller: panelController,
+            decoration: InputDecoration(
+              labelText: t('آدرس پنل خودت (TIP Panel)', 'Your panel address (TIP Panel)'),
+              hintText: 'https://…workers.dev',
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: sshHostController,
+                decoration: InputDecoration(
+                  labelText: t('هاست SSH', 'SSH host'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: sshUserController,
+                decoration: InputDecoration(
+                  labelText: t('کاربر SSH', 'SSH username'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ]),
           const SizedBox(height: 16),
           FilledButton(
             onPressed: busy ? null : (connected ? disconnect : connect),
@@ -232,4 +293,32 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
+}
+
+
+/// Official logo mark: pale ice-blue double peak with soft glow beside
+/// bold white TipsTopNetwork on dark blue — the single logo for every
+/// app (vector painter, no raster asset needed in the shell).
+class DoublePeakPainter extends CustomPainter {
+  const DoublePeakPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glow = Paint()
+      ..color = const Color(0xFF7FD4FF).withOpacity(0.35)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+    final peak = Paint()..color = const Color(0xFFBFE9FF);
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width * 0.34, size.height * 0.18)
+      ..lineTo(size.width * 0.52, size.height * 0.52)
+      ..lineTo(size.width * 0.68, size.height * 0.30)
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(path, glow);
+    canvas.drawPath(path, peak);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

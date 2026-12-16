@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "direct_engine.h"
 #include "engine_channel_handler.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -50,11 +51,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   window.SetQuitOnClose(true);
 
   // ---- Engine bridge registration (the point of this skeleton) ----
-  // No core is registered yet: every phase call honestly returns
-  // NOT_IMPLEMENTED until a core is wired here, e.g.
-  //   tipstopnetwork::EngineRegistry::Instance().Register(
-  //       std::make_unique<DirectEngine>());   // MASQUE/WARP
-  //   ... XrayEngine / PowEngine / TorEngine / GephEngine ...
+  // Direct vertical slice registered: real peer scan, honest
+  // NOT_IMPLEMENTED until the MASQUE/WARP core is linked.
+  tipstopnetwork::EngineRegistry::Instance().Register(
+      std::make_unique<tipstopnetwork::DirectEngine>());
   // The handler must outlive the window; it is destroyed after the
   // message loop exits, and its destructor unregisters the channel.
   std::unique_ptr<tipstopnetwork::EngineChannelHandler> engine_handler;

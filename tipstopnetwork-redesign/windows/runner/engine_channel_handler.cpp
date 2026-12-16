@@ -132,6 +132,12 @@ void EngineChannelHandler::HandleMethodCall(
   const bool is_phase = method == "scan" || method == "start" ||
                         method == "probeTraffic" || method == "proveExit" ||
                         method == "startTun";
+  if (method == "requestVpnConsent") {
+    // Windows has no VPN consent dialog; elevation is the TUN helper's
+    // job and surfaces as PERMISSION_DENIED from startTun if missing.
+    result->Success(EncodableValue(true));
+    return;
+  }
   if (!is_phase && method != "stop") {
     result->NotImplemented();
     return;

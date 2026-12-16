@@ -288,6 +288,19 @@ class NativeBridge {
         engine: engine, params: params, cancelToken: cancelToken);
   }
 
+  /// Android VPN consent (VpnService.prepare). True on Windows / when
+  /// already granted; honest false on denial or missing native side.
+  Future<bool> requestVpnConsent() async {
+    try {
+      final r = await _invoker('requestVpnConsent', <String, dynamic>{});
+      return r == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<void> stop(
     String engine, {
     Map<String, dynamic> params = const {},

@@ -25,7 +25,7 @@ package ir.tipstopnetwork.app
  *
  * WHERE THE CURRENT CORES PLUG IN (nothing is wired yet — by design):
  *  - TIP Direct (MASQUE/WARP core, AGPLv3, no "Aether" name in UI):
- *    register as "direct". Its exit is network-decided; scan must run
+ *    register as "tip_direct". Its exit is network-decided; scan must run
  *    visibly (incl. the 198.x pre-scan, see NATIVE-BRIDGE.md) and the
  *    old forced_peer shortcut must NOT come back.
  *  - Xray: register as "xray" (Panel/SSH configs also ride Xray cores

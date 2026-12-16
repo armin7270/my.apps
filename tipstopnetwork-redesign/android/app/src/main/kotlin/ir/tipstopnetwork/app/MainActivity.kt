@@ -1,5 +1,7 @@
 package ir.tipstopnetwork.app
 
+import android.content.Intent
+import android.net.VpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,12 +18,42 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EngineRegistry.register(DirectEngine(applicationContext))
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ENGINE_CHANNEL,
-        ).setMethodCallHandler(handler)
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "requestVpnConsent") {
+                requestVpnConsent(result)
+            } else {
+                handler.onMethodCall(call, result)
+            }
+        }
+    }
+
+    private var consentResult: MethodChannel.Result? = null
+
+    /** Real Android VPN consent flow; Dart asks before connect. */
+    private fun requestVpnConsent(result: MethodChannel.Result) {
+        val intent = VpnService.prepare(this)
+        if (intent == null) {
+            result.success(true)
+            return
+        }
+        consentResult = result
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, VPN_CONSENT_REQUEST)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == VPN_CONSENT_REQUEST) {
+            consentResult?.success(resultCode == RESULT_OK)
+            consentResult = null
+        }
     }
 
     override fun onDestroy() {
@@ -36,5 +68,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         /** Must match the Dart side and the Windows runner exactly. */
         const val ENGINE_CHANNEL = "tipstopnetwork/engine"
+        private const val VPN_CONSENT_REQUEST = 7271
     }
 }
