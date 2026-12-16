@@ -43,6 +43,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <flutter/method_result.h>
+#include <flutter/standard_method_codec.h>
 
 namespace tipstopnetwork {
 

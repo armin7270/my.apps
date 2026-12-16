@@ -15,6 +15,11 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  // TipsTopNetwork: engine channel registration needs the controller.
+  flutter::FlutterViewController* flutter_controller() {
+    return flutter_controller_.get();
+  }
+
  protected:
   // Win32Window:
   bool OnCreate() override;
