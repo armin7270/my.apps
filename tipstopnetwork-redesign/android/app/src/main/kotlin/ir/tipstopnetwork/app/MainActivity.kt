@@ -34,6 +34,8 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             if (call.method == "requestVpnConsent") {
                 requestVpnConsent(result)
+            } else if (call.method == "installApk") {
+                installApk(call.argument<String>("path") ?: "", result)
             } else if (call.method == "shareLog") {
                 shareLog(
                     call.argument<String>("filename") ?: "tipstopnetwork-log.txt",
@@ -47,6 +49,28 @@ class MainActivity : FlutterActivity() {
     }
 
     private var consentResult: MethodChannel.Result? = null
+
+    /** Hand a verified update APK (cache/updates) to the system installer. */
+    private fun installApk(path: String, result: MethodChannel.Result) {
+        try {
+            val file = File(path)
+            require(file.isFile) { "update APK missing" }
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            }
+            startActivity(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("INSTALL_FAILED", e.message, null)
+        }
+    }
 
     /**
      * Write the (already redacted) log to a cache .txt file and open the

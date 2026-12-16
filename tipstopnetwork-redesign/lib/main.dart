@@ -16,6 +16,7 @@ import 'core/log_export.dart';
 import 'core/memory_store.dart';
 import 'core/native_bridge.dart';
 import 'core/orchestrator.dart';
+import 'core/updater.dart';
 
 /// TipsTopNetwork redesign shell — UI v3, approved by Armin
 /// («اینو خیلی دوست دارم این طراحی رو همینو قرار بده و شروع کن»).
@@ -249,6 +250,62 @@ class _HomePageState extends State<HomePage>
       SyncedConnectionMemory(InMemoryMemoryStore());
 
   String engine = 'Auto';
+  bool updateBusy = false;
+  double? updateProgress;
+  String updateStatus = '';
+
+  /// In-app update via Google Drive only (no other source).
+  Future<void> _checkUpdate() async {
+    if (updateBusy) return;
+    setState(() {
+      updateBusy = true;
+      updateProgress = null;
+      updateStatus = t('در حال بررسی آپدیت از گوگل درایو…',
+          'Checking for updates on Google Drive…');
+    });
+    try {
+      final info = await checkForUpdate();
+      _log('update check (Drive): remote=${info.version} code=${info.code} '
+          'installed=$currentVersionCode');
+      if (!info.isNewer) {
+        if (mounted) {
+          setState(() => updateStatus = t(
+              'برنامه به‌روز است ($currentVersion)',
+              'App is up to date ($currentVersion)'));
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() => updateStatus = t(
+            'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
+            'Downloading ${info.version} from Google Drive…'));
+      }
+      final path = await downloadUpdate(info, onProgress: (v) {
+        if (mounted) setState(() => updateProgress = v);
+      });
+      _log('update downloaded+verified sha256=${info.sha256}');
+      final ok = await _logChannel
+          .invokeMethod<bool>('installApk', {'path': path});
+      if (mounted) {
+        setState(() => updateStatus = ok == true
+            ? t('نصب‌کننده باز شد', 'Installer opened')
+            : t('بازکردن نصب‌کننده ممکن نشد', 'Could not open installer'));
+      }
+    } catch (e) {
+      _log('update failed: $e');
+      if (mounted) {
+        setState(() => updateStatus =
+            t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          updateBusy = false;
+          updateProgress = null;
+        });
+      }
+    }
+  }
   String? lock;
   bool busy = false;
   bool connected = false;
@@ -1419,6 +1476,37 @@ class _HomePageState extends State<HomePage>
                   ),
               ],
             ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDeco(tk.green),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _settingRow(
+              t('آپدیت برنامه (گوگل درایو)', 'App update (Google Drive)'),
+              _pillButton(
+                  updateBusy
+                      ? t('در حال انجام…', 'Working…')
+                      : t('بررسی آپدیت', 'Check update'),
+                  updateBusy ? () {} : _checkUpdate),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              updateStatus.isEmpty
+                  ? t('نسخه فعلی: $currentVersion',
+                      'Current version: $currentVersion')
+                  : updateStatus,
+              style: TextStyle(fontSize: 12.5, color: tk.muted),
+            ),
+            if (updateProgress != null) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                  value: updateProgress, color: tk.green),
+            ],
           ],
         ),
       ),

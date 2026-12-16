@@ -8,7 +8,7 @@ library;
 
 import 'engine_contract.dart';
 
-const appVersion = '3.0.0+1';
+const appVersion = '3.0.1+2';
 
 final _credentialPattern = RegExp(
   r'(token|password|passwd|pwd|secret|authorization|api[_-]?key|access[_-]?key|private[_-]?key)\s*[:=]\s*\S+',
