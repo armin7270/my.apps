@@ -49,7 +49,9 @@ void main() {
 
   test('T1 unknown never satisfies a lock', () async {
     final tor = Fake('tor_webtunnel', null,
-        proofs: List.filled(3, const ExitProof(ip: '204.8.96.70', country: 'T1')));
+        proofs: List.filled(
+            3, const ExitProof(ip: '204.8.96.70', country: 'T1'),
+            growable: true));
     final r = await Orchestrator([tor]).connect(lock: 'US');
     expect(r.connected, isFalse);
     expect(r.reason, contains('unverifiable'));

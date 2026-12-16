@@ -1,8 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'orchestrator.dart';
-
 /// Last-healthy-connection memory, keyed by network fingerprint + lock.
 ///
 /// The orchestrator's synchronous [ConnectionMemory] stays the in-race
@@ -10,6 +5,11 @@ import 'orchestrator.dart';
 /// injection: the platform layer supplies a [KeyValueStorage] (file,
 /// SharedPreferences, ...) and nothing here touches disk by itself.
 library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'orchestrator.dart';
 
 class RememberedConnection {
   const RememberedConnection({
@@ -120,11 +120,11 @@ class PersistentMemoryStore implements MemoryStore {
 /// Remembered data only orders/pre-rejects — the orchestrator still races
 /// and re-proves; nothing here is trusted blind.
 class SyncedConnectionMemory extends ConnectionMemory {
-  SyncedConnectionMemory(this.store);
-  final MemoryStore store;
+  SyncedConnectionMemory(this._store);
+  final MemoryStore _store;
 
   Future<void> hydrate(String networkFp, String? lock) async {
-    final remembered = await store.lookup(networkFp, lock);
+    final remembered = await _store.lookup(networkFp, lock);
     if (remembered == null) return;
     super.store(networkFp, lock,
         engine: remembered.engine,
@@ -137,7 +137,7 @@ class SyncedConnectionMemory extends ConnectionMemory {
       {required String engine, String? exitCountry, String? exitIp}) {
     super.store(networkFp, lock,
         engine: engine, exitCountry: exitCountry, exitIp: exitIp);
-    unawaited(store
+    unawaited(_store
         .store(
             networkFp,
             lock,
@@ -151,4 +151,3 @@ class SyncedConnectionMemory extends ConnectionMemory {
   }
 }
 
-void unawaited(Future<void> future) {}

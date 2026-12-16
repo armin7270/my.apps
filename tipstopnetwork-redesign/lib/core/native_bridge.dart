@@ -309,4 +309,3 @@ class NativeBridge {
   }
 }
 
-void unawaited(Future<dynamic> future) {}

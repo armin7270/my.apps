@@ -1,11 +1,11 @@
-import 'dart:convert';
-
 /// Independent share-link / subscription parser for vless, trojan and
 /// shadowsocks, written from the URI formats themselves.
 ///
 /// A malformed line is reported in [SubscriptionParseResult.errors] with
 /// its line number and reason — never silently dropped or guessed at.
 library;
+
+import 'dart:convert';
 
 enum ProxyProtocol { vless, trojan, shadowsocks }
 
@@ -99,7 +99,9 @@ ProxyConfig _parseShadowsocks(String link) {
 
   // SIP002: ss://base64(method:password)@host:port/?params#name
   // (userInfo may also be plain method:password in some clients.)
-  if (uri.host.isNotEmpty) {
+  // Legacy links have no '@', so userInfo is empty even though Uri.parse
+  // treats the base64 blob as the authority/host.
+  if (uri.host.isNotEmpty && uri.userInfo.isNotEmpty) {
     var userInfo = Uri.decodeComponent(uri.userInfo);
     if (!userInfo.contains(':')) {
       try {

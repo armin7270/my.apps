@@ -104,6 +104,9 @@ List<String> dedupeBridges(List<String> bridges) {
   for (final bridge in bridges) {
     final parts = bridge.split(':');
     final address = parts.length >= 2 ? '${parts[0]}:${parts[1]}' : bridge;
+    // Remove first so the kept (last) occurrence also takes the last
+    // position; Dart maps otherwise keep the original insertion order.
+    byAddress.remove(address);
     byAddress[address] = bridge;
   }
   return byAddress.values.toList();

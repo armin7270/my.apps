@@ -282,7 +282,7 @@ class _HomePageState extends State<HomePage> {
                   StepState.done => const Color(0xFF22C55E),
                   StepState.rejected => const Color(0xFFFF3344),
                   StepState.testing => const Color(0xFFF59E0B),
-                  _ => cs.onSurface.withOpacity(0.6),
+                  _ => cs.onSurface.withValues(alpha: 0.6),
                 },
               ),
               title: Text('${s.engine} · ${s.phase.name}'),
@@ -305,7 +305,7 @@ class DoublePeakPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final glow = Paint()
-      ..color = const Color(0xFF7FD4FF).withOpacity(0.35)
+      ..color = const Color(0xFF7FD4FF).withValues(alpha: 0.35)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
     final peak = Paint()..color = const Color(0xFFBFE9FF);
     final path = Path()

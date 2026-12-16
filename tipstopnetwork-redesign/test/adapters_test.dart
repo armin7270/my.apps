@@ -1,7 +1,6 @@
 // NOTE: written but NOT executed — no Flutter/Dart SDK in the authoring
 // environment. Run with `flutter test test/adapters_test.dart` once the
 // SDK is available; treat any failure there as the source of truth.
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
