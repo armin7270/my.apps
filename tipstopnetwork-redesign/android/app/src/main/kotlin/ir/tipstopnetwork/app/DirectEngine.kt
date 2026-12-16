@@ -16,6 +16,9 @@ import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.security.MessageDigest
 
 /**
  * TIP Direct (MASQUE/WARP) engine — real core wiring.
@@ -52,54 +55,113 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastPingMs: Int = 0
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
+    @Volatile private var selectedSni: String = "chess.com"
+    @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
 
     // ------------------------------------------------------------------
     // scan (unchanged, real)
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
-        val candidates = (0 until 48).map { "162.159.198.${2 + it * 5}" }
-        val pool = Executors.newFixedThreadPool(24)
-        try {
-            val futures = candidates.map { ip ->
-                pool.submit(Callable<Pair<String, Long>?> {
-                    if (cancelled()) return@Callable null
-                    val t0 = System.nanoTime()
-                    try {
-                        val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
-                        socket.use {
-                            it.connect(InetSocketAddress(ip, 443), 2500)
-                            val params: SSLParameters = it.sslParameters
-                            params.serverNames = listOf(SNIHostName("chatgpt.com"))
-                            it.sslParameters = params
-                            it.soTimeout = 2500
-                            it.startHandshake()
+        // UAC 2.1.7 ideas, adapted (not copied): parallel IP+SNI race with
+        // SNI priority chess.com -> chatgpt.com, remembered healthy route
+        // per hashed network first, short priority list only (no 106-domain
+        // catalog per connect). Visible scan stays 48 candidates.
+        val remembered = rememberedRoute()
+        val pool = (0 until 48).map { "162.159.198.${2 + it * 5}" }
+        val candidates = (listOfNotNull(remembered?.first) + pool).distinct().take(48)
+        val sniPriority = listOf("chess.com", "chatgpt.com")
+        val accepted = mutableListOf<Triple<String, Long, String>>()
+        var checked = 0
+        for (sni in sniPriority) {
+            if (accepted.size >= 3 && sni != sniPriority.first()) break
+            val targets = if (sni == sniPriority.first()) candidates
+                else candidates.filter { ip -> accepted.none { it.first == ip } }
+            if (targets.isEmpty()) break
+            val exec = Executors.newFixedThreadPool(12)
+            try {
+                val futures = targets.map { ip ->
+                    exec.submit(Callable<Triple<String, Long, String>?> {
+                        if (cancelled()) return@Callable null
+                        val t0 = System.nanoTime()
+                        try {
+                            val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
+                            socket.use {
+                                it.connect(InetSocketAddress(ip, 443), 2500)
+                                val params: SSLParameters = it.sslParameters
+                                params.serverNames = listOf(SNIHostName(sni))
+                                it.sslParameters = params
+                                it.soTimeout = 2500
+                                it.startHandshake()
+                            }
+                            Triple(ip, (System.nanoTime() - t0) / 1_000_000, sni)
+                        } catch (_: Exception) {
+                            null
                         }
-                        ip to (System.nanoTime() - t0) / 1_000_000
-                    } catch (_: Exception) {
-                        null
-                    }
-                })
+                    })
+                }
+                for (f in futures) {
+                    if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
+                    val r = try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
+                    if (sni == sniPriority.first()) checked++
+                    if (r != null) accepted.add(r)
+                }
+            } finally {
+                exec.shutdownNow()
             }
-            val accepted = mutableListOf<Pair<String, Long>>()
-            var checked = 0
-            for (f in futures) {
-                if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
-                val r = try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
-                checked++
-                if (r != null) accepted.add(r)
-            }
-            accepted.sortBy { it.second }
-            selectedPeer = accepted.firstOrNull()?.let { "${it.first}:443" }
-            return mapOf(
-                "checked" to checked,
-                "total" to candidates.size,
-                "accepted" to accepted.size,
-                "selected" to selectedPeer,
-            )
-        } finally {
-            pool.shutdownNow()
         }
+        // Remembered healthy route wins ties; otherwise fastest, SNI priority.
+        accepted.sortWith(compareBy(
+            { if (remembered != null && it.first == remembered.first) 0 else 1 },
+            { it.second },
+            { sniPriority.indexOf(it.third) },
+        ))
+        val winner = accepted.firstOrNull()
+        selectedPeer = winner?.let { "${it.first}:443" }
+        selectedSni = winner?.third ?: remembered?.second ?: "chess.com"
+        return mapOf(
+            "checked" to checked,
+            "total" to candidates.size,
+            "accepted" to accepted.size,
+            "selected" to selectedPeer,
+            "selectedSni" to selectedSni,
+            "acceptedPeers" to accepted.take(12).map {
+                mapOf("peer" to "${it.first}:443", "pingMs" to it.second.toInt(), "sni" to it.third)
+            },
+        )
+    }
+
+    /** Hashed per-network key; no raw SSID/IP is stored. */
+    private fun networkKey(): String {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val net = cm?.activeNetwork
+        val caps = net?.let { cm.getNetworkCapabilities(it) }
+        val transport = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cell"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "eth"
+            else -> "other"
+        }
+        val raw = "$transport|${net?.networkHandle ?: 0}"
+        return MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+            .take(24)
+    }
+
+    private fun rememberedRoute(): Pair<String, String>? {
+        val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
+        val peer = p.getString(networkKey() + "_peer", null) ?: return null
+        val sni = p.getString(networkKey() + "_sni", "chess.com") ?: "chess.com"
+        return peer.substringBefore(":") to sni
+    }
+
+    private fun rememberHealthyRoute() {
+        val peer = selectedPeer ?: return
+        context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
+            .edit()
+            .putString(networkKey() + "_peer", peer)
+            .putString(networkKey() + "_sni", selectedSni)
+            .apply()
     }
 
     // ------------------------------------------------------------------
@@ -143,7 +205,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .put("wireguard_config_path", File(directory, "wireguard.toml").absolutePath)
             .put("protocol", "masque")
             .put("masque_transport", "h2")
-            .put("direct_h2_sni", "chatgpt.com")
+            .put("direct_h2_sni", selectedSni)
             // turbo: the visible 48-candidate scan already ran in scan();
             // balanced made the core re-run its internal range scan
             // (28s validation budget — the 26s start on device).
@@ -295,6 +357,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
      * engine's proxy, no HttpURLConnection proxy quirks.
      */
     private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
+        traceCache?.let { (at, trace) ->
+            if (System.currentTimeMillis() - at < 30_000 && running) return trace
+        }
         val port = socksPort
         if (!running || port <= 0) {
             throw EngineException(notRunningCode, "Direct core is not running")
@@ -354,12 +419,14 @@ class DirectEngine(private val context: Context) : NativeEngine {
             val statusLine = response.lineSequence().firstOrNull().orEmpty()
             check(statusLine.contains(" 200")) { "trace HTTP status: $statusLine" }
             val body = response.substringAfter("\r\n\r\n", "")
-            return body.lineSequence()
+            val parsed = body.lineSequence()
                 .mapNotNull { line ->
                     val eq = line.indexOf('=')
                     if (eq <= 0) null else line.substring(0, eq).trim() to line.substring(eq + 1).trim()
                 }
                 .toMap()
+            traceCache = System.currentTimeMillis() to parsed
+            return parsed
         }
     }
 
@@ -391,6 +458,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // Establishes the TUN and forwards it via hev-socks5-tunnel into
         // Direct's SOCKS; honest TUN_FAILED/PERMISSION_DENIED inside.
         service.startTun(mtu, dns, socksPort)
+        rememberHealthyRoute()
         ConnectionState.markConnected(
             context, name, lastExitIp, lastExitCountry, lastPingMs,
         )
@@ -399,6 +467,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     /** Idempotent cleanup; safe after any failure, safe twice. */
     override fun stop() {
         running = false
+        traceCache = null
         ConnectionState.markDisconnected(context, name)
         TipsVpnService.instance?.let { runCatching { it.stopTun() } }
         worker?.let { stopCore(it) }
