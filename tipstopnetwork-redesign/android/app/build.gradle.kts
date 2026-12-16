@@ -14,7 +14,17 @@ plugins {
 android {
     namespace = "ir.tipstopnetwork.app"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Pinned to the NDK CI installs (same as build-direct-core.yml).
+    ndkVersion = "26.3.11579264"
+
+    // libdirect_jni.so is built from core/direct/android/jni.cpp
+    // linking the CI-packaged libDirect.so; see src/main/cpp/CMakeLists.txt.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

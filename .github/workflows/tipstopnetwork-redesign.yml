@@ -1,8 +1,13 @@
 # TipsTopNetwork redesign CI — Flutter Android/Windows.
-# NOTE: this file must live at the REPO ROOT .github/workflows/ to run.
-# It is staged here because the GitHub connector cannot push workflow
-# files and no PAT helper is connected in this account; Armin (or a
-# future PAT) moves it to .github/workflows/tipstopnetwork-redesign.yml.
+# Lives at the REPO ROOT .github/workflows/ (pushed via Armin's PAT).
+# Native Direct/hev binaries are packaged here from the repo's own
+# builds/sources — never downloaded from unknown origins:
+#   Android: libDirect.so + libhev-socks5-tunnel.so copied per ABI from
+#     app/src/main/jniLibs (built by build-direct-core.yml from pinned
+#     source / vendored hev), libdirect_jni.so compiled by CMake from
+#     core/direct/android/jni.cpp. Licence texts ship in APK assets.
+#   Windows: uac-direct.exe built from winfork/core/direct source,
+#     placed beside the runner with licence texts.
 name: TipsTopNetwork Redesign CI
 on:
   push:
@@ -28,10 +33,45 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install NDK 26.3 and CMake 3.22.1
+        run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+      - name: Package Direct/hev native libraries and licences
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            for lib in libDirect.so libhev-socks5-tunnel.so; do
+              src="../app/src/main/jniLibs/$abi/$lib"
+              test -f "$src" || { echo "missing $src"; exit 1; }
+              cp "$src" "android/app/src/main/jniLibs/$abi/$lib"
+            done
+          done
+          mkdir -p android/app/src/main/assets/licenses
+          cp ../core/direct/LICENSE android/app/src/main/assets/licenses/AGPL-3.0-direct.txt
+          cp ../core/direct/NOTICE.md android/app/src/main/assets/licenses/direct-NOTICE.md
+          cp ../third_party/hev-socks5-tunnel-LICENSE.txt android/app/src/main/assets/licenses/hev-socks5-tunnel-MIT.txt
+          cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
+          find android/app/src/main/jniLibs -name '*.so' -exec sha256sum {} \;
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter pub get
       - run: flutter build apk --debug
+      - name: Verify native libraries and licences inside APK
+        run: |
+          set -euo pipefail
+          apk=$(ls build/app/outputs/flutter-apk/*.apk | head -n1)
+          unzip -l "$apk" > /tmp/apk-list.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so; do
+              grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
+            done
+          done
+          grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
+          grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
+          grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tipstopnetwork-redesign-android
@@ -43,11 +83,34 @@ jobs:
     defaults: { run: { working-directory: tipstopnetwork-redesign } }
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build uac-direct.exe from winfork source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:UAC_DIRECT_SOURCE_ID = (Get-FileHash ..\winfork\core\direct\Cargo.lock -Algorithm SHA256).Hash.ToLower()
+          cargo build --release --locked --manifest-path ..\winfork\core\direct\Cargo.toml --bin uac-direct
+          if ($LASTEXITCODE -ne 0) { throw "cargo build uac-direct failed" }
+          $exe = "..\winfork\core\direct\target\release\uac-direct.exe"
+          if (-not (Test-Path $exe)) { throw "uac-direct.exe not produced" }
+          & $exe --direct-contract
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
       - run: flutter build windows --debug
+      - name: Package uac-direct.exe and licences beside runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "build\windows\x64\runner\Debug"
+          Copy-Item "..\winfork\core\direct\target\release\uac-direct.exe" "$out\uac-direct.exe"
+          New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
+          Copy-Item "..\winfork\core\direct\LICENSE" "$out\licenses\AGPL-3.0-direct.txt"
+          Copy-Item "..\core\direct\NOTICE.md" "$out\licenses\direct-NOTICE.md"
+          Copy-Item "NOTICE.md" "$out\licenses\NOTICE.md"
+          & "$out\uac-direct.exe" --direct-contract
+          Get-ChildItem $out | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: tipstopnetwork-redesign-windows
