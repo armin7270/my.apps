@@ -1,0 +1,110 @@
+/// Unified engine contract for TipsTopNetwork.
+///
+/// Every engine — TIP PoW, TIP Direct, Xray, Geph, Tor+WebTunnel, TIP Panel,
+/// TIP SSH — implements exactly this contract. No engine may bypass a phase:
+/// scan -> start -> real traffic -> exit-country proof -> TUN -> connected,
+/// or rejected with the real reason. "Connected" is only reachable after a
+/// real request passed through the tunnel and, under a country lock, after
+/// the final exit country was proven (unknown/T1 is never accepted).
+library;
+
+enum StepState { queued, testing, done, skipped, rejected }
+
+enum StepPhase { scan, start, traffic, exit, tun, connected }
+
+class ConnectionStep {
+  const ConnectionStep(this.engine, this.phase, this.state,
+      {this.detail = '', this.pingMs});
+  final String engine;
+  final StepPhase phase;
+  final StepState state;
+  final String detail;
+  final int? pingMs;
+}
+
+class ScanResult {
+  const ScanResult(
+      {required this.checked,
+      required this.total,
+      required this.accepted,
+      this.selected});
+  final int checked;
+  final int total;
+  final int accepted;
+  final String? selected;
+}
+
+class ExitProof {
+  const ExitProof({this.ip, this.country});
+  final String? ip;
+
+  /// ISO country code. Null or 'T1' means unverifiable and must never
+  /// satisfy a country lock.
+  final String? country;
+  bool get verifiable => country != null && country != 'T1';
+}
+
+class EngineResult {
+  const EngineResult(
+      {required this.engine,
+      required this.connected,
+      this.reason = '',
+      this.exitIp,
+      this.exitCountry,
+      this.steps = const []});
+  final String engine;
+  final bool connected;
+  final String reason;
+  final String? exitIp;
+  final String? exitCountry;
+  final List<ConnectionStep> steps;
+}
+
+/// Native engines stay behind this interface (platform channels / FFI on
+/// Android, helper processes on Windows). Flutter is the shell and the
+/// coordinating brain only.
+abstract class EngineAdapter {
+  String get name;
+
+  /// Countries this engine can honestly deliver; null = any/unknown.
+  /// An engine that cannot deliver the locked country is rejected up
+  /// front, visibly, before it starts.
+  Set<String>? get deliverableCountries => null;
+
+  /// True when the exit country is decided by the network (e.g. WARP):
+  /// a country lock can then only be honoured from a remembered proof on
+  /// the same network, never by serially starting and hoping.
+  bool get networkDecidedExit => false;
+
+  /// Visible clean IP/config scan. Mandatory for every engine, every
+  /// network, every operator — no exceptions.
+  Future<ScanResult> scan({String? lock});
+
+  Future<void> start(ScanResult scan);
+
+  /// Real request through the tunnel. Returns measured ping in ms.
+  /// Throws with the real reason when no traffic passes.
+  Future<int> probeTraffic();
+
+  /// Exit IP/country proven through THIS engine's own path only — never
+  /// through another engine's SOCKS (the 2026-12-16 Xray-SOCKS bug).
+  /// Implementations should request a new circuit/route between retries.
+  Future<ExitProof> proveExit();
+
+  Future<void> startTun();
+
+  /// Idempotent cleanup; safe to call after any failure or cancellation.
+  Future<void> stop();
+}
+
+/// Dedupe WebTunnel bridges by address, keeping the last fingerprint.
+/// Fixes the duplicate-bridge conflict Tor logged for 192.0.2.82:443.
+List<String> dedupeBridges(List<String> bridges) {
+  final byAddress = <String, String>{};
+  for (final bridge in bridges) {
+    final parts = bridge.split(':');
+    final address = parts.length >= 2 ? '${parts[0]}:${parts[1]}' : bridge;
+    byAddress[address] = bridge;
+  }
+  return byAddress.values.toList();
+}

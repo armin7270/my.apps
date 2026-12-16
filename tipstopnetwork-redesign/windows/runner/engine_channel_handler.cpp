@@ -1,0 +1,308 @@
+// TipsTopNetwork redesign — Windows engine channel handler (skeleton).
+// See engine_channel_handler.h and docs/NATIVE-BRIDGE.md for the contract.
+//
+// Threading note: phase calls block (scan/start/probe), so each runs on a
+// worker thread; the MethodResult is completed via the platform task
+// runner pattern of the generated runner. In this skeleton the result is
+// completed from the worker thread guarded by a shared_ptr — when the
+// real Flutter runner is generated, route completions through the
+// platform thread (FlutterDesktopMessenger / task runner) instead.
+// NOT built or verified in this environment (no Flutter/Windows SDK).
+
+#include "engine_channel_handler.h"
+
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <thread>
+#include <utility>
+
+namespace tipstopnetwork {
+namespace {
+
+constexpr int64_t kDefaultTimeoutMs = 60000;
+constexpr int64_t kMaxTimeoutMs = 300000;
+constexpr int64_t kDefaultMtu = 1500;
+
+using flutter::EncodableList;
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+
+const EncodableValue* FindArg(const EncodableMap& args, const char* key) {
+  auto it = args.find(EncodableValue(key));
+  return it == args.end() ? nullptr : &it->second;
+}
+
+std::string StringArg(const EncodableMap& args, const char* key,
+                      const std::string& fallback = "") {
+  const EncodableValue* v = FindArg(args, key);
+  if (v != nullptr && std::holds_alternative<std::string>(*v)) {
+    return std::get<std::string>(*v);
+  }
+  return fallback;
+}
+
+int64_t IntArg(const EncodableMap& args, const char* key, int64_t fallback) {
+  const EncodableValue* v = FindArg(args, key);
+  if (v != nullptr && std::holds_alternative<int64_t>(*v)) {
+    return std::get<int64_t>(*v);
+  }
+  if (v != nullptr && std::holds_alternative<int32_t>(*v)) {
+    return std::get<int32_t>(*v);
+  }
+  return fallback;
+}
+
+std::vector<std::string> StringListArg(const EncodableMap& args,
+                                       const char* key) {
+  std::vector<std::string> out;
+  const EncodableValue* v = FindArg(args, key);
+  if (v != nullptr && std::holds_alternative<EncodableList>(*v)) {
+    for (const auto& item : std::get<EncodableList>(*v)) {
+      if (std::holds_alternative<std::string>(item)) {
+        out.push_back(std::get<std::string>(item));
+      }
+    }
+  }
+  return out;
+}
+
+std::string Join(const std::vector<std::string>& parts) {
+  std::string out;
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (i != 0) out += ", ";
+    out += parts[i];
+  }
+  return out;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- registry
+
+EngineRegistry& EngineRegistry::Instance() {
+  static EngineRegistry instance;
+  return instance;
+}
+
+void EngineRegistry::Register(std::unique_ptr<NativeEngine> engine) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  engines_[engine->name()] = std::move(engine);
+}
+
+NativeEngine* EngineRegistry::Get(const std::string& name) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = engines_.find(name);
+  return it == engines_.end() ? nullptr : it->second.get();
+}
+
+std::vector<std::string> EngineRegistry::RegisteredNames() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<std::string> names;
+  for (const auto& kv : engines_) names.push_back(kv.first);
+  return names;
+}
+
+// ----------------------------------------------------------------- handler
+
+EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
+    : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
+          messenger, "tipstopnetwork/engine",
+          &flutter::StandardMethodCodec::GetInstance())) {
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        HandleMethodCall(call, std::move(result));
+      });
+}
+
+EngineChannelHandler::~EngineChannelHandler() {
+  channel_->SetMethodCallHandler(nullptr);
+}
+
+void EngineChannelHandler::HandleMethodCall(
+    const flutter::MethodCall<EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  const std::string& method = call.method_name();
+  const EncodableMap* args =
+      std::get_if<EncodableMap>(call.arguments());
+  const EncodableMap empty;
+  const EncodableMap& a = args != nullptr ? *args : empty;
+
+  const bool is_phase = method == "scan" || method == "start" ||
+                        method == "probeTraffic" || method == "proveExit" ||
+                        method == "startTun";
+  if (!is_phase && method != "stop") {
+    result->NotImplemented();
+    return;
+  }
+
+  const std::string engine_name = StringArg(a, "engine");
+  if (engine_name.empty()) {
+    result->Error("INVALID_ARGUMENT", "missing 'engine'");
+    return;
+  }
+
+  // stop: idempotent cleanup, truthful even for unregistered engines.
+  if (method == "stop") {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      for (auto& kv : in_flight_) {
+        if (kv.first.rfind(engine_name + ":", 0) == 0) kv.second->store(true);
+      }
+    }
+    bool was_running = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      was_running = running_[engine_name];
+      running_[engine_name] = false;
+    }
+    NativeEngine* engine = EngineRegistry::Instance().Get(engine_name);
+    if (engine == nullptr) {
+      result->Success(EncodableValue(EncodableMap{
+          {EncodableValue("stopped"), EncodableValue(true)},
+          {EncodableValue("wasRunning"), EncodableValue(false)},
+      }));
+      return;
+    }
+    auto shared_result =
+        std::shared_ptr<flutter::MethodResult<EncodableValue>>(std::move(result));
+    std::thread([engine, engine_name, was_running, shared_result]() {
+      try {
+        engine->Stop();
+        shared_result->Success(EncodableValue(EncodableMap{
+            {EncodableValue("stopped"), EncodableValue(true)},
+            {EncodableValue("wasRunning"), EncodableValue(was_running)},
+        }));
+      } catch (const EngineError& e) {
+        shared_result->Error("CLEANUP_FAILED",
+                             "stop '" + engine_name + "': " + e.message);
+      } catch (const std::exception& e) {
+        shared_result->Error("CLEANUP_FAILED",
+                             "stop '" + engine_name + "': " + e.what());
+      }
+    }).detach();
+    return;
+  }
+
+  NativeEngine* engine = EngineRegistry::Instance().Get(engine_name);
+  if (engine == nullptr) {
+    // Honest failure: the core is not wired into the redesign yet.
+    result->Error("NOT_IMPLEMENTED",
+                  "engine '" + engine_name + "' is not wired yet (registered: " +
+                      Join(EngineRegistry::Instance().RegisteredNames()) + ")",
+                  EncodableValue(EncodableMap{
+                      {EncodableValue("engine"), EncodableValue(engine_name)},
+                      {EncodableValue("phase"), EncodableValue(method)},
+                  }));
+    return;
+  }
+
+  const int64_t timeout_ms = std::clamp(
+      IntArg(a, "timeoutMs", kDefaultTimeoutMs), int64_t{1000}, kMaxTimeoutMs);
+  std::string request_id = StringArg(a, "requestId");
+  if (request_id.empty()) {
+    request_id = engine_name + ":" + method + ":" +
+                 std::to_string(std::chrono::steady_clock::now()
+                                    .time_since_epoch()
+                                    .count());
+  }
+  auto cancelled = std::make_shared<std::atomic<bool>>(false);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    in_flight_[request_id] = cancelled;
+  }
+
+  const std::string lock = StringArg(a, "lock");
+  const bool has_lock = FindArg(a, "lock") != nullptr &&
+                        std::holds_alternative<std::string>(*FindArg(a, "lock"));
+  const std::string selected = StringArg(a, "selected");
+  const bool has_selected =
+      FindArg(a, "selected") != nullptr &&
+      std::holds_alternative<std::string>(*FindArg(a, "selected"));
+  const int64_t mtu = IntArg(a, "mtu", kDefaultMtu);
+  std::vector<std::string> dns = StringListArg(a, "dns");
+  if (dns.empty()) dns = {"1.1.1.1", "8.8.8.8"};
+
+  auto shared_result =
+      std::shared_ptr<flutter::MethodResult<EncodableValue>>(std::move(result));
+
+  std::thread([this, engine, engine_name, method, timeout_ms, request_id,
+               cancelled, lock, has_lock, selected, has_selected, mtu, dns,
+               shared_result]() {
+    auto finish = [this, request_id]() {
+      std::lock_guard<std::mutex> lock(mutex_);
+      in_flight_.erase(request_id);
+    };
+    auto cleanup = [this, engine, engine_name]() {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        running_[engine_name] = false;
+      }
+      try {
+        engine->Stop();
+      } catch (...) {
+        // Phase already failed with its real reason; don't mask it.
+      }
+    };
+
+    auto future = std::async(std::launch::async, [&]() -> EncodableValue {
+      if (method == "scan") {
+        return EncodableValue(engine->Scan(
+            has_lock ? &lock : nullptr, timeout_ms, *cancelled));
+      }
+      if (method == "start") {
+        engine->Start(has_selected ? &selected : nullptr, timeout_ms,
+                      *cancelled);
+        std::lock_guard<std::mutex> guard(mutex_);
+        running_[engine_name] = true;
+        return EncodableValue(EncodableMap{
+            {EncodableValue("started"), EncodableValue(true)}});
+      }
+      if (method == "probeTraffic") {
+        return EncodableValue(EncodableMap{
+            {EncodableValue("pingMs"),
+             EncodableValue(engine->ProbeTraffic(timeout_ms, *cancelled))}});
+      }
+      if (method == "proveExit") {
+        return EncodableValue(engine->ProveExit(timeout_ms, *cancelled));
+      }
+      // startTun
+      engine->StartTun(mtu, dns, timeout_ms, *cancelled);
+      return EncodableValue(EncodableMap{
+          {EncodableValue("tunStarted"), EncodableValue(true)}});
+    });
+
+    if (future.wait_for(std::chrono::milliseconds(timeout_ms)) ==
+        std::future_status::timeout) {
+      cancelled->store(true);
+      cleanup();
+      shared_result->Error("TIMEOUT", "phase '" + method + "' for '" +
+                                          engine_name + "' exceeded " +
+                                          std::to_string(timeout_ms) + "ms");
+      finish();
+      return;
+    }
+    try {
+      EncodableValue value = future.get();
+      if (cancelled->load()) {
+        cleanup();
+        shared_result->Error("CANCELLED", "phase '" + method + "' cancelled");
+      } else {
+        shared_result->Success(value);
+      }
+    } catch (const EngineError& e) {
+      if (cancelled->load()) {
+        cleanup();
+        shared_result->Error("CANCELLED", "phase '" + method + "' cancelled");
+      } else {
+        shared_result->Error(e.code, e.message);
+      }
+    } catch (const std::exception& e) {
+      shared_result->Error("INTERNAL", e.what());
+    }
+    finish();
+  }).detach();
+}
+
+}  // namespace tipstopnetwork

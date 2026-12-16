@@ -1,0 +1,299 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import 'engine_contract.dart';
+
+/// Machine-readable category of an [EngineException]. The UI/orchestrator
+/// shows [EngineException.message] verbatim in the step list, so messages
+/// must stay honest and specific — never a fake/generic success.
+enum EngineErrorCode {
+  /// No native implementation answered on the channel (MissingPluginException).
+  /// On a build without the native side this is the expected, honest error.
+  nativeUnavailable,
+
+  /// Native side returned a PlatformException; see nativeCode for its code.
+  nativeError,
+
+  /// The phase did not finish inside its timeout.
+  timeout,
+
+  /// Cancelled by the caller via [CancelToken].
+  cancelled,
+
+  /// Native side answered, but the payload did not match the contract.
+  badResponse,
+
+  /// Adapter is not configured (e.g. panel URL / SSH host missing).
+  invalidConfig,
+}
+
+class EngineException implements Exception {
+  const EngineException(this.code, this.message, {this.nativeCode});
+
+  final EngineErrorCode code;
+  final String message;
+
+  /// Original PlatformException.code when [code] is nativeError.
+  final String? nativeCode;
+
+  @override
+  String toString() => nativeCode == null
+      ? 'EngineException(${code.name}): $message'
+      : 'EngineException(${code.name}/$nativeCode): $message';
+}
+
+/// Cooperative cancellation for a bridge call. Cancelling cannot recall a
+/// platform-channel message already delivered, so the bridge also fires a
+/// best-effort native `stop` for that engine and completes the Dart future
+/// with [EngineErrorCode.cancelled] immediately.
+class CancelToken {
+  final Completer<void> _completer = Completer<void>();
+  bool _cancelled = false;
+
+  bool get isCancelled => _cancelled;
+  Future<void> get whenCancelled => _completer.future;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    _completer.complete();
+  }
+
+  void throwIfCancelled() {
+    if (_cancelled) {
+      throw const EngineException(
+          EngineErrorCode.cancelled, 'cancelled by caller');
+    }
+  }
+}
+
+/// Per-phase timeouts. A phase that overruns is a real rejection with the
+/// timeout as the reason; it is never silently retried behind the steps UI.
+class PhaseTimeouts {
+  const PhaseTimeouts({
+    this.scan = const Duration(seconds: 60),
+    this.start = const Duration(seconds: 45),
+    this.probeTraffic = const Duration(seconds: 20),
+    this.proveExit = const Duration(seconds: 20),
+    this.startTun = const Duration(seconds: 30),
+    this.stop = const Duration(seconds: 10),
+  });
+
+  final Duration scan;
+  final Duration start;
+  final Duration probeTraffic;
+  final Duration proveExit;
+  final Duration startTun;
+  final Duration stop;
+
+  Duration forMethod(String method) => switch (method) {
+        'scan' => scan,
+        'start' => start,
+        'probeTraffic' => probeTraffic,
+        'proveExit' => proveExit,
+        'startTun' => startTun,
+        'stop' => stop,
+        _ => const Duration(seconds: 30),
+      };
+}
+
+/// Raw invoker signature, injectable so tests can drive the bridge (error
+/// mapping, timeout, cancellation) without a platform channel.
+typedef NativeInvoker = Future<dynamic> Function(
+    String method, Map<String, dynamic> args);
+
+/// Single platform channel to the native engine side.
+///
+/// Wire contract — every call carries `engine` (stable native id, e.g.
+/// `tip_direct`) plus a `params` map:
+///   scan         -> {checked:int, total:int, accepted:int,
+///                    selected:String?, acceptedPeers:[{peer,pingMs}]?}
+///   start        -> null/ack; params include the scan's `selected`
+///   probeTraffic -> int pingMs, or {pingMs:int}
+///   proveExit    -> {ip:String?, country:String?, engine:String?}
+///                   MUST be measured through this engine's own path only.
+///   startTun     -> null/ack
+///   stop         -> null/ack; native side must also be idempotent
+class NativeBridge {
+  NativeBridge({
+    MethodChannel channel = const MethodChannel(channelName),
+    NativeInvoker? invoker,
+    this.timeouts = const PhaseTimeouts(),
+  }) : _invoker = invoker ??
+            ((method, args) => channel.invokeMethod<dynamic>(method, args));
+
+  static const String channelName = 'tipstopnetwork/engine';
+
+  final NativeInvoker _invoker;
+  final PhaseTimeouts timeouts;
+
+  /// Map a PlatformException to an EngineException, preserving its code.
+  /// Pure and static so it is unit-testable without a channel.
+  static EngineException mapPlatformException(PlatformException e) {
+    return EngineException(
+      EngineErrorCode.nativeError,
+      e.message ?? 'native error (${e.code})',
+      nativeCode: e.code,
+    );
+  }
+
+  static EngineException mapMissingPlugin(MissingPluginException e) {
+    return EngineException(
+      EngineErrorCode.nativeUnavailable,
+      'native engine side not available on this build '
+      '(${e.message ?? channelName})',
+    );
+  }
+
+  /// Generic call with timeout + cancellation + error mapping.
+  Future<dynamic> call(
+    String method, {
+    required String engine,
+    Map<String, dynamic> params = const {},
+    Duration? timeout,
+    CancelToken? cancelToken,
+  }) async {
+    cancelToken?.throwIfCancelled();
+    final args = <String, dynamic>{'engine': engine, 'params': params};
+    final limit = timeout ?? timeouts.forMethod(method);
+
+    Future<dynamic> guarded() async {
+      try {
+        return await _invoker(method, args);
+      } on PlatformException catch (e) {
+        throw mapPlatformException(e);
+      } on MissingPluginException catch (e) {
+        throw mapMissingPlugin(e);
+      }
+    }
+
+    final race = <Future<dynamic>>[
+      guarded().timeout(limit, onTimeout: () {
+        throw EngineException(EngineErrorCode.timeout,
+            '$method for $engine timed out after ${limit.inSeconds}s');
+      }),
+    ];
+    if (cancelToken != null) {
+      race.add(cancelToken.whenCancelled.then<dynamic>((_) {
+        // Best effort: tell native to tear this engine down. Fire and
+        // forget — the caller already gets the cancelled error, and stop()
+        // on the adapter remains the authoritative cleanup.
+        if (method != 'stop') {
+          unawaited(_invoker('stop', {'engine': engine, 'params': const {}})
+              .catchError((Object _) => null));
+        }
+        throw const EngineException(
+            EngineErrorCode.cancelled, 'cancelled by caller');
+      }));
+    }
+    return Future.any(race);
+  }
+
+  Map<String, dynamic> _asMap(dynamic raw, String method, String engine) {
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    }
+    throw EngineException(EngineErrorCode.badResponse,
+        '$method for $engine returned ${raw.runtimeType}, expected a map');
+  }
+
+  int _asInt(dynamic v, String field, String method, String engine) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    throw EngineException(EngineErrorCode.badResponse,
+        '$method for $engine: field "$field" is ${v.runtimeType}, expected int');
+  }
+
+  /// Raw scan payload (adapters may need acceptedPeers etc.).
+  Future<Map<String, dynamic>> scanRaw(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final raw = await call('scan',
+        engine: engine, params: params, cancelToken: cancelToken);
+    return _asMap(raw, 'scan', engine);
+  }
+
+  ScanResult parseScan(Map<String, dynamic> raw, String engine) {
+    return ScanResult(
+      checked: _asInt(raw['checked'], 'checked', 'scan', engine),
+      total: _asInt(raw['total'], 'total', 'scan', engine),
+      accepted: _asInt(raw['accepted'], 'accepted', 'scan', engine),
+      selected: raw['selected']?.toString(),
+    );
+  }
+
+  Future<ScanResult> scan(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async =>
+      parseScan(await scanRaw(engine, params: params, cancelToken: cancelToken),
+          engine);
+
+  Future<void> start(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    await call('start', engine: engine, params: params, cancelToken: cancelToken);
+  }
+
+  /// Real traffic through the tunnel; returns measured ping in ms.
+  Future<int> probeTraffic(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final raw = await call('probeTraffic',
+        engine: engine, params: params, cancelToken: cancelToken);
+    if (raw is num) return raw.toInt();
+    final map = _asMap(raw, 'probeTraffic', engine);
+    return _asInt(map['pingMs'], 'pingMs', 'probeTraffic', engine);
+  }
+
+  /// Exit proof through THIS engine's own path. If the native side echoes
+  /// an `engine` field it must match — a proof measured through another
+  /// engine's SOCKS (the 2026-12-16 bug) is rejected as a bad response.
+  Future<ExitProof> proveExit(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final raw = await call('proveExit',
+        engine: engine,
+        params: {'proofPath': 'own', ...params},
+        cancelToken: cancelToken);
+    final map = _asMap(raw, 'proveExit', engine);
+    final echoed = map['engine']?.toString();
+    if (echoed != null && echoed != engine) {
+      throw EngineException(EngineErrorCode.badResponse,
+          'proveExit for $engine was answered by $echoed; '
+          'exit proof must use the engine\'s own path');
+    }
+    return ExitProof(
+      ip: map['ip']?.toString(),
+      country: map['country']?.toString()?.toUpperCase(),
+    );
+  }
+
+  Future<void> startTun(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    await call('startTun',
+        engine: engine, params: params, cancelToken: cancelToken);
+  }
+
+  Future<void> stop(
+    String engine, {
+    Map<String, dynamic> params = const {},
+  }) async {
+    await call('stop', engine: engine, params: params);
+  }
+}
+
+void unawaited(Future<dynamic> future) {}

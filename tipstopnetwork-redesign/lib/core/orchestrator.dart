@@ -1,0 +1,197 @@
+import 'dart:async';
+
+import 'engine_contract.dart';
+
+/// Remembered healthy connection, keyed by network fingerprint + lock.
+/// Used for instant reconnect and to pre-reject a network-decided engine
+/// whose exit on this network is already known not to match the lock.
+class ConnectionMemory {
+  final Map<String, Map<String, String?>> _entries = {};
+
+  String _key(String networkFp, String? lock) => '$networkFp|${lock ?? ''}';
+
+  Map<String, String?>? lookup(String networkFp, String? lock) =>
+      _entries[_key(networkFp, lock)];
+
+  void store(String networkFp, String? lock,
+      {required String engine, String? exitCountry, String? exitIp}) {
+    _entries[_key(networkFp, lock)] = {
+      'engine': engine,
+      'exitCountry': exitCountry,
+      'exitIp': exitIp,
+    };
+  }
+}
+
+class Orchestrator {
+  Orchestrator(this.adapters,
+      {ConnectionMemory? memory, this.maxExitRetries = 2, this.onStep})
+      : memory = memory ?? ConnectionMemory();
+
+  final List<EngineAdapter> adapters;
+  final ConnectionMemory memory;
+  final int maxExitRetries;
+  final void Function(ConnectionStep step)? onStep;
+
+  void _emit(List<ConnectionStep> steps, ConnectionStep step) {
+    steps.add(step);
+    onStep?.call(step);
+  }
+
+  Future<EngineResult> _runEngine(
+      EngineAdapter a, String? lock, String networkFp) async {
+    final steps = <ConnectionStep>[];
+    void st(StepPhase phase, StepState state,
+            {String detail = '', int? pingMs}) =>
+        _emit(steps,
+            ConnectionStep(a.name, phase, state, detail: detail, pingMs: pingMs));
+
+    // Country-lock prefilter: reject up front, visibly, before starting.
+    final deliverable = a.deliverableCountries;
+    if (lock != null && deliverable != null && !deliverable.contains(lock)) {
+      st(StepPhase.scan, StepState.skipped, detail: 'cannot deliver $lock');
+      return EngineResult(
+          engine: a.name,
+          connected: false,
+          reason: 'cannot deliver $lock',
+          steps: steps);
+    }
+    if (lock != null && a.networkDecidedExit) {
+      final remembered = memory.lookup(networkFp, lock);
+      if (remembered?['engine'] == a.name &&
+          remembered?['exitCountry'] != lock) {
+        // Known on this network: exit is not the locked country. The scan
+        // still runs visibly (hard rule) but the engine never starts/TUNs
+        // serially while lock-capable engines wait.
+        final scan = await a.scan(lock: lock);
+        st(StepPhase.scan, StepState.done,
+            detail: '${scan.checked}/${scan.total} accepted=${scan.accepted}');
+        st(StepPhase.exit, StepState.rejected,
+            detail: 'remembered exit ${remembered?['exitCountry']} != $lock');
+        return EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'remembered exit mismatch',
+            steps: steps);
+      }
+    }
+
+    var phase = StepPhase.scan;
+    try {
+      final scan = await a.scan(lock: lock);
+      st(StepPhase.scan, StepState.done,
+          detail:
+              '${scan.checked}/${scan.total} accepted=${scan.accepted} selected=${scan.selected}');
+      if (scan.accepted == 0) {
+        st(StepPhase.start, StepState.rejected, detail: 'no clean candidate');
+        return EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'scan found nothing',
+            steps: steps);
+      }
+      phase = StepPhase.start;
+      await a.start(scan);
+      st(StepPhase.start, StepState.done);
+      phase = StepPhase.traffic;
+      final ping = await a.probeTraffic();
+      st(StepPhase.traffic, StepState.done,
+          detail: 'real traffic verified', pingMs: ping);
+
+      phase = StepPhase.exit;
+      var proof = const ExitProof();
+      for (var attempt = 0; attempt <= maxExitRetries; attempt++) {
+        proof = await a.proveExit();
+        if (proof.verifiable) break;
+        st(StepPhase.exit, StepState.testing,
+            detail:
+                'exit country unverifiable (attempt ${attempt + 1}), new circuit');
+      }
+      if (lock != null) {
+        if (!proof.verifiable) {
+          st(StepPhase.exit, StepState.rejected,
+              detail: 'exit country unverifiable');
+          await a.stop();
+          return EngineResult(
+              engine: a.name,
+              connected: false,
+              reason: 'exit unverifiable',
+              steps: steps);
+        }
+        if (proof.country != lock) {
+          st(StepPhase.exit, StepState.rejected,
+              detail: 'exit ${proof.country} != $lock');
+          memory.store(networkFp, lock,
+              engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
+          await a.stop();
+          return EngineResult(
+              engine: a.name,
+              connected: false,
+              reason: 'exit country mismatch',
+              steps: steps);
+        }
+      }
+      st(StepPhase.exit, StepState.done, detail: '${proof.ip} ${proof.country}');
+      phase = StepPhase.tun;
+      await a.startTun();
+      st(StepPhase.tun, StepState.done);
+      st(StepPhase.connected, StepState.done, detail: 'via ${a.name}');
+      memory.store(networkFp, lock,
+          engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
+      return EngineResult(
+          engine: a.name,
+          connected: true,
+          reason: 'connected',
+          exitIp: proof.ip,
+          exitCountry: proof.country,
+          steps: steps);
+    } catch (e) {
+      st(phase, StepState.rejected, detail: '$e');
+      try {
+        await a.stop();
+      } catch (_) {}
+      return EngineResult(
+          engine: a.name, connected: false, reason: '$e', steps: steps);
+    }
+  }
+
+  /// Race engines concurrently; the first fully-verified winner wins and
+  /// the rest are stopped. There is no serial fast-path: a network-decided
+  /// engine never blocks lock-capable engines while its exit is checked.
+  /// The remembered healthy engine is tried first in ordering, but it is
+  /// still raced and re-proven, never trusted blind.
+  Future<EngineResult> connect(
+      {String? lock, String networkFp = 'default', String? manualEngine}) async {
+    final pool = adapters
+        .where((a) => manualEngine == null || a.name == manualEngine)
+        .toList();
+    final remembered = memory.lookup(networkFp, lock)?['engine'];
+    pool.sort((x, y) =>
+        (x.name == remembered ? 0 : 1).compareTo(y.name == remembered ? 0 : 1));
+
+    final failures = <EngineResult>[];
+    final pending = <String, Future<EngineResult>>{
+      for (final a in pool) a.name: _runEngine(a, lock, networkFp),
+    };
+    while (pending.isNotEmpty) {
+      final tagged = pending.entries
+          .map((e) async => (name: e.key, result: await e.value));
+      final first = await Future.any(tagged);
+      pending.remove(first.name);
+      if (first.result.connected) {
+        for (final a in pool.where((a) => pending.containsKey(a.name))) {
+          unawaited(a.stop());
+        }
+        return first.result;
+      }
+      failures.add(first.result);
+    }
+    return EngineResult(
+        engine: 'auto',
+        connected: false,
+        reason: failures.map((f) => '${f.engine}: ${f.reason}').join('; '),
+        steps: [for (final f in failures) ...f.steps]);
+  }
+}
+
+void unawaited(Future<void> future) {}

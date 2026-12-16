@@ -1,0 +1,66 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tipstopnetwork/core/engine_contract.dart';
+import 'package:tipstopnetwork/core/orchestrator.dart';
+
+class Fake extends EngineAdapter {
+  Fake(this.name, this.country,
+      {this.networkDecided = false, this.proofs});
+  @override
+  final String name;
+  final String? country;
+  final bool networkDecided;
+  final List<ExitProof>? proofs;
+  bool tun = false;
+  bool stopped = false;
+
+  @override
+  bool get networkDecidedExit => networkDecided;
+
+  @override
+  Future<ScanResult> scan({String? lock}) async =>
+      const ScanResult(checked: 48, total: 48, accepted: 15, selected: 'peer');
+
+  @override
+  Future<void> start(ScanResult scan) async {}
+
+  @override
+  Future<int> probeTraffic() async => 42;
+
+  @override
+  Future<ExitProof> proveExit() async =>
+      proofs?.isNotEmpty == true ? proofs!.removeAt(0) : ExitProof(ip: '203.0.113.7', country: country);
+
+  @override
+  Future<void> startTun() async => tun = true;
+
+  @override
+  Future<void> stop() async => stopped = true;
+}
+
+void main() {
+  test('Direct IR exit rejected, Tor US wins', () async {
+    final direct = Fake('uac_direct', 'IR', networkDecided: true);
+    final tor = Fake('tor_webtunnel', 'US');
+    final r = await Orchestrator([direct, tor]).connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'tor_webtunnel');
+    expect(r.exitCountry, 'US');
+  });
+
+  test('T1 unknown never satisfies a lock', () async {
+    final tor = Fake('tor_webtunnel', null,
+        proofs: List.filled(3, const ExitProof(ip: '204.8.96.70', country: 'T1')));
+    final r = await Orchestrator([tor]).connect(lock: 'US');
+    expect(r.connected, isFalse);
+    expect(r.reason, contains('unverifiable'));
+    expect(tor.tun, isFalse);
+  });
+
+  test('bridge dedupe keeps last fingerprint', () {
+    final out = dedupeBridges([
+      '192.0.2.82:443:AAA:webtunnel',
+      '192.0.2.82:443:CCC:webtunnel',
+    ]);
+    expect(out, ['192.0.2.82:443:CCC:webtunnel']);
+  });
+}
