@@ -81,6 +81,7 @@ class Orchestrator {
     var phase = StepPhase.scan;
     final phaseWatch = Stopwatch()..start();
     try {
+      st(StepPhase.scan, StepState.testing);
       final scan = await a.scan(lock: lock);
       st(StepPhase.scan, StepState.done,
           detail:
@@ -95,15 +96,18 @@ class Orchestrator {
       }
       phase = StepPhase.start;
       phaseWatch.reset();
+      st(StepPhase.start, StepState.testing);
       await a.start(scan);
       st(StepPhase.start, StepState.done,
           detail: 'elapsedMs=${phaseWatch.elapsedMilliseconds}');
       phase = StepPhase.traffic;
+      st(StepPhase.traffic, StepState.testing);
       final ping = await a.probeTraffic();
       st(StepPhase.traffic, StepState.done,
           detail: 'real traffic verified', pingMs: ping);
 
       phase = StepPhase.exit;
+      st(StepPhase.exit, StepState.testing);
       var proof = const ExitProof();
       for (var attempt = 0; attempt <= maxExitRetries; attempt++) {
         proof = await a.proveExit();
@@ -138,6 +142,7 @@ class Orchestrator {
       }
       st(StepPhase.exit, StepState.done, detail: '${proof.ip} ${proof.country}');
       phase = StepPhase.tun;
+      st(StepPhase.tun, StepState.testing);
       await a.startTun();
       st(StepPhase.tun, StepState.done);
       st(StepPhase.connected, StepState.done, detail: 'via ${a.name}');
@@ -189,6 +194,9 @@ class Orchestrator {
     pool.sort((x, y) =>
         (x.name == remembered ? 0 : 1).compareTo(y.name == remembered ? 0 : 1));
 
+    for (final a in pool) {
+      onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.queued));
+    }
     final failures = <EngineResult>[];
     final pending = <String, Future<EngineResult>>{
       for (final a in pool)

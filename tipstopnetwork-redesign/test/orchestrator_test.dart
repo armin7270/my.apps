@@ -65,9 +65,26 @@ void main() {
     final steps = <ConnectionStep>[];
     final r = await Orchestrator([panel, direct], onStep: steps.add).connect();
     expect(r.connected, isTrue);
-    final skip = steps.singleWhere((s) => s.engine == 'TIP Panel');
+    final skip = steps.lastWhere((s) => s.engine == 'TIP Panel');
     expect(skip.state, StepState.skipped);
     expect(skip.detail, 'not configured');
+  });
+
+  test('live steps emit queued/testing before done', () async {
+    final steps = <ConnectionStep>[];
+    final r = await Orchestrator([Fake('TIP Direct', 'IR')],
+            onStep: steps.add)
+        .connect();
+    expect(r.connected, isTrue);
+    expect(steps.first.state, StepState.queued);
+    expect(
+        steps.any((s) =>
+            s.phase == StepPhase.scan && s.state == StepState.testing),
+        isTrue);
+    expect(
+        steps.any((s) =>
+            s.phase == StepPhase.connected && s.state == StepState.done),
+        isTrue);
   });
 
   test('manual unconfigured engine keeps honest rejection', () async {

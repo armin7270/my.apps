@@ -344,6 +344,9 @@ class _HomePageState extends State<HomePage>
   int? lastPingMs;
   final List<int> pingHistory = [];
   DateTime? connectedAt;
+  DateTime? connectStartedAt;
+  Duration connectElapsed = Duration.zero;
+  Timer? _connectTicker;
   Timer? _ticker;
   Duration elapsed = Duration.zero;
 
@@ -425,6 +428,7 @@ class _HomePageState extends State<HomePage>
     _orbit.dispose();
     _breathe.dispose();
     _ticker?.cancel();
+    _connectTicker?.cancel();
     panelController.dispose();
     sshHostController.dispose();
     sshUserController.dispose();
@@ -452,6 +456,12 @@ class _HomePageState extends State<HomePage>
     elapsed = Duration.zero;
   }
 
+  String get _connectElapsedText {
+    final sec = connectElapsed.inSeconds;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(sec ~/ 60)}:${two(sec % 60)}';
+  }
+
   String get _elapsedText {
     final s = elapsed.inSeconds;
     String two(int v) => v.toString().padLeft(2, '0');
@@ -471,12 +481,22 @@ class _HomePageState extends State<HomePage>
       status = t('در حال اتصال…', 'Connecting…');
     });
     _stopTicker();
+    connectStartedAt = DateTime.now();
+    connectElapsed = Duration.zero;
+    _connectTicker?.cancel();
+    _connectTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && connectStartedAt != null) {
+        setState(() =>
+            connectElapsed = DateTime.now().difference(connectStartedAt!));
+      }
+    });
     _log('connect requested engine=$engine lock=${lock ?? 'none'}');
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
     if (!consent) {
       if (!mounted) return;
       _log('VPN consent denied');
+      _connectTicker?.cancel();
       setState(() {
         busy = false;
         status = t('رضایت VPN داده نشد', 'VPN consent denied');
@@ -505,6 +525,10 @@ class _HomePageState extends State<HomePage>
     _log(result.connected
         ? 'connected engine=${result.engine} exit=${result.exitCountry} ${result.exitIp}'
         : 'rejected: ${result.reason}');
+    _connectTicker?.cancel();
+    if (connectStartedAt != null) {
+      connectElapsed = DateTime.now().difference(connectStartedAt!);
+    }
     setState(() {
       busy = false;
       connected = result.connected;
@@ -1057,6 +1081,7 @@ class _HomePageState extends State<HomePage>
     final disc = narrow ? 188.0 : 216.0;
     return Column(
       children: [
+        if (busy || steps.isNotEmpty) _liveStepsCard(),
         // Pad the side opposite the rail by the rail's width so the disc
         // sits at the true screen centre, not shifted away from the rail.
         Padding(
@@ -1273,7 +1298,12 @@ class _HomePageState extends State<HomePage>
       );
 
   Widget _locationCard() {
-    return Container(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: busy ? null : _pickCountry,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       padding: const EdgeInsets.all(16),
       decoration: _cardDeco(tk.accent),
@@ -1350,7 +1380,26 @@ class _HomePageState extends State<HomePage>
                   painter: _SparkPainter(pingHistory, tk.green)),
             ),
           ],
+          const SizedBox(height: 8),
+          Row(children: [
+            Icon(Icons.public, size: 16, color: tk.accent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${t('کشور انتخابی', 'Selected country')}: ${lock == null ? t('خودکار (بدون قفل)', 'Automatic (no lock)') : _countryName(lock)}',
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: tk.text),
+              ),
+            ),
+            Text(t('تغییر کشور', 'Change'),
+                style: TextStyle(fontSize: 12, color: tk.accent)),
+            Icon(Icons.chevron_right, size: 18, color: tk.accent),
+          ]),
         ],
+      ),
+        ),
       ),
     );
   }
@@ -1411,7 +1460,7 @@ class _HomePageState extends State<HomePage>
 
   Widget _tiles() {
     final tiles = <(IconData, String, VoidCallback)>[
-      (Icons.public, t('کشور', 'Country'), () => setState(() => tab = 2)),
+      (Icons.public, t('کشور', 'Country'), () { if (!busy) _pickCountry(); }),
       (Icons.bolt, t('فعالیت', 'Activity'), () => setState(() => tab = 1)),
       (Icons.list_alt, t('پنل/SSH', 'Panel/SSH'),
           () => setState(() => tab = 2)),
@@ -1459,6 +1508,137 @@ class _HomePageState extends State<HomePage>
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+
+  String _phaseLabel(ConnectionStep step) {
+    final tor = step.engine.contains('Tor');
+    return switch (step.phase) {
+      StepPhase.scan => tor
+          ? t('پل‌های WebTunnel', 'WebTunnel bridges')
+          : t('اسکن IP/کانفیگ تمیز', 'Clean IP/config scan'),
+      StepPhase.start => tor
+          ? t('انتقال و راه‌اندازی Tor', 'Tor transport/start')
+          : t('شروع موتور', 'Engine start'),
+      StepPhase.traffic => tor
+          ? t('دایرکتوری و مدارها', 'Directory & circuits')
+          : t('ترافیک واقعی', 'Real traffic'),
+      StepPhase.exit => t('اثبات کشور خروجی', 'Exit-country proof'),
+      StepPhase.tun => t('تونل TUN', 'TUN tunnel'),
+      StepPhase.connected => t('متصل', 'Connected'),
+    };
+  }
+
+  String _stateLabel(StepState state) => switch (state) {
+        StepState.queued => t('در صف', 'Queued'),
+        StepState.testing => t('در حال تست', 'Testing'),
+        StepState.done => t('انجام شد', 'Done'),
+        StepState.skipped => t('رد شد', 'Skipped'),
+        StepState.rejected => t('ناموفق', 'Failed'),
+      };
+
+  /// Short clean detail for home; raw errors stay in Activity/log.
+  String _cleanDetail(ConnectionStep step) {
+    final d = step.detail.trim();
+    if (d.isEmpty) return '';
+    if (d.contains('EngineException') || d.contains('NOT_IMPLEMENTED')) {
+      return t('جزئیات در تب فعالیت', 'Details in Activity');
+    }
+    if (d == 'not configured') {
+      return t('تنظیم نشده', 'Not configured');
+    }
+    if (d == 'not available yet') {
+      return t('هنوز فعال نیست', 'Not available yet');
+    }
+    if (d == 'real traffic verified') {
+      return t('ترافیک واقعی تأیید شد', 'Real traffic verified');
+    }
+    if (d == 'no clean candidate') {
+      return t('IP تمیز پیدا نشد', 'No clean candidate');
+    }
+    if (d.startsWith('cannot deliver')) {
+      return t('کشور انتخابی را نمی‌دهد', 'Cannot deliver selected country');
+    }
+    if (d.startsWith('exit country unverifiable')) {
+      return t('کشور خروجی هنوز اثبات نشده', 'Exit country not proven yet');
+    }
+    if (d.startsWith('remembered exit')) {
+      return t('خروجی قبلی با قفل کشور نمی‌خواند',
+          'Remembered exit does not match lock');
+    }
+    if (d.startsWith('via ')) {
+      return t('برنده: ${d.substring(4)}', 'Winner: ${d.substring(4)}');
+    }
+    // Keep short factual details (scan counts, selected IP, exit, %).
+    return d.length > 90 ? '${d.substring(0, 90)}…' : d;
+  }
+
+  /// Live connection steps at the TOP of home, like the original UAC:
+  /// every real thing happening while connecting, with a real timer.
+  /// Latest state per engine+phase; clean short FA/EN, no raw errors.
+  Widget _liveStepsCard() {
+    final latest = <String, ConnectionStep>{};
+    for (final step in steps) {
+      latest['${step.engine}|${step.phase.name}'] = step;
+    }
+    final shown = latest.values.toList();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: _cardDeco(busy ? tk.amber : tk.green, radius: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(busy ? Icons.hourglass_top : Icons.check_circle,
+                size: 18, color: busy ? tk.amber : tk.green),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                busy
+                    ? t('در حال اتصال… قدم‌های زنده',
+                        'Connecting… live steps')
+                    : connected
+                        ? t('اتصال برقرار شد', 'Connected')
+                        : t('قدم‌های اتصال', 'Connection steps'),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: tk.text),
+              ),
+            ),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(_connectElapsedText,
+                  style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: tk.accent)),
+            ),
+          ]),
+          if (shown.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(t('در حال آماده‌سازی…', 'Preparing…'),
+                  style: TextStyle(fontSize: 12.5, color: tk.muted)),
+            ),
+          for (var i = 0; i < shown.length; i++)
+            _StepTile(
+              key: ValueKey(
+                  'live-${shown[i].engine}-${shown[i].phase}-${shown[i].state}'),
+              step: shown[i],
+              index: i,
+              tk: tk,
+              last: i == shown.length - 1,
+              title: '${shown[i].engine} · ${_phaseLabel(shown[i])}',
+              subtitle:
+                  '${_stateLabel(shown[i].state)}${_cleanDetail(shown[i]).isEmpty ? '' : ' · ${_cleanDetail(shown[i])}'}',
+            ),
         ],
       ),
     );
@@ -1877,11 +2057,15 @@ class _StepTile extends StatefulWidget {
       required this.step,
       required this.index,
       required this.tk,
-      required this.last});
+      required this.last,
+      this.title,
+      this.subtitle});
   final ConnectionStep step;
   final int index;
   final _T tk;
   final bool last;
+  final String? title;
+  final String? subtitle;
   @override
   State<_StepTile> createState() => _StepTileState();
 }
@@ -1949,10 +2133,10 @@ class _StepTileState extends State<_StepTile>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${s.engine} · ${s.phase.name}',
+                    Text(widget.title ?? '${s.engine} · ${s.phase.name}',
                         style: TextStyle(fontSize: 13, color: tk.text)),
-                    if (s.detail.isNotEmpty)
-                      Text(s.detail,
+                    if ((widget.subtitle ?? s.detail).isNotEmpty)
+                      Text(widget.subtitle ?? s.detail,
                           style: TextStyle(fontSize: 11.5, color: tk.muted)),
                   ],
                 ),
