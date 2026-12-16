@@ -141,7 +141,12 @@ void EngineChannelHandler::HandleMethodCall(
     std::string filename = StringArg(a, "filename", "tipstopnetwork-log.txt");
     filename = std::filesystem::path(filename).filename().string();
     if (filename.empty()) filename = "tipstopnetwork-log.txt";
-    const char* profile = std::getenv("USERPROFILE");
+    char* profile_buf = nullptr;
+    size_t profile_len = 0;
+    _dupenv_s(&profile_buf, &profile_len, "USERPROFILE");
+    const std::string profile_str = profile_buf != nullptr ? profile_buf : "";
+    std::free(profile_buf);
+    const char* profile = profile_str.empty() ? nullptr : profile_str.c_str();
     std::filesystem::path dir =
         (profile != nullptr ? std::filesystem::path(profile) / "Documents"
                             : std::filesystem::temp_directory_path()) /
