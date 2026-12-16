@@ -1,36 +1,668 @@
 #include "direct_engine.h"
-#include <winsock2.h>
+
 #include <ws2tcpip.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <future>
 #include <utility>
-#include <vector>
+
 #pragma comment(lib, "ws2_32.lib")
+
 namespace tipstopnetwork {
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr const char* kHelperExe = "uac-direct.exe";
+constexpr const char* kTunHelperExe = "tipstopnetwork_tun_helper.exe";
+// Same defaults as the current Windows app (direct/store.py):
+// scan_mode "balanced", DEFAULT_H2_SNI, api_camo "auto".
+constexpr const char* kDefaultScanMode = "balanced";
+constexpr const char* kDefaultH2Sni = "chatgpt.com";
+constexpr int64_t kContractTimeoutMs = 4000;
+constexpr DWORD kStopWaitMs = 2000;
+
+void EnsureWinsock() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    WSADATA wsa{};
+    ::WSAStartup(MAKEWORD(2, 2), &wsa);  // process-lifetime; no cleanup
+  });
+}
+
+std::string WideToUtf8(const std::wstring& wide) {
+  if (wide.empty()) return "";
+  int n = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                static_cast<int>(wide.size()), nullptr, 0,
+                                nullptr, nullptr);
+  std::string out(static_cast<size_t>(n), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                        static_cast<int>(wide.size()), out.data(), n,
+                        nullptr, nullptr);
+  return out;
+}
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  int n = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                static_cast<int>(utf8.size()), nullptr, 0);
+  std::wstring out(static_cast<size_t>(n), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                        static_cast<int>(utf8.size()), out.data(), n);
+  return out;
+}
+
+// Directory of the runner executable (where helpers must live).
+std::wstring ExeDir() {
+  wchar_t buf[MAX_PATH * 4];
+  DWORD n = ::GetModuleFileNameW(nullptr, buf, ARRAYSIZE(buf));
+  std::wstring path(buf, n);
+  size_t slash = path.find_last_of(L"\\/");
+  return slash == std::wstring::npos ? L"." : path.substr(0, slash);
+}
+
+bool FileExists(const std::wstring& path) {
+  DWORD attrs = ::GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES &&
+         (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+std::string JsonEscape(const std::string& s) {
+  std::string out;
+  for (char c : s) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          char tmp[8];
+          std::snprintf(tmp, sizeof(tmp), "\\u%04x", c);
+          out += tmp;
+        } else {
+          out += c;
+        }
+    }
+  }
+  return out;
+}
+
+// Minimal JSON string-field extractor for helper event lines:
+// finds "key" : "..." and unescapes. Enough for the flat event and
+// response objects of both helper contracts; not a general parser.
+bool JsonStringField(const std::string& json, const std::string& key,
+                     std::string* out) {
+  std::string needle = "\"" + key + "\"";
+  size_t pos = json.find(needle);
+  if (pos == std::string::npos) return false;
+  pos = json.find(':', pos + needle.size());
+  if (pos == std::string::npos) return false;
+  ++pos;
+  while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+  if (pos >= json.size() || json[pos] != '"') return false;
+  ++pos;
+  std::string value;
+  while (pos < json.size()) {
+    char c = json[pos++];
+    if (c == '"') {
+      *out = value;
+      return true;
+    }
+    if (c == '\\' && pos < json.size()) {
+      char e = json[pos++];
+      switch (e) {
+        case 'n': value += '\n'; break;
+        case 'r': value += '\r'; break;
+        case 't': value += '\t'; break;
+        case 'b': value += '\b'; break;
+        case 'f': value += '\f'; break;
+        case '/': value += '/'; break;
+        case '\\': value += '\\'; break;
+        case '"': value += '"'; break;
+        case 'u': {
+          if (pos + 4 > json.size()) return false;
+          unsigned cp = 0;
+          for (int i = 0; i < 4; ++i) {
+            char h = json[pos++];
+            cp <<= 4;
+            if (h >= '0' && h <= '9') cp += static_cast<unsigned>(h - '0');
+            else if (h >= 'a' && h <= 'f') cp += static_cast<unsigned>(h - 'a' + 10);
+            else if (h >= 'A' && h <= 'F') cp += static_cast<unsigned>(h - 'A' + 10);
+            else return false;
+          }
+          // BMP -> UTF-8 (surrogate pairs collapse to the raw unit;
+          // helper log text does not depend on astral characters).
+          if (cp < 0x80) {
+            value += static_cast<char>(cp);
+          } else if (cp < 0x800) {
+            value += static_cast<char>(0xC0 | (cp >> 6));
+            value += static_cast<char>(0x80 | (cp & 0x3F));
+          } else {
+            value += static_cast<char>(0xE0 | (cp >> 12));
+            value += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            value += static_cast<char>(0x80 | (cp & 0x3F));
+          }
+          break;
+        }
+        default: value += e; break;
+      }
+    } else {
+      value += c;
+    }
+  }
+  return false;
+}
+
+std::string Trim(const std::string& s) {
+  size_t b = s.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos) return "";
+  size_t e = s.find_last_not_of(" \t\r\n");
+  return s.substr(b, e - b + 1);
+}
+
+std::wstring QuoteArg(const std::wstring& arg) {
+  return L"\"" + arg + L"\"";
+}
+
+struct SpawnedProcess {
+  HANDLE process = nullptr;
+  HANDLE stdin_write = nullptr;   // parent end; close = stop signal
+  HANDLE stdout_read = nullptr;   // parent end; stdout+stderr merged
+};
+
+// Spawn `exe` with a stdin pipe and a merged stdout/stderr pipe,
+// no console window. Throws EngineError(error_code) on failure.
+SpawnedProcess SpawnWithPipes(const std::wstring& exe,
+                              const std::wstring& command_line,
+                              const char* error_code,
+                              const std::string& what) {
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE child_stdin_read = nullptr, parent_stdin_write = nullptr;
+  HANDLE parent_stdout_read = nullptr, child_stdout_write = nullptr;
+  auto fail = [&](const std::string& detail) -> SpawnedProcess {
+    DWORD err = ::GetLastError();
+    for (HANDLE h : {child_stdin_read, parent_stdin_write,
+                     parent_stdout_read, child_stdout_write}) {
+      if (h != nullptr) ::CloseHandle(h);
+    }
+    throw EngineError{error_code,
+                      what + ": " + detail + " (Win32 error " +
+                          std::to_string(err) + ")"};
+  };
+  if (!::CreatePipe(&child_stdin_read, &parent_stdin_write, &sa, 0)) {
+    return fail("CreatePipe(stdin) failed");
+  }
+  if (!::CreatePipe(&parent_stdout_read, &child_stdout_write, &sa, 0)) {
+    return fail("CreatePipe(stdout) failed");
+  }
+  // Parent ends must not leak into the child.
+  ::SetHandleInformation(parent_stdin_write, HANDLE_FLAG_INHERIT, 0);
+  ::SetHandleInformation(parent_stdout_read, HANDLE_FLAG_INHERIT, 0);
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = child_stdin_read;
+  si.hStdOutput = child_stdout_write;
+  si.hStdError = child_stdout_write;
+  PROCESS_INFORMATION pi{};
+  std::wstring cmd = command_line;  // CreateProcessW may modify it
+  BOOL ok = ::CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr,
+                             TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                             &si, &pi);
+  ::CloseHandle(child_stdin_read);
+  ::CloseHandle(child_stdout_write);
+  if (!ok) {
+    // Handles already closed above must not be closed twice in fail().
+    child_stdin_read = nullptr;
+    child_stdout_write = nullptr;
+    return fail("CreateProcess failed for " + WideToUtf8(exe));
+  }
+  ::CloseHandle(pi.hThread);
+  return SpawnedProcess{pi.hProcess, parent_stdin_write,
+                        parent_stdout_read};
+}
+
+// Read a pipe to EOF with a deadline (contract check). Returns false
+// on timeout; the caller terminates the process.
+bool ReadPipeToEof(HANDLE pipe, HANDLE process, int64_t timeout_ms,
+                   std::string* out) {
+  auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+  char buf[4096];
+  for (;;) {
+    DWORD available = 0;
+    if (::PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) &&
+        available > 0) {
+      DWORD read = 0;
+      if (::ReadFile(pipe, buf, std::min<DWORD>(available, sizeof(buf)),
+                     &read, nullptr) &&
+          read > 0) {
+        out->append(buf, read);
+        continue;
+      }
+    }
+    if (::WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
+      // Drain whatever is left, then done.
+      for (;;) {
+        DWORD read = 0;
+        if (!::ReadFile(pipe, buf, sizeof(buf), &read, nullptr) ||
+            read == 0) {
+          break;
+        }
+        out->append(buf, read);
+      }
+      return true;
+    }
+    if (Clock::now() >= deadline) return false;
+    ::Sleep(20);
+  }
+}
+
+// `uac-direct.exe --direct-contract` must print exactly
+// "direct-config/1 <64 lower-hex>" (carrier.py check_binary).
+void VerifyDirectContract(const std::wstring& helper) {
+  SpawnedProcess child = SpawnWithPipes(
+      helper, QuoteArg(helper) + L" --direct-contract", "START_FAILED",
+      "could not launch the Direct native helper for contract check");
+  // Contract check takes no stdin input; EOF immediately.
+  ::CloseHandle(child.stdin_write);
+  std::string output;
+  bool finished = ReadPipeToEof(child.stdout_read, child.process,
+                                kContractTimeoutMs, &output);
+  DWORD exit_code = STILL_ACTIVE;
+  if (!finished) {
+    ::TerminateProcess(child.process, 1);
+  }
+  ::WaitForSingleObject(child.process, kStopWaitMs);
+  ::GetExitCodeProcess(child.process, &exit_code);
+  ::CloseHandle(child.stdout_read);
+  ::CloseHandle(child.process);
+
+  std::string contract = Trim(output);
+  const std::string prefix = "direct-config/1 ";
+  bool shape_ok = contract.size() == prefix.size() + 64 &&
+                  contract.compare(0, prefix.size(), prefix) == 0 &&
+                  std::all_of(contract.begin() + prefix.size(),
+                              contract.end(), [](char c) {
+                                return (c >= '0' && c <= '9') ||
+                                       (c >= 'a' && c <= 'f');
+                              });
+  if (!finished || exit_code != 0 || !shape_ok) {
+    throw EngineError{
+        "START_FAILED",
+        "the Direct native helper at " + WideToUtf8(helper) +
+            " has an incompatible configuration contract (expected "
+            "'direct-config/1 <sha256>', got '" +
+            contract.substr(0, 120) + "', exit " +
+            std::to_string(exit_code) + ")"};
+  }
+}
+
+// %LOCALAPPDATA%\TipsTopNetwork\direct, created if needed.
+std::wstring DirectConfigDir() {
+  wchar_t buf[MAX_PATH * 4];
+  DWORD n = ::GetEnvironmentVariableW(L"LOCALAPPDATA", buf, ARRAYSIZE(buf));
+  if (n == 0 || n >= ARRAYSIZE(buf)) {
+    throw EngineError{"START_FAILED",
+                      "LOCALAPPDATA is not set; cannot place the Direct "
+                      "helper config"};
+  }
+  std::wstring dir(buf, n);
+  dir += L"\\TipsTopNetwork";
+  ::CreateDirectoryW(dir.c_str(), nullptr);
+  dir += L"\\direct";
+  if (!::CreateDirectoryW(dir.c_str(), nullptr) &&
+      ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    throw EngineError{"START_FAILED",
+                      "could not create Direct config directory " +
+                          WideToUtf8(dir) + " (Win32 error " +
+                          std::to_string(::GetLastError()) + ")"};
+  }
+  return dir;
+}
+
+void WriteFileAtomically(const std::wstring& path,
+                         const std::string& content) {
+  std::wstring tmp = path + L".tmp";
+  HANDLE file = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    throw EngineError{"START_FAILED",
+                      "could not write Direct config " +
+                          WideToUtf8(path) + " (Win32 error " +
+                          std::to_string(::GetLastError()) + ")"};
+  }
+  DWORD written = 0;
+  BOOL ok = ::WriteFile(file, content.data(),
+                        static_cast<DWORD>(content.size()), &written,
+                        nullptr);
+  ::CloseHandle(file);
+  if (!ok || written != content.size() ||
+      !::MoveFileExW(tmp.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING)) {
+    ::DeleteFileW(tmp.c_str());
+    throw EngineError{"START_FAILED",
+                      "could not write Direct config " +
+                          WideToUtf8(path) + " (Win32 error " +
+                          std::to_string(::GetLastError()) + ")"};
+  }
+}
+
+int FreeLoopbackPort() {
+  EnsureWinsock();
+  SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return 0;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  int port = 0;
+  if (::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+    int len = sizeof(addr);
+    if (::getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) == 0) {
+      port = ntohs(addr.sin_port);
+    }
+  }
+  ::closesocket(s);
+  return port;
+}
+
+// Connect with a bounded wait (non-blocking + select).
+bool ConnectWithTimeout(SOCKET s, const sockaddr_in& addr,
+                        int64_t timeout_ms) {
+  u_long nonblocking = 1;
+  ::ioctlsocket(s, FIONBIO, &nonblocking);
+  int rc = ::connect(s, reinterpret_cast<const sockaddr*>(&addr),
+                     sizeof(addr));
+  bool ok = rc == 0;
+  if (!ok && ::WSAGetLastError() == WSAEWOULDBLOCK) {
+    fd_set write_set;
+    FD_ZERO(&write_set);
+    FD_SET(s, &write_set);
+    timeval tv{};
+    tv.tv_sec = static_cast<long>(timeout_ms / 1000);
+    tv.tv_usec = static_cast<long>((timeout_ms % 1000) * 1000);
+    if (::select(0, nullptr, &write_set, nullptr, &tv) > 0) {
+      int err = 0;
+      int len = sizeof(err);
+      ok = ::getsockopt(s, SOL_SOCKET, SO_ERROR,
+                        reinterpret_cast<char*>(&err), &len) == 0 &&
+           err == 0;
+    }
+  }
+  u_long blocking = 0;
+  ::ioctlsocket(s, FIONBIO, &blocking);
+  return ok;
+}
+
+sockaddr_in LoopbackAddr(int port) {
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(static_cast<u_short>(port));
+  return addr;
+}
+
+// SOCKS5 no-auth greeting must answer 05 00 (carrier.py _socks_ready;
+// the listener-PID check there has no cheap equivalent here — the
+// port is freshly allocated by us and handed only to this helper).
+bool SocksGreetingOk(int port) {
+  EnsureWinsock();
+  SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return false;
+  bool ok = false;
+  if (ConnectWithTimeout(s, LoopbackAddr(port), 250)) {
+    DWORD timeout = 250;
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    const char greeting[3] = {0x05, 0x01, 0x00};
+    if (::send(s, greeting, sizeof(greeting), 0) == sizeof(greeting)) {
+      char reply[2] = {0, 0};
+      int got = 0;
+      while (got < 2) {
+        int n = ::recv(s, reply + got, 2 - got, 0);
+        if (n <= 0) break;
+        got += n;
+      }
+      ok = got == 2 && reply[0] == 0x05 && reply[1] == 0x00;
+    }
+  }
+  ::closesocket(s);
+  return ok;
+}
+
 std::pair<std::string, int64_t> ProbePeer(const std::string& ip) {
-  auto t0 = std::chrono::steady_clock::now();
+  auto t0 = Clock::now();
   SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return {ip, -1};
-  DWORD timeout = 2500;
-  ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(443);
   ::inet_pton(AF_INET, ip.c_str(), &addr.sin_addr);
-  int rc = ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+  bool ok = ConnectWithTimeout(s, addr, 2500);
   ::closesocket(s);
-  if (rc != 0) return {ip, -1};
+  if (!ok) return {ip, -1};
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - t0).count();
+                Clock::now() - t0)
+                .count();
   return {ip, static_cast<int64_t>(ms)};
 }
+
+struct TraceResult {
+  int64_t ping_ms = 0;
+  std::string ip;
+  std::string country;  // loc= value; may be "T1" or empty
+};
+
+// Real HTTP through THIS engine's SOCKS to 1.1.1.1:80/cdn-cgi/trace,
+// manual SOCKS5 CONNECT on Winsock. `fail_code` is TRAFFIC_FAILED for
+// probeTraffic and EXIT_UNVERIFIABLE for proveExit; timeout/cancel
+// keep their own codes. Ping is measured connect->full response.
+TraceResult FetchTraceViaSocks(int socks_port, int64_t timeout_ms,
+                               const std::atomic<bool>& cancelled,
+                               const char* fail_code) {
+  EnsureWinsock();
+  auto deadline = Clock::now() + std::chrono::milliseconds(
+                                     timeout_ms > 0 ? timeout_ms : 15000);
+  auto remaining_ms = [&]() -> int64_t {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               deadline - Clock::now())
+        .count();
+  };
+  auto check_alive = [&]() {
+    if (cancelled.load()) {
+      throw EngineError{"CANCELLED", "direct trace request cancelled"};
+    }
+    if (remaining_ms() <= 0) {
+      throw EngineError{"TIMEOUT",
+                        "direct trace request through its own SOCKS "
+                        "timed out"};
+    }
+  };
+
+  auto t0 = Clock::now();
+  SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) {
+    throw EngineError{fail_code, "could not create socket for direct "
+                                 "trace request"};
+  }
+  struct SocketGuard {
+    SOCKET s;
+    ~SocketGuard() { ::closesocket(s); }
+  } guard{s};
+
+  check_alive();
+  if (!ConnectWithTimeout(s, LoopbackAddr(socks_port),
+                          std::min<int64_t>(remaining_ms(), 5000))) {
+    throw EngineError{fail_code,
+                      "Direct SOCKS 127.0.0.1:" +
+                          std::to_string(socks_port) +
+                          " did not accept a connection"};
+  }
+  auto arm_timeouts = [&]() {
+    DWORD timeout =
+        static_cast<DWORD>(std::max<int64_t>(remaining_ms(), 1));
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+  };
+  auto send_all = [&](const char* data, size_t len,
+                      const char* what) {
+    size_t sent = 0;
+    while (sent < len) {
+      check_alive();
+      arm_timeouts();
+      int n = ::send(s, data + sent, static_cast<int>(len - sent), 0);
+      if (n <= 0) {
+        throw EngineError{fail_code, std::string("direct SOCKS ") + what +
+                                         " send failed (WSA error " +
+                                         std::to_string(::WSAGetLastError()) +
+                                         ")"};
+      }
+      sent += static_cast<size_t>(n);
+    }
+  };
+  auto recv_exact = [&](char* data, size_t len, const char* what) {
+    size_t got = 0;
+    while (got < len) {
+      check_alive();
+      arm_timeouts();
+      int n = ::recv(s, data + got, static_cast<int>(len - got), 0);
+      if (n <= 0) {
+        throw EngineError{fail_code, std::string("direct SOCKS ") + what +
+                                         " receive failed (WSA error " +
+                                         std::to_string(::WSAGetLastError()) +
+                                         ")"};
+      }
+      got += static_cast<size_t>(n);
+    }
+  };
+
+  // SOCKS5 greeting: VER=5, one method, no-auth.
+  const char greeting[3] = {0x05, 0x01, 0x00};
+  send_all(greeting, sizeof(greeting), "greeting");
+  char greeting_reply[2];
+  recv_exact(greeting_reply, sizeof(greeting_reply), "greeting");
+  if (greeting_reply[0] != 0x05 || greeting_reply[1] != 0x00) {
+    throw EngineError{fail_code, "Direct SOCKS rejected no-auth greeting"};
+  }
+
+  // CONNECT 1.1.1.1:80 (IPv4 literal; no DNS involved).
+  const unsigned char connect_req[10] = {0x05, 0x01, 0x00, 0x01,
+                                         1,    1,    1,    1,
+                                         0x00, 0x50};
+  send_all(reinterpret_cast<const char*>(connect_req),
+           sizeof(connect_req), "CONNECT");
+  unsigned char reply_head[4];
+  recv_exact(reinterpret_cast<char*>(reply_head), sizeof(reply_head),
+             "CONNECT reply");
+  if (reply_head[0] != 0x05 || reply_head[1] != 0x00) {
+    throw EngineError{fail_code,
+                      "Direct SOCKS CONNECT to 1.1.1.1:80 failed with "
+                      "reply code " +
+                          std::to_string(reply_head[1])};
+  }
+  // Bound address: atyp-dependent, then 2-byte port.
+  size_t bound_len = 0;
+  if (reply_head[3] == 0x01) {
+    bound_len = 4;
+  } else if (reply_head[3] == 0x04) {
+    bound_len = 16;
+  } else if (reply_head[3] == 0x03) {
+    unsigned char len_byte = 0;
+    recv_exact(reinterpret_cast<char*>(&len_byte), 1, "CONNECT reply");
+    bound_len = len_byte;
+  } else {
+    throw EngineError{fail_code, "Direct SOCKS CONNECT reply has unknown "
+                                 "address type " +
+                                     std::to_string(reply_head[3])};
+  }
+  std::vector<char> bound(bound_len + 2);
+  recv_exact(bound.data(), bound.size(), "CONNECT reply");
+
+  const char* request =
+      "GET /cdn-cgi/trace HTTP/1.1\r\n"
+      "Host: 1.1.1.1\r\n"
+      "User-Agent: TipsTopNetwork\r\n"
+      "Connection: close\r\n\r\n";
+  send_all(request, std::strlen(request), "HTTP request");
+
+  std::string response;
+  char buf[4096];
+  for (;;) {
+    check_alive();
+    arm_timeouts();
+    int n = ::recv(s, buf, sizeof(buf), 0);
+    if (n == 0) break;  // Connection: close -> EOF ends the body.
+    if (n < 0) {
+      if (response.find("\r\n\r\n") != std::string::npos &&
+          response.find("ip=") != std::string::npos) {
+        break;  // Full trace already in hand; reset after body is fine.
+      }
+      throw EngineError{fail_code,
+                        "direct trace response receive failed (WSA "
+                        "error " +
+                            std::to_string(::WSAGetLastError()) + ")"};
+    }
+    response.append(buf, static_cast<size_t>(n));
+    if (response.size() > 65536) {
+      throw EngineError{fail_code, "direct trace response too large"};
+    }
+  }
+  auto ping_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     Clock::now() - t0)
+                     .count();
+
+  if (response.rfind("HTTP/", 0) != 0 ||
+      response.find(" 200") > response.find("\r\n")) {
+    throw EngineError{fail_code,
+                      "direct trace HTTP status is not 200: " +
+                          Trim(response.substr(0, response.find("\r\n")))};
+  }
+  TraceResult result;
+  result.ping_ms = static_cast<int64_t>(ping_ms);
+  size_t pos = 0;
+  while (pos < response.size()) {
+    size_t eol = response.find('\n', pos);
+    std::string line = Trim(response.substr(
+        pos, eol == std::string::npos ? std::string::npos : eol - pos));
+    if (line.rfind("ip=", 0) == 0) result.ip = Trim(line.substr(3));
+    if (line.rfind("loc=", 0) == 0) result.country = Trim(line.substr(4));
+    if (eol == std::string::npos) break;
+    pos = eol + 1;
+  }
+  if (result.ip.empty()) {
+    throw EngineError{fail_code,
+                      "direct trace response carried no ip= line; exit "
+                      "is not proven"};
+  }
+  return result;
+}
+
 }  // namespace
-flutter::EncodableMap DirectEngine::Scan(const std::string*, int64_t,
-                                         const std::atomic<bool>& cancelled) {
-  WSADATA wsa{};
-  ::WSAStartup(MAKEWORD(2, 2), &wsa);
+
+DirectEngine::~DirectEngine() { StopInternal(); }
+
+// ------------------------------------------------------------------ scan
+
+flutter::EncodableMap DirectEngine::Scan(
+    const std::string*, int64_t timeout_ms,
+    const std::atomic<bool>& cancelled) {
+  EnsureWinsock();
+  auto deadline = Clock::now() + std::chrono::milliseconds(
+                                     timeout_ms > 0 ? timeout_ms : 45000);
   std::vector<std::future<std::pair<std::string, int64_t>>> futures;
   for (int i = 0; i < 48; ++i) {
     std::string ip = "162.159.198." + std::to_string(2 + i * 5);
@@ -39,45 +671,496 @@ flutter::EncodableMap DirectEngine::Scan(const std::string*, int64_t,
   std::vector<std::pair<std::string, int64_t>> accepted;
   int checked = 0;
   for (auto& f : futures) {
-    if (cancelled.load()) throw EngineError{"CANCELLED", "direct scan cancelled"};
+    if (cancelled.load()) {
+      throw EngineError{"CANCELLED", "direct scan cancelled"};
+    }
+    if (Clock::now() >= deadline) {
+      throw EngineError{"TIMEOUT", "direct scan timed out"};
+    }
     auto r = f.get();
     ++checked;
     if (r.second >= 0) accepted.push_back(r);
   }
-  ::WSACleanup();
   std::sort(accepted.begin(), accepted.end(),
             [](const auto& a, const auto& b) { return a.second < b.second; });
-  selected_peer_ = accepted.empty() ? "" : accepted.front().first + ":443";
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    selected_peer_ =
+        accepted.empty() ? "" : accepted.front().first + ":443";
+  }
   flutter::EncodableMap out;
   out[flutter::EncodableValue("checked")] = flutter::EncodableValue(checked);
   out[flutter::EncodableValue("total")] = flutter::EncodableValue(48);
   out[flutter::EncodableValue("accepted")] =
       flutter::EncodableValue(static_cast<int64_t>(accepted.size()));
+  std::string selected;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    selected = selected_peer_;
+  }
   out[flutter::EncodableValue("selected")] =
-      selected_peer_.empty() ? flutter::EncodableValue()
-                            : flutter::EncodableValue(selected_peer_);
+      selected.empty() ? flutter::EncodableValue()
+                       : flutter::EncodableValue(selected);
   return out;
 }
-[[noreturn]] void DirectEngine::CoreNotLinked(const char* phase) const {
-  throw EngineError{"NOT_IMPLEMENTED",
-      std::string("TIP Direct MASQUE/WARP core is not linked into the "
-                  "redesign yet (phase=") + phase + "); scan is real, tunnel is not faked"};
+
+// ----------------------------------------------------------------- start
+
+bool DirectEngine::HelperRunning() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return process_ != nullptr &&
+         ::WaitForSingleObject(process_, 0) != WAIT_OBJECT_0;
 }
-void DirectEngine::Start(const std::string* selected, int64_t,
-                         const std::atomic<bool>&) {
-  if (selected) selected_peer_ = *selected;
-  CoreNotLinked("start");
+
+void DirectEngine::HandleEventLine(const std::string& raw_line) {
+  std::string line = Trim(raw_line);
+  if (line.empty()) return;
+  std::string type;
+  if (!JsonStringField(line, "type", &type)) {
+    // Non-JSON output is the helper's plain-text failure detail
+    // (same rule as carrier.py).
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    last_failure_ = line;
+    return;
+  }
+  if (type == "status") {
+    std::string status;
+    if (JsonStringField(line, "status", &status) &&
+        status == "connected") {
+      connected_.store(true);
+    }
+  } else if (type == "log") {
+    std::string message;
+    if (JsonStringField(line, "message", &message)) {
+      // "Direct IP <peer> known|range selected [n]" — remember the
+      // peer the core actually picked as the preferred peer.
+      const std::string prefix = "Direct IP ";
+      if (message.rfind(prefix, 0) == 0) {
+        size_t end = message.find(' ', prefix.size());
+        if (end != std::string::npos &&
+            message.find(" selected", end) != std::string::npos) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          selected_peer_ = message.substr(prefix.size(), end - prefix.size());
+        }
+      }
+    }
+  }
 }
-int64_t DirectEngine::ProbeTraffic(int64_t, const std::atomic<bool>&) {
-  CoreNotLinked("probeTraffic");
+
+void DirectEngine::ReaderLoop(HANDLE stdout_read) {
+  std::string pending;
+  char buf[4096];
+  for (;;) {
+    DWORD read = 0;
+    if (!::ReadFile(stdout_read, buf, sizeof(buf), &read, nullptr) ||
+        read == 0) {
+      break;
+    }
+    pending.append(buf, read);
+    size_t eol;
+    while ((eol = pending.find('\n')) != std::string::npos) {
+      HandleEventLine(pending.substr(0, eol));
+      pending.erase(0, eol + 1);
+    }
+  }
+  if (!Trim(pending).empty()) HandleEventLine(pending);
+  helper_exited_.store(true);
 }
-flutter::EncodableMap DirectEngine::ProveExit(int64_t,
-                                              const std::atomic<bool>&) {
-  CoreNotLinked("proveExit");
+
+void DirectEngine::Start(const std::string* selected, int64_t timeout_ms,
+                         const std::atomic<bool>& cancelled) {
+  if (cancelled.load()) {
+    throw EngineError{"CANCELLED", "direct start cancelled"};
+  }
+  if (HelperRunning() && connected_.load()) {
+    return;  // Already up; start is a truthful no-op.
+  }
+  StopInternal();  // Clear any half-dead previous attempt first.
+
+  std::wstring helper = ExeDir() + L"\\" + Utf8ToWide(kHelperExe);
+  if (!FileExists(helper)) {
+    throw EngineError{
+        "START_FAILED",
+        std::string("TIP Direct helper ") + kHelperExe +
+            " not found; expected next to the runner at " +
+            WideToUtf8(helper) +
+            " (the MASQUE/WARP core binary is not vendored in this "
+            "repo; packaging must place it there)"};
+  }
+  VerifyDirectContract(helper);
+
+  std::string preferred;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (selected != nullptr && !selected->empty()) {
+      selected_peer_ = *selected;
+    }
+    preferred = selected_peer_;
+  }
+  int port = FreeLoopbackPort();
+  if (port == 0) {
+    throw EngineError{"START_FAILED",
+                      "could not allocate a loopback port for the "
+                      "Direct SOCKS listener"};
+  }
+  std::wstring dir = DirectConfigDir();
+  std::wstring config_path = dir + L"\\config.json";
+
+  // Same config shape as Android / carrier.py. direct_preferred_peer
+  // is a preference from the visible scan; forced_peer never returns.
+  std::string config = "{\n";
+  config += "  \"config_path\": \"" +
+            JsonEscape(WideToUtf8(dir + L"\\carrier.toml")) + "\",\n";
+  config += "  \"wireguard_config_path\": \"" +
+            JsonEscape(WideToUtf8(dir + L"\\wireguard.toml")) + "\",\n";
+  config += "  \"protocol\": \"masque\",\n";
+  config += "  \"masque_transport\": \"h2\",\n";
+  config += "  \"direct_h2_sni\": \"" + std::string(kDefaultH2Sni) + "\",\n";
+  config += "  \"scan_mode\": \"" + std::string(kDefaultScanMode) + "\",\n";
+  if (!preferred.empty()) {
+    config += "  \"direct_preferred_peer\": \"" + JsonEscape(preferred) +
+              "\",\n";
+  }
+  config += "  \"listen\": \"127.0.0.1:" + std::to_string(port) + "\",\n";
+  config += "  \"h2_fragmentation\": false,\n";
+  config += "  \"api_camo\": \"auto\",\n";
+  config += "  \"log_level\": \"info\"\n";
+  config += "}\n";
+  WriteFileAtomically(config_path, config);
+
+  SpawnedProcess child = SpawnWithPipes(
+      helper,
+      QuoteArg(helper) + L" --config " + QuoteArg(config_path) +
+          L" --control-stdin",
+      "START_FAILED", "could not start Direct native helper");
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    process_ = child.process;
+    stdin_write_ = child.stdin_write;
+    stdout_read_ = child.stdout_read;
+    socks_port_ = port;
+  }
+  connected_.store(false);
+  helper_exited_.store(false);
+  {
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    last_failure_.clear();
+  }
+  reader_ = std::thread(&DirectEngine::ReaderLoop, this,
+                        child.stdout_read);
+
+  auto deadline = Clock::now() + std::chrono::milliseconds(
+                                     timeout_ms > 0 ? timeout_ms : 90000);
+  for (;;) {
+    if (cancelled.load()) {
+      StopInternal();
+      throw EngineError{"CANCELLED", "direct start cancelled"};
+    }
+    if (helper_exited_.load() || !HelperRunning()) {
+      // Give the reader a moment to surface the failure line.
+      for (int i = 0; i < 10 && !helper_exited_.load(); ++i) ::Sleep(50);
+      std::string detail;
+      {
+        std::lock_guard<std::mutex> lock(log_mutex_);
+        detail = last_failure_;
+      }
+      DWORD exit_code = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (process_ != nullptr) {
+          ::GetExitCodeProcess(process_, &exit_code);
+        }
+      }
+      StopInternal();
+      throw EngineError{
+          "START_FAILED",
+          detail.empty()
+              ? "Direct native helper exited before connected (code " +
+                    std::to_string(exit_code) + ")"
+              : detail};
+    }
+    if (connected_.load() && SocksGreetingOk(port)) {
+      if (cancelled.load()) {
+        StopInternal();
+        throw EngineError{"CANCELLED", "direct start cancelled"};
+      }
+      return;  // status=connected AND SOCKS answers: ready.
+    }
+    if (Clock::now() >= deadline) {
+      StopInternal();
+      throw EngineError{"TIMEOUT",
+                        "Direct native helper did not reach "
+                        "connected+SOCKS within " +
+                            std::to_string(timeout_ms) + "ms"};
+    }
+    ::Sleep(100);
+  }
 }
-void DirectEngine::StartTun(int64_t, const std::vector<std::string>&, int64_t,
-                            const std::atomic<bool>&) {
-  CoreNotLinked("startTun");
+
+// ------------------------------------------------------- probe / prove
+
+int64_t DirectEngine::ProbeTraffic(int64_t timeout_ms,
+                                   const std::atomic<bool>& cancelled) {
+  int port = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    port = socks_port_;
+  }
+  if (port == 0 || !HelperRunning()) {
+    throw EngineError{"TRAFFIC_FAILED",
+                      "Direct helper is not running; there is no "
+                      "Direct SOCKS to probe through"};
+  }
+  return FetchTraceViaSocks(port, timeout_ms, cancelled, "TRAFFIC_FAILED")
+      .ping_ms;
 }
-void DirectEngine::Stop() { selected_peer_.clear(); }
+
+flutter::EncodableMap DirectEngine::ProveExit(
+    int64_t timeout_ms, const std::atomic<bool>& cancelled) {
+  int port = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    port = socks_port_;
+  }
+  if (port == 0 || !HelperRunning()) {
+    throw EngineError{"EXIT_UNVERIFIABLE",
+                      "Direct helper is not running; exit cannot be "
+                      "proven through its own SOCKS"};
+  }
+  TraceResult trace =
+      FetchTraceViaSocks(port, timeout_ms, cancelled, "EXIT_UNVERIFIABLE");
+  flutter::EncodableMap out;
+  out[flutter::EncodableValue("ip")] = flutter::EncodableValue(trace.ip);
+  // loc= may be "T1"/empty (unverifiable); return it truthfully, the
+  // orchestrator rejects it under a country lock.
+  out[flutter::EncodableValue("country")] =
+      trace.country.empty() ? flutter::EncodableValue()
+                            : flutter::EncodableValue(trace.country);
+  return out;
+}
+
+// ------------------------------------------------------------------- TUN
+
+void DirectEngine::HandleTunLine(const std::string& raw_line) {
+  std::string line = Trim(raw_line);
+  if (line.empty()) return;
+  if (line.find("\"id\"") != std::string::npos) {
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    tun_response_ = line;
+    tun_response_ready_.store(true);
+    return;
+  }
+  std::string event;
+  if (JsonStringField(line, "event", &event) && event == "stateChanged") {
+    std::string state;
+    if (JsonStringField(line, "state", &state) && state == "failed") {
+      tun_running_.store(false);
+    }
+  }
+}
+
+void DirectEngine::TunReaderLoop(HANDLE stdout_read) {
+  std::string pending;
+  char buf[4096];
+  for (;;) {
+    DWORD read = 0;
+    if (!::ReadFile(stdout_read, buf, sizeof(buf), &read, nullptr) ||
+        read == 0) {
+      break;
+    }
+    pending.append(buf, read);
+    size_t eol;
+    while ((eol = pending.find('\n')) != std::string::npos) {
+      HandleTunLine(pending.substr(0, eol));
+      pending.erase(0, eol + 1);
+    }
+  }
+  if (!Trim(pending).empty()) HandleTunLine(pending);
+  tun_exited_.store(true);
+  tun_running_.store(false);
+}
+
+void DirectEngine::StartTun(int64_t mtu,
+                            const std::vector<std::string>& dns,
+                            int64_t timeout_ms,
+                            const std::atomic<bool>& cancelled) {
+  if (tun_running_.load()) return;
+  int port = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    port = socks_port_;
+  }
+  if (port == 0 || !HelperRunning() || !connected_.load()) {
+    throw EngineError{"TUN_FAILED",
+                      "Direct SOCKS is not connected; refusing to "
+                      "attach TUN before scan+start+probe+prove"};
+  }
+  std::wstring helper = ExeDir() + L"\\" + Utf8ToWide(kTunHelperExe);
+  if (!FileExists(helper)) {
+    throw EngineError{
+        "NOT_IMPLEMENTED",
+        std::string("Windows TUN forwarding is not implemented: no "
+                    "Wintun adapter/forwarder is vendored or built in "
+                    "this repo and the TUN helper binary was not found "
+                    "at ") +
+            WideToUtf8(helper) +
+            ". No adapter, routes or DNS were created (no black "
+            "hole). Remaining: vendor Wintun (signed driver + "
+            "wintun.dll, with its license/NOTICE), implement "
+            "adapter/address/MTU/DNS/routes plus packet forwarding "
+            "to the Direct SOCKS in windows/tun_helper, elevation, "
+            "and cleanup restore (routes -> DNS -> adapter)."};
+  }
+
+  SpawnedProcess child = SpawnWithPipes(helper, QuoteArg(helper),
+                                        "TUN_FAILED",
+                                        "could not start TUN helper");
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tun_process_ = child.process;
+    tun_stdin_write_ = child.stdin_write;
+    tun_stdout_read_ = child.stdout_read;
+  }
+  tun_exited_.store(false);
+  tun_response_ready_.store(false);
+  {
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    tun_response_.clear();
+  }
+  tun_reader_ = std::thread(&DirectEngine::TunReaderLoop, this,
+                            child.stdout_read);
+
+  std::string dns_json;
+  for (size_t i = 0; i < dns.size(); ++i) {
+    if (i != 0) dns_json += ",";
+    dns_json += "\"" + JsonEscape(dns[i]) + "\"";
+  }
+  std::string request =
+      "{\"id\":1,\"method\":\"start\",\"params\":{\"engine\":"
+      "\"tip_direct\",\"mtu\":" +
+      std::to_string(mtu > 0 ? mtu : 1500) + ",\"dns\":[" + dns_json +
+      "],\"address\":\"10.10.10.2/32\",\"routes\":[\"0.0.0.0/0\","
+      "\"::/0\"],\"socks\":\"127.0.0.1:" +
+      std::to_string(port) + "\"}}\n";
+  DWORD written = 0;
+  if (!::WriteFile(child.stdin_write, request.data(),
+                   static_cast<DWORD>(request.size()), &written,
+                   nullptr) ||
+      written != request.size()) {
+    StopTunInternal();
+    throw EngineError{"TUN_FAILED",
+                      "could not send start request to TUN helper"};
+  }
+
+  auto deadline = Clock::now() + std::chrono::milliseconds(
+                                     timeout_ms > 0 ? timeout_ms : 15000);
+  for (;;) {
+    if (cancelled.load()) {
+      StopTunInternal();
+      throw EngineError{"CANCELLED", "direct startTun cancelled"};
+    }
+    if (tun_response_ready_.load()) {
+      std::string response;
+      {
+        std::lock_guard<std::mutex> lock(log_mutex_);
+        response = tun_response_;
+      }
+      if (response.find("\"ok\":true") != std::string::npos ||
+          response.find("\"ok\": true") != std::string::npos) {
+        tun_running_.store(true);
+        return;
+      }
+      std::string code = "TUN_FAILED";
+      std::string message = "TUN helper refused start: " + response;
+      JsonStringField(response, "code", &code);
+      JsonStringField(response, "message", &message);
+      StopTunInternal();
+      // Preserve the helper's honest code (e.g. NOT_IMPLEMENTED from
+      // the skeleton helper) instead of masking it as TUN_FAILED.
+      throw EngineError{code, message};
+    }
+    if (tun_exited_.load()) {
+      StopTunInternal();
+      throw EngineError{"TUN_FAILED",
+                        "TUN helper exited before answering start"};
+    }
+    if (Clock::now() >= deadline) {
+      StopTunInternal();
+      throw EngineError{"TIMEOUT", "TUN helper did not answer start "
+                                   "within " +
+                                       std::to_string(timeout_ms) + "ms"};
+    }
+    ::Sleep(50);
+  }
+}
+
+// ------------------------------------------------------------------ stop
+
+void DirectEngine::StopTunInternal() {
+  HANDLE process = nullptr, stdin_write = nullptr, stdout_read = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    process = tun_process_;
+    stdin_write = tun_stdin_write_;
+    stdout_read = tun_stdout_read_;
+    tun_process_ = nullptr;
+    tun_stdin_write_ = nullptr;
+    tun_stdout_read_ = nullptr;
+  }
+  tun_running_.store(false);
+  if (process == nullptr) return;
+  if (stdin_write != nullptr) {
+    const char* stop_line = "{\"id\":3,\"method\":\"stop\"}\n";
+    DWORD written = 0;
+    ::WriteFile(stdin_write, stop_line,
+                static_cast<DWORD>(std::strlen(stop_line)), &written,
+                nullptr);
+    ::CloseHandle(stdin_write);  // stdin close = cleanup + exit
+  }
+  if (::WaitForSingleObject(process, kStopWaitMs) != WAIT_OBJECT_0) {
+    ::TerminateProcess(process, 1);
+    ::WaitForSingleObject(process, kStopWaitMs);
+  }
+  if (stdout_read != nullptr) ::CloseHandle(stdout_read);
+  if (tun_reader_.joinable()) {
+    ::CancelSynchronousIo(tun_reader_.native_handle());
+    tun_reader_.join();
+  }
+  ::CloseHandle(process);
+}
+
+void DirectEngine::StopInternal() {
+  std::lock_guard<std::mutex> stop_lock(stop_mutex_);
+  StopTunInternal();
+  HANDLE process = nullptr, stdin_write = nullptr, stdout_read = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    process = process_;
+    stdin_write = stdin_write_;
+    stdout_read = stdout_read_;
+    process_ = nullptr;
+    stdin_write_ = nullptr;
+    stdout_read_ = nullptr;
+    socks_port_ = 0;
+  }
+  connected_.store(false);
+  if (process == nullptr) return;
+  if (stdin_write != nullptr) {
+    ::CloseHandle(stdin_write);  // closing stdin is the stop signal
+  }
+  if (::WaitForSingleObject(process, kStopWaitMs) != WAIT_OBJECT_0) {
+    ::TerminateProcess(process, 1);
+    ::WaitForSingleObject(process, kStopWaitMs);
+  }
+  if (stdout_read != nullptr) ::CloseHandle(stdout_read);
+  if (reader_.joinable()) {
+    ::CancelSynchronousIo(reader_.native_handle());
+    reader_.join();
+  }
+  ::CloseHandle(process);
+  helper_exited_.store(true);
+}
+
+void DirectEngine::Stop() { StopInternal(); }
+
 }  // namespace tipstopnetwork

@@ -40,7 +40,17 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
 # The TUN helper is a separate elevated process (see tun_helper/README.md
-# for its stdin/stdout JSON-lines contract). It is NOT built here yet;
-# when implemented it gets its own target, e.g.:
-#   add_executable(tipstopnetwork_tun_helper "tun_helper/main.cpp")
-# and is installed next to the runner binary.
+# for its stdin/stdout JSON-lines contract). The target below builds the
+# protocol skeleton only: start answers NOT_IMPLEMENTED (no Wintun
+# adapter/forwarder vendored yet) and creates nothing. It must be
+# installed NEXT TO the runner binary, where DirectEngine::StartTun
+# looks for tipstopnetwork_tun_helper.exe.
+add_executable(tipstopnetwork_tun_helper "tun_helper/main.cpp")
+apply_standard_settings(tipstopnetwork_tun_helper)
+add_dependencies(${BINARY_NAME} tipstopnetwork_tun_helper)
+
+# TIP Direct core helper: uac-direct.exe is an EXTERNAL binary (not
+# built or vendored here). Packaging must copy it next to the runner
+# executable together with its license/corresponding source
+# (NOTICE.md); DirectEngine::Start verifies its --direct-contract and
+# fails with START_FAILED naming the expected path when it is absent.

@@ -51,8 +51,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   window.SetQuitOnClose(true);
 
   // ---- Engine bridge registration (the point of this skeleton) ----
-  // Direct vertical slice registered: real peer scan, honest
-  // NOT_IMPLEMENTED until the MASQUE/WARP core is linked.
+  // Direct registered: real peer scan + external uac-direct.exe
+  // helper process (START_FAILED with the expected path when the
+  // binary is not packaged next to the runner).
   tipstopnetwork::EngineRegistry::Instance().Register(
       std::make_unique<tipstopnetwork::DirectEngine>());
   // The handler must outlive the window; it is destroyed after the

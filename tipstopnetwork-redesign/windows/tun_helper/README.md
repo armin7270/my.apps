@@ -1,8 +1,21 @@
 # TUN helper process — contract (Windows)
 
-Skeleton contract only. No helper binary is built, copied or executed
-here; this file defines the protocol the real helper must implement.
+Contract + protocol skeleton. `main.cpp` in this directory implements
+the JSON Lines protocol (start/status/stop, exit on stdin close) and
+the runner side (`DirectEngine::StartTun`) spawns
+`tipstopnetwork_tun_helper.exe` from next to the runner executable,
+sends `start` with the Direct SOCKS, and preserves the helper's error
+code. But Wintun adapter + packet forwarding are NOT vendored or
+implemented in this repo yet, so `start` honestly answers
+`NOT_IMPLEMENTED` and creates no adapter/routes/DNS (no black hole).
+If the helper binary is absent, the runner itself answers
+`NOT_IMPLEMENTED` naming the expected path and the same blocker.
 See `docs/NATIVE-BRIDGE.md` for the full bridge contract.
+
+Remaining to make TUN real: vendor Wintun (signed driver + wintun.dll,
+with license/NOTICE), elevation check, adapter/address/MTU/DNS/routes
+with engine-socket bypass, TUN<->SOCKS packet forwarding, and cleanup
+restore in contract order.
 
 ## Why a helper process
 

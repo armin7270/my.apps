@@ -23,11 +23,14 @@ package ir.tipstopnetwork.app
  *    2026-12-16 Xray-SOCKS exit-IP bug. Unknown/'T1' country is returned
  *    as-is; the orchestrator decides it never satisfies a country lock.
  *
- * WHERE THE CURRENT CORES PLUG IN (nothing is wired yet — by design):
+ * WHERE THE CURRENT CORES PLUG IN:
  *  - TIP Direct (MASQUE/WARP core, AGPLv3, no "Aether" name in UI):
- *    register as "tip_direct". Its exit is network-decided; scan must run
- *    visibly (incl. the 198.x pre-scan, see NATIVE-BRIDGE.md) and the
- *    old forced_peer shortcut must NOT come back.
+ *    WIRED as "tip_direct" (DirectEngine + DirectNative JNI bridge +
+ *    hev-socks5-tunnel TUN forwarding). Its exit is network-decided;
+ *    scan runs visibly (48-candidate 198.x pre-scan) and the selected
+ *    peer is direct_preferred_peer only — forced_peer must NOT come
+ *    back. The .so files are packaged by CI into jniLibs; absent, start
+ *    fails honestly with START_FAILED (see docs/NATIVE-BRIDGE.md).
  *  - Xray: register as "xray" (Panel/SSH configs also ride Xray cores
  *    but register under their own names "panel"/"ssh" so scan, exit
  *    proof and rejection reasons stay attributable per engine).
@@ -77,10 +80,9 @@ object EngineRegistry {
     private val engines = mutableMapOf<String, NativeEngine>()
 
     /**
-     * Registration point for real cores. Deliberately empty in the
-     * skeleton: no core is copied or faked here. When a core is wired,
-     * register it in MainActivity/Application init, e.g.
-     *   EngineRegistry.register(DirectEngine(context))   // MASQUE/WARP
+     * Registration point for real cores, called from MainActivity init.
+     * Direct is registered there today; the rest join as they are wired:
+     *   EngineRegistry.register(DirectEngine(context))   // MASQUE/WARP (done)
      *   EngineRegistry.register(XrayEngine(context))
      *   EngineRegistry.register(PowEngine(context))      // Psiphon
      *   EngineRegistry.register(TorEngine(context))      // Tor+WebTunnel

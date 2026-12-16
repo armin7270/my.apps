@@ -34,6 +34,33 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // ABIs the native cores are packaged for (same set as the
+        // current app). CI must provide every library below for each.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    // Native cores live in src/main/jniLibs/<abi>/ and are packaged by
+    // CI — never vendored by hand, never copied from an old APK:
+    //   libDirect.so            core/direct Rust cdylib (AGPL-3.0-only)
+    //   libdirect_jni.so        core/direct/android/jni.cpp, links Direct
+    //   libhev-socks5-tunnel.so hev-socks5-tunnel (MIT, heiher)
+    // Full CI steps: src/main/jniLibs/README.md. The directory is empty
+    // in source control; without the .so files Direct start fails
+    // honestly with START_FAILED and TUN with TUN_FAILED at runtime.
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Same as the current app: the prebuilt cores expect legacy
+            // extraction to the native library directory.
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {
@@ -50,9 +77,10 @@ flutter {
     source = "../.."
 }
 
-// No engine-core dependencies yet. When cores are wired, add them here
-// (Xray/Geph/Tor/Psiphon/Direct-MASQUE artifacts) together with their
-// NOTICE entries — see NOTICE.md. Never vendor a binary without its
-// licence text.
+// Direct is wired in code (DirectNative + HevSocks5Tunnel bridges);
+// its .so files arrive via jniLibs in CI (above), not as Gradle
+// dependencies. Other cores (Xray/Geph/Tor/Psiphon) are not wired yet;
+// when they are, add them here together with their NOTICE entries —
+// see NOTICE.md. Never vendor a binary without its licence text.
 dependencies {
 }

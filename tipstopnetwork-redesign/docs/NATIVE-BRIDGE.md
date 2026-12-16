@@ -1,9 +1,13 @@
 # قرارداد پل بومی TipsTopNetwork — NATIVE-BRIDGE
 
-وضعیت: اسکلت قرارداد، ۱۶ دسامبر ۲۰۲۶. هیچ هسته‌ای هنوز وصل نشده و هیچ
-بیلدی در این محیط گرفته نشده (Java/Flutter SDK نیست). هر فراخوانی فاز
-برای موتور وصل‌نشده خطای صادقانه `NOT_IMPLEMENTED` با دلیل واقعی
-برمی‌گرداند؛ موفقیت ساختگی وجود ندارد.
+وضعیت: ۱۶ دسامبر ۲۰۲۶. در Android موتور TIP Direct در کد کامل وصل
+شده است (اسکن، start واقعی هسته، probe/prove از SOCKS خودش و
+forwarding مربوط به TUN با hev-socks5-tunnel)؛ بقیه موتورها هنوز وصل
+نیستند و فازشان خطای صادقانه `NOT_IMPLEMENTED` با دلیل واقعی
+برمی‌گرداند. هیچ بیلدی در این محیط گرفته نشده (Java/Flutter SDK
+نیست) و فایل‌های ‎.so‎ هنوز بسته‌بندی نشده‌اند، پس روی دستگاه فعلاً
+start با `START_FAILED` و TUN با `TUN_FAILED` و دلیل واقعی نبود
+کتابخانه بومی رد می‌شود؛ موفقیت ساختگی وجود ندارد.
 
 منبع قرارداد سمت Dart: `lib/core/engine_contract.dart` و
 `lib/core/orchestrator.dart`. این سند قرارداد روی سیم (wire) بین Dart و
@@ -85,8 +89,11 @@ scan ← start ← probeTraffic ← proveExit ← startTun ← connected
 - پاسخ: `{tunStarted: true}`. فقط بعد از اثبات ترافیک و خروجی صدا
   زده می‌شود. Android: `TipsVpnService` با رضایت `VpnService.prepare()`؛
   بدون رضایت `PERMISSION_DENIED`. Windows: helper process (پایین).
-- تا وقتی forwarding به مسیر موتور وصل نشده، `startTun` با
-  `NOT_IMPLEMENTED` رد می‌شود و هیچ TUN سیاه‌چاله‌ای ساخته نمی‌شود.
+- برای Direct در Android forwarding وصل است (hev-socks5-tunnel به
+  SOCKS خود Direct؛ جزئیات پایین). برای موتور وصل‌نشده `startTun` با
+  `NOT_IMPLEMENTED` رد می‌شود و هیچ TUN سیاه‌چاله‌ای ساخته نمی‌شود؛
+  اگر ‎libhev-socks5-tunnel.so‎ بسته‌بندی نشده باشد، پیش از establish
+  با `TUN_FAILED` و خطای واقعی load رد می‌شود.
 
 ### `stop`
 - لغو + تمیزکاری ایدمپوتنت. پاسخ: `{stopped: true, wasRunning: bool}`.
@@ -156,18 +163,70 @@ placeholder هرگز برگردانده نمی‌شود.
    خروجی ناسازگار با قفل کشور؛ نسخه ویندوز دقیقاً هم‌قدم اندروید
    نسخه می‌خورد.
 
+## پیاده‌سازی Android مربوط به TIP Direct (وصل‌شده در کد)
+
+- **پل JNI**: کلاس
+  `com.tipstopnetwork.app.engine.direct.DirectNative`
+  ‏(`android/app/src/main/kotlin/com/tipstopnetwork/app/engine/direct/`)
+  با همان FQCN و سطح JNI فعلی؛ `loadLibrary("Direct")` بعد
+  `loadLibrary("direct_jni")` و متدهای
+  attach/startProxy(configJson)/stop/isReady/lastError. نبود ‎.so‎ در
+  `loadError` نگه داشته می‌شود و start با `START_FAILED` و همان خطای
+  واقعی رد می‌شود (نه `NOT_IMPLEMENTED` جعلی).
+- **attach به سرویس**: `TipsVpnService.instance` رجیستری singleton
+  سرویسِ ساخته‌شده توسط سیستم است (ثبت در onCreate، پاک در
+  onDestroy). `DirectEngine.start` اگر سرویس بالا نیست آن را با
+  startService بالا می‌آورد و تا ثبت‌شدن صبر می‌کند، بعد attach
+  می‌کند تا سوکت‌های هسته `protect()` شوند. متد دقیق
+  `protectSocket(I)Z` روی سرویس الزام `jni.cpp` است و نباید تغییر نام
+  دهد.
+- **کانفیگ start** (همان شکل DirectWireGuard فعلی): `config_path` و
+  `wireguard_config_path` در `filesDir/direct-wireguard`،
+  `protocol=masque`، `masque_transport=h2`،
+  `direct_h2_sni=chatgpt.com`، `scan_mode=balanced`،
+  `direct_preferred_peer` برابر peer انتخابی اسکن (هرگز
+  `forced_peer`)، `listen=127.0.0.1:<پورت آزاد>`،
+  `h2_fragmentation=true`، `api_camo=auto`، `log_level=info`. هسته روی
+  نخ worker ‏(`direct-wireguard`) اجرا می‌شود و start تا
+  `isReady()` و گوش‌دادن واقعی SOCKS با timeout/cancel صبر می‌کند؛
+  مرگ worker یا خطای هسته با `lastError` واقعی `START_FAILED` است.
+- **probeTraffic / proveExit**: درخواست واقعی HTTP به
+  `http://1.1.1.1/cdn-cgi/trace` از SOCKS خود Direct (سوکت خام
+  SOCKS5، بدون DNS و بدون پروکسی موتور دیگر). probe پینگ
+  اندازه‌گیری‌شده برمی‌گرداند؛ proveExit فیلدهای `ip=` و `loc=` را
+  parse می‌کند و کشور نامشخص/`T1` همان‌طور برمی‌گردد.
+- **startTun**: `TipsVpnService.startTun(mtu, dns, socksPort)` TUN را
+  establish می‌کند (آدرس 198.18.0.1/32، روت 0.0.0.0/0، فقط IPv4،
+  MTU رله بین 1280 تا 1500) و fd را به
+  `com.uacspoofer.mobile.engine.tor.HevSocks5Tunnel.TProxyStartService`
+  با yaml هم‌شکل TorTunRelayConfig فعلی می‌دهد: socks5 روی
+  127.0.0.1 و پورت Direct، mapdns ‏198.18.0.2 (DNS اعلامی builder
+  همین است و آرگومان dns قرارداد را supersede می‌کند)، UDP زنده با
+  timeout ‏۱۵ ثانیه. شکست hev یعنی بستن fd و `TUN_FAILED`؛ stop
+  ایدمپوتنت است (TProxyStopService + بستن fd + stopSelf).
+- **بسته‌بندی ‎.so‎ در CI**: محل
+  `android/app/src/main/jniLibs/<abi>/` است (در gradle پیکربندی شده:
+  abiFilters ‏arm64-v8a/armeabi-v7a/x86_64 و legacy packaging). قدم‌ها
+  در `android/app/src/main/jniLibs/README.md`: بیلد `libDirect.so` از
+  `core/direct`، بیلد `libdirect_jni.so` از
+  `core/direct/android/jni.cpp` با لینک به Direct، آوردن
+  `libhev-socks5-tunnel.so` از heiher، و همراه‌کردن متن AGPL-3.0 +
+  NOTICE هسته و متن MIT مربوط به hev در APK. هیچ باینری در سورس
+  بازطراحی کپی نشده است.
+
 ## محل دقیق اتصال هر هسته فعلی
 
-هیچ‌کدام هنوز وصل نیستند؛ ثبت هر هسته فقط در این نقاط انجام می‌شود:
+Direct در Android وصل است (بالا)؛ بقیه هنوز وصل نیستند و ثبت هر هسته
+فقط در این نقاط انجام می‌شود:
 
 | هسته | Android | Windows |
 |---|---|---|
-| TIP Direct (MASQUE/WARP) | `EngineRegistry.register(DirectEngine) // tip_direct` با نام `direct`؛ سوکت‌های هسته `protect()` می‌شوند | ثبت `direct` در `EngineRegistry` رنر + پروسه helper؛ سوکت‌ها از TUN دور زده می‌شوند |
+| TIP Direct (MASQUE/WARP) | `EngineRegistry.register(DirectEngine) // tip_direct` با نام `direct`؛ سوکت‌های هسته `protect()` می‌شوند | `tip_direct` در رنر ثبت است؛ `DirectEngine` هلپر خارجی `uac-direct.exe` را از کنار exe پیدا می‌کند، قرارداد `direct-config/1` را چک می‌کند، کانفیگ را در `%LOCALAPPDATA%\TipsTopNetwork\direct` می‌نویسد (با `direct_preferred_peer`، هرگز `forced_peer`) و فقط با `status=connected` + پاسخ SOCKS آماده می‌شود؛ probe/prove درخواست واقعی HTTP به `1.1.1.1:80/cdn-cgi/trace` از SOCKS خود Direct است. نبود هلپر = `START_FAILED` با مسیر مورد انتظار |
 | Xray | ثبت `xray`؛ Panel/SSH با نام‌های `panel`/`ssh` روی هسته Xray ولی اسکن/اثبات/دلیل رد جدا | همان، در helper |
 | TIP PoW (Psiphon) | ثبت `pow` | ثبت `pow` در helper |
 | Tor+WebTunnel | ثبت `tor`؛ dedup bridge و مدار جدید بین تلاش‌های اثبات | ثبت `tor` در helper؛ همان dedup |
 | Geph | ثبت `geph`؛ اسکن موازی واقعی | ثبت `geph` در helper |
-| TUN | `TipsVpnService.startTun(mtu, dns)`؛ forwarding به SOCKS/مسیر موتور برنده | `windows/tun_helper/` با قرارداد JSON Lines |
+| TUN | `TipsVpnService.startTun(mtu, dns)`؛ forwarding به SOCKS/مسیر موتور برنده | کلاینت پروسه helper در `DirectEngine::StartTun` + اسکلت پروتکل `windows/tun_helper/main.cpp` با قرارداد JSON Lines؛ Wintun/forwarding وندور نشده و `startTun` صادقانه `NOT_IMPLEMENTED` با مانع دقیق می‌دهد، بدون آداپتور/روت سیاه‌چاله |
 
 قرارداد helper ویندوز: stdin/stdout، هر خط یک JSON، متدهای
 `start`/`status`/`stop`، پاسخ `{id, ok, result|error}` و رویدادهای
@@ -177,9 +236,11 @@ stdin خودش cleanup و خروج می‌کند؛ ترتیب تمیزکاری: 
 
 ## موانع و ناتمام‌ها
 
-- در این محیط Java/Flutter/Windows SDK نیست؛ اسکلت‌ها بیلد/تست نشده‌اند
-  و ادعای بیلد وجود ندارد. فایل‌های runner ویندوز و نسخه‌های Gradle
-  placeholder اسکلتی‌اند و با `flutter create` و CI نهایی می‌شوند.
+- در این محیط Java/Flutter/Windows SDK نیست؛ کد ویندوز (Direct helper
+  client، probe/prove و اسکلت TUN) بیلد/تست دستگاه نشده و ادعای بیلد
+  وجود ندارد. فایل‌های runner ویندوز و نسخه‌های Gradle placeholder
+  اسکلتی‌اند و با `flutter create` و CI نهایی می‌شوند. باینری
+  `uac-direct.exe` هم در ریپو نیست و بسته‌بندی باید کنار رنر بگذاردش.
 - آداپتر Dart سمت `EngineAdapter` روی این کانال، رضایت VPN در UI، و
   forwarding TUN هنوز نوشته نشده‌اند.
 - سرعت/پایداری/کشور خروجی فقط با لاگ دستگاه واقعی ثابت می‌شود.

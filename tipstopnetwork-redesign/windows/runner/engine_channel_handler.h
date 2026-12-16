@@ -18,9 +18,11 @@
 //    through another engine's SOCKS (2026-12-16 Xray-SOCKS bug).
 //
 // WHERE THE CURRENT CORES PLUG IN (nothing wired yet — by design):
-//  - TIP Direct (MASQUE/WARP, AGPLv3, no "Aether" name in UI): "direct".
-//    Network-decided exit; visible scan incl. the 198.x pre-scan;
-//    forced_peer must NOT come back (Windows 2.8.5 rebuild, see docs).
+//  - TIP Direct (MASQUE/WARP, AGPLv3, no "Aether" name in UI):
+//    "tip_direct", wired via the external uac-direct.exe helper
+//    process (direct_engine.*). Network-decided exit; visible scan
+//    incl. the 198.x pre-scan; forced_peer must NOT come back
+//    (Windows 2.8.5 rebuild, see docs).
 //  - Xray: "xray"; Panel/SSH ride Xray cores as "panel"/"ssh".
 //  - TIP PoW (Psiphon): "pow".  Tor+WebTunnel: "tor" (bridges deduped
 //    by address, last fingerprint wins; new circuit between retries).

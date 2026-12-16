@@ -1,7 +1,14 @@
 package ir.tipstopnetwork.app
 
 import android.content.Context
+import android.content.Intent
+import com.tipstopnetwork.app.engine.direct.DirectNative
+import org.json.JSONObject
+import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -11,22 +18,38 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 /**
- * TIP Direct vertical slice: REAL visible peer scan, honest core gap.
+ * TIP Direct (MASQUE/WARP) engine — real core wiring.
  *
- * Scan mirrors the Windows 2.8.5 design: 48 candidates spread over
- * 162.159.198.0/24, probed in parallel with a TLS handshake using
- * SNI chatgpt.com; fastest accepted wins; no forced_peer anywhere.
- * Reachability only — the MASQUE/WARP core itself is not linked into
- * the redesign yet, so start/probe/prove/startTun fail honestly with
- * NOT_IMPLEMENTED instead of faking a tunnel. The core plugs in here
- * (AGPLv3 UAC lineage, attribution in NOTICE.md); its sockets must be
- * protect()ed by TipsVpnService so core traffic bypasses the TUN.
+ * scan: 48 candidates over 162.159.198.0/24 probed in parallel with a
+ * TLS handshake (SNI chatgpt.com); fastest accepted wins and is passed
+ * to the core as direct_preferred_peer — never forced_peer.
+ *
+ * start: attaches the native core (libDirect.so + libdirect_jni.so,
+ * AGPL-3.0-only, Floxu1 — see NOTICE.md) to TipsVpnService so core
+ * sockets are protect()ed out of the TUN, starts it on a worker thread
+ * with the same config shape as the current app's DirectWireGuard, and
+ * waits until isReady() AND its local SOCKS actually listens.
+ * If the .so files are not packaged, start fails honestly with
+ * START_FAILED and the real load error — no fake tunnel.
+ *
+ * probeTraffic / proveExit: a real HTTP request to
+ * http://1.1.1.1/cdn-cgi/trace through THIS engine's own SOCKS only.
+ * Unknown country is returned as-is; the orchestrator judges locks.
+ *
+ * startTun: TipsVpnService establishes the TUN and forwards it with
+ * hev-socks5-tunnel into this engine's SOCKS.
  */
-class DirectEngine(@Suppress("unused") private val context: Context) : NativeEngine {
+class DirectEngine(private val context: Context) : NativeEngine {
     override val name: String = "tip_direct"
 
     @Volatile private var selectedPeer: String? = null
+    @Volatile private var worker: Thread? = null
+    @Volatile private var socksPort: Int = -1
     @Volatile private var running: Boolean = false
+
+    // ------------------------------------------------------------------
+    // scan (unchanged, real)
+    // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         val candidates = (0 until 48).map { "162.159.198.${2 + it * 5}" }
@@ -73,28 +96,306 @@ class DirectEngine(@Suppress("unused") private val context: Context) : NativeEng
         }
     }
 
-    private fun coreNotLinked(phase: String): Nothing = throw EngineException(
-        "NOT_IMPLEMENTED",
-        "TIP Direct MASQUE/WARP core is not linked into the redesign yet " +
-            "(phase=$phase, selected=${selectedPeer ?: "none"}); scan is real, tunnel is not faked",
-    )
+    // ------------------------------------------------------------------
+    // start
+    // ------------------------------------------------------------------
 
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
         if (selected != null) selectedPeer = selected
-        coreNotLinked("start")
+        if (running && worker?.isAlive == true && DirectNative.isReady()) return
+
+        DirectNative.loadError?.let { error ->
+            throw EngineException(
+                "START_FAILED",
+                "TIP Direct native core is not packaged/loaded: ${error.message}; " +
+                    "CI must place libDirect.so and libdirect_jni.so in " +
+                    "android/app/src/main/jniLibs/<abi>/ (see docs/NATIVE-BRIDGE.md)",
+            )
+        }
+
+        val service = ensureVpnService(timeoutMs, cancelled)
+        try {
+            DirectNative.attach(service)
+        } catch (e: Exception) {
+            throw EngineException("START_FAILED", "DirectNative.attach failed: ${e.message}")
+        }
+
+        val directory = File(context.filesDir, "direct-wireguard")
+        if (!directory.isDirectory && !directory.mkdirs()) {
+            throw EngineException(
+                "START_FAILED",
+                "could not create Direct identity directory at ${directory.absolutePath}",
+            )
+        }
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 1, loopback).use { it.localPort }
+        // Same config shape as the current app's DirectWireGuard.
+        // direct_preferred_peer is a warm candidate only — the native
+        // scan still decides; forced_peer must never come back.
+        val config = JSONObject()
+            .put("config_path", File(directory, "carrier.toml").absolutePath)
+            .put("wireguard_config_path", File(directory, "wireguard.toml").absolutePath)
+            .put("protocol", "masque")
+            .put("masque_transport", "h2")
+            .put("direct_h2_sni", "chatgpt.com")
+            .put("scan_mode", "balanced")
+            .put("direct_preferred_peer", selectedPeer)
+            .put("listen", "127.0.0.1:$port")
+            .put("h2_fragmentation", true)
+            .put("api_camo", "auto")
+            .put("log_level", "info")
+
+        if (worker?.isAlive == true) {
+            throw EngineException("START_FAILED", "previous Direct worker is still stopping")
+        }
+        val task = Thread({ DirectNative.startProxy(config.toString()) }, "direct-wireguard")
+            .apply { isDaemon = true }
+        worker = task
+        socksPort = port
+        try {
+            task.start()
+        } catch (e: Throwable) {
+            worker = null
+            socksPort = -1
+            runCatching { DirectNative.detach() }
+            throw EngineException("START_FAILED", "Direct worker failed to start: ${e.message}")
+        }
+
+        val deadline = System.currentTimeMillis() + timeoutMs
+        try {
+            while (true) {
+                if (cancelled() || Thread.currentThread().isInterrupted) {
+                    throw EngineException("CANCELLED", "direct start cancelled")
+                }
+                if (!task.isAlive) {
+                    throw EngineException(
+                        "START_FAILED",
+                        DirectNative.lastError().ifBlank {
+                            "Direct core exited before becoming ready"
+                        },
+                    )
+                }
+                if (DirectNative.isReady() && socksListening(loopback, port)) {
+                    running = true
+                    return
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    val reason = DirectNative.lastError()
+                    throw EngineException(
+                        "TIMEOUT",
+                        "Direct core not ready within ${timeoutMs}ms" +
+                            if (reason.isBlank()) "" else ": $reason",
+                    )
+                }
+                Thread.sleep(200)
+            }
+        } catch (e: EngineException) {
+            stopCore(task)
+            throw e
+        } catch (e: InterruptedException) {
+            stopCore(task)
+            throw EngineException("CANCELLED", "direct start interrupted")
+        }
     }
 
-    override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int =
-        coreNotLinked("probeTraffic")
+    /**
+     * The core needs the live VpnService for protectSocket(). The system
+     * owns the instance, so start it and wait for registration.
+     */
+    private fun ensureVpnService(timeoutMs: Long, cancelled: () -> Boolean): TipsVpnService {
+        TipsVpnService.instance?.let { return it }
+        try {
+            context.startService(Intent(context, TipsVpnService::class.java))
+        } catch (e: Exception) {
+            throw EngineException(
+                "START_FAILED",
+                "could not start TipsVpnService for Direct attach: ${e.message}",
+            )
+        }
+        val deadline = System.currentTimeMillis() + minOf(timeoutMs, SERVICE_WAIT_MS)
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
+            TipsVpnService.instance?.let { return it }
+            Thread.sleep(50)
+        }
+        throw EngineException(
+            "START_FAILED",
+            "TipsVpnService did not come up within ${SERVICE_WAIT_MS}ms " +
+                "(foreground-service start restrictions?)",
+        )
+    }
 
-    override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> =
-        coreNotLinked("proveExit")
+    private fun socksListening(loopback: InetAddress, port: Int): Boolean =
+        runCatching {
+            Socket().use { it.connect(InetSocketAddress(loopback, port), 250) }
+        }.isSuccess
 
-    override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) =
-        coreNotLinked("startTun")
+    // ------------------------------------------------------------------
+    // probeTraffic / proveExit — real traffic through Direct's own SOCKS
+    // ------------------------------------------------------------------
 
+    override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = try {
+            fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED")
+        } catch (e: EngineException) {
+            throw e
+        } catch (e: Exception) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "real traffic through Direct SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
+            )
+        }
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "trace response through Direct SOCKS carried no ip= line",
+            )
+        }
+        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+    }
+
+    override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
+        val trace = try {
+            fetchTrace(timeoutMs, cancelled, "EXIT_UNVERIFIABLE")
+        } catch (e: EngineException) {
+            throw e
+        } catch (e: Exception) {
+            throw EngineException(
+                "EXIT_UNVERIFIABLE",
+                "exit proof through Direct SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
+            )
+        }
+        // Unknown/'T1' country is returned exactly as measured; it never
+        // satisfies a country lock (orchestrator's call, not ours).
+        return mapOf(
+            "ip" to trace["ip"]?.ifBlank { null },
+            "country" to trace["loc"]?.ifBlank { null },
+        )
+    }
+
+    /**
+     * SOCKS5 CONNECT to 1.1.1.1:80 via Direct's local SOCKS, then a plain
+     * HTTP GET /cdn-cgi/trace. Raw socket on purpose: no DNS, no other
+     * engine's proxy, no HttpURLConnection proxy quirks.
+     */
+    private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
+        val port = socksPort
+        if (!running || port <= 0) {
+            throw EngineException(notRunningCode, "Direct core is not running")
+        }
+        if (cancelled()) throw EngineException("CANCELLED", "direct probe cancelled")
+        val deadline = System.currentTimeMillis() + timeoutMs
+        fun remaining(): Int {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) throw EngineException("TIMEOUT", "direct trace exceeded ${timeoutMs}ms")
+            if (cancelled()) throw EngineException("CANCELLED", "direct probe cancelled")
+            return left.toInt()
+        }
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), remaining())
+            socket.soTimeout = remaining()
+            val out = socket.getOutputStream()
+            val input = socket.getInputStream()
+            // SOCKS5 greeting: version, 1 method, no-auth.
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greeting = readExactly(input, 2)
+            check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
+                "Direct SOCKS greeting rejected: ${greeting.joinToString()}"
+            }
+            // CONNECT 1.1.1.1:80 (IPv4).
+            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 0, 80)); out.flush()
+            val head = readExactly(input, 4)
+            check(head[0].toInt() == 5 && head[1].toInt() == 0) {
+                "Direct SOCKS CONNECT failed, reply code ${head[1].toInt()}"
+            }
+            val boundLength = when (head[3].toInt()) {
+                1 -> 4 + 2
+                3 -> readExactly(input, 1)[0].toInt() + 2
+                4 -> 16 + 2
+                else -> error("Direct SOCKS CONNECT: unknown address type ${head[3].toInt()}")
+            }
+            readExactly(input, boundLength)
+
+            out.write(
+                ("GET /cdn-cgi/trace HTTP/1.1\r\n" +
+                    "Host: 1.1.1.1\r\n" +
+                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
+            )
+            out.flush()
+            socket.soTimeout = remaining()
+            val response = input.readBytes().toString(Charsets.UTF_8)
+            val statusLine = response.lineSequence().firstOrNull().orEmpty()
+            check(statusLine.contains(" 200")) { "trace HTTP status: $statusLine" }
+            val body = response.substringAfter("\r\n\r\n", "")
+            return body.lineSequence()
+                .mapNotNull { line ->
+                    val eq = line.indexOf('=')
+                    if (eq <= 0) null else line.substring(0, eq).trim() to line.substring(eq + 1).trim()
+                }
+                .toMap()
+        }
+    }
+
+    private fun readExactly(input: java.io.InputStream, count: Int): ByteArray {
+        val buffer = ByteArray(count)
+        var offset = 0
+        while (offset < count) {
+            val read = input.read(buffer, offset, count - offset)
+            check(read > 0) { "Direct SOCKS closed the connection early" }
+            offset += read
+        }
+        return buffer
+    }
+
+    // ------------------------------------------------------------------
+    // startTun / stop
+    // ------------------------------------------------------------------
+
+    override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
+        if (!running || socksPort <= 0) {
+            throw EngineException("TUN_FAILED", "Direct core is not running; TUN has nowhere to forward")
+        }
+        if (cancelled()) throw EngineException("CANCELLED", "direct startTun cancelled")
+        val service = TipsVpnService.instance
+            ?: throw EngineException(
+                "TUN_FAILED",
+                "TipsVpnService is not running; cannot establish TUN",
+            )
+        // Establishes the TUN and forwards it via hev-socks5-tunnel into
+        // Direct's SOCKS; honest TUN_FAILED/PERMISSION_DENIED inside.
+        service.startTun(mtu, dns, socksPort)
+    }
+
+    /** Idempotent cleanup; safe after any failure, safe twice. */
     override fun stop() {
         running = false
+        TipsVpnService.instance?.let { runCatching { it.stopTun() } }
+        worker?.let { stopCore(it) }
+        worker = null
+        socksPort = -1
         selectedPeer = null
+    }
+
+    private fun stopCore(task: Thread) {
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (task.isAlive) {
+            runCatching { DirectNative.stop() }
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) break
+            runCatching { task.join(minOf(remaining, 100L)) }
+        }
+        if (!task.isAlive) {
+            runCatching { DirectNative.detach() }
+            if (worker === task) worker = null
+            running = false
+            socksPort = -1
+        }
+        // If the worker is still stopping, keep the reference: a later
+        // start() refuses honestly instead of double-starting the core.
+    }
+
+    private companion object {
+        const val SERVICE_WAIT_MS = 5_000L
     }
 }
