@@ -1,6 +1,10 @@
 #include "direct_engine.h"
 
 #include <ws2tcpip.h>
+#include <wincrypt.h>
+#define SECURITY_WIN32
+#include <security.h>
+#include <schannel.h>
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +15,8 @@
 #include <utility>
 
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "secur32.lib")
+#pragma comment(lib, "crypt32.lib")
 
 namespace tipstopnetwork {
 namespace {
@@ -465,7 +471,11 @@ struct TraceResult {
   std::string country;  // loc= value; may be "T1" or empty
 };
 
-// Real HTTP through THIS engine's SOCKS to 1.1.1.1:80/cdn-cgi/trace,
+// Real HTTPS through THIS engine's SOCKS to
+// https://one.one.one.one/cdn-cgi/trace (1.1.1.1:443, Schannel TLS,
+// SNI + hostname verification). Plain http://1.1.1.1/cdn-cgi/trace
+// answers 301 to that URL (2026-12-16 device test), so go straight
+// to the canonical https endpoint instead of chasing redirects.
 // manual SOCKS5 CONNECT on Winsock. `fail_code` is TRAFFIC_FAILED for
 // probeTraffic and EXIT_UNVERIFIABLE for proveExit; timeout/cancel
 // keep their own codes. Ping is measured connect->full response.
@@ -559,10 +569,10 @@ TraceResult FetchTraceViaSocks(int socks_port, int64_t timeout_ms,
     throw EngineError{fail_code, "Direct SOCKS rejected no-auth greeting"};
   }
 
-  // CONNECT 1.1.1.1:80 (IPv4 literal; no DNS involved).
+  // CONNECT 1.1.1.1:443 (IPv4 literal; no DNS involved).
   const unsigned char connect_req[10] = {0x05, 0x01, 0x00, 0x01,
                                          1,    1,    1,    1,
-                                         0x00, 0x50};
+                                         0x01, 0xBB};
   send_all(reinterpret_cast<const char*>(connect_req),
            sizeof(connect_req), "CONNECT");
   unsigned char reply_head[4];
@@ -570,7 +580,7 @@ TraceResult FetchTraceViaSocks(int socks_port, int64_t timeout_ms,
              "CONNECT reply");
   if (reply_head[0] != 0x05 || reply_head[1] != 0x00) {
     throw EngineError{fail_code,
-                      "Direct SOCKS CONNECT to 1.1.1.1:80 failed with "
+                      "Direct SOCKS CONNECT to 1.1.1.1:443 failed with "
                       "reply code " +
                           std::to_string(reply_head[1])};
   }
@@ -592,33 +602,202 @@ TraceResult FetchTraceViaSocks(int socks_port, int64_t timeout_ms,
   std::vector<char> bound(bound_len + 2);
   recv_exact(bound.data(), bound.size(), "CONNECT reply");
 
-  const char* request =
-      "GET /cdn-cgi/trace HTTP/1.1\r\n"
-      "Host: 1.1.1.1\r\n"
-      "User-Agent: TipsTopNetwork\r\n"
-      "Connection: close\r\n\r\n";
-  send_all(request, std::strlen(request), "HTTP request");
-
-  std::string response;
-  char buf[4096];
-  for (;;) {
+  // ---- Schannel TLS client over the SOCKS tunnel ----
+  auto recv_some = [&](std::string& into) -> int {
+    char chunk[8192];
     check_alive();
     arm_timeouts();
-    int n = ::recv(s, buf, sizeof(buf), 0);
-    if (n == 0) break;  // Connection: close -> EOF ends the body.
-    if (n < 0) {
-      if (response.find("\r\n\r\n") != std::string::npos &&
-          response.find("ip=") != std::string::npos) {
-        break;  // Full trace already in hand; reset after body is fine.
-      }
-      throw EngineError{fail_code,
-                        "direct trace response receive failed (WSA "
-                        "error " +
-                            std::to_string(::WSAGetLastError()) + ")"};
+    int n = ::recv(s, chunk, sizeof(chunk), 0);
+    if (n > 0) into.append(chunk, static_cast<size_t>(n));
+    return n;
+  };
+  CredHandle cred{};
+  CtxtHandle ctx{};
+  bool have_ctx = false;
+  struct SspiGuard {
+    CredHandle* cred;
+    CtxtHandle* ctx;
+    bool* have_ctx;
+    ~SspiGuard() {
+      if (*have_ctx) ::DeleteSecurityContext(ctx);
+      ::FreeCredentialsHandle(cred);
     }
-    response.append(buf, static_cast<size_t>(n));
+  } sspi_guard{&cred, &ctx, &have_ctx};
+  {
+    SCHANNEL_CRED schannel{};
+    schannel.dwVersion = SCHANNEL_CRED_VERSION;
+    schannel.dwFlags = SCH_CRED_AUTO_CRED_VALIDATION |
+                       SCH_CRED_NO_DEFAULT_CREDS;
+    TimeStamp expiry{};
+    SECURITY_STATUS ss = ::AcquireCredentialsHandleW(
+        nullptr, const_cast<SEC_WCHAR*>(UNISP_NAME_W), SECPKG_CRED_OUTBOUND,
+        nullptr, &schannel, nullptr, nullptr, &cred, &expiry);
+    if (ss != SEC_E_OK) {
+      throw EngineError{fail_code, "Schannel credentials failed (" +
+                                       std::to_string(ss) + ")"};
+    }
+  }
+  std::string cipher;
+  {
+    const DWORD flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT |
+                        ISC_REQ_CONFIDENTIALITY | ISC_REQ_ALLOCATE_MEMORY |
+                        ISC_REQ_STREAM;
+    bool first = true;
+    for (;;) {
+      SecBuffer in_bufs[2]{};
+      SecBufferDesc in_desc{SECBUFFER_VERSION, 2, in_bufs};
+      if (!first) {
+        in_bufs[0].BufferType = SECBUFFER_TOKEN;
+        in_bufs[0].pvBuffer = cipher.data();
+        in_bufs[0].cbBuffer = static_cast<unsigned long>(cipher.size());
+        in_bufs[1].BufferType = SECBUFFER_EMPTY;
+      }
+      SecBuffer out_buf{0, SECBUFFER_TOKEN, nullptr};
+      SecBufferDesc out_desc{SECBUFFER_VERSION, 1, &out_buf};
+      DWORD attrs = 0;
+      SECURITY_STATUS ss = ::InitializeSecurityContextW(
+          &cred, first ? nullptr : &ctx,
+          const_cast<SEC_WCHAR*>(L"one.one.one.one"), flags, 0,
+          SECURITY_NATIVE_DREP, first ? nullptr : &in_desc, 0, &ctx,
+          &out_desc, &attrs, nullptr);
+      first = false;
+      have_ctx = true;
+      if (out_buf.pvBuffer != nullptr && out_buf.cbBuffer > 0) {
+        send_all(static_cast<const char*>(out_buf.pvBuffer),
+                 out_buf.cbBuffer, "TLS handshake");
+      }
+      if (out_buf.pvBuffer != nullptr) ::FreeContextBuffer(out_buf.pvBuffer);
+      // Keep any unconsumed bytes for the next round / decrypt.
+      std::string extra;
+      if (in_bufs[1].BufferType == SECBUFFER_EXTRA &&
+          in_bufs[1].cbBuffer > 0 && in_bufs[1].cbBuffer <= cipher.size()) {
+        extra = cipher.substr(cipher.size() - in_bufs[1].cbBuffer);
+      }
+      cipher = extra;
+      if (ss == SEC_E_OK) break;
+      if (ss == SEC_I_CONTINUE_NEEDED || ss == SEC_E_INCOMPLETE_MESSAGE) {
+        if (recv_some(cipher) <= 0) {
+          throw EngineError{fail_code,
+                            "TLS handshake closed by peer through Direct "
+                            "SOCKS"};
+        }
+        continue;
+      }
+      throw EngineError{fail_code, "TLS handshake through Direct SOCKS "
+                                   "failed (" +
+                                       std::to_string(ss) + ")"};
+    }
+    // Hostname verification against one.one.one.one.
+    PCCERT_CONTEXT cert = nullptr;
+    if (::QueryContextAttributesW(&ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT,
+                                  &cert) == SEC_E_OK &&
+        cert != nullptr) {
+      SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl_para{};
+      ssl_para.cbSize = sizeof(ssl_para);
+      ssl_para.dwAuthType = AUTHTYPE_SERVER;
+      ssl_para.pwszServerName = const_cast<wchar_t*>(L"one.one.one.one");
+      CERT_CHAIN_POLICY_PARA policy_para{};
+      policy_para.cbSize = sizeof(policy_para);
+      policy_para.pvExtraPolicyPara = &ssl_para;
+      CERT_CHAIN_POLICY_STATUS policy_status{};
+      policy_status.cbSize = sizeof(policy_status);
+      PCCERT_CHAIN_CONTEXT chain = nullptr;
+      CERT_CHAIN_PARA chain_para{};
+      chain_para.cbSize = sizeof(chain_para);
+      bool ok = ::CertGetCertificateChain(
+                    nullptr, cert, nullptr, cert->hCertStore, &chain_para, 0,
+                    nullptr, &chain) &&
+                ::CertVerifyCertificateChainPolicy(
+                    CERT_CHAIN_POLICY_SSL, chain, &policy_para,
+                    &policy_status) &&
+                policy_status.dwError == 0;
+      if (chain != nullptr) ::CertFreeCertificateChain(chain);
+      ::CertFreeCertificateContext(cert);
+      if (!ok) {
+        throw EngineError{fail_code,
+                          "TLS certificate for one.one.one.one did not "
+                          "verify through Direct SOCKS"};
+      }
+    }
+  }
+  SecPkgContext_StreamSizes sizes{};
+  if (::QueryContextAttributesW(&ctx, SECPKG_ATTR_STREAM_SIZES, &sizes) !=
+      SEC_E_OK) {
+    throw EngineError{fail_code, "Schannel stream sizes unavailable"};
+  }
+  {
+    const std::string request =
+        "GET /cdn-cgi/trace HTTP/1.1\r\n"
+        "Host: one.one.one.one\r\n"
+        "User-Agent: TipsTopNetwork\r\n"
+        "Connection: close\r\n\r\n";
+    std::string packet(sizes.cbHeader + request.size() + sizes.cbTrailer,
+                       '\0');
+    std::memcpy(packet.data() + sizes.cbHeader, request.data(),
+                request.size());
+    SecBuffer bufs[4]{
+        {sizes.cbHeader, SECBUFFER_STREAM_HEADER, packet.data()},
+        {static_cast<unsigned long>(request.size()), SECBUFFER_DATA,
+         packet.data() + sizes.cbHeader},
+        {sizes.cbTrailer, SECBUFFER_STREAM_TRAILER,
+         packet.data() + sizes.cbHeader + request.size()},
+        {0, SECBUFFER_EMPTY, nullptr}};
+    SecBufferDesc desc{SECBUFFER_VERSION, 4, bufs};
+    SECURITY_STATUS ss = ::EncryptMessage(&ctx, 0, &desc, 0);
+    if (ss != SEC_E_OK) {
+      throw EngineError{fail_code,
+                        "TLS encrypt failed (" + std::to_string(ss) + ")"};
+    }
+    send_all(packet.data(),
+             bufs[0].cbBuffer + bufs[1].cbBuffer + bufs[2].cbBuffer,
+             "HTTPS request");
+  }
+  std::string response;
+  for (;;) {
+    if (cipher.empty()) {
+      int n = recv_some(cipher);
+      if (n == 0) break;
+      if (n < 0) {
+        if (response.find("\r\n\r\n") != std::string::npos &&
+            response.find("ip=") != std::string::npos) {
+          break;
+        }
+        throw EngineError{fail_code,
+                          "direct trace response receive failed (WSA "
+                          "error " +
+                              std::to_string(::WSAGetLastError()) + ")"};
+      }
+    }
+    SecBuffer bufs[4]{
+        {static_cast<unsigned long>(cipher.size()), SECBUFFER_DATA,
+         cipher.data()},
+        {0, SECBUFFER_EMPTY, nullptr},
+        {0, SECBUFFER_EMPTY, nullptr},
+        {0, SECBUFFER_EMPTY, nullptr}};
+    SecBufferDesc desc{SECBUFFER_VERSION, 4, bufs};
+    SECURITY_STATUS ss = ::DecryptMessage(&ctx, &desc, 0, nullptr);
+    if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+      if (recv_some(cipher) <= 0) break;
+      continue;
+    }
+    std::string extra;
+    for (auto& b : bufs) {
+      if (b.BufferType == SECBUFFER_DATA && b.cbBuffer > 0) {
+        response.append(static_cast<const char*>(b.pvBuffer), b.cbBuffer);
+      } else if (b.BufferType == SECBUFFER_EXTRA && b.cbBuffer > 0 &&
+                 b.cbBuffer <= cipher.size()) {
+        extra = cipher.substr(cipher.size() - b.cbBuffer);
+      }
+    }
+    cipher = extra;
     if (response.size() > 65536) {
       throw EngineError{fail_code, "direct trace response too large"};
+    }
+    if (ss == SEC_I_CONTEXT_EXPIRED) break;
+    if (ss != SEC_E_OK && ss != SEC_I_RENEGOTIATE) {
+      if (response.find("ip=") != std::string::npos) break;
+      throw EngineError{fail_code,
+                        "TLS decrypt failed (" + std::to_string(ss) + ")"};
     }
   }
   auto ping_ms = std::chrono::duration_cast<std::chrono::milliseconds>(

@@ -2,10 +2,10 @@
 // package:material_ui, which needs a pubspec dependency first;
 // until that lands, keep the SDK import (verified: swapping the
 // import + adding material_ui ^1.14.0 analyzes clean).
-// ignore: deprecated_member_use
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' hide StepState;
 import 'package:flutter/services.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -369,7 +369,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         status = t('متصل — ${result.exitCountry} ${result.exitIp}',
             'Connected — ${result.exitCountry} ${result.exitIp}');
       } else {
-        status = t('رد شد: ${result.reason}', 'Rejected: ${result.reason}');
+        // Short summary on home; full reason stays in Activity/log.
+        status = t('اتصال برقرار نشد؛ جزئیات در تب فعالیت',
+            'Connection failed; details in Activity');
       }
     });
     if (result.connected) _startTicker();
@@ -687,7 +689,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               children: [
                 _engineRail(narrow: narrow),
                 const SizedBox(width: 14),
-                Expanded(child: _connectMain(narrow: narrow)),
+                Expanded(child: _connectMain(narrow: narrow, railWidth: (narrow ? 50 : 56) + 14)),
               ],
             ),
           ],
@@ -702,7 +704,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     for (var i = 0; i < selIndex; i++) {
       top += 38 + 4;
     }
-    final railH = 8 + 56 + (engines.length - 1) * (38 + 4);
+    // +2 for the 1px border top/bottom, else Column overflows by 2.0.
+    final railH = 8 + 56 + (engines.length - 1) * (38 + 4) + 2;
     return Container(
       width: narrow ? 50 : 56,
       height: railH.toDouble(),
@@ -808,11 +811,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   Color get _stateColor =>
       connected ? tk.green : (busy ? tk.amber : tk.accent);
 
-  Widget _connectMain({required bool narrow}) {
+  Widget _connectMain({required bool narrow, required double railWidth}) {
     final disc = narrow ? 188.0 : 216.0;
     return Column(
       children: [
-        _powerDisc(disc),
+        // Pad the side opposite the rail by the rail's width so the disc
+        // sits at the true screen centre, not shifted away from the rail.
+        Padding(
+          padding: EdgeInsetsDirectional.only(end: railWidth),
+          child: Center(child: _powerDisc(disc)),
+        ),
         const SizedBox(height: 8),
         Text(
           connected
@@ -849,7 +857,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         _locationCard(),
         _trafficRow(),
         _tiles(),
-        if (steps.isNotEmpty) _stepsCard(),
       ],
     );
   }
@@ -863,7 +870,20 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         builder: (context, _) {
           return Stack(
             alignment: Alignment.center,
+            clipBehavior: Clip.none,
             children: [
+              // Blue/gold particle halo while connecting (inspired by,
+              // not copied from, Hiddify's connecting glow).
+              if (busy || connected)
+                CustomPaint(
+                  size: Size(size * 1.55, size * 1.55),
+                  painter: _HaloPainter(
+                    _orbit.value,
+                    busy ? tk.amber : tk.green,
+                    tk.cyan,
+                    busy ? 1.0 : 0.55,
+                  ),
+                ),
               for (final phase in [0.0, 0.5])
                 _pulseRing(size, (_pulse.value + phase) % 1.0),
               CustomPaint(
@@ -1736,6 +1756,59 @@ class _PulseDotState extends State<_PulseDot>
 }
 
 /// Rotating conic arc around the power disc.
+/// Orbiting blue/gold particle halo around the power disc.
+class _HaloPainter extends CustomPainter {
+  _HaloPainter(this.progress, this.warm, this.cool, this.strength);
+  final double progress;
+  final Color warm;
+  final Color cool;
+  final double strength;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final baseR = size.width * 0.36;
+    // Soft radial glow.
+    final glow = Paint()
+      ..shader = RadialGradient(colors: [
+        cool.withValues(alpha: 0.20 * strength),
+        warm.withValues(alpha: 0.10 * strength),
+        Colors.transparent,
+      ]).createShader(Rect.fromCircle(center: center, radius: size.width / 2));
+    canvas.drawCircle(center, size.width / 2, glow);
+    // Two counter-rotating particle rings.
+    for (var ring = 0; ring < 2; ring++) {
+      final count = ring == 0 ? 42 : 28;
+      final dir = ring == 0 ? 1.0 : -0.7;
+      final radius = baseR + ring * size.width * 0.055;
+      for (var i = 0; i < count; i++) {
+        final frac = i / count;
+        final angle = (frac + progress * dir) * 2 * math.pi;
+        final wobble = math.sin((frac * 6 + progress * 3) * 2 * math.pi) *
+            size.width *
+            0.012;
+        final pos = center +
+            Offset(math.cos(angle), math.sin(angle)) * (radius + wobble);
+        final twinkle =
+            0.35 + 0.65 * (0.5 + 0.5 * math.sin((frac * 9 - progress * 4) * 2 * math.pi));
+        final color = (i % 3 == 0 ? warm : cool)
+            .withValues(alpha: twinkle * strength);
+        canvas.drawCircle(
+            pos,
+            (ring == 0 ? 2.6 : 1.9) * twinkle + 0.7,
+            Paint()
+              ..color = color
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2));
+        canvas.drawCircle(pos, 1.1, Paint()..color = color);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HaloPainter old) =>
+      old.progress != progress || old.strength != strength;
+}
+
 class _OrbitPainter extends CustomPainter {
   const _OrbitPainter(this.progress, this.color);
   final double progress;

@@ -32,8 +32,11 @@ import javax.net.ssl.SSLSocketFactory
  * If the .so files are not packaged, start fails honestly with
  * START_FAILED and the real load error — no fake tunnel.
  *
- * probeTraffic / proveExit: a real HTTP request to
- * http://1.1.1.1/cdn-cgi/trace through THIS engine's own SOCKS only.
+ * probeTraffic / proveExit: a real HTTPS request to
+ * https://one.one.one.one/cdn-cgi/trace through THIS engine's own
+ * SOCKS only. (Plain http://1.1.1.1/cdn-cgi/trace answers 301 to the
+ * https URL — the 2026-12-16 device-test failure — so go straight to
+ * the canonical https endpoint, TLS-verified, no redirect chasing.)
  * Unknown country is returned as-is; the orchestrator judges locks.
  *
  * startTun: TipsVpnService establishes the TUN and forwards it with
@@ -275,8 +278,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
     }
 
     /**
-     * SOCKS5 CONNECT to 1.1.1.1:80 via Direct's local SOCKS, then a plain
-     * HTTP GET /cdn-cgi/trace. Raw socket on purpose: no DNS, no other
+     * SOCKS5 CONNECT to 1.1.1.1:443 via Direct's local SOCKS, then TLS
+     * (SNI + hostname verification for one.one.one.one) and
+     * GET /cdn-cgi/trace. Raw socket on purpose: no DNS, no other
      * engine's proxy, no HttpURLConnection proxy quirks.
      */
     private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
@@ -303,8 +307,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
             check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
                 "Direct SOCKS greeting rejected: ${greeting.joinToString()}"
             }
-            // CONNECT 1.1.1.1:80 (IPv4).
-            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 0, 80)); out.flush()
+            // CONNECT 1.1.1.1:443 (IPv4).
+            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte())); out.flush()
             val head = readExactly(input, 4)
             check(head[0].toInt() == 5 && head[1].toInt() == 0) {
                 "Direct SOCKS CONNECT failed, reply code ${head[1].toInt()}"
@@ -317,14 +321,25 @@ class DirectEngine(private val context: Context) : NativeEngine {
             }
             readExactly(input, boundLength)
 
-            out.write(
+            // TLS over the SOCKS tunnel, verified for one.one.one.one.
+            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(socket, "one.one.one.one", 443, true) as SSLSocket
+            ssl.sslParameters = SSLParameters().apply {
+                serverNames = listOf(SNIHostName("one.one.one.one"))
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
+            ssl.soTimeout = remaining()
+            ssl.startHandshake()
+            val tlsOut = ssl.outputStream
+            tlsOut.write(
                 ("GET /cdn-cgi/trace HTTP/1.1\r\n" +
-                    "Host: 1.1.1.1\r\n" +
+                    "Host: one.one.one.one\r\n" +
+                    "User-Agent: TipsTopNetwork\r\n" +
                     "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
             )
-            out.flush()
-            socket.soTimeout = remaining()
-            val response = input.readBytes().toString(Charsets.UTF_8)
+            tlsOut.flush()
+            ssl.soTimeout = remaining()
+            val response = ssl.inputStream.readBytes().toString(Charsets.UTF_8)
             val statusLine = response.lineSequence().firstOrNull().orEmpty()
             check(statusLine.contains(" 200")) { "trace HTTP status: $statusLine" }
             val body = response.substringAfter("\r\n\r\n", "")
