@@ -1620,7 +1620,7 @@ class _HomePageState extends State<HomePage>
           children: [
             const Directionality(
               textDirection: TextDirection.ltr,
-              child: Text('3.0.0+1',
+              child: Text('3.0.1+2',
                   style: TextStyle(
                       fontFamily: 'monospace', fontWeight: FontWeight.w700)),
             ),
