@@ -1,0 +1,30 @@
+name: Publish redesign test release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts from green run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 49819361671
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+      - name: Prepare assets
+        run: |
+          set -e
+          mkdir -p out
+          unzip -o artifacts/tipstopnetwork-redesign-android/app-debug.apk -d /tmp/apk || true
+          ls -R artifacts | head -50
+          cp artifacts/tipstopnetwork-redesign-android/app-debug.apk out/TipsTopNetwork-Redesign-Test-Android.apk
+          cd artifacts/tipstopnetwork-redesign-windows && zip -r ../../out/TipsTopNetwork-Redesign-Test-Windows.zip . >/dev/null && cd ../..
+          sha256sum out/*
+          ls -l out
+      - name: Upload to test release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload redesign-test-2026-12-16 out/TipsTopNetwork-Redesign-Test-Android.apk out/TipsTopNetwork-Redesign-Test-Windows.zip --repo armin7270/my.apps --clobber
