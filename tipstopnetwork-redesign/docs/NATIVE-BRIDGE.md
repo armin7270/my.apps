@@ -241,6 +241,12 @@ stdin خودش cleanup و خروج می‌کند؛ ترتیب تمیزکاری: 
   وجود ندارد. فایل‌های runner ویندوز و نسخه‌های Gradle placeholder
   اسکلتی‌اند و با `flutter create` و CI نهایی می‌شوند. باینری
   `uac-direct.exe` هم در ریپو نیست و بسته‌بندی باید کنار رنر بگذاردش.
-- آداپتر Dart سمت `EngineAdapter` روی این کانال، رضایت VPN در UI، و
-  forwarding TUN هنوز نوشته نشده‌اند.
+- آداپتر Dart سمت `EngineAdapter` روی این کانال و رضایت VPN در UI
+  نوشته شده‌اند و forwarding مربوط به TUN اندروید در کد وصل است؛
+  forwarding مربوط به TUN ویندوز هنوز وندور نشده و صادقانه
+  `NOT_IMPLEMENTED` می‌دهد.
+- workflow مربوط به CI در ریشه ریپو
+  (`.github/workflows/tipstopnetwork-redesign.yml`) قرار دارد و با
+  تغییر زیر `tipstopnetwork-redesign/**` اجرا می‌شود؛ نتیجه بیلد فقط
+  از run واقعی GitHub Actions خوانده می‌شود.
 - سرعت/پایداری/کشور خروجی فقط با لاگ دستگاه واقعی ثابت می‌شود.
