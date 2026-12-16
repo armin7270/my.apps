@@ -41,6 +41,6 @@ void main() {
     expect(text, contains('generated: 2026-12-16 20:30:45'));
     expect(text, contains('country-lock: US'));
     expect(logFileName(at),
-        'tipstopnetwork-log-3.0.0-20261216-203045.txt');
+        'tipstopnetwork-log-3.0.1-20261216-203045.txt');
   });
 }
