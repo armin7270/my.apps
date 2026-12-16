@@ -183,7 +183,7 @@ placeholder هرگز برگردانده نمی‌شود.
 - **کانفیگ start** (همان شکل DirectWireGuard فعلی): `config_path` و
   `wireguard_config_path` در `filesDir/direct-wireguard`،
   `protocol=masque`، `masque_transport=h2`،
-  `direct_h2_sni=chatgpt.com`، `scan_mode=balanced`،
+  `direct_h2_sni=chatgpt.com`، `scan_mode=turbo`،
   `direct_preferred_peer` برابر peer انتخابی اسکن (هرگز
   `forced_peer`)، `listen=127.0.0.1:<پورت آزاد>`،
   `h2_fragmentation=true`، `api_camo=auto`، `log_level=info`. هسته روی

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'engine_contract.dart';
+import 'native_bridge.dart';
 
 /// Remembered healthy connection, keyed by network fingerprint + lock.
 /// Used for instant reconnect and to pre-reject a network-decided engine
@@ -39,7 +40,8 @@ class Orchestrator {
   }
 
   Future<EngineResult> _runEngine(
-      EngineAdapter a, String? lock, String networkFp) async {
+      EngineAdapter a, String? lock, String networkFp,
+      {required bool auto}) async {
     final steps = <ConnectionStep>[];
     void st(StepPhase phase, StepState state,
             {String detail = '', int? pingMs}) =>
@@ -77,11 +79,12 @@ class Orchestrator {
     }
 
     var phase = StepPhase.scan;
+    final phaseWatch = Stopwatch()..start();
     try {
       final scan = await a.scan(lock: lock);
       st(StepPhase.scan, StepState.done,
           detail:
-              '${scan.checked}/${scan.total} accepted=${scan.accepted} selected=${scan.selected}');
+              '${scan.checked}/${scan.total} accepted=${scan.accepted} selected=${scan.selected} elapsedMs=${phaseWatch.elapsedMilliseconds}');
       if (scan.accepted == 0) {
         st(StepPhase.start, StepState.rejected, detail: 'no clean candidate');
         return EngineResult(
@@ -91,8 +94,10 @@ class Orchestrator {
             steps: steps);
       }
       phase = StepPhase.start;
+      phaseWatch.reset();
       await a.start(scan);
-      st(StepPhase.start, StepState.done);
+      st(StepPhase.start, StepState.done,
+          detail: 'elapsedMs=${phaseWatch.elapsedMilliseconds}');
       phase = StepPhase.traffic;
       final ping = await a.probeTraffic();
       st(StepPhase.traffic, StepState.done,
@@ -146,6 +151,21 @@ class Orchestrator {
           exitCountry: proof.country,
           steps: steps);
     } catch (e) {
+      // Auto must not confront the user with a wall of errors for engines
+      // that simply are not wired/configured yet: quiet skip with a short
+      // reason in the log. Manual selection keeps the full honest error.
+      final quiet = auto &&
+          e is EngineException &&
+          (e.code == EngineErrorCode.invalidConfig ||
+              e.nativeCode == 'NOT_IMPLEMENTED');
+      if (quiet) {
+        final reason = e.code == EngineErrorCode.invalidConfig
+            ? 'not configured'
+            : 'not available yet';
+        st(phase, StepState.skipped, detail: reason);
+        return EngineResult(
+            engine: a.name, connected: false, reason: reason, steps: steps);
+      }
       st(phase, StepState.rejected, detail: '$e');
       try {
         await a.stop();
@@ -171,7 +191,8 @@ class Orchestrator {
 
     final failures = <EngineResult>[];
     final pending = <String, Future<EngineResult>>{
-      for (final a in pool) a.name: _runEngine(a, lock, networkFp),
+      for (final a in pool)
+        a.name: _runEngine(a, lock, networkFp, auto: manualEngine == null),
     };
     while (pending.isNotEmpty) {
       final tagged = pending.entries

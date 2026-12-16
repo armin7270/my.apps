@@ -301,6 +301,22 @@ class NativeBridge {
     }
   }
 
+  /// Persistent native connection state (survives Activity recreation /
+  /// returning to the app). Null when the native side cannot answer.
+  Future<Map<String, dynamic>?> connectionStatus() async {
+    try {
+      final raw = await _invoker('connectionStatus', <String, dynamic>{});
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<void> stop(
     String engine, {
     Map<String, dynamic> params = const {},

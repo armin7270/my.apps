@@ -168,6 +168,15 @@ void EngineChannelHandler::HandleMethodCall(
     result->Success(EncodableValue(file.string()));
     return;
   }
+  if (method == "connectionStatus") {
+    // Windows TUN forwarding is not wired yet, so no live tunnel can be
+    // claimed here; report honestly disconnected.
+    result->Success(EncodableValue(EncodableMap{
+        {EncodableValue("connected"), EncodableValue(false)},
+        {EncodableValue("tunUp"), EncodableValue(false)},
+    }));
+    return;
+  }
   if (method == "requestVpnConsent") {
     // Windows has no VPN consent dialog; elevation is the TUN helper's
     // job and surfaces as PERMISSION_DENIED from startTun if missing.

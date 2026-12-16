@@ -20,7 +20,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        EngineRegistry.register(DirectEngine(applicationContext))
+        // Register once per process: re-registering on Activity recreation
+        // replaced the live engine (worker/TUN up, new instance idle) and
+        // desynced the UI from the real VPN state.
+        if (EngineRegistry.get("tip_direct") == null) {
+            EngineRegistry.register(DirectEngine(applicationContext))
+        }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
         MethodChannel(

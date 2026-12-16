@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * results are posted back on the main thread as MethodChannel requires.
  */
 class EngineChannelHandler(
-    @Suppress("unused") private val context: Context,
+    private val context: Context,
 ) : MethodChannel.MethodCallHandler {
 
     private val executor = Executors.newCachedThreadPool { r ->
@@ -51,6 +51,7 @@ class EngineChannelHandler(
             "scan", "start", "probeTraffic", "proveExit", "startTun" ->
                 runPhase(call, result)
             "stop" -> stopEngine(call, result)
+            "connectionStatus" -> result.success(ConnectionState.snapshot(context))
             else -> result.notImplemented()
         }
     }

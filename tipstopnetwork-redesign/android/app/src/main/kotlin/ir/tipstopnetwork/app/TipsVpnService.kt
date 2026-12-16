@@ -61,6 +61,7 @@ class TipsVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        ConnectionState.markDisconnected(this)
         stopTun()
         super.onRevoke()
     }

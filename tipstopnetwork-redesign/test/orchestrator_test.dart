@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tipstopnetwork/core/engine_contract.dart';
+import 'package:tipstopnetwork/core/native_bridge.dart';
 import 'package:tipstopnetwork/core/orchestrator.dart';
 
 class Fake extends EngineAdapter {
@@ -58,6 +59,24 @@ void main() {
     expect(tor.tun, isFalse);
   });
 
+  test('Auto quietly skips unconfigured/unwired engines', () async {
+    final panel = _Unconfigured('TIP Panel');
+    final direct = Fake('TIP Direct', 'IR');
+    final steps = <ConnectionStep>[];
+    final r = await Orchestrator([panel, direct], onStep: steps.add).connect();
+    expect(r.connected, isTrue);
+    final skip = steps.singleWhere((s) => s.engine == 'TIP Panel');
+    expect(skip.state, StepState.skipped);
+    expect(skip.detail, 'not configured');
+  });
+
+  test('manual unconfigured engine keeps honest rejection', () async {
+    final r = await Orchestrator([_Unconfigured('TIP Panel')])
+        .connect(manualEngine: 'TIP Panel');
+    expect(r.connected, isFalse);
+    expect(r.reason, contains('invalidConfig'));
+  });
+
   test('bridge dedupe keeps last fingerprint', () {
     final out = dedupeBridges([
       '192.0.2.82:443:AAA:webtunnel',
@@ -65,4 +84,24 @@ void main() {
     ]);
     expect(out, ['192.0.2.82:443:CCC:webtunnel']);
   });
+}
+
+class _Unconfigured extends EngineAdapter {
+  _Unconfigured(this.name);
+  @override
+  final String name;
+  @override
+  Future<ScanResult> scan({String? lock}) async =>
+      throw const EngineException(
+          EngineErrorCode.invalidConfig, 'panel URL not configured');
+  @override
+  Future<void> start(ScanResult scan) async {}
+  @override
+  Future<int> probeTraffic() async => 1;
+  @override
+  Future<ExitProof> proveExit() async => const ExitProof();
+  @override
+  Future<void> startTun() async {}
+  @override
+  Future<void> stop() async {}
 }

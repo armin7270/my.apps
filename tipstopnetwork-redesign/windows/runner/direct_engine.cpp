@@ -26,8 +26,8 @@ using Clock = std::chrono::steady_clock;
 constexpr const char* kHelperExe = "uac-direct.exe";
 constexpr const char* kTunHelperExe = "tipstopnetwork_tun_helper.exe";
 // Same defaults as the current Windows app (direct/store.py):
-// scan_mode "balanced", DEFAULT_H2_SNI, api_camo "auto".
-constexpr const char* kDefaultScanMode = "balanced";
+// scan_mode "turbo" (visible scan already ran; avoid duplicate internal range scan), DEFAULT_H2_SNI, api_camo "auto".
+constexpr const char* kDefaultScanMode = "turbo";
 constexpr const char* kDefaultH2Sni = "chatgpt.com";
 constexpr int64_t kContractTimeoutMs = 4000;
 constexpr DWORD kStopWaitMs = 2000;

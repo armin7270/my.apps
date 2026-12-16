@@ -49,6 +49,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var worker: Thread? = null
     @Volatile private var socksPort: Int = -1
     @Volatile private var running: Boolean = false
+    @Volatile private var lastPingMs: Int = 0
+    @Volatile private var lastExitIp: String? = null
+    @Volatile private var lastExitCountry: String? = null
 
     // ------------------------------------------------------------------
     // scan (unchanged, real)
@@ -141,7 +144,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .put("protocol", "masque")
             .put("masque_transport", "h2")
             .put("direct_h2_sni", "chatgpt.com")
-            .put("scan_mode", "balanced")
+            // turbo: the visible 48-candidate scan already ran in scan();
+            // balanced made the core re-run its internal range scan
+            // (28s validation budget — the 26s start on device).
+            .put("scan_mode", "turbo")
             .put("direct_preferred_peer", selectedPeer)
             .put("listen", "127.0.0.1:$port")
             .put("h2_fragmentation", true)
@@ -190,7 +196,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                             if (reason.isBlank()) "" else ": $reason",
                     )
                 }
-                Thread.sleep(200)
+                Thread.sleep(50)
             }
         } catch (e: EngineException) {
             stopCore(task)
@@ -255,7 +261,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 "trace response through Direct SOCKS carried no ip= line",
             )
         }
-        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        lastPingMs = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        ConnectionState.updateProof(context, trace["ip"], trace["loc"], lastPingMs)
+        return lastPingMs
     }
 
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
@@ -271,9 +279,12 @@ class DirectEngine(private val context: Context) : NativeEngine {
         }
         // Unknown/'T1' country is returned exactly as measured; it never
         // satisfies a country lock (orchestrator's call, not ours).
+        lastExitIp = trace["ip"]?.ifBlank { null }
+        lastExitCountry = trace["loc"]?.ifBlank { null }
+        ConnectionState.updateProof(context, lastExitIp, lastExitCountry, lastPingMs)
         return mapOf(
-            "ip" to trace["ip"]?.ifBlank { null },
-            "country" to trace["loc"]?.ifBlank { null },
+            "ip" to lastExitIp,
+            "country" to lastExitCountry,
         )
     }
 
@@ -380,11 +391,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // Establishes the TUN and forwards it via hev-socks5-tunnel into
         // Direct's SOCKS; honest TUN_FAILED/PERMISSION_DENIED inside.
         service.startTun(mtu, dns, socksPort)
+        ConnectionState.markConnected(
+            context, name, lastExitIp, lastExitCountry, lastPingMs,
+        )
     }
 
     /** Idempotent cleanup; safe after any failure, safe twice. */
     override fun stop() {
         running = false
+        ConnectionState.markDisconnected(context, name)
         TipsVpnService.instance?.let { runCatching { it.stopTun() } }
         worker?.let { stopCore(it) }
         worker = null

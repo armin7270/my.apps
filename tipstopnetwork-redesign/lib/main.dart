@@ -149,7 +149,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
+class _HomePageState extends State<HomePage>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final List<ConnectionStep> steps = [];
 
   /// Timestamped real log lines for the Activity tab (copy/save/share).
@@ -179,6 +180,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   Future<void> _copyLog() async {
     await Clipboard.setData(ClipboardData(text: _logText));
     _snack('لاگ کپی شد', 'Log copied');
+    await _syncNativeState();
   }
 
   /// Android: system share sheet with a .txt file.
@@ -211,10 +213,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   }
 
   void _clearLog() {
+    // Clearing the log must never reset connection state/status.
     setState(() {
       logLines.clear();
       steps.clear();
-      status = '';
     });
   }
 
@@ -274,7 +276,69 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     ..repeat(reverse: true);
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Restore real state from the native VPN service: the widget tree /
+    // Activity may be recreated while the tunnel stays up.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncNativeState());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncNativeState();
+  }
+
+  static const _engineDisplay = {
+    'tip_direct': 'TIP Direct',
+    'tip_pow': 'TIP PoW',
+    'xray': 'Xray',
+    'geph': 'Geph',
+    'tor_webtunnel': 'Tor+WebTunnel',
+    'tip_panel': 'TIP Panel',
+    'tip_ssh': 'TIP SSH',
+    'clean_ip': 'Clean IP',
+    'game_dns': 'GameDNS',
+  };
+
+  Future<void> _syncNativeState() async {
+    if (busy) return;
+    final s = await bridge.connectionStatus();
+    if (!mounted || s == null || busy) return;
+    final nativeConnected = s['connected'] == true;
+    if (nativeConnected) {
+      final atMs = (s['connectedAtMs'] as num?)?.toInt();
+      final at = atMs == null || atMs <= 0
+          ? DateTime.now()
+          : DateTime.fromMillisecondsSinceEpoch(atMs);
+      setState(() {
+        connected = true;
+        connectedEngine =
+            _engineDisplay[s['engine']] ?? s['engine']?.toString();
+        exitCountry = s['exitCountry']?.toString();
+        exitIp = s['exitIp']?.toString();
+        final ping = (s['pingMs'] as num?)?.toInt();
+        if (ping != null && ping > 0) lastPingMs = ping;
+        status = t('متصل — ${exitCountry ?? ''} ${exitIp ?? ''}',
+            'Connected — ${exitCountry ?? ''} ${exitIp ?? ''}');
+      });
+      _startTicker(from: at);
+    } else if (connected) {
+      // Native truth wins (e.g. VPN revoked while away).
+      _stopTicker();
+      setState(() {
+        connected = false;
+        connectedEngine = null;
+        exitCountry = null;
+        exitIp = null;
+        status = t('قطع شد', 'Disconnected');
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pulse.dispose();
     _orbit.dispose();
     _breathe.dispose();
@@ -288,10 +352,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   String t(String faText, String enText) => widget.fa ? faText : enText;
   _T get tk => _T(widget.dark);
 
-  void _startTicker() {
+  void _startTicker({DateTime? from}) {
     _ticker?.cancel();
-    connectedAt = DateTime.now();
-    elapsed = Duration.zero;
+    connectedAt = from ?? DateTime.now();
+    elapsed = DateTime.now().difference(connectedAt!);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && connectedAt != null) {
         setState(() => elapsed = DateTime.now().difference(connectedAt!));
