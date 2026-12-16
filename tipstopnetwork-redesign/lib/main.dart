@@ -1587,7 +1587,6 @@ class _HomePageState extends State<HomePage>
                   ? t('خودکار (بدون قفل)', 'Automatic (no lock)')
                   : _countryName(lock)),
             ),
-            ),
           ],
         ),
       ),
