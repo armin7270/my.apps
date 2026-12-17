@@ -2178,15 +2178,11 @@ class _StepTile extends StatefulWidget {
       required this.step,
       required this.index,
       required this.tk,
-      required this.last,
-      this.title,
-      this.subtitle});
+      required this.last});
   final ConnectionStep step;
   final int index;
   final _T tk;
   final bool last;
-  final String? title;
-  final String? subtitle;
   @override
   State<_StepTile> createState() => _StepTileState();
 }
@@ -2254,10 +2250,10 @@ class _StepTileState extends State<_StepTile>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(widget.title ?? '${s.engine} · ${s.phase.name}',
+                    Text('${s.engine} · ${s.phase.name}',
                         style: TextStyle(fontSize: 13, color: tk.text)),
-                    if ((widget.subtitle ?? s.detail).isNotEmpty)
-                      Text(widget.subtitle ?? s.detail,
+                    if (s.detail.isNotEmpty)
+                      Text(s.detail,
                           style: TextStyle(fontSize: 11.5, color: tk.muted)),
                   ],
                 ),
