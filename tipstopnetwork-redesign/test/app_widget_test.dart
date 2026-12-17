@@ -31,4 +31,69 @@ void main() {
     if (ex != null) debugPrint('LAYOUT-EXCEPTION: $ex');
     expect(ex, isNull);
   });
+  countryPickerTests();
+}
+
+Future<void> _openPickerAndChooseGermany(
+    WidgetTester tester, String key) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(const TipsTopApp());
+  await tester.pump(const Duration(milliseconds: 150));
+  expect(tester.takeException(), isNull);
+
+  final target = find.byKey(ValueKey(key));
+  expect(target, findsOneWidget);
+  await tester.ensureVisible(target);
+  await tester.pump(const Duration(milliseconds: 250));
+  await tester.tap(target);
+  await tester.pump(const Duration(milliseconds: 600));
+
+  expect(find.text('انتخاب کشور'), findsOneWidget);
+  expect(find.byType(TextField), findsOneWidget);
+  expect(find.text('خودکار (بدون قفل)'), findsOneWidget);
+  expect(find.text('پیشنهادی'), findsOneWidget);
+  expect(find.text('همه کشورها'), findsOneWidget);
+
+  await tester.enterText(find.byType(TextField), 'آلمان');
+  await tester.pump(const Duration(milliseconds: 250));
+  final germany = find.widgetWithText(ListTile, 'آلمان');
+  expect(germany, findsOneWidget);
+  await tester.tap(germany);
+  await tester.pump(const Duration(milliseconds: 600));
+
+  expect(find.text('انتخاب کشور'), findsNothing);
+  expect(find.text('آلمان (DE)'), findsWidgets);
+  expect(tester.takeException(), isNull);
+}
+
+void countryPickerTests() {
+  testWidgets('my location card opens country picker and selection sticks',
+      (tester) => _openPickerAndChooseGermany(tester, 'my-location-card'));
+  testWidgets('country lock card opens country picker and selection sticks',
+      (tester) => _openPickerAndChooseGermany(tester, 'country-lock-card'));
+  testWidgets('country tile opens country picker and selection sticks',
+      (tester) => _openPickerAndChooseGermany(tester, 'country-tile'));
+
+  testWidgets('settled home checklist: header and nav inside phone bounds',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp());
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(tester.takeException(), isNull);
+    expect(find.text('v3.0.7'), findsOneWidget);
+    expect(find.text('AUTO ENGINE'), findsOneWidget);
+    for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
+      final finder = find.text(label);
+      expect(finder, findsWidgets);
+      final rect = tester.getRect(finder.last);
+      expect(rect.bottom, lessThanOrEqualTo(844));
+      expect(rect.top, greaterThanOrEqualTo(0));
+    }
+    // Idle home has no oversized live-steps panel.
+    expect(find.text('قدم‌های اتصال'), findsNothing);
+  });
 }

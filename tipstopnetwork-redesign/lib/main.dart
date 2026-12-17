@@ -673,11 +673,16 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  bool _countryPickerOpen = false;
+
   Future<void> _pickCountry() async {
+    if (_countryPickerOpen || !mounted) return;
+    _countryPickerOpen = true;
     var query = '';
     _log('country picker opened');
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: tk.surface,
       shape: const RoundedRectangleBorder(
@@ -769,7 +774,7 @@ class _HomePageState extends State<HomePage>
           );
         },
       ),
-    );
+    ).whenComplete(() => _countryPickerOpen = false);
     if (picked != null && mounted) {
       setState(() => lock = picked.isEmpty ? null : picked);
       _log('country lock selected: ${lock ?? 'auto'}');
@@ -1619,19 +1624,28 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _infoCardShell(
-      {required Widget child, VoidCallback? onTap, required Color glow}) {
+      {required Widget child,
+      VoidCallback? onTap,
+      required Color glow,
+      Key? key,
+      String? semanticsLabel}) {
     final box = Container(
       padding: const EdgeInsets.all(14),
       decoration: _cardDeco(glow),
       child: child,
     );
     if (onTap == null) return box;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: box,
+    return Semantics(
+      button: true,
+      label: semanticsLabel,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: box,
+        ),
       ),
     );
   }
@@ -1670,6 +1684,10 @@ class _HomePageState extends State<HomePage>
 
   Widget _myLocationCard() {
     return _infoCardShell(
+      key: const ValueKey('my-location-card'),
+      semanticsLabel: t('انتخاب کشور از کارت لوکیشن من',
+          'Choose country from my location card'),
+      onTap: _pickCountry,
       glow: tk.accent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1755,6 +1773,9 @@ class _HomePageState extends State<HomePage>
 
   Widget _countryLockCard() {
     return _infoCardShell(
+      key: const ValueKey('country-lock-card'),
+      semanticsLabel:
+          t('انتخاب کشور از کارت قفل کشور', 'Choose country from country lock card'),
       glow: tk.cyan,
       onTap: _pickCountry,
       child: Column(
@@ -1871,6 +1892,7 @@ class _HomePageState extends State<HomePage>
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
+                  key: i == 0 ? const ValueKey('country-tile') : null,
                   onTap: tiles[i].$3,
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
@@ -2429,12 +2451,16 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'اصلاح بیلد ریلیز: نام‌های JNI (protectSocket و پل‌های Direct/hev) از R8 محافظت شدند تا شروع Direct رد نشود.',
+            'کارت لوکیشن من, کارت قفل کشور و دکمه کشور هر سه مستقیم لیست کامل کشورها را باز می‌کنند.',
             'طراحی حرفه‌ای‌تر بر پایه مرجع Google Stitch: هدر مرکزی، سایدبار موتورها در نمای پهن، کارت‌های لوکیشن و قفل کشور و گزارش زنده با فیلتر.',
             'همه موتورها پشت قرارداد واحد: اسکن، شروع، ترافیک واقعی، اثبات کشور خروجی، TUN.',
             'کشور/IP/پینگ فقط از نتیجه واقعی اتصال؛ بدون داده ساختگی.',
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Release fix: JNI names (protectSocket, Direct/hev bridges) are kept from R8 so Direct start no longer fails.',
+            'My location card, country-lock card and Country button all open the full country list directly.',
             'More polished UI from the Google Stitch reference: centred header, engine sidebar on wide windows, location/country-lock cards, filtered live log.',
             'Every engine behind one contract: scan, start, real traffic, exit-country proof, TUN.',
             'Country/IP/ping only from the real connection result; no invented data.',

@@ -96,6 +96,16 @@ android {
         release {
             signingConfig = signingConfigs.findByName("fixed")
                 ?: signingConfigs.getByName("debug")
+            // R8 on, with proguard-rules.pro keeping every JNI name
+            // contract (protectSocket, DirectNative, HevSocks5Tunnel).
+            // 3.0.6 shipped without these rules and Direct start died
+            // with NoSuchMethodError protectSocket(I)Z on device.
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

@@ -1,0 +1,37 @@
+# JNI name contracts — R8 must never rename these.
+# Device log 3.0.6+7: Direct scan passed, then start failed with
+# NoSuchMethodError TipsVpnService.protectSocket(I)Z because release
+# obfuscation renamed the method libdirect_jni.so looks up by name
+# (core/direct/android/jni.cpp GetMethodID "protectSocket" "(I)Z").
+
+# Callback looked up by exact name/signature from native code.
+-keep class ir.tipstopnetwork.app.TipsVpnService {
+    public boolean protectSocket(int);
+}
+-keepclassmembers class ir.tipstopnetwork.app.TipsVpnService {
+    public boolean protectSocket(int);
+}
+
+# Direct JNI bridge: natives resolved as
+# Java_com_tipstopnetwork_app_engine_direct_DirectNative_*.
+-keep class com.tipstopnetwork.app.engine.direct.DirectNative {
+    *;
+}
+
+# hev-socks5-tunnel registers natives from JNI_OnLoad against this
+# exact class and method names.
+-keep class com.uacspoofer.mobile.engine.tor.HevSocks5Tunnel {
+    *;
+}
+
+# Any present/future native method keeps its declaring class name.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
+# Android-instantiated components keep their names.
+-keep public class * extends android.app.Service
+-keep public class * extends android.net.VpnService
+-keep public class * extends android.app.Activity
+
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

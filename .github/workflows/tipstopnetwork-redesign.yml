@@ -92,6 +92,17 @@ jobs:
           done
           grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
           grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
+          # JNI name contracts must survive R8 in the release APK
+          # (3.0.6 device failure: NoSuchMethodError protectSocket).
+          rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
+          unzip -o -q "$apk" 'classes*.dex' -d /tmp/apk-dex
+          for name in protectSocket DirectNative nativeAttach nativeStart \
+              nativeIsReady HevSocks5Tunnel TProxyStartService \
+              TProxyStopService TProxyIsRunning TProxyGetStats; do
+            grep -a -q "$name" /tmp/apk-dex/classes*.dex || {
+              echo "JNI name missing from release dex: $name"; exit 1; }
+            echo "JNI name kept: $name"
+          done
           grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
       - uses: actions/upload-artifact@v4
         with:
