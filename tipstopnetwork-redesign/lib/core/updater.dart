@@ -15,8 +15,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.11';
-const currentVersionCode = 12;
+const currentVersion = '3.0.12';
+const currentVersionCode = 13;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
@@ -181,6 +181,7 @@ Future<int> downloadStreamToFile(
   required int expectedSize,
   void Function(double progress)? onProgress,
   Duration stallTimeout = updateStallTimeout,
+  String? updateDirPath,
 }) async {
   final sink = file.openWrite();
   var received = 0;
@@ -223,12 +224,16 @@ Future<String> downloadUpdate(
   void Function(UpdatePhase phase)? onPhase,
   void Function(String line)? onLog,
   Duration stallTimeout = updateStallTimeout,
+  String? updateDirPath,
 }) async {
   if (info.apkFileId.isEmpty || info.sha256.length != 64 || info.size <= 0) {
     throw const UpdateException(
         UpdateErrorKind.manifestIncomplete, 'update manifest incomplete');
   }
-  final dir = Directory('${Directory.systemTemp.path}/updates');
+  // Android: Directory.systemTemp is code_cache, which FileProvider
+  // cannot serve (no configured root) — the caller passes the native
+  // cacheDir/updates path (the file_paths.xml cache-path root) instead.
+  final dir = Directory(updateDirPath ?? '${Directory.systemTemp.path}/updates');
   await dir.create(recursive: true);
   final file = File('${dir.path}/TipsTopNetwork-${info.version}.apk');
   onLog?.call('update download started: version=${info.version} '
