@@ -270,6 +270,8 @@ SpawnedProcess SpawnWithPipes(const std::wstring& exe,
 
 namespace {
 
+using namespace detail;
+
 // Read a pipe to EOF with a deadline (contract check). Returns false
 // on timeout; the caller terminates the process.
 bool ReadPipeToEof(HANDLE pipe, HANDLE process, int64_t timeout_ms,
