@@ -1,6 +1,10 @@
 name: Publish redesign test release
 on:
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: Green redesign CI run id to publish artifacts from
+        required: true
 permissions:
   contents: write
   actions: read
@@ -11,19 +15,22 @@ jobs:
       - name: Download artifacts from green run
         uses: actions/download-artifact@v4
         with:
-          run-id: 50072343333
+          run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts
-      - name: Prepare assets
+      - name: Prepare assets (3 Android variants + Windows)
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p out
-          ls -R artifacts | head -50
-          cp artifacts/tipstopnetwork-redesign-android/*.apk out/TipsTopNetwork-Redesign-Test-Android.apk
+          ls -R artifacts | head -60
+          cp artifacts/tipstopnetwork-redesign-android/TipsTopNetwork-Android-universal.apk out/
+          cp artifacts/tipstopnetwork-redesign-android/TipsTopNetwork-Android-arm64-v8a.apk out/
+          cp artifacts/tipstopnetwork-redesign-android/TipsTopNetwork-Android-armeabi-v7a.apk out/
+          cp out/TipsTopNetwork-Android-universal.apk out/TipsTopNetwork-Redesign-Test-Android.apk
           cd artifacts/tipstopnetwork-redesign-windows && zip -r ../../out/TipsTopNetwork-Redesign-Test-Windows.zip . >/dev/null && cd ../..
           sha256sum out/*
           ls -l out
       - name: Upload to test release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload redesign-test-2026-12-16 out/TipsTopNetwork-Redesign-Test-Android.apk out/TipsTopNetwork-Redesign-Test-Windows.zip --repo armin7270/my.apps --clobber
+        run: gh release upload redesign-test-2026-12-16 out/* --repo armin7270/my.apps --clobber

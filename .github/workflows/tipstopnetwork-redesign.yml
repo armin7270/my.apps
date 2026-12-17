@@ -67,47 +67,68 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter pub get
-      - name: Build release APK with fixed signature
+      # Three release variants (Armin, 2026-12-17): universal (all ABIs,
+      # this is the one Google Drive in-app update serves), 64-bit
+      # arm64-v8a and 32-bit armeabi-v7a. All signed with the same fixed
+      # key. Clear file names; publish all three to the test release and
+      # report all three full copyable links.
+      - name: Build release APKs (universal + arm64 + arm32) with fixed signature
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/keystore/tipstopnetwork.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: flutter build apk --release
-      - name: Verify APK is installable (signature, alignment, manifest)
         run: |
           set -euo pipefail
-          apk=$(ls build/app/outputs/flutter-apk/*.apk | head -n1)
-          bt="$ANDROID_HOME/build-tools/36.0.0"
-          "$bt/apksigner" verify --verbose --print-certs "$apk"
-          "$bt/zipalign" -c -v 4 "$apk" | tail -n 3
-          "$bt/aapt" dump badging "$apk" | head -n 5
-          "$bt/aapt" dump badging "$apk" | grep -q "package: name='ir.tipstopnetwork.app'"
-          ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
-          unzip -l "$apk" > /tmp/apk-list.txt
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so; do
-              grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
+          flutter build apk --release
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm
+          out=build/app/outputs/flutter-apk
+          cp "$out/app-release.apk" "$out/TipsTopNetwork-Android-universal.apk"
+          cp "$out/app-arm64-v8a-release.apk" "$out/TipsTopNetwork-Android-arm64-v8a.apk"
+          cp "$out/app-armeabi-v7a-release.apk" "$out/TipsTopNetwork-Android-armeabi-v7a.apk"
+          ls -la "$out"/TipsTopNetwork-Android-*.apk
+      - name: Verify APKs are installable (signature, alignment, manifest, ABI libs)
+        run: |
+          set -euo pipefail
+          for apk in build/app/outputs/flutter-apk/TipsTopNetwork-Android-*.apk; do
+            echo "== $apk"
+            case "$apk" in
+              *universal*) abis="arm64-v8a armeabi-v7a x86_64" ;;
+              *arm64-v8a*) abis="arm64-v8a" ;;
+              *armeabi-v7a*) abis="armeabi-v7a" ;;
+            esac
+            bt="$ANDROID_HOME/build-tools/36.0.0"
+            "$bt/apksigner" verify --verbose --print-certs "$apk"
+            "$bt/zipalign" -c -v 4 "$apk" | tail -n 3
+            "$bt/aapt" dump badging "$apk" | head -n 5
+            "$bt/aapt" dump badging "$apk" | grep -q "package: name='ir.tipstopnetwork.app'"
+            ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
+            unzip -l "$apk" > /tmp/apk-list.txt
+            for abi in $abis; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so; do
+                grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
+              done
             done
+            grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
+            grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
+            # JNI name contracts must survive R8 in the release APK
+            # (3.0.6 device failure: NoSuchMethodError protectSocket).
+            rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
+            unzip -o -q "$apk" 'classes*.dex' -d /tmp/apk-dex
+            for name in protectSocket DirectNative nativeAttach nativeStart \
+                nativeIsReady HevSocks5Tunnel TProxyStartService \
+                TProxyStopService TProxyIsRunning TProxyGetStats; do
+              grep -a -q "$name" /tmp/apk-dex/classes*.dex || {
+                echo "JNI name missing from release dex: $name"; exit 1; }
+              echo "JNI name kept: $name"
+            done
+            grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
           done
-          grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
-          grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
-          # JNI name contracts must survive R8 in the release APK
-          # (3.0.6 device failure: NoSuchMethodError protectSocket).
-          rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
-          unzip -o -q "$apk" 'classes*.dex' -d /tmp/apk-dex
-          for name in protectSocket DirectNative nativeAttach nativeStart \
-              nativeIsReady HevSocks5Tunnel TProxyStartService \
-              TProxyStopService TProxyIsRunning TProxyGetStats; do
-            grep -a -q "$name" /tmp/apk-dex/classes*.dex || {
-              echo "JNI name missing from release dex: $name"; exit 1; }
-            echo "JNI name kept: $name"
-          done
-          grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tipstopnetwork-redesign-android
-          path: tipstopnetwork-redesign/build/app/outputs/flutter-apk/*.apk
+          path: tipstopnetwork-redesign/build/app/outputs/flutter-apk/TipsTopNetwork-Android-*.apk
           retention-days: 1
   windows:
     needs: test

@@ -161,5 +161,11 @@ void originalLayoutTests() {
     // Wave, location/traffic cards and four tiles still present.
     expect(find.text('لوکیشن من'), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
+    // Approved 3.0.8 preview: wavy glass sheen on the disc and the
+    // four colourful tiles (country/scan/security/settings).
+    expect(find.byKey(const ValueKey('disc-sheen')), findsOneWidget);
+    for (final label in ['کشور', 'اسکن', 'امنیت', 'تنظیمات']) {
+      expect(find.text(label), findsWidgets, reason: 'tile $label');
+    }
   });
 }

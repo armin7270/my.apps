@@ -186,19 +186,36 @@ const engines = [
   'TIP Panel', 'TIP SSH', 'Clean IP', 'GameDNS',
 ];
 
-/// Short rail labels + icons + tint per engine (Auto always on top).
-const _railMeta = <String, (String, IconData, Color)>{
-  'Auto': ('Auto', Icons.radar, Color(0xFF2196F3)),
-  'TIP PoW': ('PoW', Icons.shield_outlined, Color(0xFF4FC3F7)),
-  'TIP Direct': ('Direct', Icons.bolt, Color(0xFF64B5F6)),
-  'Xray': ('Xray', Icons.flash_on_outlined, Color(0xFF7EE4FF)),
-  'Geph': ('Geph', Icons.public, Color(0xFF29B6F6)),
-  'Tor+WebTunnel': ('Tor', Icons.language, Color(0xFF90CAF9)),
-  'TIP Panel': ('Panel', Icons.list_alt, Color(0xFF1E88E5)),
-  'TIP SSH': ('SSH', Icons.terminal, Color(0xFF42A5F5)),
-  'Clean IP': ('Clean', Icons.cleaning_services_outlined, Color(0xFF26C6DA)),
-  'GameDNS': ('DNS', Icons.sports_esports_outlined, Color(0xFF5C6BC0)),
+/// Short rail labels + icons + cheerful two-colour pairs per engine
+/// (Auto first; colours from Armin's approved 3.0.8 preview).
+const _railMeta = <String, (String, IconData, Color, Color)>{
+  'Auto': ('Auto', Icons.radar, Color(0xFF0EA5E9), Color(0xFFF59E0B)),
+  'TIP PoW': ('PoW', Icons.shield_outlined, Color(0xFF8B5CF6), Color(0xFFF59E0B)),
+  'TIP Direct': ('Direct', Icons.bolt, Color(0xFFF59E0B), Color(0xFFEF4444)),
+  'Xray': ('Xray', Icons.hexagon_outlined, Color(0xFF06B6D4), Color(0xFF8B5CF6)),
+  'Geph': ('Geph', Icons.public, Color(0xFF22C55E), Color(0xFF0EA5E9)),
+  'Tor+WebTunnel': ('Tor', Icons.blur_circular, Color(0xFFA855F7), Color(0xFFEC4899)),
+  'TIP Panel': ('Panel', Icons.dashboard_outlined, Color(0xFF3B82F6), Color(0xFF22C55E)),
+  'TIP SSH': ('SSH', Icons.terminal, Color(0xFF10B981), Color(0xFFF59E0B)),
+  'Clean IP': ('Clean', Icons.radar_outlined, Color(0xFF14B8A6), Color(0xFF0EA5E9)),
+  'GameDNS': ('DNS', Icons.sports_esports_outlined, Color(0xFFEC4899), Color(0xFF8B5CF6)),
 };
+
+/// Multi-colour gradient icon (approved preview): mature, cheerful,
+/// two happy colours per icon instead of one flat tint.
+Widget _gradIcon(IconData icon, Color c1, Color c2, double size) {
+  return ShaderMask(
+    blendMode: BlendMode.srcIn,
+    shaderCallback: (bounds) => LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [c1, c2],
+    ).createShader(bounds),
+    child: Icon(icon, size: size, color: Colors.white, shadows: [
+      Shadow(color: c1.withValues(alpha: 0.75), blurRadius: 8),
+    ]),
+  );
+}
 
 class HomePage extends StatefulWidget {
   const HomePage(
@@ -1221,13 +1238,7 @@ class _HomePageState extends State<HomePage>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(meta.$2,
-                  size: 20,
-                  color: sel ? tk.text : meta.$3,
-                  shadows: [
-                    Shadow(
-                        color: meta.$3.withValues(alpha: 0.8), blurRadius: 8)
-                  ]),
+              _gradIcon(meta.$2, meta.$3, meta.$4, sel ? 22 : 20),
               if (sel)
                 FittedBox(
                   fit: BoxFit.scaleDown,
@@ -1387,27 +1398,14 @@ class _HomePageState extends State<HomePage>
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            // Scan sheen sweeping the disc.
-                            Positioned(
-                              top: -size * 0.4 + _pulse.value * size * 1.5,
-                              left: -size * 0.3,
-                              right: -size * 0.3,
-                              height: size * 0.34,
-                              child: Transform.rotate(
-                                angle: 0.31,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.transparent,
-                                        tk.cyan.withValues(alpha: 0.35),
-                                        Colors.transparent,
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                            // Wavy glass sheen across the disc
+                            // (Armin's approved 3.0.8 preview): two
+                            // blue/white glass bands drifting gently.
+                            Positioned.fill(
+                              child: CustomPaint(
+                                key: const ValueKey('disc-sheen'),
+                                painter: _DiscSheenPainter(
+                                    _breathe.value, tk.dark),
                               ),
                             ),
                             Column(
@@ -1766,13 +1764,18 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _tiles() {
-    final tiles = <(IconData, String, VoidCallback)>[
-      (Icons.public, t('کشور', 'Country'), _pickCountry),
-      (Icons.terminal, t('گزارش زنده', 'Live log'), () => setState(() => tab = 1)),
-      (Icons.list_alt, t('پنل/SSH', 'Panel/SSH'),
-          () => setState(() => tab = 2)),
-      (Icons.settings_outlined, t('تنظیمات سریع', 'Quick settings'),
-          () => setState(() => tab = 2)),
+    // Approved preview tiles: country / scan / security / settings,
+    // each with its own cheerful two-colour icon.
+    final tiles = <(IconData, String, VoidCallback, Color, Color)>[
+      (Icons.public, t('کشور', 'Country'), _pickCountry,
+          const Color(0xFF0EA5E9), const Color(0xFFF59E0B)),
+      (Icons.radar, t('اسکن', 'Scan'), () => setState(() => tab = 1),
+          const Color(0xFF8B5CF6), const Color(0xFF22C55E)),
+      (Icons.shield_outlined, t('امنیت', 'Security'),
+          () => setState(() => tab = 2),
+          const Color(0xFF10B981), const Color(0xFFF59E0B)),
+      (Icons.tune, t('تنظیمات', 'Settings'), () => setState(() => tab = 2),
+          const Color(0xFFF97316), const Color(0xFF0EA5E9)),
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -1790,17 +1793,10 @@ class _HomePageState extends State<HomePage>
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-                    decoration: _cardDeco(tk.accent, radius: 16),
+                    decoration: _cardDeco(tiles[i].$4, radius: 16),
                     child: Column(
                       children: [
-                        Icon(tiles[i].$1,
-                            size: 21,
-                            color: tk.accent,
-                            shadows: [
-                              Shadow(
-                                  color: tk.accent.withValues(alpha: 0.8),
-                                  blurRadius: 7)
-                            ]),
+                        _gradIcon(tiles[i].$1, tiles[i].$4, tiles[i].$5, 23),
                         const SizedBox(height: 5),
                         Text(tiles[i].$2,
                             maxLines: 1,
@@ -1820,7 +1816,6 @@ class _HomePageState extends State<HomePage>
       ),
     );
   }
-
 
   String _phaseLabel(ConnectionStep step) {
     final tor = step.engine.contains('Tor');
@@ -2412,11 +2407,15 @@ class _HomePageState extends State<HomePage>
   // ------------------------------------------------------------------- nav
 
   Widget _navBar() {
-    final tabs = <(IconData, String)>[
-      (Icons.shield_outlined, t('اتصال', 'Connect')),
-      (Icons.list_alt, t('فعالیت', 'Activity')),
-      (Icons.settings_outlined, t('تنظیمات', 'Settings')),
-      (Icons.history, t('تغییرات', 'Changelog')),
+    final tabs = <(IconData, String, Color, Color)>[
+      (Icons.shield_outlined, t('اتصال', 'Connect'),
+          const Color(0xFF0EA5E9), const Color(0xFF22C55E)),
+      (Icons.bar_chart, t('فعالیت', 'Activity'),
+          const Color(0xFF8B5CF6), const Color(0xFFEC4899)),
+      (Icons.tune, t('تنظیمات', 'Settings'),
+          const Color(0xFFF97316), const Color(0xFF0EA5E9)),
+      (Icons.history, t('تغییرات', 'Changelog'),
+          const Color(0xFF22C55E), const Color(0xFFF59E0B)),
     ];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
@@ -2486,11 +2485,11 @@ class _HomePageState extends State<HomePage>
                                     scale: tab == i ? 1.14 : 1,
                                     duration:
                                         const Duration(milliseconds: 300),
-                                    child: Icon(tabs[i].$1,
-                                        size: 21,
-                                        color: tab == i
-                                            ? Colors.white
-                                            : tk.muted),
+                                    child: tab == i
+                                        ? Icon(tabs[i].$1,
+                                            size: 21, color: Colors.white)
+                                        : _gradIcon(tabs[i].$1, tabs[i].$3,
+                                            tabs[i].$4, 21),
                                   ),
                                   const SizedBox(height: 2),
                                   Flexible(
@@ -2761,6 +2760,55 @@ class _OrbitPainter extends CustomPainter {
   @override
   bool shouldRepaint(_OrbitPainter old) =>
       old.progress != progress || old.color != color;
+}
+
+/// Wavy glass sheen bands across the power disc (approved preview):
+/// two soft blue/white waves drifting with the breathe cycle.
+class _DiscSheenPainter extends CustomPainter {
+  const _DiscSheenPainter(this.phase, this.dark);
+  final double phase;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dx = (phase - 0.5) * size.width * 0.10;
+    final dy = (phase - 0.5) * size.height * 0.05;
+    void band(double y0, double amp, double thick, double alpha) {
+      final path = Path()
+        ..moveTo(-size.width * 0.1 + dx, size.height * y0 + dy);
+      for (var i = 1; i <= 4; i++) {
+        final x = -size.width * 0.1 + dx + size.width * 1.2 * i / 4;
+        final y = size.height * y0 +
+            dy +
+            math.sin(i * 1.7 + phase * 2) * size.height * amp;
+        path.quadraticBezierTo(
+            x - size.width * 0.15, y - size.height * amp, x, y);
+      }
+      path
+        ..lineTo(size.width * 1.1 + dx,
+            size.height * (y0 + thick) + dy)
+        ..lineTo(-size.width * 0.1 + dx,
+            size.height * (y0 + thick) + dy)
+        ..close();
+      final paint = Paint()
+        ..shader = LinearGradient(colors: [
+          const Color(0xFF38BDF8).withValues(alpha: 0),
+          const Color(0xFF7DD3FC).withValues(alpha: alpha),
+          Colors.white.withValues(alpha: alpha + 0.25),
+          const Color(0xFF38BDF8).withValues(alpha: alpha * 0.6),
+          const Color(0xFF38BDF8).withValues(alpha: 0),
+        ]).createShader(Offset.zero & size)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+      canvas.drawPath(path, paint);
+    }
+
+    band(0.30, 0.055, 0.13, dark ? 0.38 : 0.50);
+    band(0.62, 0.065, 0.17, dark ? 0.30 : 0.42);
+  }
+
+  @override
+  bool shouldRepaint(_DiscSheenPainter old) =>
+      old.phase != phase || old.dark != dark;
 }
 
 /// Animated dotted wave (pure decoration, carries no data claim).
