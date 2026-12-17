@@ -2310,7 +2310,10 @@ class _HomePageState extends State<HomePage>
               style:
                   TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
         ),
-        action,
+        const SizedBox(width: 8),
+        Flexible(
+          child: FittedBox(fit: BoxFit.scaleDown, child: action),
+        ),
       ],
     );
   }
