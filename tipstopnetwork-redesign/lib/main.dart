@@ -777,7 +777,7 @@ class _HomePageState extends State<HomePage>
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                       child: _header(),
                     ),
                     Expanded(
@@ -1023,14 +1023,14 @@ class _HomePageState extends State<HomePage>
       builder: (context, c) {
         final narrow = c.maxWidth < 400;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 104),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _engineRail(narrow: narrow),
-                const SizedBox(width: 14),
-                Expanded(child: _connectMain(narrow: narrow, railWidth: (narrow ? 50 : 56) + 14)),
+                const SizedBox(width: 12),
+                Expanded(child: _connectMain(narrow: narrow)),
               ],
             ),
           ],
@@ -1152,17 +1152,14 @@ class _HomePageState extends State<HomePage>
   Color get _stateColor =>
       connected ? tk.green : (busy ? tk.amber : tk.accent);
 
-  Widget _connectMain({required bool narrow, required double railWidth}) {
+  Widget _connectMain({required bool narrow}) {
     final disc = narrow ? 188.0 : 216.0;
     return Column(
       children: [
         if (busy || steps.isNotEmpty) _liveStepsCard(),
-        // Pad the side opposite the rail by the rail's width so the disc
-        // sits at the true screen centre, not shifted away from the rail.
-        Padding(
-          padding: EdgeInsetsDirectional.only(end: railWidth),
-          child: Center(child: _powerDisc(disc)),
-        ),
+        // Disc centred in the content column; cards below share the
+        // exact same column width, so everything aligns on one grid.
+        Center(child: _powerDisc(disc)),
         const SizedBox(height: 8),
         Text(
           connected
@@ -1379,8 +1376,8 @@ class _HomePageState extends State<HomePage>
         onTap: _pickCountry,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
       decoration: _cardDeco(tk.accent),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1495,9 +1492,9 @@ class _HomePageState extends State<HomePage>
 
   Widget _trafficCard(IconData icon, Color color, String label) {
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDeco(color, radius: 28),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: _cardDeco(color, radius: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1543,7 +1540,7 @@ class _HomePageState extends State<HomePage>
           () => setState(() => tab = 2)),
     ];
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: 10),
       child: Row(
         children: [
           for (var i = 0; i < tiles.length; i++) ...[
