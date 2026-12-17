@@ -41,11 +41,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // ABIs the native cores are packaged for (same set as the
-        // current app). CI must provide every library below for each.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        }
+        // No ndk abiFilters here: they conflict with --split-per-abi
+        // (64/32-bit variants). Universal packages every jniLibs ABI
+        // (arm64-v8a, armeabi-v7a, x86_64); splits filter per target.
     }
 
     // Native cores live in src/main/jniLibs/<abi>/ and are packaged by
