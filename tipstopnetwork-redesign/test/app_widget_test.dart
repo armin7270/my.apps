@@ -92,7 +92,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.11'), findsOneWidget);
+    expect(find.text('v3.0.12'), findsOneWidget);
     expect(find.text('AUTO ENGINE'), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
