@@ -37,6 +37,11 @@ class _T {
   final bool dark;
   Color get bg => dark ? const Color(0xFF0B1220) : const Color(0xFFF6F8FB);
   Color get surface => dark ? const Color(0xFF131C2E) : Colors.white;
+  // Stitch design-system elevated surface (2026-12-17 reference).
+  Color get surfaceElevated =>
+      dark ? const Color(0xFF1A253B) : const Color(0xFFEDF0FF);
+  Color get outline =>
+      dark ? const Color(0xFF29313B) : const Color(0xFFDBE3F0);
   Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0E1A2B);
   Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
   Color get accent => const Color(0xFF2196F3);
@@ -392,6 +397,7 @@ class _HomePageState extends State<HomePage>
   bool connected = false;
   String status = '';
   int tab = 0;
+  int logFilter = 0; // 0 all, 1 errors, 2 warnings/skipped
 
   // Real result data only — null renders as «—», never invented.
   String? exitCountry;
@@ -649,19 +655,17 @@ class _HomePageState extends State<HomePage>
               c.$2.contains(query) ||
               c.$3.toLowerCase().contains(query);
           Widget row((String, String, String) c) => ListTile(
-                leading: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: tk.accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(c.$1,
-                      style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontWeight: FontWeight.w700,
-                          color: tk.accent)),
-                ),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                        color: lock == c.$1
+                            ? tk.accent.withValues(alpha: 0.65)
+                            : Colors.transparent)),
+                tileColor: lock == c.$1
+                    ? tk.accent.withValues(alpha: 0.12)
+                    : null,
+                leading: Text(_flag(c.$1),
+                    style: const TextStyle(fontSize: 22)),
                 title: Text(widget.fa ? c.$2 : c.$3,
                     style: TextStyle(color: tk.text)),
                 trailing: lock == c.$1
@@ -866,26 +870,26 @@ class _HomePageState extends State<HomePage>
       );
 
   Widget _header() {
-    return Row(
+    // Stitch reference: brand lockup centred, version at the start
+    // edge, round language/theme buttons at the end edge.
+    return Stack(
+      alignment: Alignment.center,
       children: [
-        _iconButton(Icons.menu, () => setState(() => tab = 2)),
-        const SizedBox(width: 10),
-        const CustomPaint(size: Size(34, 24), painter: DoublePeakPainter()),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: Directionality(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CustomPaint(
+                    size: Size(30, 21), painter: DoublePeakPainter()),
+                const SizedBox(width: 8),
+                Directionality(
                   textDirection: TextDirection.ltr,
                   child: RichText(
                     text: TextSpan(
                       style: TextStyle(
-                          fontSize: 23,
+                          fontSize: 21,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
                           color: tk.text,
@@ -904,26 +908,79 @@ class _HomePageState extends State<HomePage>
                     ),
                   ),
                 ),
-              ),
-              Text(
-                'SECURE · FAST · FREE',
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'AUTO ENGINE',
+              style: TextStyle(
+                  fontSize: 10,
+                  color: tk.muted,
+                  letterSpacing: 2.2,
+                  fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 5),
+            _shimmerLine(),
+          ],
+        ),
+        PositionedDirectional(
+          start: 0,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text('v$currentVersion',
                 style: TextStyle(
-                    fontSize: 10.5,
-                    color: tk.muted,
-                    letterSpacing: 1.2,
-                    fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 5),
-              _shimmerLine(),
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    color: tk.muted)),
+          ),
+        ),
+        PositionedDirectional(
+          end: 0,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+              const SizedBox(width: 8),
+              _iconButton(widget.dark ? Icons.light_mode : Icons.dark_mode,
+                  widget.onToggleTheme),
             ],
           ),
         ),
-        const SizedBox(width: 8),
-        _pillButton(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
-        const SizedBox(width: 8),
-        _iconButton(widget.dark ? Icons.light_mode : Icons.dark_mode,
-            widget.onToggleTheme),
       ],
+    );
+  }
+
+  Widget _circleLabel(String label, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [tk.surfaceElevated, tk.surface]),
+            border: Border.all(color: tk.outline),
+            boxShadow: [
+              BoxShadow(
+                  color: tk.accent.withValues(alpha: 0.25),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6)),
+            ],
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: tk.accent)),
+        ),
+      ),
     );
   }
 
@@ -1022,13 +1079,14 @@ class _HomePageState extends State<HomePage>
     return LayoutBuilder(
       builder: (context, c) {
         final narrow = c.maxWidth < 400;
+        final wide = c.maxWidth >= 760;
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _engineRail(narrow: narrow),
+                if (wide) _engineSidebar() else _engineRail(narrow: narrow),
                 const SizedBox(width: 12),
                 Expanded(child: _connectMain(narrow: narrow)),
               ],
@@ -1036,6 +1094,106 @@ class _HomePageState extends State<HomePage>
           ],
         );
       },
+    );
+  }
+
+  /// Stitch desktop reference: persistent engine sidebar panel with
+  /// full engine names and icon wells (Windows / wide windows).
+  Widget _engineSidebar() {
+    return Container(
+      width: 208,
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+      decoration: _cardDeco(tk.accent),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle, color: tk.accent),
+            ),
+            const SizedBox(width: 8),
+            Text(t('موتور اتصال', 'Connection engine'),
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: tk.muted)),
+          ]),
+          const SizedBox(height: 10),
+          for (final name in engines) _sidebarItem(name),
+        ],
+      ),
+    );
+  }
+
+  Widget _sidebarItem(String name) {
+    final meta = _railMeta[name]!;
+    final sel = engine == name;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: busy ? null : () => setState(() => engine = name),
+          borderRadius: BorderRadius.circular(14),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: sel
+                  ? LinearGradient(colors: [
+                      tk.accent.withValues(alpha: 0.32),
+                      tk.cyan.withValues(alpha: 0.10),
+                    ])
+                  : null,
+              border: Border.all(
+                  color: sel
+                      ? tk.accent.withValues(alpha: 0.55)
+                      : Colors.transparent),
+            ),
+            child: Row(children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: meta.$3.withValues(alpha: sel ? 0.30 : 0.13),
+                  border:
+                      Border.all(color: meta.$3.withValues(alpha: 0.35)),
+                ),
+                child: Icon(meta.$2, size: 16, color: meta.$3),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+                        color: sel ? tk.text : tk.muted)),
+              ),
+              if (sel)
+                Container(
+                  width: 4,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: tk.accent,
+                    boxShadow: [
+                      BoxShadow(
+                          color: tk.accent.withValues(alpha: 0.7),
+                          blurRadius: 10)
+                    ],
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1163,10 +1321,10 @@ class _HomePageState extends State<HomePage>
         const SizedBox(height: 8),
         Text(
           connected
-              ? t('متصل', 'Connected')
+              ? t('VPN متصل است', 'VPN is connected')
               : busy
                   ? t('در حال اتصال…', 'Connecting…')
-                  : t('قطع', 'Disconnected'),
+                  : t('وصل نیست', 'Not connected'),
           style: TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w600,
@@ -1178,14 +1336,36 @@ class _HomePageState extends State<HomePage>
         ),
         const SizedBox(height: 2),
         Text(
-          [
-            connectedEngine ?? engine,
-            '${t('قفل کشور', 'Country lock')}: ${lock ?? t('بدون قفل', 'No lock')}',
-            if (connected) _elapsedText,
-          ].join(' · '),
+          connected
+              ? '${connectedEngine ?? engine} · $_elapsedText'
+              : busy
+                  ? t('اسکن تمیز و تست ترافیک واقعی در جریان است',
+                      'Clean scan and real-traffic test in progress')
+                  : t('برای وصل‌شدن، دکمه رو بزن', 'Tap the button to connect'),
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 11.5, color: tk.muted),
+          style: TextStyle(fontSize: 12.5, color: tk.muted),
         ),
+        const SizedBox(height: 6),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration:
+                BoxDecoration(shape: BoxShape.circle, color: tk.accent),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '${t('انتخاب‌شده', 'Selected')} ${connectedEngine ?? engine} · ${lock == null ? t('خودکار', 'Automatic') : _countryName(lock)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: tk.accent),
+            ),
+          ),
+        ]),
         if (status.isNotEmpty && !connected && !busy) ...[
           const SizedBox(height: 6),
           Text(status,
@@ -1362,116 +1542,209 @@ class _HomePageState extends State<HomePage>
       BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [tk.surface, tk.bg]),
-        border: Border.all(color: tk.border),
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [tk.surfaceElevated, tk.surface]),
+        border: Border.all(color: tk.outline),
         boxShadow: tk.cardShadow(glow),
       );
 
+  String _flag(String? code) {
+    if (code == null || code.length != 2) return '';
+    final up = code.toUpperCase();
+    return String.fromCharCodes(
+        up.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
+  }
+
+  /// Stitch home: two side-by-side cards — «لوکیشن من» (real exit
+  /// only) and «قفل کشور» (tap opens the full country list).
   Widget _locationCard() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: _myLocationCard()),
+          const SizedBox(width: 10),
+          Expanded(child: _countryLockCard()),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoCardShell(
+      {required Widget child, VoidCallback? onTap, required Color glow}) {
+    final box = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: _cardDeco(glow),
+      child: child,
+    );
+    if (onTap == null) return box;
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: _pickCountry,
+        onTap: onTap,
         borderRadius: BorderRadius.circular(20),
-        child: Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: _cardDeco(tk.accent),
+        child: box,
+      ),
+    );
+  }
+
+  Widget _iconWell(IconData icon, Color color, {String? flag}) {
+    return Container(
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color.withValues(alpha: 0.14),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: flag != null && flag.isNotEmpty
+          ? Text(flag, style: const TextStyle(fontSize: 19))
+          : Icon(icon, size: 19, color: color),
+    );
+  }
+
+  Widget _chip(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        border: Border.all(color: color.withValues(alpha: 0.40)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+    );
+  }
+
+  Widget _myLocationCard() {
+    return _infoCardShell(
+      glow: tk.accent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_countryName(connected ? exitCountry : null),
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: tk.text)),
-                    const SizedBox(height: 6),
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: tk.accent.withValues(alpha: 0.14),
-                          border: Border.all(
-                              color: tk.accent.withValues(alpha: 0.35)),
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(
-                                color: tk.accent.withValues(alpha: 0.35),
-                                blurRadius: 14,
-                                offset: const Offset(0, 4))
-                          ],
-                        ),
-                        child: Text(
-                          connected && exitIp != null ? exitIp! : '—',
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                              color: tk.accent),
-                        ),
-                      ),
-                    ),
+          Row(children: [
+            _iconWell(Icons.public, tk.accent,
+                flag: connected ? _flag(exitCountry) : null),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(t('لوکیشن من', 'My location'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: tk.text)),
+            ),
+            _chip(
+                connected
+                    ? (exitCountry ?? '—')
+                    : (lock ?? 'AUTO'),
+                tk.accent),
+          ]),
+          const SizedBox(height: 10),
+          Text(
+            connected
+                ? _countryName(exitCountry)
+                : t('وصل نیست', 'Not connected'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: tk.muted),
+          ),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  connected && exitIp != null ? exitIp! : '—',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: tk.accent),
+                ),
+              ),
+            ),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                lastPingMs == null ? '—' : '$lastPingMs ms',
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: tk.green,
+                  shadows: [
+                    Shadow(
+                        color: tk.green.withValues(alpha: 0.6),
+                        blurRadius: 14)
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  lastPingMs == null ? '—' : '$lastPingMs ms',
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: tk.green,
-                    shadows: [
-                      Shadow(
-                          color: tk.green.withValues(alpha: 0.6),
-                          blurRadius: 16)
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ]),
           if (pingHistory.length >= 2) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             SizedBox(
-              height: 30,
+              height: 24,
               width: double.infinity,
               child: CustomPaint(
                   painter: _SparkPainter(pingHistory, tk.green)),
             ),
           ],
-          const SizedBox(height: 8),
-          Row(children: [
-            Icon(Icons.public, size: 16, color: tk.accent),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '${t('کشور انتخابی', 'Selected country')}: ${lock == null ? t('خودکار (بدون قفل)', 'Automatic (no lock)') : _countryName(lock)}',
-                style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: tk.text),
-              ),
-            ),
-            Text(t('تغییر کشور', 'Change'),
-                style: TextStyle(fontSize: 12, color: tk.accent)),
-            Icon(Icons.chevron_right, size: 18, color: tk.accent),
-          ]),
         ],
       ),
-        ),
+    );
+  }
+
+  Widget _countryLockCard() {
+    return _infoCardShell(
+      glow: tk.cyan,
+      onTap: _pickCountry,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            _iconWell(Icons.lock_outline, tk.cyan, flag: _flag(lock)),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(t('قفل کشور', 'Country lock'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: tk.text)),
+            ),
+            Icon(Icons.expand_more, size: 18, color: tk.muted),
+          ]),
+          const SizedBox(height: 10),
+          Text(
+            lock == null
+                ? t('خودکار (بدون قفل)', 'Automatic (no lock)')
+                : _countryName(lock),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: tk.text),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            t('برای انتخاب کشور بزن', 'Tap to choose country'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: tk.muted),
+          ),
+        ],
       ),
     );
   }
@@ -1533,10 +1806,10 @@ class _HomePageState extends State<HomePage>
   Widget _tiles() {
     final tiles = <(IconData, String, VoidCallback)>[
       (Icons.public, t('کشور', 'Country'), _pickCountry),
-      (Icons.bolt, t('فعالیت', 'Activity'), () => setState(() => tab = 1)),
+      (Icons.terminal, t('گزارش زنده', 'Live log'), () => setState(() => tab = 1)),
       (Icons.list_alt, t('پنل/SSH', 'Panel/SSH'),
           () => setState(() => tab = 2)),
-      (Icons.settings_outlined, t('تنظیمات', 'Settings'),
+      (Icons.settings_outlined, t('تنظیمات سریع', 'Quick settings'),
           () => setState(() => tab = 2)),
     ];
     return Padding(
@@ -1791,20 +2064,78 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  /// Stitch section header card: title + status badge + subtitle.
+  Widget _sectionHeader(String title, String badge, Color badgeColor,
+      String subtitle) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDeco(badgeColor),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(title,
+                  style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: tk.text)),
+            ),
+            _chip(badge, badgeColor),
+          ]),
+          const SizedBox(height: 4),
+          Text(subtitle,
+              style: TextStyle(fontSize: 12.5, color: tk.muted)),
+        ],
+      ),
+    );
+  }
+
+  bool _isErrorLine(String l) =>
+      l.contains('rejected') ||
+      l.contains('failed') ||
+      l.contains('NOT_IMPLEMENTED') ||
+      l.contains('EngineException');
+  bool _isWarnLine(String l) =>
+      l.contains('skipped') ||
+      l.contains('not configured') ||
+      l.contains('not available');
+
   Widget _activityTab() {
     final hasLog = logLines.isNotEmpty;
+    final errors = logLines.where(_isErrorLine).length;
+    final warns = logLines.where(_isWarnLine).length;
+    final shownLines = switch (logFilter) {
+      1 => logLines.where(_isErrorLine).toList(),
+      2 => logLines.where(_isWarnLine).toList(),
+      _ => logLines,
+    };
     return _page([
-      Text(t('فعالیت', 'Activity'),
-          style: TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
-      const SizedBox(height: 4),
-      Text(
+      _sectionHeader(
+        t('گزارش زنده سیستم', 'Live system log'),
+        connected
+            ? '${connectedEngine ?? engine} · ${t('متصل', 'Connected')}'
+            : t('آماده', 'Ready'),
+        connected ? tk.green : tk.accent,
         status.isEmpty
-            ? t('هنوز اتصالی شروع نشده؛ قدم‌های واقعی اتصال اینجا می‌آیند.',
-                'No connection started yet; real connection steps land here.')
+            ? t('رصد لحظه‌ای رویدادهای هسته تونل و بررسی خطاها',
+                'Live tunnel-core events and error checks')
             : status,
-        style: TextStyle(fontSize: 12.5, color: tk.muted),
       ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (i, label) in [
+          (0, '${t('همه', 'All')} (${logLines.length})'),
+          (1, '${t('خطاها', 'Errors')} ($errors)'),
+          (2, '${t('ردشده‌ها', 'Skipped')} ($warns)'),
+        ])
+          ChoiceChip(
+            label: Text(label),
+            selected: logFilter == i,
+            onSelected: (_) => setState(() => logFilter = i),
+          ),
+      ]),
       const SizedBox(height: 12),
       Wrap(
         spacing: 8,
@@ -1813,17 +2144,17 @@ class _HomePageState extends State<HomePage>
           FilledButton.icon(
             onPressed: hasLog ? _copyLog : null,
             icon: const Icon(Icons.copy, size: 18),
-            label: Text(t('کپی لاگ', 'Copy log')),
+            label: Text(t('کپی همه', 'Copy all')),
           ),
           FilledButton.tonalIcon(
             onPressed: hasLog ? _shareLog : null,
             icon: const Icon(Icons.share_outlined, size: 18),
-            label: Text(t('ذخیره / اشتراک‌گذاری لاگ', 'Save / share log')),
+            label: Text(t('ذخیره فایل', 'Save file')),
           ),
           OutlinedButton.icon(
             onPressed: hasLog ? _clearLog : null,
             icon: const Icon(Icons.delete_outline, size: 18),
-            label: Text(t('پاک‌کردن لاگ', 'Clear log')),
+            label: Text(t('پاک‌کردن', 'Clear')),
           ),
         ],
       ),
@@ -1837,7 +2168,7 @@ class _HomePageState extends State<HomePage>
           child: Directionality(
             textDirection: TextDirection.ltr,
             child: SelectableText(
-              logLines.join('\n'),
+              shownLines.join('\n'),
               style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 11.5,
@@ -1850,11 +2181,32 @@ class _HomePageState extends State<HomePage>
     ]);
   }
 
+  Widget _groupTitle(IconData icon, String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(children: [
+        _iconWell(icon, tk.accent),
+        const SizedBox(width: 10),
+        Text(title,
+            style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: tk.text)),
+      ]),
+    );
+  }
+
   Widget _settingsTab() {
     return _page([
-      Text(t('تنظیمات', 'Settings'),
-          style: TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
+      _sectionHeader(
+        t('تنظیمات برنامه', 'App settings'),
+        lock == null
+            ? t('حالت خودکار فعال', 'Auto mode on')
+            : _countryName(lock),
+        tk.accent,
+        t('پیکربندی حالت خودکار، قفل کشور خروجی، زبان و پوسته ظاهری',
+            'Auto mode, exit country lock, language and theme'),
+      ),
       const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.all(16),
@@ -1862,16 +2214,35 @@ class _HomePageState extends State<HomePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _groupTitle(Icons.tune, t('زبان، ظاهر و هسته', 'Language, theme & core')),
             _settingRow(
-              t('زبان', 'Language'),
-              _pillButton(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+              t('زبان رابط کاربری', 'UI language'),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('فارسی')),
+                  ButtonSegment(value: false, label: Text('English')),
+                ],
+                selected: {widget.fa},
+                onSelectionChanged: (v) {
+                  if (v.first != widget.fa) widget.onToggleLang();
+                },
+              ),
             ),
             const SizedBox(height: 12),
             _settingRow(
-              t('تم', 'Theme'),
-              _pillButton(
-                  widget.dark ? t('روشن', 'Light') : t('تیره', 'Dark'),
-                  widget.onToggleTheme),
+              t('پوسته ظاهری (Theme)', 'Theme'),
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(
+                      value: true, label: Text(t('تیره', 'Dark'))),
+                  ButtonSegment(
+                      value: false, label: Text(t('روشن', 'Light'))),
+                ],
+                selected: {widget.dark},
+                onSelectionChanged: (v) {
+                  if (v.first != widget.dark) widget.onToggleTheme();
+                },
+              ),
             ),
             const SizedBox(height: 16),
             Text(t('قفل کشور', 'Country lock'),
@@ -1895,6 +2266,8 @@ class _HomePageState extends State<HomePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _groupTitle(Icons.system_update_alt,
+                t('به‌روزرسانی', 'Update')),
             _settingRow(
               t('آپدیت برنامه (گوگل درایو)', 'App update (Google Drive)'),
               _pillButton(
@@ -1926,6 +2299,8 @@ class _HomePageState extends State<HomePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _groupTitle(Icons.dns_outlined,
+                t('حالت خودکار و شبکه', 'Auto mode & network')),
             Text('TIP Panel',
                 style: TextStyle(
                     fontWeight: FontWeight.w700, color: tk.text)),
@@ -2005,21 +2380,24 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'رابط کاربری v3 تأییدشده: ریل موتورها، دیسک پاور پالس‌دار و ناوبری شناور.',
+            'طراحی حرفه‌ای‌تر بر پایه مرجع Google Stitch: هدر مرکزی، سایدبار موتورها در نمای پهن، کارت‌های لوکیشن و قفل کشور و گزارش زنده با فیلتر.',
             'همه موتورها پشت قرارداد واحد: اسکن، شروع، ترافیک واقعی، اثبات کشور خروجی، TUN.',
             'کشور/IP/پینگ فقط از نتیجه واقعی اتصال؛ بدون داده ساختگی.',
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Approved UI v3: engine rail, pulsing power disc, floating nav.',
+            'More polished UI from the Google Stitch reference: centred header, engine sidebar on wide windows, location/country-lock cards, filtered live log.',
             'Every engine behind one contract: scan, start, real traffic, exit-country proof, TUN.',
             'Country/IP/ping only from the real connection result; no invented data.',
             'Activity tab: copy, save/share and clear the real connection log.',
           ];
     return _page([
-      Text(t('تغییرات', 'Changelog'),
-          style: TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w800, color: tk.text)),
+      _sectionHeader(
+        t('تغییرات', 'Changelog'),
+        'v$currentVersion',
+        tk.accent,
+        t('تازه‌ترین بهبودهای برنامه', 'Latest app improvements'),
+      ),
       const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.all(16),
@@ -2029,7 +2407,7 @@ class _HomePageState extends State<HomePage>
           children: [
             const Directionality(
               textDirection: TextDirection.ltr,
-              child: Text('3.0.1+2',
+              child: Text(currentVersion,
                   style: TextStyle(
                       fontFamily: 'monospace', fontWeight: FontWeight.w700)),
             ),
