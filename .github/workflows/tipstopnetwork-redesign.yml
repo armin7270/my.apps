@@ -61,7 +61,7 @@ jobs:
           mkdir -p android/app/libs
           curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
           echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  /tmp/psiphontunnel-2.0.44.aar' | sha256sum -c -
-          POW_PSIPHON_SRC=/tmp/psiphontunnel-2.0.44.aar POW_PSIPHON_DST="$PWD/android/app/libs/psiphontunnel-isolated.aar" python3 ../scripts/isolate_psiphon_aar.py
+          POW_PSIPHON_SRC=/tmp/psiphontunnel-2.0.44.aar POW_PSIPHON_DST="$PWD/android/app/libs/psiphontunnel-isolated.aar" python3 scripts/isolate_psiphon_aar.py
           test -s android/app/libs/psiphontunnel-isolated.aar
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
@@ -138,6 +138,22 @@ jobs:
               grep -a -q "$name" /tmp/apk-dex/classes*.dex || {
                 echo "JNI name missing from release dex: $name"; exit 1; }
               echo "JNI name kept: $name"
+            done
+            # Class DEFINITIONS, not references (2026-12-18 device
+            # failure: "Failed resolution of: Lgo/Seq;" — the string
+            # was in dex as a reference while the class itself had
+            # been stripped from the Psiphon AAR; grep passed, the
+            # app crashed). dexdump lists defined classes only.
+            "$bt/dexdump" /tmp/apk-dex/classes*.dex > /tmp/dexdump.txt 2>/dev/null || true
+            for cls in 'Lgo/Seq;' 'Lgo/Universe;' 'Lpsi/Psi;' \
+                'Lca/psiphon/PsiphonTunnel;' \
+                'Lir/tipstopnetwork/app/PowPsiphonService;' \
+                'Lir/tipstopnetwork/app/TipsVpnService;' \
+                'Lcom/tipstopnetwork/app/engine/direct/DirectNative;' \
+                'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;'; do
+              grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
+                echo "Class definition missing from release dex: $cls"; exit 1; }
+              echo "Class defined: $cls"
             done
             grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
           done

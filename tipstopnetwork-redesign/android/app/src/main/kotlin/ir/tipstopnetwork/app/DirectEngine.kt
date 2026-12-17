@@ -56,6 +56,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
     @Volatile private var selectedSni: String = "chess.com"
+    @Volatile private var acceptedRoutes: List<Pair<String, String>> = emptyList()
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
 
     // Shared outer core: TIP Direct uses it directly, TIP PoW chains
@@ -133,6 +134,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         val winner = accepted.firstOrNull()
         selectedPeer = winner?.let { "${it.first}:443" }
         selectedSni = winner?.third ?: remembered?.second ?: "chess.com"
+        acceptedRoutes = accepted.map { "${it.first}:443" to it.third }
         return mapOf(
             "checked" to checked,
             "total" to candidates.size,
@@ -193,6 +195,46 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Synchronized
     fun acquire(owner: String, selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
         if (selected != null) selectedPeer = selected
+        if (running && worker?.isAlive == true && DirectNative.isReady()) {
+            owners.add(owner)
+            return
+        }
+        // Ready contract (2026-12-18 device log): isReady()+listening
+        // SOCKS is NOT ready — the core announced ready, then a real
+        // CONNECT got reply code 1 after 24s. Start is only done after
+        // a real SOCKS CONNECT through the core answers; a dead
+        // peer/SNI falls through to the next accepted route from the
+        // visible scan inside the same start, never a full failure
+        // on the first route.
+        val routes = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
+            acceptedRoutes).distinctBy { it.first }.take(3)
+            .ifEmpty { listOf(null to selectedSni) }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastError: EngineException? = null
+        for ((index, route) in routes.withIndex()) {
+            val (peer, sni) = route
+            if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 3_000) break
+            // Reserve budget for later routes: one dead peer must not
+            // eat the whole start deadline.
+            val attemptBudget = if (index < routes.lastIndex) {
+                minOf(remaining, maxOf(15_000L, remaining / (routes.size - index)))
+            } else remaining
+            selectedPeer = peer
+            selectedSni = sni
+            try {
+                acquireOnce(owner, attemptBudget, cancelled)
+                return
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                lastError = e
+            }
+        }
+        throw lastError ?: EngineException("TIMEOUT", "Direct core not ready within ${timeoutMs}ms")
+    }
+
+    private fun acquireOnce(owner: String, timeoutMs: Long, cancelled: () -> Boolean) {
         if (running && worker?.isAlive == true && DirectNative.isReady()) {
             owners.add(owner)
             return
@@ -273,6 +315,19 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     )
                 }
                 if (DirectNative.isReady() && socksListening(loopback, port)) {
+                    val probeBudget = minOf(
+                        CONNECT_PROBE_MS,
+                        (deadline - System.currentTimeMillis()).coerceAtLeast(1_000),
+                    )
+                    val reply = socksConnectProbe(port, probeBudget)
+                    if (reply != 0) {
+                        throw EngineException(
+                            "START_FAILED",
+                            "Direct SOCKS CONNECT probe failed (reply code $reply) " +
+                                "for peer ${selectedPeer ?: "auto"} sni=$selectedSni; " +
+                                "core was listening but not passing traffic",
+                        )
+                    }
                     running = true
                     owners.add(owner)
                     return
@@ -321,6 +376,37 @@ class DirectEngine(private val context: Context) : NativeEngine {
             "TipsVpnService did not come up within ${SERVICE_WAIT_MS}ms " +
                 "(foreground-service start restrictions?)",
         )
+    }
+
+    /** Real SOCKS5 CONNECT to 1.1.1.1:443; returns reply code, 0 = ok,
+     *  -1 = no answer within budget. This is the ready gate. */
+    private fun socksConnectProbe(port: Int, budgetMs: Long): Int = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
+            socket.soTimeout = budgetMs.toInt().coerceAtLeast(500)
+            val out = socket.getOutputStream()
+            val input = socket.getInputStream()
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greeting = ByteArray(2)
+            var got = 0
+            while (got < 2) {
+                val n = input.read(greeting, got, 2 - got)
+                if (n <= 0) return -1
+                got += n
+            }
+            if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) return -1
+            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte())); out.flush()
+            val head = ByteArray(4)
+            got = 0
+            while (got < 4) {
+                val n = input.read(head, got, 4 - got)
+                if (n <= 0) return -1
+                got += n
+            }
+            head[1].toInt()
+        }
+    } catch (_: Exception) {
+        -1
     }
 
     private fun socksListening(loopback: InetAddress, port: Int): Boolean =
@@ -459,5 +545,6 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private companion object {
         const val SERVICE_WAIT_MS = 5_000L
+        const val CONNECT_PROBE_MS = 10_000L
     }
 }

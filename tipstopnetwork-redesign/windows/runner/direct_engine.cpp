@@ -505,6 +505,55 @@ bool SocksGreetingOk(int port) {
   return ok;
 }
 
+
+// Real SOCKS5 CONNECT to 1.1.1.1:443 through the core; returns the
+// reply code (0 = ok, -1 = no answer). Ready contract, same as
+// Android (2026-12-18 device log): connected+greeting is NOT ready —
+// the core can listen while CONNECT gets reply code 1.
+int SocksConnectProbe(int port, int64_t budget_ms) {
+  EnsureWinsock();
+  SOCKET s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return -1;
+  int reply = -1;
+  if (ConnectWithTimeout(s, LoopbackAddr(port), 1000)) {
+    DWORD timeout = static_cast<DWORD>(budget_ms > 500 ? budget_ms : 500);
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    auto send_all = [&](const char* buf, int len) {
+      int sent = 0;
+      while (sent < len) {
+        int n = ::send(s, buf + sent, len - sent, 0);
+        if (n <= 0) return false;
+        sent += n;
+      }
+      return true;
+    };
+    auto recv_all = [&](char* buf, int len) {
+      int got = 0;
+      while (got < len) {
+        int n = ::recv(s, buf + got, len - got, 0);
+        if (n <= 0) return false;
+        got += n;
+      }
+      return true;
+    };
+    const char greeting[3] = {0x05, 0x01, 0x00};
+    char greet_reply[2] = {0, 0};
+    const char connect_req[10] = {0x05, 0x01, 0x00, 0x01, 1, 1, 1, 1,
+                                  0x01, static_cast<char>(0xBB)};
+    char head[4] = {0, 0, 0, 0};
+    if (send_all(greeting, 3) && recv_all(greet_reply, 2) &&
+        greet_reply[0] == 0x05 && greet_reply[1] == 0x00 &&
+        send_all(connect_req, 10) && recv_all(head, 4)) {
+      reply = static_cast<unsigned char>(head[1]);
+    }
+  }
+  ::closesocket(s);
+  return reply;
+}
+
 // One clean-scan candidate: TCP connect + full TLS handshake with
 // the given SNI (Schannel). Returns measured ms or -1. Certificate
 // chain/hostname are deliberately NOT verified here: the scan proves
@@ -1342,7 +1391,21 @@ int DirectEngine::AcquireOuter(const std::string& owner,
         StopInternal();
         throw EngineError{"CANCELLED", "direct start cancelled"};
       }
-      return port;  // status=connected AND SOCKS answers: ready.
+      // Ready only after a real CONNECT passes (see probe above).
+      auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           deadline - Clock::now())
+                           .count();
+      int reply = SocksConnectProbe(
+          port, remaining < 10000 ? (remaining > 1000 ? remaining : 1000)
+                                  : 10000);
+      if (reply != 0) {
+        StopInternal();
+        throw EngineError{"START_FAILED",
+                          "Direct SOCKS CONNECT probe failed (reply code " +
+                              std::to_string(reply) +
+                              "); core was listening but not passing traffic"};
+      }
+      return port;  // connected AND real CONNECT passes: ready.
     }
     if (Clock::now() >= deadline) {
       StopInternal();

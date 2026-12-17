@@ -90,7 +90,8 @@ class PowPsiphonService : Service() {
                 Bundle().apply {
                     putString(
                         PowPsiphonIpc.KEY_ERROR,
-                        error.message.orEmpty().ifBlank { "Psiphon failed to start" },
+                        "${error.javaClass.simpleName}: " +
+                            error.message.orEmpty().ifBlank { "Psiphon failed to start" },
                     )
                 },
             )

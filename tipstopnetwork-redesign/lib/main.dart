@@ -37,7 +37,7 @@ void main() {
     debugPrint('TipsTopNetwork UI error: ${details.exceptionAsString()}');
   };
   ErrorWidget.builder = (details) => Material(
-        color: const Color(0xFF10233F),
+        color: const Color(0xFF0A1F44),
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -69,25 +69,26 @@ void main() {
 class _T {
   const _T(this.dark);
   final bool dark;
-  Color get bg => dark ? const Color(0xFF10233F) : const Color(0xFFF6F8FB);
-  Color get surface => dark ? const Color(0xFF1B3153) : Colors.white;
+  Color get bg => dark ? const Color(0xFF0A1F44) : const Color(0xFFF6F8FB);
+  Color get surface => dark ? const Color(0xFF163468) : Colors.white;
   // Stitch design-system elevated surface (2026-12-17 reference).
   Color get surfaceElevated =>
-      dark ? const Color(0xFF213A5F) : const Color(0xFFEDF0FF);
+      dark ? const Color(0xFF26508F) : const Color(0xFFEDF0FF);
   Color get outline =>
-      dark ? const Color(0xFF29313B) : const Color(0xFFDBE3F0);
+      dark ? const Color(0xFF1A3A6E) : const Color(0xFFDBE3F0);
   Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0E1A2B);
   Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
   Color get accent => const Color(0xFF2196F3);
   Color get cyan => const Color(0xFF22D3EE);
   Color get amber => const Color(0xFFF59E0B);
+  Color get orange => const Color(0xFFFF8A1E);
   Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
   Color get red => const Color(0xFFFF3344);
   Color get border =>
       dark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
-  Color get disc1 => dark ? const Color(0xFF162C4A) : const Color(0xFFF4F7FA);
-  Color get discA1 => dark ? const Color(0xFF213A5F) : Colors.white;
-  Color get discA2 => dark ? const Color(0xFF4A5F8A) : const Color(0xFFD9E4F2);
+  Color get disc1 => dark ? const Color(0xFF174A9E) : const Color(0xFFF4F7FA);
+  Color get discA1 => dark ? const Color(0xFF2F7FE0) : Colors.white;
+  Color get discA2 => dark ? const Color(0xFF7FC4FF) : const Color(0xFFD9E4F2);
   double get shadowA => dark ? 0.55 : 0.22;
 
   List<BoxShadow> cardShadow(Color glow) => [
@@ -1585,7 +1586,9 @@ class _HomePageState extends State<HomePage>
                           stops: const [0, 0.62, 1],
                         ),
                         border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.4),
+                            color: tk.dark
+                                ? tk.orange.withValues(alpha: 0.75)
+                                : Colors.white.withValues(alpha: 0.4),
                             width: 1.5),
                         boxShadow: [
                           BoxShadow(
@@ -1638,7 +1641,7 @@ class _HomePageState extends State<HomePage>
                                   style: TextStyle(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800,
-                                      color: tk.text),
+                                      color: tk.dark ? Colors.white : tk.text),
                                 ),
                               ],
                             ),
@@ -2629,6 +2632,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'نسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -2643,6 +2647,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Version 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',

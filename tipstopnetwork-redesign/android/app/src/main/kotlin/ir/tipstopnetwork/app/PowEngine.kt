@@ -165,7 +165,8 @@ class PowEngine(
                     return
                 } catch (e: EngineException) {
                     if (e.code == "CANCELLED") throw e
-                    lastError = e.message ?: lastError
+                    lastError = "${strategy.label}: ${e.message ?: "failed"}" +
+                        if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]"
                     stopPsiphon()
                 }
             }
@@ -208,27 +209,44 @@ class PowEngine(
         // Never attribute a previous attempt's diagnostic to this one.
         lastDiagnostic = ""
 
+        // Bind with retry (2026-12-18 device log): right after the
+        // previous attempt the ":uacpow" process is still dying and
+        // bindService returns false immediately; a single-shot bind
+        // then fails the whole strategy in seconds. Fresh connection
+        // per attempt, bounded backoff, honest error after all tries.
         val intent = Intent().setClassName(context.packageName, PowPsiphonIpc.SERVICE_CLASS)
-        val conn = newConnection()
-        connection = conn
-        var ok = false
-        onMain {
-            runCatching { context.startService(intent) }
-            bindRequested.set(true)
-            ok = context.bindService(
-                intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
-            )
-        }
-        if (!ok) {
-            bindRequested.set(false)
-            connection = null
-            throw EngineException("START_FAILED", "could not bind TIP PoW Psiphon service")
-        }
-        if (!bindLatch.await(minOf(budgetMs, 15_000), TimeUnit.MILLISECONDS)) {
-            // Release the pending bind so it cannot poison the next
-            // strategy attempt, then report honestly.
+        var boundOk = false
+        var bindAttempt = 0
+        while (!boundOk && bindAttempt < BIND_ATTEMPTS) {
+            bindAttempt++
+            if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
+            bindLatch = CountDownLatch(1)
+            exited.set(false)
+            val conn = newConnection()
+            connection = conn
+            var ok = false
+            onMain {
+                runCatching { context.startService(intent) }
+                bindRequested.set(true)
+                ok = context.bindService(
+                    intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                )
+            }
+            if (ok && bindLatch.await(minOf(budgetMs, BIND_WAIT_MS), TimeUnit.MILLISECONDS)) {
+                boundOk = true
+                break
+            }
+            lastDiagnostic = "bind attempt $bindAttempt/${BIND_ATTEMPTS} " +
+                if (ok) "timed out" else "refused (process restarting?)"
             stopPsiphon()
-            throw EngineException("START_FAILED", "TIP PoW Psiphon service did not bind")
+            if (bindAttempt < BIND_ATTEMPTS) Thread.sleep(BIND_BACKOFF_MS * bindAttempt)
+        }
+        if (!boundOk) {
+            throw EngineException(
+                "START_FAILED",
+                "could not bind TIP PoW Psiphon service after $BIND_ATTEMPTS attempts " +
+                    "(${strategy.label}; last: $lastDiagnostic)",
+            )
         }
         val target = outgoing
             ?: throw EngineException("START_FAILED", "TIP PoW Psiphon service not bound")
@@ -504,6 +522,9 @@ class PowEngine(
         const val OUTER_BUDGET_MS = 45_000L
         const val STOP_ACK_MS = 3_000L
         const val PROCESS_DEATH_WAIT_MS = 1_200L
+        const val BIND_ATTEMPTS = 5
+        const val BIND_WAIT_MS = 6_000L
+        const val BIND_BACKOFF_MS = 700L
 
         // Behind-WARP ladder from the current app: light direct
         // protocols first, fronted meek (TCP only, SOCKS-chainable)
