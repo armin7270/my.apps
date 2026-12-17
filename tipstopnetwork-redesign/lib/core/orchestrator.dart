@@ -224,6 +224,29 @@ class Orchestrator {
       onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.queued));
     }
 
+    // Country-lock prefilter is decided and SHOWN up front for every
+    // engine, even one that would never run because a group-mate won
+    // first: under a US lock the log must visibly say Direct was
+    // skipped (cannot deliver US), not silently absent.
+    final prefiltered = <EngineResult>[];
+    if (lock != null) {
+      pool.removeWhere((a) {
+        final deliverable = a.deliverableCountries;
+        if (deliverable == null || deliverable.contains(lock)) return false;
+        onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
+            detail: 'cannot deliver $lock'));
+        prefiltered.add(EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'cannot deliver $lock',
+            steps: [
+              ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
+                  detail: 'cannot deliver $lock')
+            ]));
+        return true;
+      });
+    }
+
     // One pending future per resource group (or per ungrouped engine).
     // A group future tries its members sequentially until one connects.
     final groups = <String, List<EngineAdapter>>{};
@@ -247,7 +270,7 @@ class Orchestrator {
           steps: [for (final r in results) ...r.steps]);
     }
 
-    final failures = <EngineResult>[];
+    final failures = <EngineResult>[...prefiltered];
     final pending = <String, Future<EngineResult>>{
       for (final e in groups.entries) e.key: runGroup(e.value),
     };
