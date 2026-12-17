@@ -65,7 +65,8 @@ Future<void> _openPickerAndChooseGermany(
   await tester.ensureVisible(germany);
   await tester.pump(const Duration(milliseconds: 250));
   await tester.tap(find.descendant(of: germany, matching: find.text('آلمان')));
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 2));
 
   expect(find.text('انتخاب کشور'), findsNothing);
   expect(find.text('آلمان (DE)'), findsWidgets);
