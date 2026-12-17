@@ -1078,8 +1078,9 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _pillButton(String label, VoidCallback onTap) {
+  Widget _pillButton(String label, VoidCallback onTap, {Key? key}) {
     return Material(
+      key: key,
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
@@ -2335,7 +2336,14 @@ class _HomePageState extends State<HomePage>
                   updateBusy
                       ? t('در حال انجام…', 'Working…')
                       : t('بررسی آپدیت', 'Check update'),
-                  updateBusy ? () {} : () => _checkUpdate()),
+                  updateBusy
+                      ? () {}
+                      : () {
+                          // Manual check: always, no time limit.
+                          _updateGate.claimManualCheck();
+                          _checkUpdate();
+                        },
+                  key: const ValueKey('manual-update-check')),
             ),
             const SizedBox(height: 8),
             Text(
@@ -2343,6 +2351,7 @@ class _HomePageState extends State<HomePage>
                   ? t('نسخه فعلی: $currentVersion · بررسی خودکار هنگام بازشدن برنامه (فقط گوگل درایو)',
                       'Current version: $currentVersion · auto-check on open (Google Drive only)')
                   : updateStatus,
+              key: const ValueKey('update-status'),
               style: TextStyle(fontSize: 12.5, color: tk.muted),
             ),
             if (updateProgress != null) ...[

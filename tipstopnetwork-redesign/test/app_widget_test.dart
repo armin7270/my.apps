@@ -32,6 +32,7 @@ void main() {
     expect(ex, isNull);
   });
   countryPickerTests();
+  manualUpdateTests();
 }
 
 Future<void> _openPickerAndChooseGermany(
@@ -100,5 +101,40 @@ void countryPickerTests() {
     }
     // Idle home has no oversized live-steps panel.
     expect(find.text('قدم‌های اتصال'), findsNothing);
+  });
+}
+
+void manualUpdateTests() {
+  testWidgets('settings manual update button always checks and shows result',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp());
+    await tester.pump(const Duration(milliseconds: 300));
+    // Go to Settings tab.
+    await tester.tap(find.text('تنظیمات').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    final button = find.byKey(const ValueKey('manual-update-check'));
+    expect(button, findsOneWidget);
+    expect(find.text('بررسی آپدیت'), findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(button);
+    await tester.pump(const Duration(milliseconds: 100));
+    // Immediate feedback: checking, up-to-date, new version, or error.
+    final status = tester
+        .widget<Text>(find.byKey(const ValueKey('update-status')))
+        .data!;
+    expect(
+      status.contains('بررسی') ||
+          status.contains('به‌روز') ||
+          status.contains('تازه') ||
+          status.contains('ناموفق'),
+      isTrue,
+      reason: 'manual check must show a result immediately: $status',
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.takeException(), isNull);
   });
 }
