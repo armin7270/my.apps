@@ -64,9 +64,11 @@ Future<void> _openPickerAndChooseGermany(
   await tester.pump(const Duration(milliseconds: 250));
   final germany = find.widgetWithText(ListTile, 'آلمان');
   expect(germany, findsOneWidget);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pump(const Duration(milliseconds: 350));
   await tester.ensureVisible(germany);
   await tester.pump(const Duration(milliseconds: 250));
-  await tester.tap(germany);
+  await tester.tap(find.descendant(of: germany, matching: find.text('آلمان')));
   await tester.pump(const Duration(milliseconds: 600));
 
   expect(find.text('انتخاب کشور'), findsNothing);
