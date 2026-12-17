@@ -14,12 +14,35 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.7';
-const currentVersionCode = 8;
+const currentVersion = '3.0.8';
+const currentVersionCode = 9;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
 const _manifestFileId = '1Qe-lbUQw531CfzkQKGUOfERHfYylW-CJ';
+
+/// Automatic update checks run on every app open. There is deliberately
+/// no time throttle: a 6-hour throttle hid a fresh build from the user
+/// (3.0.6 checked at 17:27, 3.0.7 shipped minutes later and was never
+/// offered). Only a duplicate check inside the same app session is
+/// suppressed, via [UpdateCheckGate].
+const autoCheckThrottle = Duration.zero;
+
+bool shouldAutoCheck(DateTime? lastCheck, DateTime now) =>
+    lastCheck == null || now.difference(lastCheck) >= autoCheckThrottle;
+
+/// One automatic check per app session; manual checks always run.
+class UpdateCheckGate {
+  bool _autoCheckedThisSession = false;
+
+  bool claimAutoCheck() {
+    if (_autoCheckedThisSession) return false;
+    _autoCheckedThisSession = true;
+    return true;
+  }
+
+  bool claimManualCheck() => true;
+}
 
 String driveDirectUrl(String fileId) =>
     'https://drive.usercontent.google.com/download'

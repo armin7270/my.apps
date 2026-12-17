@@ -320,26 +320,16 @@ class _HomePageState extends State<HomePage>
   double? updateProgress;
   String updateStatus = '';
 
+  final UpdateCheckGate _updateGate = UpdateCheckGate();
+
   /// In-app update via Google Drive only (no other source).
-  /// Automatic check on app open (throttled to once per 6 hours) plus
-  /// the manual button in Settings. A newer build prompts first;
-  /// download shows progress, size+SHA-256 are verified, then the
-  /// system installer opens. Nothing installs unverified.
+  /// Automatic check on EVERY app open (no time throttle — the old
+  /// 6-hour throttle hid fresh builds), once per session, plus the
+  /// manual button in Settings which always checks. A newer build
+  /// prompts immediately; download shows progress, size+SHA-256 are
+  /// verified, then the system installer opens.
   Future<void> _autoCheckUpdate() async {
-    try {
-      final stamp = File('${Directory.systemTemp.path}/ttn_update_check.txt');
-      if (await stamp.exists()) {
-        final last = DateTime.tryParse((await stamp.readAsString()).trim());
-        if (last != null &&
-            DateTime.now().difference(last) < const Duration(hours: 6)) {
-          _log('update auto-check skipped (throttle 6h)');
-          return;
-        }
-      }
-      await stamp.writeAsString(DateTime.now().toIso8601String());
-    } catch (_) {
-      // Throttle storage failure must never block the check itself.
-    }
+    if (!_updateGate.claimAutoCheck()) return;
     await _checkUpdate(auto: true);
   }
 
@@ -2451,6 +2441,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'بررسی آپدیت خودکار هنگام هر بازشدن برنامه از گوگل درایو؛ محدودیت شش‌ساعته حذف شد تا نسخه تازه همان لحظه پیشنهاد شود.',
             'اصلاح بیلد ریلیز: نام‌های JNI (protectSocket و پل‌های Direct/hev) از R8 محافظت شدند تا شروع Direct رد نشود.',
             'کارت لوکیشن من, کارت قفل کشور و دکمه کشور هر سه مستقیم لیست کامل کشورها را باز می‌کنند.',
             'طراحی حرفه‌ای‌تر بر پایه مرجع Google Stitch: هدر مرکزی، سایدبار موتورها در نمای پهن، کارت‌های لوکیشن و قفل کشور و گزارش زنده با فیلتر.',
@@ -2459,6 +2450,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Automatic update check on every app open from Google Drive; the 6-hour throttle is gone so a fresh build is offered immediately.',
             'Release fix: JNI names (protectSocket, Direct/hev bridges) are kept from R8 so Direct start no longer fails.',
             'My location card, country-lock card and Country button all open the full country list directly.',
             'More polished UI from the Google Stitch reference: centred header, engine sidebar on wide windows, location/country-lock cards, filtered live log.',
