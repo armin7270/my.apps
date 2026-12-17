@@ -915,7 +915,7 @@ class _HomePageState extends State<HomePage>
     return Row(
       children: [
         SizedBox(
-          width: 84,
+          width: 56,
           child: Directionality(
             textDirection: TextDirection.ltr,
             child: Text('v$currentVersion',
@@ -975,7 +975,7 @@ class _HomePageState extends State<HomePage>
           ),
         ),
         SizedBox(
-          width: 84,
+          width: 92,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
