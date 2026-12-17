@@ -52,7 +52,7 @@ Future<void> _openPickerAndChooseGermany(
 
   expect(find.text('انتخاب کشور'), findsOneWidget);
   expect(find.byType(TextField), findsOneWidget);
-  expect(find.text('خودکار (بدون قفل)'), findsOneWidget);
+  expect(find.widgetWithText(ListTile, 'خودکار (بدون قفل)'), findsOneWidget);
   expect(find.text('پیشنهادی'), findsOneWidget);
   expect(find.text('همه کشورها'), findsOneWidget);
 
