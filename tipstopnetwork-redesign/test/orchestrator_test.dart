@@ -142,7 +142,7 @@ void main() {
     final steps = <ConnectionStep>[];
     final r = await Orchestrator([pow, direct], onStep: steps.add)
         .connect(lock: 'US');
-    expect(r.connected, isTrue);
+    expect(r.connected, isTrue, reason: r.reason);
     expect(r.engine, 'TIP PoW');
     // Direct never started under a US lock; it was skipped up front.
     expect(tracker, ['start:TIP PoW', 'started:TIP PoW']);
