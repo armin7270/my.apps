@@ -535,10 +535,12 @@ class _HomePageState extends State<HomePage>
     }
 
     String? updateDirPath;
-    try {
-      updateDirPath =
-          await _logChannel.invokeMethod<String>('updateDir');
-    } catch (_) {}
+    if (widget.updateDownloaderForTest == null) {
+      try {
+        updateDirPath =
+            await _logChannel.invokeMethod<String>('updateDir');
+      } catch (_) {}
+    }
     final path = widget.updateDownloaderForTest != null
         ? await widget.updateDownloaderForTest!(info,
             onProgress: onProgress, onPhase: onPhase, onLog: _log)
