@@ -284,6 +284,40 @@ void main() {
       expect(log, isEmpty);
     });
 
+    test('PoW start gets 150s deadline, sent to native as timeoutMs',
+        () async {
+      final log = <(String, Map<String, dynamic>)>[];
+      final pow = PowAdapter(fakeBridge(log));
+      expect(pow.startTimeout, const Duration(seconds: 150));
+      final scan = await pow.scan(lock: 'US');
+      await pow.start(scan);
+      final startArgs =
+          log.firstWhere((e) => e.$1 == 'start').$2;
+      expect(startArgs['engine'], 'tip_pow');
+      expect(startArgs['timeoutMs'], 150000);
+      // Every bridge call carries timeoutMs so native matches Dart.
+      expect(log.firstWhere((e) => e.$1 == 'scan').$2['timeoutMs'],
+          const PhaseTimeouts().scan.inMilliseconds);
+    });
+
+    test('friendly engine errors are short FA/EN, never raw', () {
+      const timeout = EngineException(
+          EngineErrorCode.timeout, 'start for tip_pow timed out after 150s');
+      expect(friendlyEngineError(timeout, fa: true),
+          'مهلت اتصال تمام شد؛ دوباره تلاش کن');
+      expect(friendlyEngineError(timeout, fa: false),
+          'Connection timed out; try again');
+      const notImpl = EngineException(
+          EngineErrorCode.nativeError, 'nope',
+          nativeCode: 'NOT_IMPLEMENTED');
+      expect(friendlyEngineError(notImpl, fa: true),
+          'این موتور هنوز در این نسخه فعال نیست');
+      expect(friendlyEngineErrorDetail('$timeout', fa: true),
+          'مهلت اتصال تمام شد؛ دوباره تلاش کن');
+      expect(friendlyEngineErrorDetail('48/48 accepted=8', fa: true),
+          isNull);
+    });
+
     test('PoW deliverable list and GameDNS delivers no locked country', () {
       final bridge = fakeBridge([]);
       expect(PowAdapter(bridge).deliverableCountries, contains('US'));

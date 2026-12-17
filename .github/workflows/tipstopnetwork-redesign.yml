@@ -54,6 +54,17 @@ jobs:
           cp ../core/direct/NOTICE.md android/app/src/main/assets/licenses/direct-NOTICE.md
           cp ../third_party/hev-socks5-tunnel-LICENSE.txt android/app/src/main/assets/licenses/hev-socks5-tunnel-MIT.txt
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
+          cp ../THIRD_PARTY_NOTICES.md android/app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
+          # TIP PoW: pinned Psiphon AAR (same fetch+SHA as the current
+          # app's build.gradle.kts), isolated libgojni->libgopsi, plus
+          # the repo's own server entries asset.
+          mkdir -p android/app/libs
+          curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
+          echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  /tmp/psiphontunnel-2.0.44.aar' | sha256sum -c -
+          POW_PSIPHON_SRC=/tmp/psiphontunnel-2.0.44.aar POW_PSIPHON_DST="$PWD/android/app/libs/psiphontunnel-isolated.aar" python3 ../scripts/isolate_psiphon_aar.py
+          test -s android/app/libs/psiphontunnel-isolated.aar
+          cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
+          test -s android/app/src/main/assets/server_entries.txt
           find android/app/src/main/jniLibs -name '*.so' -exec sha256sum {} \;
       - name: Decode fixed signing keystore
         env:
@@ -112,13 +123,18 @@ jobs:
             done
             grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
+            grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
+            case "$apk" in
+              *armeabi-v7a*) grep -q "lib/armeabi-v7a/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing libgopsi.so (armeabi-v7a)"; exit 1; } ;;
+              *) grep -q "lib/arm64-v8a/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing libgopsi.so (arm64-v8a)"; exit 1; } ;;
+            esac
             # JNI name contracts must survive R8 in the release APK
             # (3.0.6 device failure: NoSuchMethodError protectSocket).
             rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
             unzip -o -q "$apk" 'classes*.dex' -d /tmp/apk-dex
             for name in protectSocket DirectNative nativeAttach nativeStart \
                 nativeIsReady HevSocks5Tunnel TProxyStartService \
-                TProxyStopService TProxyIsRunning TProxyGetStats; do
+                TProxyStopService TProxyIsRunning TProxyGetStats PowPsiphonService PsiphonTunnel; do
               grep -a -q "$name" /tmp/apk-dex/classes*.dex || {
                 echo "JNI name missing from release dex: $name"; exit 1; }
               echo "JNI name kept: $name"
@@ -147,6 +163,19 @@ jobs:
           $exe = "..\winfork\core\direct\target\release\uac-direct.exe"
           if (-not (Test-Path $exe)) { throw "uac-direct.exe not produced" }
           & $exe --direct-contract
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: winfork/pow_helper/go.mod
+          cache-dependency-path: winfork/pow_helper/go.sum
+      - name: Build uac-psiphon.exe from winfork pow_helper source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Push-Location ..\winfork\pow_helper
+          go build -trimpath -o uac-psiphon.exe .
+          if ($LASTEXITCODE -ne 0) { throw "go build uac-psiphon failed" }
+          Pop-Location
+          & ..\winfork\pow_helper\uac-psiphon.exe -revision
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter config --enable-windows-desktop
@@ -162,7 +191,11 @@ jobs:
           Copy-Item "..\winfork\core\direct\LICENSE" "$out\licenses\AGPL-3.0-direct.txt"
           Copy-Item "..\core\direct\NOTICE.md" "$out\licenses\direct-NOTICE.md"
           Copy-Item "NOTICE.md" "$out\licenses\NOTICE.md"
+          Copy-Item "..\winfork\pow_helper\uac-psiphon.exe" "$out\uac-psiphon.exe"
+          Copy-Item "..\app\src\main\assets\server_entries.txt" "$out\server_entries.txt"
+          Copy-Item "..\THIRD_PARTY_NOTICES.md" "$out\licenses\THIRD_PARTY_NOTICES.md"
           & "$out\uac-direct.exe" --direct-contract
+          & "$out\uac-psiphon.exe" -revision
           Get-ChildItem $out | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:

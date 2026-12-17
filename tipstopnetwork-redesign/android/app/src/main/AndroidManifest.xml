@@ -64,6 +64,14 @@
                 android:value="VPN tunnel for TipsTopNetwork engine traffic" />
         </service>
 
+        <!-- TIP PoW Psiphon inner hop in its own process (libgopsi.so),
+             same isolation as the current app's :uacpow. Not exported;
+             socket protection crosses back over Messenger IPC. -->
+        <service
+            android:name=".PowPsiphonService"
+            android:exported="false"
+            android:process=":uacpow" />
+
         <!-- Shares the exported .txt log from cacheDir/logs. -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -24,7 +24,11 @@ class MainActivity : FlutterActivity() {
         // replaced the live engine (worker/TUN up, new instance idle) and
         // desynced the UI from the real VPN state.
         if (EngineRegistry.get("tip_direct") == null) {
-            EngineRegistry.register(DirectEngine(applicationContext))
+            val direct = DirectEngine(applicationContext)
+            EngineRegistry.register(direct)
+            // TIP PoW chains Psiphon over the same outer core instance
+            // (ownership-counted so Auto race losers cannot kill it).
+            EngineRegistry.register(PowEngine(applicationContext, direct))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler

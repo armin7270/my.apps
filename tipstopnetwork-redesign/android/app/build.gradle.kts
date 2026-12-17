@@ -124,4 +124,9 @@ flutter {
 // when they are, add them here together with their NOTICE entries —
 // see NOTICE.md. Never vendor a binary without its licence text.
 dependencies {
+    // TIP PoW Psiphon core: pinned AAR fetched + SHA-verified +
+    // isolated (libgojni.so -> libgopsi.so) by CI into libs/; see
+    // workflow and NOTICE.md. Empty locally = no dependency, and
+    // PowPsiphonService then fails honestly at runtime packaging.
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
 }

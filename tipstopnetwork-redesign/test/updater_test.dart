@@ -8,6 +8,11 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
+  test('current version is 3.0.9+10', () {
+    expect(currentVersion, '3.0.9');
+    expect(currentVersionCode, 10);
+  });
+
   test('newer code wins, same/older does not', () {
     UpdateInfo info(int code) => UpdateInfo(
         version: 'x', code: code, apkFileId: 'id', sha256: 'a' * 64, size: 1);

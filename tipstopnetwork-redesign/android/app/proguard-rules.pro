@@ -35,3 +35,7 @@
 -keep public class * extends android.app.Activity
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Psiphon tunnel core (TIP PoW): JNI/gomobile entry points by name.
+-keep class ca.psiphon.** { *; }
+-keep class ir.tipstopnetwork.app.PowPsiphonService { *; }

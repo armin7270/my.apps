@@ -171,12 +171,19 @@ class Orchestrator {
         return EngineResult(
             engine: a.name, connected: false, reason: reason, steps: steps);
       }
+      // Raw error stays in the step detail (Activity/log); the result
+      // reason the user sees is short and readable, never the raw
+      // EngineException text (Armin, 3.0.9).
       st(phase, StepState.rejected, detail: '$e');
       try {
         await a.stop();
       } catch (_) {}
       return EngineResult(
-          engine: a.name, connected: false, reason: '$e', steps: steps);
+          engine: a.name,
+          connected: false,
+          reason: friendlyEngineError(e, fa: false),
+          error: e,
+          steps: steps);
     }
   }
 
@@ -219,6 +226,7 @@ class Orchestrator {
         engine: 'auto',
         connected: false,
         reason: failures.map((f) => '${f.engine}: ${f.reason}').join('; '),
+        error: failures.isEmpty ? null : failures.first.error,
         steps: [for (final f in failures) ...f.steps]);
   }
 }

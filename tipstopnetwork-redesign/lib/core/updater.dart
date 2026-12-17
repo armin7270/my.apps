@@ -14,8 +14,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.8';
-const currentVersionCode = 9;
+const currentVersion = '3.0.9';
+const currentVersionCode = 10;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).

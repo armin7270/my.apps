@@ -88,7 +88,7 @@ EngineRegistry& EngineRegistry::Instance() {
   return instance;
 }
 
-void EngineRegistry::Register(std::unique_ptr<NativeEngine> engine) {
+void EngineRegistry::Register(std::shared_ptr<NativeEngine> engine) {
   std::lock_guard<std::mutex> lock(mutex_);
   engines_[engine->name()] = std::move(engine);
 }
@@ -129,8 +129,21 @@ void EngineChannelHandler::HandleMethodCall(
   const std::string& method = call.method_name();
   const EncodableMap* args =
       std::get_if<EncodableMap>(call.arguments());
-  const EncodableMap empty;
-  const EncodableMap& a = args != nullptr ? *args : empty;
+  // Dart sends {engine, params:{lock, selected, ...}} — the phase
+  // arguments live INSIDE params, not at the top level. Merge params
+  // under the top level (top level wins) so lock/selected/timeoutMs/
+  // mtu/dns/requestId are found wherever the caller put them. A null
+  // params.lock stays null and reads as "no lock" below.
+  EncodableMap merged;
+  if (args != nullptr) {
+    const EncodableValue* params = FindArg(*args, "params");
+    if (params != nullptr &&
+        std::holds_alternative<EncodableMap>(*params)) {
+      merged = std::get<EncodableMap>(*params);
+    }
+    for (const auto& kv : *args) merged[kv.first] = kv.second;
+  }
+  const EncodableMap& a = merged;
 
   const bool is_phase = method == "scan" || method == "start" ||
                         method == "probeTraffic" || method == "proveExit" ||
@@ -303,8 +316,14 @@ void EngineChannelHandler::HandleMethodCall(
             has_lock ? &lock : nullptr, timeout_ms, *cancelled));
       }
       if (method == "start") {
-        engine->Start(has_selected ? &selected : nullptr, timeout_ms,
-                      *cancelled);
+        engine->Start(has_selected ? &selected : nullptr,
+                      has_lock ? &lock : nullptr, timeout_ms, *cancelled);
+        if (cancelled->load()) {
+          // Timed out / stopped while start was finishing: the
+          // cleanup path already ran (or is running); do not mark
+          // the engine running on a late success.
+          throw EngineError{"CANCELLED", "phase 'start' cancelled"};
+        }
         std::lock_guard<std::mutex> guard(mutex_);
         running_[engine_name] = true;
         return EncodableValue(EncodableMap{

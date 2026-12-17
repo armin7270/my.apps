@@ -43,6 +43,58 @@ class EngineException implements Exception {
       : 'EngineException(${code.name}/$nativeCode): $message';
 }
 
+/// Short, readable FA/EN text for a failed engine — what the user sees
+/// on the home screen. The raw [EngineException] text stays in the
+/// step detail / Activity log, never on home (Armin, 3.0.9).
+String friendlyEngineError(Object error, {required bool fa}) {
+  if (error is EngineException) {
+    return _friendlyForCode(error.code, error.nativeCode, fa: fa);
+  }
+  return fa
+      ? 'موتور وصل نشد؛ جزئیات در تب فعالیت'
+      : 'Engine could not connect; details in Activity';
+}
+
+String _friendlyForCode(EngineErrorCode code, String? nativeCode,
+    {required bool fa}) {
+  if (nativeCode == 'NOT_IMPLEMENTED' ||
+      code == EngineErrorCode.nativeUnavailable) {
+    return fa
+        ? 'این موتور هنوز در این نسخه فعال نیست'
+        : 'This engine is not available in this build yet';
+  }
+  return switch (code) {
+    EngineErrorCode.timeout =>
+      fa ? 'مهلت اتصال تمام شد؛ دوباره تلاش کن' : 'Connection timed out; try again',
+    EngineErrorCode.invalidConfig =>
+      fa ? 'این موتور تنظیم نشده است' : 'This engine is not configured',
+    EngineErrorCode.cancelled => fa ? 'اتصال لغو شد' : 'Connection cancelled',
+    EngineErrorCode.badResponse => fa
+        ? 'پاسخ موتور درست نبود؛ دوباره تلاش کن'
+        : 'Invalid engine response; try again',
+    _ => fa
+        ? 'موتور وصل نشد؛ جزئیات در تب فعالیت'
+        : 'Engine could not connect; details in Activity',
+  };
+}
+
+/// Friendly text for a raw step detail that carries an EngineException
+/// string, or null when the detail is not an engine error. Lets the
+/// home live-steps strip stay readable while Activity/log keep raw.
+String? friendlyEngineErrorDetail(String detail, {required bool fa}) {
+  if (!detail.contains('EngineException')) return null;
+  if (detail.contains('NOT_IMPLEMENTED')) {
+    return _friendlyForCode(EngineErrorCode.nativeError, 'NOT_IMPLEMENTED',
+        fa: fa);
+  }
+  for (final code in EngineErrorCode.values) {
+    if (detail.contains('EngineException(${code.name}')) {
+      return _friendlyForCode(code, null, fa: fa);
+    }
+  }
+  return friendlyEngineError(detail, fa: fa);
+}
+
 /// Cooperative cancellation for a bridge call. Cancelling cannot recall a
 /// platform-channel message already delivered, so the bridge also fires a
 /// best-effort native `stop` for that engine and completes the Dart future
@@ -106,7 +158,8 @@ typedef NativeInvoker = Future<dynamic> Function(
 /// Single platform channel to the native engine side.
 ///
 /// Wire contract — every call carries `engine` (stable native id, e.g.
-/// `tip_direct`) plus a `params` map:
+/// `tip_direct`), a `params` map and `timeoutMs` (the Dart-side phase
+/// deadline, so the native deadline is exactly the same):
 ///   scan         -> {checked:int, total:int, accepted:int,
 ///                    selected:String?, acceptedPeers:[{peer,pingMs}]?}
 ///   start        -> null/ack; params include the scan's `selected`
@@ -155,8 +208,12 @@ class NativeBridge {
     CancelToken? cancelToken,
   }) async {
     cancelToken?.throwIfCancelled();
-    final args = <String, dynamic>{'engine': engine, 'params': params};
     final limit = timeout ?? timeouts.forMethod(method);
+    final args = <String, dynamic>{
+      'engine': engine,
+      'params': params,
+      'timeoutMs': limit.inMilliseconds,
+    };
 
     Future<dynamic> guarded() async {
       try {
@@ -236,9 +293,14 @@ class NativeBridge {
   Future<void> start(
     String engine, {
     Map<String, dynamic> params = const {},
+    Duration? timeout,
     CancelToken? cancelToken,
   }) async {
-    await call('start', engine: engine, params: params, cancelToken: cancelToken);
+    await call('start',
+        engine: engine,
+        params: params,
+        timeout: timeout,
+        cancelToken: cancelToken);
   }
 
   /// Real traffic through the tunnel; returns measured ping in ms.

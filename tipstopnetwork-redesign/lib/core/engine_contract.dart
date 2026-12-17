@@ -49,12 +49,19 @@ class EngineResult {
       {required this.engine,
       required this.connected,
       this.reason = '',
+      this.error,
       this.exitIp,
       this.exitCountry,
       this.steps = const []});
   final String engine;
   final bool connected;
+
+  /// Short readable reason (never raw EngineException text).
   final String reason;
+
+  /// Raw failure object, kept so the UI can map it to short FA/EN
+  /// text; the raw detail itself stays in the steps/log.
+  final Object? error;
   final String? exitIp;
   final String? exitCountry;
   final List<ConnectionStep> steps;

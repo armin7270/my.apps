@@ -58,6 +58,20 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var selectedSni: String = "chess.com"
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
 
+    // Shared outer core: TIP Direct uses it directly, TIP PoW chains
+    // Psiphon over it. In Auto both race; ownership counting keeps the
+    // loser's stop() from killing the winner's core/TUN.
+    private val owners = mutableSetOf<String>()
+    @Volatile private var tunOwner: String? = null
+
+    /** Local SOCKS port of the running outer core, or -1. */
+    fun socksPortValue(): Int = if (running) socksPort else -1
+
+    fun isCoreRunning(): Boolean = running && worker?.isAlive == true
+
+    /** Record which engine owns the TUN so only its stop tears it down. */
+    fun markTunOwner(owner: String) { tunOwner = owner }
+
     // ------------------------------------------------------------------
     // scan (unchanged, real)
     // ------------------------------------------------------------------
@@ -168,9 +182,21 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // start
     // ------------------------------------------------------------------
 
-    override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
+    override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) =
+        acquire(name, selected, timeoutMs, cancelled)
+
+    /**
+     * Start (or reuse) the outer core for [owner]. Reuse is the Auto
+     * race case: whichever of Direct/PoW starts first raises the core,
+     * the other chains over / uses the same SOCKS.
+     */
+    @Synchronized
+    fun acquire(owner: String, selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
         if (selected != null) selectedPeer = selected
-        if (running && worker?.isAlive == true && DirectNative.isReady()) return
+        if (running && worker?.isAlive == true && DirectNative.isReady()) {
+            owners.add(owner)
+            return
+        }
 
         DirectNative.loadError?.let { error ->
             throw EngineException(
@@ -248,6 +274,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 }
                 if (DirectNative.isReady() && socksListening(loopback, port)) {
                     running = true
+                    owners.add(owner)
                     return
                 }
                 if (System.currentTimeMillis() >= deadline) {
@@ -350,95 +377,16 @@ class DirectEngine(private val context: Context) : NativeEngine {
         )
     }
 
-    /**
-     * SOCKS5 CONNECT to 1.1.1.1:443 via Direct's local SOCKS, then TLS
-     * (SNI + hostname verification for one.one.one.one) and
-     * GET /cdn-cgi/trace. Raw socket on purpose: no DNS, no other
-     * engine's proxy, no HttpURLConnection proxy quirks.
-     */
     private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
         traceCache?.let { (at, trace) ->
             if (System.currentTimeMillis() - at < 30_000 && running) return trace
         }
-        val port = socksPort
-        if (!running || port <= 0) {
+        if (!running) {
             throw EngineException(notRunningCode, "Direct core is not running")
         }
-        if (cancelled()) throw EngineException("CANCELLED", "direct probe cancelled")
-        val deadline = System.currentTimeMillis() + timeoutMs
-        fun remaining(): Int {
-            val left = deadline - System.currentTimeMillis()
-            if (left <= 0) throw EngineException("TIMEOUT", "direct trace exceeded ${timeoutMs}ms")
-            if (cancelled()) throw EngineException("CANCELLED", "direct probe cancelled")
-            return left.toInt()
-        }
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), remaining())
-            socket.soTimeout = remaining()
-            val out = socket.getOutputStream()
-            val input = socket.getInputStream()
-            // SOCKS5 greeting: version, 1 method, no-auth.
-            out.write(byteArrayOf(5, 1, 0)); out.flush()
-            val greeting = readExactly(input, 2)
-            check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
-                "Direct SOCKS greeting rejected: ${greeting.joinToString()}"
-            }
-            // CONNECT 1.1.1.1:443 (IPv4).
-            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte())); out.flush()
-            val head = readExactly(input, 4)
-            check(head[0].toInt() == 5 && head[1].toInt() == 0) {
-                "Direct SOCKS CONNECT failed, reply code ${head[1].toInt()}"
-            }
-            val boundLength = when (head[3].toInt()) {
-                1 -> 4 + 2
-                3 -> readExactly(input, 1)[0].toInt() + 2
-                4 -> 16 + 2
-                else -> error("Direct SOCKS CONNECT: unknown address type ${head[3].toInt()}")
-            }
-            readExactly(input, boundLength)
-
-            // TLS over the SOCKS tunnel, verified for one.one.one.one.
-            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(socket, "one.one.one.one", 443, true) as SSLSocket
-            ssl.sslParameters = SSLParameters().apply {
-                serverNames = listOf(SNIHostName("one.one.one.one"))
-                endpointIdentificationAlgorithm = "HTTPS"
-            }
-            ssl.soTimeout = remaining()
-            ssl.startHandshake()
-            val tlsOut = ssl.outputStream
-            tlsOut.write(
-                ("GET /cdn-cgi/trace HTTP/1.1\r\n" +
-                    "Host: one.one.one.one\r\n" +
-                    "User-Agent: TipsTopNetwork\r\n" +
-                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
-            )
-            tlsOut.flush()
-            ssl.soTimeout = remaining()
-            val response = ssl.inputStream.readBytes().toString(Charsets.UTF_8)
-            val statusLine = response.lineSequence().firstOrNull().orEmpty()
-            check(statusLine.contains(" 200")) { "trace HTTP status: $statusLine" }
-            val body = response.substringAfter("\r\n\r\n", "")
-            val parsed = body.lineSequence()
-                .mapNotNull { line ->
-                    val eq = line.indexOf('=')
-                    if (eq <= 0) null else line.substring(0, eq).trim() to line.substring(eq + 1).trim()
-                }
-                .toMap()
-            traceCache = System.currentTimeMillis() to parsed
-            return parsed
-        }
-    }
-
-    private fun readExactly(input: java.io.InputStream, count: Int): ByteArray {
-        val buffer = ByteArray(count)
-        var offset = 0
-        while (offset < count) {
-            val read = input.read(buffer, offset, count - offset)
-            check(read > 0) { "Direct SOCKS closed the connection early" }
-            offset += read
-        }
-        return buffer
+        val parsed = SocksTrace.fetch(socksPort, timeoutMs, cancelled, notRunningCode, "Direct")
+        traceCache = System.currentTimeMillis() to parsed
+        return parsed
     }
 
     // ------------------------------------------------------------------
@@ -458,6 +406,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // Establishes the TUN and forwards it via hev-socks5-tunnel into
         // Direct's SOCKS; honest TUN_FAILED/PERMISSION_DENIED inside.
         service.startTun(mtu, dns, socksPort)
+        tunOwner = name
         rememberHealthyRoute()
         ConnectionState.markConnected(
             context, name, lastExitIp, lastExitCountry, lastPingMs,
@@ -465,11 +414,25 @@ class DirectEngine(private val context: Context) : NativeEngine {
     }
 
     /** Idempotent cleanup; safe after any failure, safe twice. */
-    override fun stop() {
+    override fun stop() = release(name)
+
+    /**
+     * Release [owner]'s claim on the shared outer core. The TUN is
+     * torn down only by its owner and the core only when the last
+     * owner leaves — a race loser's stop must not kill the winner.
+     */
+    @Synchronized
+    fun release(owner: String) {
+        owners.remove(owner)
+        if (tunOwner == owner) {
+            tunOwner = null
+            ConnectionState.markDisconnected(context, owner)
+            TipsVpnService.instance?.let { runCatching { it.stopTun() } }
+        }
+        if (owners.isNotEmpty()) return
         running = false
         traceCache = null
         ConnectionState.markDisconnected(context, name)
-        TipsVpnService.instance?.let { runCatching { it.stopTun() } }
         worker?.let { stopCore(it) }
         worker = null
         socksPort = -1

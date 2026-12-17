@@ -91,7 +91,28 @@ void main() {
     final r = await Orchestrator([_Unconfigured('TIP Panel')])
         .connect(manualEngine: 'TIP Panel');
     expect(r.connected, isFalse);
-    expect(r.reason, contains('invalidConfig'));
+    // User-facing reason is short/readable, never raw EngineException;
+    // the raw detail stays in the steps (Activity/log).
+    expect(r.reason, 'This engine is not configured');
+    expect(r.reason, isNot(contains('EngineException')));
+    expect(r.error, isA<EngineException>());
+    expect(
+        r.steps.any((s) => s.detail.contains('EngineException')), isTrue);
+    expect(friendlyEngineError(r.error!, fa: true),
+        'این موتور تنظیم نشده است');
+  });
+
+  test('manual timeout reason is short FA/EN, raw stays in steps',
+      () async {
+    final r = await Orchestrator([_TimingOut('TIP PoW')])
+        .connect(manualEngine: 'TIP PoW');
+    expect(r.connected, isFalse);
+    expect(r.reason, 'Connection timed out; try again');
+    expect(friendlyEngineError(r.error!, fa: true),
+        'مهلت اتصال تمام شد؛ دوباره تلاش کن');
+    expect(
+        r.steps.any((s) => s.detail.contains('timed out after 150s')),
+        isTrue);
   });
 
   test('bridge dedupe keeps last fingerprint', () {
@@ -101,6 +122,26 @@ void main() {
     ]);
     expect(out, ['192.0.2.82:443:CCC:webtunnel']);
   });
+}
+
+class _TimingOut extends EngineAdapter {
+  _TimingOut(this.name);
+  @override
+  final String name;
+  @override
+  Future<ScanResult> scan({String? lock}) async =>
+      const ScanResult(checked: 1, total: 1, accepted: 1, selected: 'x');
+  @override
+  Future<void> start(ScanResult scan) async => throw const EngineException(
+      EngineErrorCode.timeout, 'start for tip_pow timed out after 150s');
+  @override
+  Future<int> probeTraffic() async => 1;
+  @override
+  Future<ExitProof> proveExit() async => const ExitProof();
+  @override
+  Future<void> startTun() async {}
+  @override
+  Future<void> stop() async {}
 }
 
 class _Unconfigured extends EngineAdapter {

@@ -49,6 +49,10 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   /// before any native call so the step shows the real reason.
   void validateConfig() {}
 
+  /// Per-engine start deadline; null = bridge default. The same value
+  /// is sent to native as `timeoutMs`, so both sides agree.
+  Duration? get startTimeout => null;
+
   @override
   Future<ScanResult> scan({String? lock}) async {
     validateConfig();
@@ -65,7 +69,8 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     validateConfig();
     _active = true;
     _stopping = null;
-    await bridge.start(engineId, params: startParams(scan));
+    await bridge.start(engineId,
+        params: startParams(scan), timeout: startTimeout);
   }
 
   @override
@@ -176,6 +181,14 @@ class PowAdapter extends NativeEngineAdapter {
       {this.countries = const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'}});
 
   final Set<String> countries;
+
+  /// Psiphon behind WARP can take a long time to bootstrap; give start
+  /// a generous 150s (Dart and native, via timeoutMs) instead of the
+  /// default 45s, which rejected healthy-but-slow starts.
+  static const powStartTimeout = Duration(seconds: 150);
+
+  @override
+  Duration? get startTimeout => powStartTimeout;
 
   @override
   String get name => 'TIP PoW';

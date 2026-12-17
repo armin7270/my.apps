@@ -103,7 +103,11 @@ class _T {
 }
 
 class TipsTopApp extends StatefulWidget {
-  const TipsTopApp({super.key});
+  const TipsTopApp({super.key, this.updateCheckerForTest});
+
+  /// Test seam only; production always checks Google Drive.
+  @visibleForTesting
+  final Future<UpdateInfo> Function()? updateCheckerForTest;
   @override
   State<TipsTopApp> createState() => _TipsTopAppState();
 }
@@ -148,6 +152,7 @@ class _TipsTopAppState extends State<TipsTopApp> {
         child: HomePage(
           fa: fa,
           dark: dark,
+          updateCheckerForTest: widget.updateCheckerForTest,
           onToggleLang: () => setState(() => fa = !fa),
           onToggleTheme: () => setState(() => dark = !dark),
         ),
@@ -223,9 +228,12 @@ class HomePage extends StatefulWidget {
       required this.fa,
       required this.dark,
       required this.onToggleLang,
-      required this.onToggleTheme});
+      required this.onToggleTheme,
+      this.updateCheckerForTest});
   final bool fa;
   final bool dark;
+  @visibleForTesting
+  final Future<UpdateInfo> Function()? updateCheckerForTest;
   final VoidCallback onToggleLang;
   final VoidCallback onToggleTheme;
   @override
@@ -336,6 +344,12 @@ class _HomePageState extends State<HomePage>
   double? updateProgress;
   String updateStatus = '';
 
+  /// Newer build found on Drive, not yet installed. Drives the banner
+  /// at the top of home so dismissing the dialog never loses the
+  /// update (Armin, 3.0.9: «آپدیت خودکار کار نمی‌کند» — it had run and
+  /// found 3.0.8, but nothing stayed visible).
+  UpdateInfo? pendingUpdate;
+
   final UpdateCheckGate _updateGate = UpdateCheckGate();
 
   /// In-app update via Google Drive only (no other source).
@@ -360,19 +374,35 @@ class _HomePageState extends State<HomePage>
       }
     });
     try {
-      final info = await checkForUpdate();
+      final info =
+          await (widget.updateCheckerForTest?.call() ?? checkForUpdate());
       _log('update check (Drive${auto ? ', auto' : ''}): '
           'remote=${info.version} code=${info.code} '
           'installed=$currentVersionCode');
       if (!info.isNewer) {
-        if (mounted && !auto) {
-          setState(() => updateStatus = t(
-              'برنامه به‌روز است ($currentVersion)',
-              'App is up to date ($currentVersion)'));
+        if (mounted) {
+          // Visible result even for the automatic check, so Settings
+          // proves the auto-check ran; manual also gets a SnackBar.
+          setState(() {
+            pendingUpdate = null;
+            updateStatus = t('برنامه به‌روز است ($currentVersion)',
+                'App is up to date ($currentVersion)');
+          });
+          if (!auto) {
+            _snack('برنامه به‌روز است ($currentVersion)',
+                'App is up to date ($currentVersion)');
+          }
         }
         return;
       }
       if (!mounted) return;
+      // Banner first, dialog second: if the dialog is dismissed the
+      // update stays visible at the top of home.
+      setState(() {
+        pendingUpdate = info;
+        updateStatus = t('نسخه تازه ${info.version} آماده است',
+            'Version ${info.version} is ready');
+      });
       final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -396,32 +426,75 @@ class _HomePageState extends State<HomePage>
         ),
       );
       if (go != true || !mounted) {
-        if (mounted) {
-          setState(() => updateStatus = t(
-              'نسخه تازه ${info.version} آماده است؛ از تنظیمات آپدیت کن',
-              'Version ${info.version} is ready; update from Settings'));
+        if (mounted && !auto) {
+          _snack('نسخه تازه ${info.version} آماده است؛ از بنر بالای صفحه اصلی آپدیت کن',
+              'Version ${info.version} is ready; update from the banner on home');
         }
         return;
       }
-      setState(() => updateStatus = t(
-          'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
-          'Downloading ${info.version} from Google Drive…'));
-      final path = await downloadUpdate(info, onProgress: (v) {
-        if (mounted) setState(() => updateProgress = v);
-      });
-      _log('update downloaded+verified sha256=${info.sha256}');
-      final ok = await _logChannel
-          .invokeMethod<bool>('installApk', {'path': path});
-      if (mounted) {
-        setState(() => updateStatus = ok == true
-            ? t('نصب‌کننده باز شد', 'Installer opened')
-            : t('بازکردن نصب‌کننده ممکن نشد', 'Could not open installer'));
-      }
+      await _doDownloadUpdate(info);
     } catch (e) {
       _log('update failed: $e');
-      if (mounted && !auto) {
+      if (mounted) {
         setState(() => updateStatus =
             t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
+        if (!auto) {
+          _snack('آپدیت ناموفق بود؛ جزئیات در تب فعالیت',
+              'Update failed; details in Activity');
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          updateBusy = false;
+          updateProgress = null;
+        });
+      }
+    }
+  }
+
+  /// Download from Drive, verify size+SHA-256 (in updater.dart), open
+  /// the system installer. Caller owns updateBusy and error handling.
+  Future<void> _doDownloadUpdate(UpdateInfo info) async {
+    setState(() => updateStatus = t(
+        'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
+        'Downloading ${info.version} from Google Drive…'));
+    final path = await downloadUpdate(info, onProgress: (v) {
+      if (mounted) setState(() => updateProgress = v);
+    });
+    _log('update downloaded+verified sha256=${info.sha256}');
+    final ok =
+        await _logChannel.invokeMethod<bool>('installApk', {'path': path});
+    if (mounted) {
+      setState(() {
+        if (ok == true) pendingUpdate = null;
+        updateStatus = ok == true
+            ? t('نصب‌کننده باز شد', 'Installer opened')
+            : t('بازکردن نصب‌کننده ممکن نشد', 'Could not open installer');
+      });
+      if (ok != true) {
+        _snack('بازکردن نصب‌کننده ممکن نشد', 'Could not open installer');
+      }
+    }
+  }
+
+  /// Banner / Settings «download now» for an already-found update.
+  Future<void> _downloadPendingUpdate() async {
+    final info = pendingUpdate;
+    if (info == null || updateBusy) return;
+    setState(() {
+      updateBusy = true;
+      updateProgress = null;
+    });
+    try {
+      await _doDownloadUpdate(info);
+    } catch (e) {
+      _log('update failed: $e');
+      if (mounted) {
+        setState(() => updateStatus =
+            t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
+        _snack('آپدیت ناموفق بود؛ جزئیات در تب فعالیت',
+            'Update failed; details in Activity');
       }
     } finally {
       if (mounted) {
@@ -644,6 +717,11 @@ class _HomePageState extends State<HomePage>
         connectedEngine = result.engine;
         status = t('متصل — ${result.exitCountry} ${result.exitIp}',
             'Connected — ${result.exitCountry} ${result.exitIp}');
+      } else if (engine != 'Auto' && result.error != null) {
+        // Manual engine: short readable reason on home; the raw
+        // EngineException detail stays in Activity/log.
+        status =
+            '$engine: ${friendlyEngineError(result.error!, fa: widget.fa)}';
       } else {
         // Short summary on home; full reason stays in Activity/log.
         status = t('اتصال برقرار نشد؛ جزئیات در تب فعالیت',
@@ -1095,37 +1173,6 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _pillButton(String label, VoidCallback onTap, {Key? key}) {
-    return Material(
-      key: key,
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            gradient: LinearGradient(colors: [
-              tk.accent,
-              tk.accent.withValues(alpha: 0.7),
-            ]),
-            border: Border.all(color: tk.amber.withValues(alpha: 0.55)),
-            boxShadow: [
-              BoxShadow(
-                  color: tk.accent.withValues(alpha: 0.45),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8)),
-            ],
-          ),
-          child: Text(label,
-              style: const TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.w700)),
-        ),
-      ),
-    );
-  }
-
   // ---------------------------------------------------------- connect tab
 
   Widget _connectTab() {
@@ -1141,6 +1188,7 @@ class _HomePageState extends State<HomePage>
                 constraints: BoxConstraints(maxWidth: wide ? 560 : 460),
                 child: Column(
                   children: [
+                    if (pendingUpdate != null) _updateBanner(),
                     _engineRailTop(),
                     const SizedBox(height: 14),
                     _connectMain(narrow: narrow),
@@ -1151,6 +1199,41 @@ class _HomePageState extends State<HomePage>
           ],
         );
       },
+    );
+  }
+
+  /// Persistent update banner at the very top of home: shown whenever
+  /// a newer Drive build is known, so dismissing the update dialog
+  /// never loses it (Armin, 3.0.9).
+  Widget _updateBanner() {
+    final info = pendingUpdate;
+    if (info == null) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('update-banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: _cardDeco(tk.green, radius: 16),
+      child: Row(children: [
+        Icon(Icons.system_update_alt, size: 22, color: tk.green),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            t('نسخه تازه ${info.version} آماده است',
+                'Version ${info.version} is ready'),
+            style: TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w800, color: tk.text),
+          ),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          key: const ValueKey('update-banner-action'),
+          onPressed: updateBusy ? null : _downloadPendingUpdate,
+          child: Text(updateBusy
+              ? t('در حال انجام…', 'Working…')
+              : t('آپدیت کن', 'Update')),
+        ),
+      ]),
     );
   }
 
@@ -1847,8 +1930,11 @@ class _HomePageState extends State<HomePage>
   String _cleanDetail(ConnectionStep step) {
     final d = step.detail.trim();
     if (d.isEmpty) return '';
-    if (d.contains('EngineException') || d.contains('NOT_IMPLEMENTED')) {
-      return t('جزئیات در تب فعالیت', 'Details in Activity');
+    final friendly = friendlyEngineErrorDetail(d, fa: widget.fa);
+    if (friendly != null) return friendly;
+    if (d.contains('NOT_IMPLEMENTED')) {
+      return t('این موتور هنوز در این نسخه فعال نیست',
+          'This engine is not available in this build yet');
     }
     if (d == 'not configured') {
       return t('تنظیم نشده', 'Not configured');
@@ -2158,6 +2244,82 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  /// Update card at the TOP of Settings: current version, one big
+  /// full-width «بررسی آپدیت» button, immediate visible result, and a
+  /// download button when a newer Drive build is already known.
+  /// Google Drive only.
+  Widget _updateCard() {
+    final pending = pendingUpdate;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDeco(tk.green),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _groupTitle(Icons.system_update_alt, t('به‌روزرسانی', 'Update')),
+          Text(
+            t('نسخه فعلی: $currentVersion · آپدیت فقط از گوگل درایو و بررسی خودکار هنگام بازشدن برنامه',
+                'Current version: $currentVersion · Google Drive only, auto-check on app open'),
+            style: TextStyle(fontSize: 12.5, color: tk.muted),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 54,
+            child: FilledButton.icon(
+              key: const ValueKey('manual-update-check'),
+              onPressed: updateBusy
+                  ? null
+                  : () {
+                      // Manual check: always, no time limit.
+                      _updateGate.claimManualCheck();
+                      _checkUpdate();
+                    },
+              icon: const Icon(Icons.system_update_alt, size: 22),
+              label: Text(
+                updateBusy
+                    ? t('در حال انجام…', 'Working…')
+                    : t('بررسی آپدیت', 'Check update'),
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+          if (pending != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('settings-update-now'),
+                onPressed: updateBusy ? null : _downloadPendingUpdate,
+                icon: const Icon(Icons.download, size: 20),
+                label: Text(t('دانلود و نصب نسخه ${pending.version}',
+                    'Download and install ${pending.version}')),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Text(
+            updateStatus.isEmpty
+                ? t('هنوز بررسی نشده؛ دکمه بالا را بزن',
+                    'Not checked yet; tap the button above')
+                : updateStatus,
+            key: const ValueKey('update-status'),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: pending != null ? tk.green : tk.text),
+          ),
+          if (updateProgress != null) ...[
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: updateProgress, color: tk.green),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _settingsTab() {
     return _page([
       _sectionHeader(
@@ -2169,6 +2331,10 @@ class _HomePageState extends State<HomePage>
         t('پیکربندی حالت خودکار، قفل کشور خروجی، زبان و پوسته ظاهری',
             'Auto mode, exit country lock, language and theme'),
       ),
+      const SizedBox(height: 12),
+      // Update first, big and impossible to miss (Armin, 3.0.9: the
+      // old small pill in the second card was never found).
+      _updateCard(),
       const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.all(16),
@@ -2218,47 +2384,6 @@ class _HomePageState extends State<HomePage>
                   ? t('خودکار (بدون قفل)', 'Automatic (no lock)')
                   : _countryName(lock)),
             ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 12),
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: _cardDeco(tk.green),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _groupTitle(Icons.system_update_alt,
-                t('به‌روزرسانی', 'Update')),
-            _settingRow(
-              t('آپدیت برنامه (گوگل درایو)', 'App update (Google Drive)'),
-              _pillButton(
-                  updateBusy
-                      ? t('در حال انجام…', 'Working…')
-                      : t('بررسی آپدیت', 'Check update'),
-                  updateBusy
-                      ? () {}
-                      : () {
-                          // Manual check: always, no time limit.
-                          _updateGate.claimManualCheck();
-                          _checkUpdate();
-                        },
-                  key: const ValueKey('manual-update-check')),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              updateStatus.isEmpty
-                  ? t('نسخه فعلی: $currentVersion · بررسی خودکار هنگام بازشدن برنامه (فقط گوگل درایو)',
-                      'Current version: $currentVersion · auto-check on open (Google Drive only)')
-                  : updateStatus,
-              key: const ValueKey('update-status'),
-              style: TextStyle(fontSize: 12.5, color: tk.muted),
-            ),
-            if (updateProgress != null) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                  value: updateProgress, color: tk.green),
-            ],
           ],
         ),
       ),
@@ -2359,6 +2484,8 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'نسخه 3.0.9: موتور TIP PoW وصل شد و مهلت شروعش بیشتر شد تا پشت WARP هم فرصت وصل‌شدن داشته باشد؛ خطای موتور وصل‌نشده هم کوتاه و خوانا شد.',
+            'دکمه بزرگ «بررسی آپدیت» بالای تنظیمات آمد و وقتی نسخه تازه‌ای باشد، بنر آپدیت بالای صفحه اصلی می‌ماند تا گم نشود؛ آپدیت همچنان فقط از گوگل درایو است.',
             'بررسی آپدیت خودکار هنگام هر بازشدن برنامه از گوگل درایو؛ محدودیت شش‌ساعته حذف شد تا نسخه تازه همان لحظه پیشنهاد شود.',
             'اصلاح بیلد ریلیز: نام‌های JNI (protectSocket و پل‌های Direct/hev) از R8 محافظت شدند تا شروع Direct رد نشود.',
             'کارت لوکیشن من, کارت قفل کشور و دکمه کشور هر سه مستقیم لیست کامل کشورها را باز می‌کنند.',
@@ -2368,6 +2495,8 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Version 3.0.9: the TIP PoW engine is connected, with a longer start deadline so it can bootstrap behind WARP; engine failure messages are short and readable now.',
+            'A big Check update button now sits at the top of Settings, and when a new version exists an update banner stays at the top of home so it is never lost; updates still come from Google Drive only.',
             'Automatic update check on every app open from Google Drive; the 6-hour throttle is gone so a fresh build is offered immediately.',
             'Release fix: JNI names (protectSocket, Direct/hev bridges) are kept from R8 so Direct start no longer fails.',
             'My location card, country-lock card and Country button all open the full country list directly.',

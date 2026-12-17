@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "direct_engine.h"
+#include "pow_engine.h"
 #include "engine_channel_handler.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -60,8 +61,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Direct registered: real peer scan + external uac-direct.exe
   // helper process (START_FAILED with the expected path when the
   // binary is not packaged next to the runner).
+  auto direct_engine = std::make_shared<tipstopnetwork::DirectEngine>();
+  tipstopnetwork::EngineRegistry::Instance().Register(direct_engine);
+  // TIP PoW chains Psiphon over the same shared outer core.
   tipstopnetwork::EngineRegistry::Instance().Register(
-      std::make_unique<tipstopnetwork::DirectEngine>());
+      std::make_unique<tipstopnetwork::PowEngine>(direct_engine));
   // The handler must outlive the window; it is destroyed after the
   // message loop exits, and its destructor unregisters the channel.
   std::unique_ptr<tipstopnetwork::EngineChannelHandler> engine_handler;

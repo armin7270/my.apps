@@ -17,15 +17,20 @@
 //  - proveExit measures through THIS engine's own path only, never
 //    through another engine's SOCKS (2026-12-16 Xray-SOCKS bug).
 //
-// WHERE THE CURRENT CORES PLUG IN (nothing wired yet — by design):
+// WHERE THE CURRENT CORES PLUG IN:
 //  - TIP Direct (MASQUE/WARP, AGPLv3, no "Aether" name in UI):
 //    "tip_direct", wired via the external uac-direct.exe helper
 //    process (direct_engine.*). Network-decided exit; visible scan
 //    incl. the 198.x pre-scan; forced_peer must NOT come back
 //    (Windows 2.8.5 rebuild, see docs).
+//  - TIP PoW (Psiphon): "tip_pow" (pow_engine.*). The Direct/WARP
+//    core is the shared outer layer, Psiphon (uac-psiphon.exe) the
+//    inner hop over its SOCKS. In Auto both race; ownership counting
+//    on the outer core keeps the loser's stop() from killing the
+//    winner's core, and the second start reuses a running core.
 //  - Xray: "xray"; Panel/SSH ride Xray cores as "panel"/"ssh".
-//  - TIP PoW (Psiphon): "pow".  Tor+WebTunnel: "tor" (bridges deduped
-//    by address, last fingerprint wins; new circuit between retries).
+//    Tor+WebTunnel: "tor" (bridges deduped by address, last
+//    fingerprint wins; new circuit between retries).
 //  - Geph: "geph".
 // Engine processes and the TUN live in helper processes (see
 // tun_helper/) so a core crash cannot take the shell down and cleanup
@@ -66,7 +71,11 @@ class NativeEngine {
   virtual flutter::EncodableMap Scan(
       const std::string* lock, int64_t timeout_ms,
       const std::atomic<bool>& cancelled) = 0;
-  virtual void Start(const std::string* selected, int64_t timeout_ms,
+  // `lock` is the country lock (params.lock) or nullptr; engines that
+  // can honour it natively (TIP PoW -> Psiphon EgressRegion) must, the
+  // rest ignore it and proveExit judges the real exit.
+  virtual void Start(const std::string* selected, const std::string* lock,
+                     int64_t timeout_ms,
                      const std::atomic<bool>& cancelled) = 0;
   // Real request through THIS tunnel; returns measured ping in ms.
   virtual int64_t ProbeTraffic(int64_t timeout_ms,
@@ -85,17 +94,19 @@ class NativeEngine {
 
 class EngineRegistry {
  public:
-  // Registration point for real cores. Deliberately empty in the
-  // skeleton. When a core is wired, register it in main.cpp, e.g.
-  //   EngineRegistry::Instance().Register(std::make_unique<DirectEngine>());
-  void Register(std::unique_ptr<NativeEngine> engine);
+  // Registration point for real cores; register in main.cpp, e.g.
+  //   EngineRegistry::Instance().Register(std::make_shared<DirectEngine>());
+  // shared_ptr because TIP PoW holds the shared Direct outer core:
+  // the core must outlive the PoW engine regardless of the registry
+  // map's destruction order at process exit.
+  void Register(std::shared_ptr<NativeEngine> engine);
   NativeEngine* Get(const std::string& name);
   std::vector<std::string> RegisteredNames();
   static EngineRegistry& Instance();
 
  private:
   std::mutex mutex_;
-  std::map<std::string, std::unique_ptr<NativeEngine>> engines_;
+  std::map<std::string, std::shared_ptr<NativeEngine>> engines_;
 };
 
 class EngineChannelHandler {

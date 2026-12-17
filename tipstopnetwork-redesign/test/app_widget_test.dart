@@ -4,6 +4,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tipstopnetwork/core/updater.dart';
 import 'package:tipstopnetwork/main.dart';
 
 void main() {
@@ -91,7 +92,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.8'), findsOneWidget);
+    expect(find.text('v3.0.9'), findsOneWidget);
     expect(find.text('AUTO ENGINE'), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
@@ -106,36 +107,78 @@ void countryPickerTests() {
 }
 
 void manualUpdateTests() {
-  testWidgets('settings manual update button always checks and shows result',
-      (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
+  UpdateInfo info(int code) => UpdateInfo(
+      version: '3.0.9',
+      code: code,
+      apkFileId: 'id',
+      sha256: 'a' * 64,
+      size: 1);
+
+  testWidgets(
+      'settings: big update button visible without scrolling, '
+      'manual check shows result + SnackBar', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const TipsTopApp());
+    await tester.pumpWidget(TipsTopApp(
+        updateCheckerForTest: () async => info(currentVersionCode)));
     await tester.pump(const Duration(milliseconds: 300));
     // Go to Settings tab.
     await tester.tap(find.text('تنظیمات').last);
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 600));
     final button = find.byKey(const ValueKey('manual-update-check'));
     expect(button, findsOneWidget);
     expect(find.text('بررسی آپدیت'), findsOneWidget);
-    await tester.ensureVisible(button);
-    await tester.pump(const Duration(milliseconds: 250));
+    // Top of Settings: fully inside the phone viewport, no scrolling
+    // (regression: 3.0.8 hid it as a small pill in the second card).
+    final rect = tester.getRect(button);
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(844),
+        reason: 'update button must be visible without scrolling');
+    expect(rect.width, greaterThan(300),
+        reason: 'update button must be big/full-width');
     await tester.tap(button);
     await tester.pump(const Duration(milliseconds: 100));
-    // Immediate feedback: checking, up-to-date, new version, or error.
-    final status = tester
+    // Immediate feedback in the status text…
+    var status = tester
         .widget<Text>(find.byKey(const ValueKey('update-status')))
         .data!;
     expect(
-      status.contains('بررسی') ||
-          status.contains('به‌روز') ||
-          status.contains('تازه') ||
-          status.contains('ناموفق'),
+      status.contains('بررسی') || status.contains('به‌روز'),
       isTrue,
       reason: 'manual check must show a result immediately: $status',
     );
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 600));
+    status = tester
+        .widget<Text>(find.byKey(const ValueKey('update-status')))
+        .data!;
+    expect(status, contains('به‌روز'));
+    // …and a SnackBar, so the result cannot be missed.
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('auto-check newer build: dialog, then banner stays on home',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TipsTopApp(
+        updateCheckerForTest: () async => info(currentVersionCode + 1)));
+    await tester.pump(const Duration(milliseconds: 600));
+    // Automatic check on open offers the update…
+    expect(find.text('آپدیت تازه آماده است'), findsOneWidget);
+    await tester.tap(find.text('بعداً'));
+    await tester.pump(const Duration(milliseconds: 600));
+    // …and dismissing it leaves a visible banner with an update
+    // button at the top of home (never lost).
+    expect(find.byKey(const ValueKey('update-banner')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('update-banner-action')), findsOneWidget);
+    final banner = tester.getRect(find.byKey(const ValueKey('update-banner')));
+    expect(banner.top, greaterThanOrEqualTo(0));
+    expect(banner.bottom, lessThanOrEqualTo(844));
     expect(tester.takeException(), isNull);
   });
 }

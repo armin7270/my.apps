@@ -97,3 +97,12 @@
 هر هسته/کتابخانه‌ای که به اسکلت وصل می‌شود، همان‌جا سه چیز همراهش
 می‌آید: متن کامل لایسنس، انتساب در این فایل، و ثبت محل اتصال در
 `docs/NATIVE-BRIDGE.md`. باینری بدون لایسنس وندور نمی‌شود.
+- **Psiphon tunnel-core (TIP PoW): GNU GPL v3**، اثر Psiphon Labs
+  (https://github.com/Psiphon-Labs/psiphon-tunnel-core). در اندروید
+  همان AAR پین‌شده نسخه فعلی (`psiphontunnel-2.0.44.aar`، با
+  SHA-256 بررسی‌شده در CI) با اسکریپت `scripts/isolate_psiphon_aar.py`
+  ایزوله می‌شود (`libgojni.so` ← `libgopsi.so`) و در پروسس `:uacpow`
+  اجرا می‌شود؛ در ویندوز هلپر `uac-psiphon.exe` از سورس
+  `winfork/pow_helper` در CI ساخته می‌شود. فهرست سرورها
+  (`server_entries.txt`) از دارایی خود ریپو می‌آید. متن NOTICE
+  شخص ثالث ریپو (`THIRD_PARTY_NOTICES.md`) همراه بسته می‌آید.

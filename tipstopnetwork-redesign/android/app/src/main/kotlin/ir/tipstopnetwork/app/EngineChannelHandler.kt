@@ -87,16 +87,22 @@ class EngineChannelHandler(
         val cancelled = AtomicBoolean(false)
         inFlight[requestId] = cancelled
 
+        // Dart sends phase params nested under "params" (NativeBridge);
+        // top-level keys are engine/timeoutMs/requestId. Reading lock/
+        // selected from the top level silently dropped the country
+        // lock before it ever reached a native engine.
+        @Suppress("UNCHECKED_CAST")
+        val params = call.argument<Map<String, Any?>>("params") ?: emptyMap()
         val future: Future<Any?> = executor.submit<Any?> {
             when (call.method) {
                 "scan" -> engine.scan(
-                    lock = call.argument<String>("lock"),
+                    lock = params["lock"] as? String,
                     timeoutMs = timeoutMs,
                     cancelled = cancelled::get,
                 )
                 "start" -> {
                     engine.start(
-                        selected = call.argument<String>("selected"),
+                        selected = params["selected"] as? String,
                         timeoutMs = timeoutMs,
                         cancelled = cancelled::get,
                     )
@@ -109,8 +115,9 @@ class EngineChannelHandler(
                 "proveExit" -> engine.proveExit(timeoutMs, cancelled::get)
                 "startTun" -> {
                     engine.startTun(
-                        mtu = call.argument<Number>("mtu")?.toInt() ?: DEFAULT_MTU,
-                        dns = call.argument<List<String>>("dns") ?: DEFAULT_DNS,
+                        mtu = (params["mtu"] as? Number)?.toInt() ?: DEFAULT_MTU,
+                        dns = (params["dns"] as? List<*>)?.filterIsInstance<String>()
+                            ?: DEFAULT_DNS,
                         timeoutMs = timeoutMs,
                         cancelled = cancelled::get,
                     )
