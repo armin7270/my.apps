@@ -534,9 +534,19 @@ class _HomePageState extends State<HomePage>
       });
     }
 
-    final downloader = widget.updateDownloaderForTest ?? downloadUpdate;
-    final path = await downloader(info,
-        onProgress: onProgress, onPhase: onPhase, onLog: _log);
+    String? updateDirPath;
+    try {
+      updateDirPath =
+          await _logChannel.invokeMethod<String>('updateDir');
+    } catch (_) {}
+    final path = widget.updateDownloaderForTest != null
+        ? await widget.updateDownloaderForTest!(info,
+            onProgress: onProgress, onPhase: onPhase, onLog: _log)
+        : await downloadUpdate(info,
+            onProgress: onProgress,
+            onPhase: onPhase,
+            onLog: _log,
+            updateDirPath: updateDirPath);
     _log('update downloaded+verified sha256=${info.sha256}');
     final ok =
         await _logChannel.invokeMethod<bool>('installApk', {'path': path});
@@ -2617,6 +2627,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'نسخه 3.0.12: نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
             'نسخه 3.0.9: موتور TIP PoW وصل شد و مهلت شروعش بیشتر شد تا پشت WARP هم فرصت وصل‌شدن داشته باشد؛ خطای موتور وصل‌نشده هم کوتاه و خوانا شد.',
@@ -2630,6 +2641,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Version 3.0.12: in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
             'Version 3.0.9: the TIP PoW engine is connected, with a longer start deadline so it can bootstrap behind WARP; engine failure messages are short and readable now.',
