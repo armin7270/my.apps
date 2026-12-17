@@ -27,6 +27,8 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.takeException(), isNull);
+    final ex = tester.takeException();
+    if (ex != null) debugPrint('LAYOUT-EXCEPTION: $ex');
+    expect(ex, isNull);
   });
 }
