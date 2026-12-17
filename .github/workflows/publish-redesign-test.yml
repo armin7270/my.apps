@@ -11,7 +11,7 @@ jobs:
       - name: Download artifacts from green run
         uses: actions/download-artifact@v4
         with:
-          run-id: 49895505532
+          run-id: 50001250175
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts
       - name: Prepare assets
