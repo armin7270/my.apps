@@ -915,7 +915,7 @@ class _HomePageState extends State<HomePage>
     return Row(
       children: [
         SizedBox(
-          width: 92,
+          width: 84,
           child: Directionality(
             textDirection: TextDirection.ltr,
             child: Text('v$currentVersion',
@@ -975,7 +975,7 @@ class _HomePageState extends State<HomePage>
           ),
         ),
         SizedBox(
-          width: 92,
+          width: 84,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -2562,9 +2562,12 @@ class _HomePageState extends State<HomePage>
                                             : tk.muted),
                                   ),
                                   const SizedBox(height: 2),
-                                  Text(tabs[i].$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(tabs[i].$2,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: tab == i
@@ -2573,6 +2576,8 @@ class _HomePageState extends State<HomePage>
                                           color: tab == i
                                               ? Colors.white
                                               : tk.muted)),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),

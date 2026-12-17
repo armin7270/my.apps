@@ -15,7 +15,7 @@ void main() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('TipsTop'), findsWidgets);
+    expect(find.text('AUTO ENGINE'), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
     expect(find.text('لوکیشن من'), findsOneWidget);
   });
