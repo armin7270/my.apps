@@ -55,7 +55,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastPingMs: Int = 0
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
-    @Volatile private var selectedSni: String = "chess.com"
+    @Volatile private var selectedSni: String = "chatgpt.com"
     @Volatile private var acceptedRoutes: List<Pair<String, String>> = emptyList()
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
 
@@ -79,13 +79,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         // UAC 2.1.7 ideas, adapted (not copied): parallel IP+SNI race with
-        // SNI priority chess.com -> chatgpt.com, remembered healthy route
+        // SNI priority chatgpt.com (original app DEFAULT_MASQUE_SNI) -> chess.com, remembered healthy route
         // per hashed network first, short priority list only (no 106-domain
         // catalog per connect). Visible scan stays 48 candidates.
         val remembered = rememberedRoute()
         val pool = (0 until 48).map { "162.159.198.${2 + it * 5}" }
         val candidates = (listOfNotNull(remembered?.first) + pool).distinct().take(48)
-        val sniPriority = listOf("chess.com", "chatgpt.com")
+        val sniPriority = listOf("chatgpt.com", "chatgpt.com")
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
         for (sni in sniPriority) {
@@ -133,7 +133,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         ))
         val winner = accepted.firstOrNull()
         selectedPeer = winner?.let { "${it.first}:443" }
-        selectedSni = winner?.third ?: remembered?.second ?: "chess.com"
+        selectedSni = winner?.third ?: remembered?.second ?: "chatgpt.com"
         acceptedRoutes = accepted.map { "${it.first}:443" to it.third }
         return mapOf(
             "checked" to checked,
@@ -167,7 +167,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     private fun rememberedRoute(): Pair<String, String>? {
         val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
         val peer = p.getString(networkKey() + "_peer", null) ?: return null
-        val sni = p.getString(networkKey() + "_sni", "chess.com") ?: "chess.com"
+        val sni = p.getString(networkKey() + "_sni", "chatgpt.com") ?: "chatgpt.com"
         return peer.substringBefore(":") to sni
     }
 
@@ -206,8 +206,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // peer/SNI falls through to the next accepted route from the
         // visible scan inside the same start, never a full failure
         // on the first route.
-        val routes = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
-            acceptedRoutes).distinctBy { it.first }.take(3)
+        val alternateSni = if (selectedSni == "chatgpt.com") "chess.com" else "chatgpt.com"
+        val routes = (listOfNotNull(selectedPeer?.let { it to selectedSni },
+            selectedPeer?.let { it to alternateSni }) +
+            acceptedRoutes).distinct().take(4)
             .ifEmpty { listOf(null to selectedSni) }
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
@@ -326,6 +328,44 @@ class DirectEngine(private val context: Context) : NativeEngine {
                             "Direct SOCKS CONNECT probe failed (reply code $reply) " +
                                 "for peer ${selectedPeer ?: "auto"} sni=$selectedSni; " +
                                 "core was listening but not passing traffic",
+                        )
+                    }
+                    // CONNECT alone lied on device (2026-12-18): start
+                    // done in 3s, then TLS closed / 35s timeout. Ready
+                    // means a real TLS trace through this SOCKS, with a
+                    // short per-route budget so a dead route falls
+                    // through to the next peer/SNI inside this start.
+                    val tlsBudget = minOf(
+                        TLS_PROBE_MS,
+                        (deadline - System.currentTimeMillis()).coerceAtLeast(1_000),
+                    )
+                    try {
+                        val trace = SocksTrace.fetch(
+                            port, tlsBudget, cancelled, "START_FAILED", "Direct",
+                        )
+                        if (trace["ip"].isNullOrBlank()) {
+                            throw EngineException(
+                                "START_FAILED",
+                                "Direct TLS probe carried no ip= for peer " +
+                                    "${selectedPeer ?: "auto"} sni=$selectedSni",
+                            )
+                        }
+                        traceCache = System.currentTimeMillis() to trace
+                        lastExitIp = trace["ip"]
+                        lastExitCountry = trace["loc"]
+                    } catch (e: EngineException) {
+                        if (e.code == "CANCELLED") throw e
+                        throw EngineException(
+                            "START_FAILED",
+                            "Direct TLS probe failed for peer " +
+                                "${selectedPeer ?: "auto"} sni=$selectedSni: ${e.message}",
+                        )
+                    } catch (e: Exception) {
+                        throw EngineException(
+                            "START_FAILED",
+                            "Direct TLS probe failed for peer " +
+                                "${selectedPeer ?: "auto"} sni=$selectedSni: " +
+                                "${e.javaClass.simpleName}: ${e.message}",
                         )
                     }
                     running = true
@@ -545,6 +585,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private companion object {
         const val SERVICE_WAIT_MS = 5_000L
-        const val CONNECT_PROBE_MS = 10_000L
+        const val CONNECT_PROBE_MS = 6_000L
+        const val TLS_PROBE_MS = 9_000L
     }
 }
