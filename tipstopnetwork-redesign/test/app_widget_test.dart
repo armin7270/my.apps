@@ -1,6 +1,7 @@
 // First-frame smoke test: the home screen must render on a phone
 // size with no layout exception (regression: 3.0.4 blank screen from
 // Row(stretch) with unbounded height inside the scrolling column).
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tipstopnetwork/main.dart';
