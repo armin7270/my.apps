@@ -852,8 +852,11 @@ class _HomePageState extends State<HomePage>
           PositionedDirectional(
             start: 18,
             end: 18,
-            bottom: 12,
-            child: SafeArea(top: false, child: Center(child: _navBar())),
+            bottom: 16,
+            child: SafeArea(
+                top: false,
+                minimum: const EdgeInsets.only(bottom: 8),
+                child: Center(child: _navBar())),
           ),
         ],
       ),
@@ -906,73 +909,75 @@ class _HomePageState extends State<HomePage>
 
   Widget _header() {
     // Stitch reference: brand lockup centred, version at the start
-    // edge, round language/theme buttons at the end edge.
-    return Stack(
-      alignment: Alignment.center,
+    // edge, round language/theme buttons at the end edge. A Row with
+    // fixed-width edges + fitted centre: never overlaps the wordmark
+    // on narrow phones (3.0.4 device screenshot).
+    return Row(
       children: [
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CustomPaint(
-                    size: Size(30, 21), painter: DoublePeakPainter()),
-                const SizedBox(width: 8),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: RichText(
-                    text: TextSpan(
-                      style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          color: tk.text,
-                          fontFamily: widget.fa ? 'Vazirmatn' : 'Rubik'),
-                      children: [
-                        const TextSpan(text: 'TipsTop'),
-                        TextSpan(
-                          text: 'Network',
-                          style: TextStyle(color: tk.accent, shadows: [
-                            Shadow(
-                                color: tk.accent.withValues(alpha: 0.75),
-                                blurRadius: 18),
-                          ]),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'AUTO ENGINE',
-              style: TextStyle(
-                  fontSize: 10,
-                  color: tk.muted,
-                  letterSpacing: 2.2,
-                  fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 5),
-            _shimmerLine(),
-          ],
-        ),
-        PositionedDirectional(
-          start: 0,
+        SizedBox(
+          width: 92,
           child: Directionality(
             textDirection: TextDirection.ltr,
             child: Text('v$currentVersion',
                 style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: tk.muted)),
+                    fontFamily: 'monospace', fontSize: 11, color: tk.muted)),
           ),
         ),
-        PositionedDirectional(
-          end: 0,
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CustomPaint(
+                        size: Size(30, 21), painter: DoublePeakPainter()),
+                    const SizedBox(width: 8),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: RichText(
+                        text: TextSpan(
+                          style: TextStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: tk.text,
+                              fontFamily: widget.fa ? 'Vazirmatn' : 'Rubik'),
+                          children: [
+                            const TextSpan(text: 'TipsTop'),
+                            TextSpan(
+                              text: 'Network',
+                              style: TextStyle(color: tk.accent, shadows: [
+                                Shadow(
+                                    color: tk.accent.withValues(alpha: 0.75),
+                                    blurRadius: 18),
+                              ]),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text('AUTO ENGINE',
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: tk.muted,
+                        letterSpacing: 2.2,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 5),
+                _shimmerLine(),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 92,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
               _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
               const SizedBox(width: 8),
@@ -1346,7 +1351,8 @@ class _HomePageState extends State<HomePage>
       connected ? tk.green : (busy ? tk.amber : tk.accent);
 
   Widget _connectMain({required bool narrow}) {
-    final disc = narrow ? 188.0 : 216.0;
+    final avail = MediaQuery.of(context).size.width;
+    final disc = (avail * 0.52).clamp(160.0, 216.0);
     return Column(
       children: [
         if (busy || steps.isNotEmpty) _liveStepsCard(),
@@ -1430,7 +1436,7 @@ class _HomePageState extends State<HomePage>
               // not copied from, Hiddify's connecting glow).
               if (busy || connected)
                 CustomPaint(
-                  size: Size(size * 1.55, size * 1.55),
+                  size: Size(size * 1.18, size * 1.18),
                   painter: _HaloPainter(
                     _orbit.value,
                     busy ? tk.amber : tk.green,

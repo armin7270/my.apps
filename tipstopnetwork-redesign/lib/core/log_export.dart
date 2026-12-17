@@ -7,8 +7,11 @@
 library;
 
 import 'engine_contract.dart';
+import 'updater.dart';
 
-const appVersion = '3.0.1+2';
+/// Real installed version — single source in updater.dart, so the
+/// log header can never go stale again.
+const appVersion = '$currentVersion+$currentVersionCode';
 
 final _credentialPattern = RegExp(
   r'(token|password|passwd|pwd|secret|authorization|api[_-]?key|access[_-]?key|private[_-]?key)\s*[:=]\s*\S+',
