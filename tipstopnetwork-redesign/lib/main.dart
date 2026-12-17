@@ -29,7 +29,42 @@ import 'core/updater.dart';
 /// Honesty law: "connected" only after a real request passed the
 /// tunnel; country/IP/ping/traffic show real values or «—», never
 /// invented numbers.
-void main() => runApp(const TipsTopApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Never a blank screen: any build-time failure renders a visible,
+  // friendly error card (and is logged) instead of an empty page.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('TipsTopNetwork UI error: ${details.exceptionAsString()}');
+  };
+  ErrorWidget.builder = (details) => Material(
+        color: const Color(0xFF0B1220),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline,
+                    size: 44, color: Color(0xFFFF3344)),
+                const SizedBox(height: 12),
+                const Text('خطا در نمایش صفحه',
+                    style: TextStyle(
+                        color: Color(0xFFE8EEF7),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text(details.exceptionAsString(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Color(0xFF8CA3BF), fontSize: 12)),
+              ],
+            ),
+          ),
+        ),
+      );
+  runApp(const TipsTopApp());
+}
 
 /// v3 design tokens (dark/light), straight from the approved preview.
 class _T {
@@ -1561,13 +1596,18 @@ class _HomePageState extends State<HomePage>
   Widget _locationCard() {
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: _myLocationCard()),
-          const SizedBox(width: 10),
-          Expanded(child: _countryLockCard()),
-        ],
+      // IntrinsicHeight bounds the row height: stretch inside the
+      // scrolling column otherwise gets unbounded height and the
+      // first frame fails (blank screen, 3.0.4 device report).
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _myLocationCard()),
+            const SizedBox(width: 10),
+            Expanded(child: _countryLockCard()),
+          ],
+        ),
       ),
     );
   }
