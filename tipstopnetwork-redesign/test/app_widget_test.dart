@@ -25,6 +25,7 @@ void main() {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
+    FlutterError.onError = (d) => debugPrint('DEEP: ${d.toStringDeep()}');
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
     final ex = tester.takeException();
