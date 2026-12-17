@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Adapted from the current app's PowPsiphonService (same IPC, same
  * config keys from PowPsiphonProtocols.buildConfig): the tunnel core
  * is the pinned Psiphon AAR (GPLv3, see NOTICE.md), isolated by
- * scripts/isolate_psiphon_aar.py so its Go library is libgopsi.so.
+ * scripts/isolate_psiphon_aar.py so its Go library is libgojni.so.
  * Server entries come from the bundled asset (the repo's own
  * app/src/main/assets/server_entries.txt, copied by CI); a missing
  * asset is an honest start failure, never a fake tunnel.
@@ -117,9 +117,10 @@ class PowPsiphonService : Service() {
         override fun getPsiphonConfig(): String = configJson
 
         override fun loadLibrary(name: String?) {
-            // Isolated AAR: libgojni.so renamed to libgopsi.so so this
-            // Go runtime never collides with another engine's.
-            System.loadLibrary("gopsi")
+            // gomobile go.Seq loads "gojni" by name itself; the AAR
+            // keeps libgojni.so (renaming it crash-looped :uacpow on
+            // device, 2026-12-18). Load exactly what is asked.
+            System.loadLibrary(name ?: "gojni")
         }
 
         override fun bindToDevice(fd: Long) {
