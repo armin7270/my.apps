@@ -102,12 +102,24 @@ class _T {
       ];
 }
 
+/// Test seam for the Drive download: reports progress/phase exactly
+/// like downloadUpdate in updater.dart, returns the APK path.
+typedef UpdateDownloaderForTest = Future<String> Function(
+  UpdateInfo info, {
+  void Function(double progress)? onProgress,
+  void Function(UpdatePhase phase)? onPhase,
+  void Function(String line)? onLog,
+});
+
 class TipsTopApp extends StatefulWidget {
-  const TipsTopApp({super.key, this.updateCheckerForTest});
+  const TipsTopApp(
+      {super.key, this.updateCheckerForTest, this.updateDownloaderForTest});
 
   /// Test seam only; production always checks Google Drive.
   @visibleForTesting
   final Future<UpdateInfo> Function()? updateCheckerForTest;
+  @visibleForTesting
+  final UpdateDownloaderForTest? updateDownloaderForTest;
   @override
   State<TipsTopApp> createState() => _TipsTopAppState();
 }
@@ -153,6 +165,7 @@ class _TipsTopAppState extends State<TipsTopApp> {
           fa: fa,
           dark: dark,
           updateCheckerForTest: widget.updateCheckerForTest,
+          updateDownloaderForTest: widget.updateDownloaderForTest,
           onToggleLang: () => setState(() => fa = !fa),
           onToggleTheme: () => setState(() => dark = !dark),
         ),
@@ -229,11 +242,14 @@ class HomePage extends StatefulWidget {
       required this.dark,
       required this.onToggleLang,
       required this.onToggleTheme,
-      this.updateCheckerForTest});
+      this.updateCheckerForTest,
+      this.updateDownloaderForTest});
   final bool fa;
   final bool dark;
   @visibleForTesting
   final Future<UpdateInfo> Function()? updateCheckerForTest;
+  @visibleForTesting
+  final UpdateDownloaderForTest? updateDownloaderForTest;
   final VoidCallback onToggleLang;
   final VoidCallback onToggleTheme;
   @override
@@ -342,7 +358,22 @@ class _HomePageState extends State<HomePage>
   String engine = 'Auto';
   bool updateBusy = false;
   double? updateProgress;
+  UpdatePhase? updatePhase;
+
+  /// Last update failure in clear Persian/English, kept on the home
+  /// banner (with retry) instead of vanishing (Armin, 3.0.10).
+  String? updateError;
   String updateStatus = '';
+
+  int get _updatePercent => ((updateProgress ?? 0) * 100).round();
+
+  /// One shared progress line for the home banner AND Settings, so
+  /// the download is visible wherever it was started from.
+  String get _updateProgressText => updatePhase == UpdatePhase.verifying
+      ? t('دانلود تمام شد؛ در حال راستی‌آزمایی فایل…',
+          'Download finished; verifying the file…')
+      : t('در حال دانلود آپدیت از گوگل درایو… $_updatePercent٪',
+          'Downloading update from Google Drive… $_updatePercent%');
 
   /// Newer build found on Drive, not yet installed. Drives the banner
   /// at the top of home so dismissing the dialog never loses the
@@ -368,6 +399,8 @@ class _HomePageState extends State<HomePage>
     setState(() {
       updateBusy = true;
       updateProgress = null;
+      updatePhase = null;
+      updateError = null;
       if (!auto) {
         updateStatus = t('در حال بررسی آپدیت از گوگل درایو…',
             'Checking for updates on Google Drive…');
@@ -432,36 +465,78 @@ class _HomePageState extends State<HomePage>
         }
         return;
       }
+      // Started from the dialog: land on home so the banner's
+      // progress bar + percent are right in front of the user and
+      // can never be lost behind another tab (Armin, 3.0.10).
+      if (mounted) setState(() => tab = 0);
       await _doDownloadUpdate(info);
     } catch (e) {
-      _log('update failed: $e');
-      if (mounted) {
-        setState(() => updateStatus =
-            t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
-        if (!auto) {
-          _snack('آپدیت ناموفق بود؛ جزئیات در تب فعالیت',
-              'Update failed; details in Activity');
-        }
-      }
+      _handleUpdateError(e, snack: !auto);
     } finally {
       if (mounted) {
         setState(() {
           updateBusy = false;
           updateProgress = null;
+          updatePhase = null;
         });
       }
     }
   }
 
+  /// Log the real reason and show it clearly (banner + Settings +
+  /// SnackBar); the pending update stays so retry is one tap.
+  void _handleUpdateError(Object e, {bool snack = true}) {
+    _log('update failed: $e');
+    if (!mounted) return;
+    final message = describeUpdateError(e, fa: widget.fa);
+    setState(() {
+      updateError = message;
+      updateStatus = message;
+    });
+    if (snack) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   /// Download from Drive, verify size+SHA-256 (in updater.dart), open
   /// the system installer. Caller owns updateBusy and error handling.
+  /// Progress is visible from the first moment (0%) on the home
+  /// banner and in Settings — never an invisible download.
   Future<void> _doDownloadUpdate(UpdateInfo info) async {
-    setState(() => updateStatus = t(
-        'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
-        'Downloading ${info.version} from Google Drive…'));
-    final path = await downloadUpdate(info, onProgress: (v) {
-      if (mounted) setState(() => updateProgress = v);
+    _log('update download requested: version=${info.version} '
+        'code=${info.code} size=${info.size}');
+    setState(() {
+      updateError = null;
+      updatePhase = UpdatePhase.downloading;
+      updateProgress = 0;
+      updateStatus = _updateProgressText;
     });
+    var lastPercent = -1;
+    void onProgress(double v) {
+      if (!mounted) return;
+      final percent = (v * 100).round();
+      if (percent == lastPercent && v < 1) return;
+      lastPercent = percent;
+      setState(() {
+        updateProgress = v;
+        updateStatus = _updateProgressText;
+      });
+    }
+
+    void onPhase(UpdatePhase phase) {
+      _log('update phase: ${phase.name}');
+      if (!mounted) return;
+      setState(() {
+        updatePhase = phase;
+        if (phase == UpdatePhase.verifying) updateProgress = 1;
+        updateStatus = _updateProgressText;
+      });
+    }
+
+    final downloader = widget.updateDownloaderForTest ?? downloadUpdate;
+    final path = await downloader(info,
+        onProgress: onProgress, onPhase: onPhase, onLog: _log);
     _log('update downloaded+verified sha256=${info.sha256}');
     final ok =
         await _logChannel.invokeMethod<bool>('installApk', {'path': path});
@@ -485,22 +560,19 @@ class _HomePageState extends State<HomePage>
     setState(() {
       updateBusy = true;
       updateProgress = null;
+      updatePhase = null;
+      updateError = null;
     });
     try {
       await _doDownloadUpdate(info);
     } catch (e) {
-      _log('update failed: $e');
-      if (mounted) {
-        setState(() => updateStatus =
-            t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
-        _snack('آپدیت ناموفق بود؛ جزئیات در تب فعالیت',
-            'Update failed; details in Activity');
-      }
+      _handleUpdateError(e);
     } finally {
       if (mounted) {
         setState(() {
           updateBusy = false;
           updateProgress = null;
+          updatePhase = null;
         });
       }
     }
@@ -1204,36 +1276,77 @@ class _HomePageState extends State<HomePage>
 
   /// Persistent update banner at the very top of home: shown whenever
   /// a newer Drive build is known, so dismissing the update dialog
-  /// never loses it (Armin, 3.0.9).
+  /// never loses it (Armin, 3.0.9). Since 3.0.10 it also carries the
+  /// live download progress bar + percent + phase and, on failure,
+  /// the clear reason with a retry button — Armin reported the
+  /// download looked like it never started because progress only
+  /// existed inside Settings.
   Widget _updateBanner() {
     final info = pendingUpdate;
     if (info == null) return const SizedBox.shrink();
+    final downloading = updateProgress != null;
     return Container(
       key: const ValueKey('update-banner'),
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: _cardDeco(tk.green, radius: 16),
-      child: Row(children: [
-        Icon(Icons.system_update_alt, size: 22, color: tk.green),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            t('نسخه تازه ${info.version} آماده است',
-                'Version ${info.version} is ready'),
-            style: TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w800, color: tk.text),
-          ),
-        ),
-        const SizedBox(width: 8),
-        FilledButton(
-          key: const ValueKey('update-banner-action'),
-          onPressed: updateBusy ? null : _downloadPendingUpdate,
-          child: Text(updateBusy
-              ? t('در حال انجام…', 'Working…')
-              : t('آپدیت کن', 'Update')),
-        ),
-      ]),
+      decoration: _cardDeco(updateError != null ? tk.red : tk.green,
+          radius: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Icon(Icons.system_update_alt,
+                size: 22, color: updateError != null ? tk.red : tk.green),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                downloading
+                    ? _updateProgressText
+                    : updateError ??
+                        t('نسخه تازه ${info.version} آماده است',
+                            'Version ${info.version} is ready'),
+                key: const ValueKey('update-banner-status'),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: tk.text),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              key: const ValueKey('update-banner-action'),
+              onPressed: updateBusy ? null : _downloadPendingUpdate,
+              child: Text(downloading
+                  ? '$_updatePercent٪'
+                  : updateBusy
+                      ? t('در حال انجام…', 'Working…')
+                      : updateError != null
+                          ? t('تلاش دوباره', 'Retry')
+                          : t('آپدیت کن', 'Update')),
+            ),
+          ]),
+          if (downloading) ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              key: const ValueKey('update-banner-progress'),
+              value: updateProgress,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(999),
+              color: tk.green,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _updateProgressText,
+              key: const ValueKey('update-banner-progress-text'),
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: tk.muted),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -2294,8 +2407,13 @@ class _HomePageState extends State<HomePage>
                 key: const ValueKey('settings-update-now'),
                 onPressed: updateBusy ? null : _downloadPendingUpdate,
                 icon: const Icon(Icons.download, size: 20),
-                label: Text(t('دانلود و نصب نسخه ${pending.version}',
-                    'Download and install ${pending.version}')),
+                label: Text(updateProgress != null
+                    ? _updateProgressText
+                    : updateError != null
+                        ? t('تلاش دوباره برای نسخه ${pending.version}',
+                            'Retry version ${pending.version}')
+                        : t('دانلود و نصب نسخه ${pending.version}',
+                            'Download and install ${pending.version}')),
               ),
             ),
           ],
@@ -2313,7 +2431,22 @@ class _HomePageState extends State<HomePage>
           ),
           if (updateProgress != null) ...[
             const SizedBox(height: 8),
-            LinearProgressIndicator(value: updateProgress, color: tk.green),
+            LinearProgressIndicator(
+              key: const ValueKey('settings-update-progress'),
+              value: updateProgress,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(999),
+              color: tk.green,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _updateProgressText,
+              key: const ValueKey('settings-update-progress-text'),
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: tk.muted),
+            ),
           ],
         ],
       ),
@@ -2484,6 +2617,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
+            'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
             'نسخه 3.0.9: موتور TIP PoW وصل شد و مهلت شروعش بیشتر شد تا پشت WARP هم فرصت وصل‌شدن داشته باشد؛ خطای موتور وصل‌نشده هم کوتاه و خوانا شد.',
             'دکمه بزرگ «بررسی آپدیت» بالای تنظیمات آمد و وقتی نسخه تازه‌ای باشد، بنر آپدیت بالای صفحه اصلی می‌ماند تا گم نشود؛ آپدیت همچنان فقط از گوگل درایو است.',
             'بررسی آپدیت خودکار هنگام هر بازشدن برنامه از گوگل درایو؛ محدودیت شش‌ساعته حذف شد تا نسخه تازه همان لحظه پیشنهاد شود.',
@@ -2495,6 +2629,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
+            'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
             'Version 3.0.9: the TIP PoW engine is connected, with a longer start deadline so it can bootstrap behind WARP; engine failure messages are short and readable now.',
             'A big Check update button now sits at the top of Settings, and when a new version exists an update banner stays at the top of home so it is never lost; updates still come from Google Drive only.',
             'Automatic update check on every app open from Google Drive; the 6-hour throttle is gone so a fresh build is offered immediately.',

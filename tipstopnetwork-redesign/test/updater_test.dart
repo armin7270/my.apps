@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tipstopnetwork/core/updater.dart';
 
@@ -8,9 +11,9 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.9+10', () {
-    expect(currentVersion, '3.0.9');
-    expect(currentVersionCode, 10);
+  test('current version is 3.0.10+11', () {
+    expect(currentVersion, '3.0.10');
+    expect(currentVersionCode, 11);
   });
 
   test('newer code wins, same/older does not', () {
@@ -37,5 +40,59 @@ void main() {
     expect(gate.claimManualCheck(), isTrue);
     expect(gate.claimManualCheck(), isTrue);
     expect(UpdateCheckGate().claimAutoCheck(), isTrue);
+  });
+
+  test('clear Persian reason for every update failure kind', () {
+    String fa(UpdateErrorKind k) =>
+        describeUpdateError(UpdateException(k, 'x'), fa: true);
+    expect(fa(UpdateErrorKind.stalled), contains('متوقف شد'));
+    expect(fa(UpdateErrorKind.network), contains('قطع شد'));
+    expect(fa(UpdateErrorKind.sizeMismatch), contains('کامل نیست'));
+    expect(fa(UpdateErrorKind.shaMismatch), contains('راستی‌آزمایی'));
+    expect(describeUpdateError(TimeoutException('t'), fa: true),
+        contains('متوقف شد'));
+    expect(describeUpdateError(const SocketException('s'), fa: false),
+        contains('Connection dropped'));
+  });
+
+  test('download stream reports progress and writes all bytes', () async {
+    final dir = await Directory.systemTemp.createTemp('upd-test');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/a.apk');
+    final seen = <double>[];
+    final received = await downloadStreamToFile(
+      Stream.fromIterable([
+        List.filled(40, 1),
+        List.filled(60, 2),
+      ]),
+      file,
+      expectedSize: 100,
+      onProgress: seen.add,
+    );
+    expect(received, 100);
+    expect(seen, [0.4, 1.0]);
+    expect(await file.length(), 100);
+  });
+
+  test('stalled stream aborts, deletes partial file, says why', () async {
+    final dir = await Directory.systemTemp.createTemp('upd-stall');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/a.apk');
+    final controller = StreamController<List<int>>();
+    addTearDown(controller.close);
+    final future = downloadStreamToFile(
+      controller.stream,
+      file,
+      expectedSize: 100,
+      stallTimeout: const Duration(milliseconds: 150),
+    );
+    controller.add(List.filled(10, 1));
+    await expectLater(
+      future,
+      throwsA(isA<UpdateException>()
+          .having((e) => e.kind, 'kind', UpdateErrorKind.stalled)),
+    );
+    expect(await file.exists(), isFalse,
+        reason: 'partial file must be deleted on stall');
   });
 }

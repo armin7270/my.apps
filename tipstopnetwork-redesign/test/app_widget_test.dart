@@ -92,7 +92,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.9'), findsOneWidget);
+    expect(find.text('v3.0.10'), findsOneWidget);
     expect(find.text('AUTO ENGINE'), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
@@ -108,7 +108,7 @@ void countryPickerTests() {
 
 void manualUpdateTests() {
   UpdateInfo info(int code) => UpdateInfo(
-      version: '3.0.9',
+      version: '3.0.11',
       code: code,
       apkFileId: 'id',
       sha256: 'a' * 64,
@@ -179,6 +179,47 @@ void manualUpdateTests() {
     final banner = tester.getRect(find.byKey(const ValueKey('update-banner')));
     expect(banner.top, greaterThanOrEqualTo(0));
     expect(banner.bottom, lessThanOrEqualTo(844));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'banner shows live download bar + percent, then clear error + retry',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TipsTopApp(
+      updateCheckerForTest: () async => info(currentVersionCode + 1),
+      updateDownloaderForTest: (info,
+          {onProgress, onPhase, onLog}) async {
+        onLog?.call('update download started (test)');
+        onPhase?.call(UpdatePhase.downloading);
+        onProgress?.call(0.42);
+        // Hold the download open so the banner state is observable,
+        // then fail like a stalled Drive stream would.
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        throw const UpdateException(UpdateErrorKind.stalled, 'test stall');
+      },
+    ));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('آپدیت تازه آماده است'), findsOneWidget);
+    await tester.tap(find.text('آپدیت کن'));
+    await tester.pump(const Duration(milliseconds: 300));
+    // Progress is ON THE HOME BANNER: bar + percent, not hidden in
+    // Settings (regression: Armin saw no download at all).
+    expect(find.byKey(const ValueKey('update-banner-progress')),
+        findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(
+        find.byKey(const ValueKey('update-banner-progress')));
+    expect(bar.value, closeTo(0.42, 0.001));
+    expect(find.textContaining('42٪'), findsWidgets);
+    expect(find.textContaining('در حال دانلود آپدیت'), findsWidgets);
+    // Stall -> clear Persian reason + retry stays on the banner.
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('دانلود آپدیت متوقف شد'), findsWidgets);
+    expect(find.text('تلاش دوباره'), findsOneWidget);
+    expect(find.byKey(const ValueKey('update-banner-progress')), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
     expect(tester.takeException(), isNull);
   });
 }
