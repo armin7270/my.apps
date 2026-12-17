@@ -58,10 +58,14 @@ Future<void> _openPickerAndChooseGermany(
       scrollable: find.byType(Scrollable).last);
   expect(find.text('همه کشورها'), findsOneWidget);
 
+  await tester.drag(find.byType(ListView).last, const Offset(0, 800));
+  await tester.pump(const Duration(milliseconds: 350));
   await tester.enterText(find.byType(TextField), 'آلمان');
   await tester.pump(const Duration(milliseconds: 250));
   final germany = find.widgetWithText(ListTile, 'آلمان');
   expect(germany, findsOneWidget);
+  await tester.ensureVisible(germany);
+  await tester.pump(const Duration(milliseconds: 250));
   await tester.tap(germany);
   await tester.pump(const Duration(milliseconds: 600));
 
