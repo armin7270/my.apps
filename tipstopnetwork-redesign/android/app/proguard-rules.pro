@@ -39,3 +39,7 @@
 # Psiphon tunnel core (TIP PoW): JNI/gomobile entry points by name.
 -keep class ca.psiphon.** { *; }
 -keep class ir.tipstopnetwork.app.PowPsiphonService { *; }
+-keep class go.** { *; }
+-keep class psi.** { *; }
+-dontwarn go.**
+-dontwarn psi.**
