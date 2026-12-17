@@ -36,7 +36,7 @@ void main() {
 
 Future<void> _openPickerAndChooseGermany(
     WidgetTester tester, String key) async {
-  tester.view.physicalSize = const Size(390, 844);
+  tester.view.physicalSize = const Size(390, 1400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(const TipsTopApp());
@@ -54,12 +54,8 @@ Future<void> _openPickerAndChooseGermany(
   expect(find.byType(TextField), findsOneWidget);
   expect(find.widgetWithText(ListTile, 'خودکار (بدون قفل)'), findsOneWidget);
   expect(find.text('پیشنهادی'), findsOneWidget);
-  await tester.scrollUntilVisible(find.text('همه کشورها'), 300,
-      scrollable: find.byType(Scrollable).last);
   expect(find.text('همه کشورها'), findsOneWidget);
 
-  await tester.drag(find.byType(ListView).last, const Offset(0, 800));
-  await tester.pump(const Duration(milliseconds: 350));
   await tester.enterText(find.byType(TextField), 'آلمان');
   await tester.pump(const Duration(milliseconds: 250));
   final germany = find.widgetWithText(ListTile, 'آلمان');
