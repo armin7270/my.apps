@@ -40,8 +40,8 @@ class IsolatePsiphonTest(unittest.TestCase):
                            check=True, capture_output=True, text=True)
             with zipfile.ZipFile(dst) as aar:
                 names = aar.namelist()
-                self.assertIn("jni/arm64-v8a/libgopsi.so", names)
-                self.assertNotIn("jni/arm64-v8a/libgojni.so", names)
+                self.assertIn("jni/arm64-v8a/libgojni.so", names)
+                self.assertNotIn("jni/arm64-v8a/libgopsi.so", names)
                 jar = zipfile.ZipFile(io.BytesIO(aar.read("classes.jar")))
                 self.assertIn("go/Seq.class", jar.namelist())
 
