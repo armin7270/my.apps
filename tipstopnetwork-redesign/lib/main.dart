@@ -1295,7 +1295,7 @@ class _HomePageState extends State<HomePage>
           style: TextStyle(fontSize: 12.5, color: tk.muted),
         ),
         const SizedBox(height: 6),
-        Row(mainAxisSize: MainAxisSize.min, children: [
+        FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
           Container(
             width: 7,
             height: 7,
@@ -1314,7 +1314,7 @@ class _HomePageState extends State<HomePage>
                   color: tk.accent),
             ),
           ),
-        ]),
+        ])),
         if (status.isNotEmpty && !connected && !busy) ...[
           const SizedBox(height: 6),
           Text(status,
@@ -2040,7 +2040,7 @@ class _HomePageState extends State<HomePage>
                       fontWeight: FontWeight.w800,
                       color: tk.text)),
             ),
-            _chip(badge, badgeColor),
+            Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _chip(badge, badgeColor))),
           ]),
           const SizedBox(height: 4),
           Text(subtitle,
@@ -2145,11 +2145,15 @@ class _HomePageState extends State<HomePage>
       child: Row(children: [
         _iconWell(icon, tk.accent),
         const SizedBox(width: 10),
-        Text(title,
-            style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: tk.text)),
+        Expanded(
+          child: Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: tk.text)),
+        ),
       ]),
     );
   }
