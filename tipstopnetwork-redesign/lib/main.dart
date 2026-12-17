@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'core/adapters.dart';
@@ -903,19 +902,20 @@ class _HomePageState extends State<HomePage>
       );
 
   Widget _header() {
-    // Stitch reference: brand lockup centred, version at the start
-    // edge, round language/theme buttons at the end edge. A Row with
-    // fixed-width edges + fitted centre: never overlaps the wordmark
-    // on narrow phones (3.0.4 device screenshot).
+    // Original TipsTopNetwork header: brand lockup centred with equal
+    // fixed-width edges on both sides, so the title sits exactly on
+    // the screen centre and never overlaps (Armin, 3.0.8).
     return Row(
       children: [
         SizedBox(
-          width: 56,
-          child: Directionality(
+          width: 92,
+          child: Center(
+            child: Directionality(
             textDirection: TextDirection.ltr,
             child: Text('v$currentVersion',
                 style: TextStyle(
                     fontFamily: 'monospace', fontSize: 11, color: tk.muted)),
+            ),
           ),
         ),
         Expanded(
@@ -1119,13 +1119,17 @@ class _HomePageState extends State<HomePage>
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (wide) _engineSidebar() else _engineRail(narrow: narrow),
-                const SizedBox(width: 12),
-                Expanded(child: _connectMain(narrow: narrow)),
-              ],
+            Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: wide ? 560 : 460),
+                child: Column(
+                  children: [
+                    _engineRailTop(),
+                    const SizedBox(height: 14),
+                    _connectMain(narrow: narrow),
+                  ],
+                ),
+              ),
             ),
           ],
         );
@@ -1133,117 +1137,15 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Stitch desktop reference: persistent engine sidebar panel with
-  /// full engine names and icon wells (Windows / wide windows).
-  Widget _engineSidebar() {
-    return Container(
-      width: 208,
-      padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
-      decoration: _cardDeco(tk.accent),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                  shape: BoxShape.circle, color: tk.accent),
-            ),
-            const SizedBox(width: 8),
-            Text(t('موتور اتصال', 'Connection engine'),
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: tk.muted)),
-          ]),
-          const SizedBox(height: 10),
-          for (final name in engines) _sidebarItem(name),
-        ],
-      ),
-    );
-  }
-
-  Widget _sidebarItem(String name) {
-    final meta = _railMeta[name]!;
-    final sel = engine == name;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: busy ? null : () => setState(() => engine = name),
-          borderRadius: BorderRadius.circular(14),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: sel
-                  ? LinearGradient(colors: [
-                      tk.accent.withValues(alpha: 0.32),
-                      tk.cyan.withValues(alpha: 0.10),
-                    ])
-                  : null,
-              border: Border.all(
-                  color: sel
-                      ? tk.accent.withValues(alpha: 0.55)
-                      : Colors.transparent),
-            ),
-            child: Row(children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: meta.$3.withValues(alpha: sel ? 0.30 : 0.13),
-                  border:
-                      Border.all(color: meta.$3.withValues(alpha: 0.35)),
-                ),
-                child: Icon(meta.$2, size: 16, color: meta.$3),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
-                        color: sel ? tk.text : tk.muted)),
-              ),
-              if (sel)
-                Container(
-                  width: 4,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    color: tk.accent,
-                    boxShadow: [
-                      BoxShadow(
-                          color: tk.accent.withValues(alpha: 0.7),
-                          blurRadius: 10)
-                    ],
-                  ),
-                ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _engineRail({required bool narrow}) {
+  /// Engine rail across the top (Armin's 3.0.8 suggestion): centred
+  /// and symmetrical, Auto first, sliding accent indicator behind the
+  /// selected engine like the original vertical rail — but it no
+  /// longer pushes the disc and cards off-centre.
+  Widget _engineRailTop() {
     final selIndex = engines.indexOf(engine);
-    double top = 4;
-    for (var i = 0; i < selIndex; i++) {
-      top += 38 + 4;
-    }
-    // +2 for the 1px border top/bottom, else Column overflows by 2.0.
-    final railH = 8 + 56 + (engines.length - 1) * (38 + 4) + 2;
     return Container(
-      width: narrow ? 50 : 56,
-      height: railH.toDouble(),
+      key: const ValueKey('engine-rail-top'),
+      height: 64,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         gradient: LinearGradient(
@@ -1262,49 +1164,51 @@ class _HomePageState extends State<HomePage>
               offset: const Offset(0, 6)),
         ],
       ),
-      child: Stack(
-        children: [
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeOutBack,
-            top: top,
-            left: 4,
-            right: 4,
-            height: 56,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                gradient: LinearGradient(colors: [
-                  tk.accent.withValues(alpha: 0.38),
-                  tk.cyan.withValues(alpha: 0.14),
-                ]),
-                border: Border.all(color: tk.accent.withValues(alpha: 0.65)),
-                boxShadow: [
-                  BoxShadow(
-                      color: tk.accent.withValues(alpha: 0.5),
-                      blurRadius: 22,
-                      offset: const Offset(0, 8)),
+      child: LayoutBuilder(builder: (context, c) {
+        final slot = (c.maxWidth - 8) / engines.length;
+        return Stack(
+          children: [
+            AnimatedPositionedDirectional(
+              duration: const Duration(milliseconds: 450),
+              curve: Curves.easeOutBack,
+              top: 4,
+              bottom: 4,
+              start: 4 + slot * selIndex,
+              width: slot,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  gradient: LinearGradient(colors: [
+                    tk.accent.withValues(alpha: 0.38),
+                    tk.cyan.withValues(alpha: 0.14),
+                  ]),
+                  border:
+                      Border.all(color: tk.accent.withValues(alpha: 0.65)),
+                  boxShadow: [
+                    BoxShadow(
+                        color: tk.accent.withValues(alpha: 0.5),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8)),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(
+                children: [
+                  for (final name in engines)
+                    Expanded(child: _railItemTop(name)),
                 ],
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
-              children: [
-                for (var i = 0; i < engines.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 4),
-                  _railItem(engines[i]),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+          ],
+        );
+      }),
     );
   }
 
-  Widget _railItem(String name) {
+  Widget _railItemTop(String name) {
     final meta = _railMeta[name]!;
     final sel = engine == name;
     return Material(
@@ -1312,16 +1216,13 @@ class _HomePageState extends State<HomePage>
       child: InkWell(
         onTap: busy ? null : () => setState(() => engine = name),
         borderRadius: BorderRadius.circular(999),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 350),
-          curve: Curves.easeOutCubic,
-          height: sel ? 56 : 38,
-          width: double.infinity,
+        child: SizedBox(
+          height: 56,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(meta.$2,
-                  size: 21,
+                  size: 20,
                   color: sel ? tk.text : meta.$3,
                   shadows: [
                     Shadow(
@@ -1332,7 +1233,7 @@ class _HomePageState extends State<HomePage>
                   fit: BoxFit.scaleDown,
                   child: Text(meta.$1,
                       style: TextStyle(
-                          fontSize: 9.5,
+                          fontSize: 9,
                           fontWeight: FontWeight.w700,
                           color: tk.text)),
                 ),
@@ -1348,13 +1249,13 @@ class _HomePageState extends State<HomePage>
 
   Widget _connectMain({required bool narrow}) {
     final avail = MediaQuery.of(context).size.width;
-    final disc = (avail * 0.52).clamp(160.0, 216.0);
+    final disc = (avail * 0.54).clamp(170.0, 220.0);
     return Column(
       children: [
         if (busy || steps.isNotEmpty) _liveStepsCard(),
         // Disc centred in the content column; cards below share the
         // exact same column width, so everything aligns on one grid.
-        Center(child: _powerDisc(disc)),
+        Center(child: KeyedSubtree(key: const ValueKey('power-disc'), child: _powerDisc(disc))),
         const SizedBox(height: 8),
         Text(
           connected
@@ -2453,7 +2354,7 @@ class _HomePageState extends State<HomePage>
             'بررسی آپدیت خودکار هنگام هر بازشدن برنامه از گوگل درایو؛ محدودیت شش‌ساعته حذف شد تا نسخه تازه همان لحظه پیشنهاد شود.',
             'اصلاح بیلد ریلیز: نام‌های JNI (protectSocket و پل‌های Direct/hev) از R8 محافظت شدند تا شروع Direct رد نشود.',
             'کارت لوکیشن من, کارت قفل کشور و دکمه کشور هر سه مستقیم لیست کامل کشورها را باز می‌کنند.',
-            'طراحی حرفه‌ای‌تر بر پایه مرجع Google Stitch: هدر مرکزی، سایدبار موتورها در نمای پهن، کارت‌های لوکیشن و قفل کشور و گزارش زنده با فیلتر.',
+            'بازگشت به ظاهر نسخه اصلی TipsTopNetwork: هدر متقارن، ریل موتور بالا و وسط‌چین، دیسک قدرت وسط صفحه با سایه‌های رنگی و انیمیشن، موج نقطه‌ای، کارت لوکیشن/ترافیک، چهار کاشی و ناوبری شناور.',
             'همه موتورها پشت قرارداد واحد: اسکن، شروع، ترافیک واقعی، اثبات کشور خروجی، TUN.',
             'کشور/IP/پینگ فقط از نتیجه واقعی اتصال؛ بدون داده ساختگی.',
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
@@ -2462,7 +2363,7 @@ class _HomePageState extends State<HomePage>
             'Automatic update check on every app open from Google Drive; the 6-hour throttle is gone so a fresh build is offered immediately.',
             'Release fix: JNI names (protectSocket, Direct/hev bridges) are kept from R8 so Direct start no longer fails.',
             'My location card, country-lock card and Country button all open the full country list directly.',
-            'More polished UI from the Google Stitch reference: centred header, engine sidebar on wide windows, location/country-lock cards, filtered live log.',
+            'Back to the original TipsTopNetwork look: symmetric header, centred top engine rail, power disc centred with coloured shadows and animation, dotted wave, location/traffic cards, four tiles and floating nav.',
             'Every engine behind one contract: scan, start, real traffic, exit-country proof, TUN.',
             'Country/IP/ping only from the real connection result; no invented data.',
             'Activity tab: copy, save/share and clear the real connection log.',

@@ -33,6 +33,7 @@ void main() {
   });
   countryPickerTests();
   manualUpdateTests();
+  originalLayoutTests();
 }
 
 Future<void> _openPickerAndChooseGermany(
@@ -136,5 +137,29 @@ void manualUpdateTests() {
     );
     await tester.pump(const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
+  });
+}
+
+void originalLayoutTests() {
+  testWidgets('original layout: disc and rail centred on phone width',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp());
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    final disc = tester.getRect(find.byKey(const ValueKey('power-disc')));
+    expect((disc.center.dx - 195).abs(), lessThan(2),
+        reason: 'power disc must sit on the exact screen centre');
+    final rail =
+        tester.getRect(find.byKey(const ValueKey('engine-rail-top')));
+    expect((rail.center.dx - 195).abs(), lessThan(2),
+        reason: 'top engine rail must be centred');
+    expect(rail.top, lessThan(disc.top),
+        reason: 'engine rail sits above the disc');
+    // Wave, location/traffic cards and four tiles still present.
+    expect(find.text('لوکیشن من'), findsOneWidget);
+    expect(find.text('قفل کشور'), findsOneWidget);
   });
 }
