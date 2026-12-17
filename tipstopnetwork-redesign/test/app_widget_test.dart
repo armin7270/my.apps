@@ -54,6 +54,8 @@ Future<void> _openPickerAndChooseGermany(
   expect(find.byType(TextField), findsOneWidget);
   expect(find.widgetWithText(ListTile, 'خودکار (بدون قفل)'), findsOneWidget);
   expect(find.text('پیشنهادی'), findsOneWidget);
+  await tester.scrollUntilVisible(find.text('همه کشورها'), 300,
+      scrollable: find.byType(Scrollable).last);
   expect(find.text('همه کشورها'), findsOneWidget);
 
   await tester.enterText(find.byType(TextField), 'آلمان');
