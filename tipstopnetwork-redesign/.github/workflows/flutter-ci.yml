@@ -56,7 +56,8 @@ jobs:
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
           cp ../THIRD_PARTY_NOTICES.md android/app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
           # TIP PoW: pinned Psiphon AAR (same fetch+SHA as the current
-          # app's build.gradle.kts), isolated libgojni->libgopsi, plus
+          # app's build.gradle.kts), go.* + libgojni.so kept (gomobile
+          # loads "gojni" by name; renaming crash-looped :uacpow), plus
           # the repo's own server entries asset.
           mkdir -p android/app/libs
           curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
@@ -124,10 +125,13 @@ jobs:
             grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
             grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
-            case "$apk" in
-              *armeabi-v7a*) grep -q "lib/armeabi-v7a/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing libgopsi.so (armeabi-v7a)"; exit 1; } ;;
-              *) grep -q "lib/arm64-v8a/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing libgopsi.so (arm64-v8a)"; exit 1; } ;;
-            esac
+            # gomobile loads libgojni.so BY NAME (go.Seq.<clinit>);
+            # every ABI must ship it and no renamed libgopsi may exist
+            # (2026-12-18 device: UnsatisfiedLinkError libgojni.so).
+            for abi in $abis; do
+              grep -q "lib/$abi/libgojni.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgojni.so"; exit 1; }
+            done
+            ! grep -q "libgopsi" /tmp/apk-list.txt || { echo "APK must not contain renamed libgopsi.so"; exit 1; }
             # JNI name contracts must survive R8 in the release APK
             # (3.0.6 device failure: NoSuchMethodError protectSocket).
             rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
