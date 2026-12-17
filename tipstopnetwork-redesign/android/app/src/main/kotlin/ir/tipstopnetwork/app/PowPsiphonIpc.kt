@@ -3,7 +3,7 @@ package ir.tipstopnetwork.app
 /**
  * IPC contract between PowEngine (main process) and PowPsiphonService
  * (":uacpow" process). The Psiphon core runs in its own process exactly
- * like the current app: its Go runtime (libgopsi.so, isolated from the
+ * like the current app: its Go runtime (libgojni.so, isolated from the
  * Xray gojni) never shares a process with the shell, and a core crash
  * cannot take the UI down. Socket protection crosses back over this
  * IPC: the service sends each fd, the main process protect()s it
