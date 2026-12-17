@@ -38,6 +38,11 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             if (call.method == "requestVpnConsent") {
                 requestVpnConsent(result)
+            } else if (call.method == "updateDir") {
+                // cacheDir/updates == file_paths.xml cache-path root.
+                // Dart systemTemp is code_cache, which FileProvider
+                // cannot serve (installer root error on 3.0.10).
+                result.success(File(cacheDir, "updates").absolutePath)
             } else if (call.method == "installApk") {
                 installApk(call.argument<String>("path") ?: "", result)
             } else if (call.method == "shareLog") {
@@ -57,8 +62,16 @@ class MainActivity : FlutterActivity() {
     /** Hand a verified update APK (cache/updates) to the system installer. */
     private fun installApk(path: String, result: MethodChannel.Result) {
         try {
-            val file = File(path)
+            var file = File(path)
             require(file.isFile) { "update APK missing" }
+            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+            if (!file.canonicalPath.startsWith(updatesDir.canonicalPath)) {
+                val dest = File(updatesDir, file.name)
+                file.inputStream().use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                }
+                file = dest
+            }
             val uri = FileProvider.getUriForFile(
                 this, "$packageName.fileprovider", file,
             )
