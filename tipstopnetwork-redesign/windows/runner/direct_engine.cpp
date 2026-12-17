@@ -681,9 +681,9 @@ CleanScanResult ScanCleanPeers(int64_t timeout_ms,
   for (int i = 0; i < 48; ++i) {
     candidates.push_back("162.159.198." + std::to_string(2 + i * 5));
   }
-  // SNI priority chess.com -> chatgpt.com (Android DirectEngine.scan).
-  const std::vector<std::string> sni_priority = {"chess.com",
-                                                 "chatgpt.com"};
+  // SNI priority chatgpt.com -> chess.com (Android DirectEngine.scan).
+  const std::vector<std::string> sni_priority = {"chatgpt.com",
+                                                 "chess.com"};
   CleanScanResult result;
   result.total = static_cast<int>(candidates.size());
   for (size_t sni_index = 0; sni_index < sni_priority.size();
@@ -749,7 +749,7 @@ CleanScanResult ScanCleanPeers(int64_t timeout_ms,
     result.selected_peer = std::get<0>(result.accepted.front());
     result.selected_sni = std::get<2>(result.accepted.front());
   } else {
-    result.selected_sni = "chess.com";
+    result.selected_sni = "chatgpt.com";
   }
   return result;
 }
@@ -1157,7 +1157,7 @@ flutter::EncodableMap DirectEngine::Scan(
     const std::string*, int64_t timeout_ms,
     const std::atomic<bool>& cancelled) {
   // Same visible clean IP+SNI scan as PoW/Android (48 candidates,
-  // chess.com -> chatgpt.com); winner feeds direct_preferred_peer
+  // chatgpt.com -> chess.com); winner feeds direct_preferred_peer
   // and direct_h2_sni on start.
   CleanScanResult scan = ScanCleanPeers(timeout_ms, cancelled, "Direct");
   {
@@ -1298,7 +1298,7 @@ int DirectEngine::AcquireOuter(const std::string& owner,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     preferred = selected_peer_;
-    h2_sni = selected_sni_.empty() ? "chess.com" : selected_sni_;
+    h2_sni = selected_sni_.empty() ? "chatgpt.com" : selected_sni_;
   }
   // Restart on the previous port when free: a chained Psiphon
   // upstream URL keeps pointing at a live SOCKS.
