@@ -1687,11 +1687,14 @@ class _HomePageState extends State<HomePage>
                       fontWeight: FontWeight.w800,
                       color: tk.text)),
             ),
-            _chip(
-                connected
-                    ? (exitCountry ?? '—')
-                    : (lock ?? 'AUTO'),
-                tk.accent),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _chip(
+                    connected ? (exitCountry ?? '—') : (lock ?? 'AUTO'),
+                    tk.accent),
+              ),
+            ),
           ]),
           const SizedBox(height: 10),
           Text(
