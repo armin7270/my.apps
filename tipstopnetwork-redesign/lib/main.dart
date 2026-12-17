@@ -2303,19 +2303,25 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _settingRow(String label, Widget action) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(label,
-              style:
-                  TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
-        ),
+    return LayoutBuilder(builder: (context, c) {
+      final labelText = Text(label,
+          style: TextStyle(fontWeight: FontWeight.w700, color: tk.text));
+      if (c.maxWidth < 430) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            labelText,
+            const SizedBox(height: 8),
+            FittedBox(fit: BoxFit.scaleDown, child: action),
+          ],
+        );
+      }
+      return Row(children: [
+        Expanded(child: labelText),
         const SizedBox(width: 8),
-        Flexible(
-          child: FittedBox(fit: BoxFit.scaleDown, child: action),
-        ),
-      ],
-    );
+        Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: action)),
+      ]);
+    });
   }
 
   Widget _field(TextEditingController controller, String label,
