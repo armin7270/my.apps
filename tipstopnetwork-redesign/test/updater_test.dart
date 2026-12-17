@@ -11,8 +11,8 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.12+13', () {
-    expect(currentVersion, '3.0.12');
+  test('current version is 3.0.13+14', () {
+    expect(currentVersion, '3.0.13');
     expect(currentVersionCode, 13);
   });
 
