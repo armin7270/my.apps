@@ -70,12 +70,32 @@ android {
         }
     }
 
+    // Fixed CI signing: the same keystore/secrets as the production app
+    // (KEYSTORE_PATH etc. decoded by the workflow from GitHub secrets).
+    // Every CI build must carry this one signature — ephemeral debug
+    // keystores change per run and Android then rejects installs/updates
+    // as an invalid package. Local builds without the env vars fall back
+    // to debug signing only.
+    signingConfigs {
+        val fixedKeystorePath = providers.environmentVariable("KEYSTORE_PATH").orNull
+        if (fixedKeystorePath != null) {
+            create("fixed") {
+                storeFile = file(fixedKeystorePath)
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO(release): wire the existing fixed signing key via CI
-            // secrets (never commit a keystore or passwords). Debug
-            // signing is only a skeleton placeholder.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("fixed")
+                ?: signingConfigs.getByName("debug")
         }
     }
 }

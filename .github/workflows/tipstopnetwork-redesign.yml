@@ -36,8 +36,8 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - name: Install NDK 26.3 and CMake 3.22.1
-        run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+      - name: Install NDK 26.3, CMake 3.22.1 and build-tools
+        run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1" "build-tools;36.0.0"
       - name: Package Direct/hev native libraries and licences
         run: |
           set -euo pipefail
@@ -55,14 +55,35 @@ jobs:
           cp ../third_party/hev-socks5-tunnel-LICENSE.txt android/app/src/main/assets/licenses/hev-socks5-tunnel-MIT.txt
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
           find android/app/src/main/jniLibs -name '*.so' -exec sha256sum {} \;
+      - name: Decode fixed signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "KEYSTORE_BASE64 secret missing"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/keystore/tipstopnetwork.jks"
+          test -s "$GITHUB_WORKSPACE/keystore/tipstopnetwork.jks"
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter pub get
-      - run: flutter build apk --debug
-      - name: Verify native libraries and licences inside APK
+      - name: Build release APK with fixed signature
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/keystore/tipstopnetwork.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release
+      - name: Verify APK is installable (signature, alignment, manifest)
         run: |
           set -euo pipefail
           apk=$(ls build/app/outputs/flutter-apk/*.apk | head -n1)
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          "$bt/zipalign" -c -v 4 "$apk" | tail -n 3
+          "$bt/aapt" dump badging "$apk" | head -n 5
+          "$bt/aapt" dump badging "$apk" | grep -q "package: name='ir.tipstopnetwork.app'"
+          ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
           unzip -l "$apk" > /tmp/apk-list.txt
           for abi in arm64-v8a armeabi-v7a x86_64; do
             for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so; do
@@ -98,12 +119,12 @@ jobs:
         with: { channel: stable }
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
-      - run: flutter build windows --debug
+      - run: flutter build windows --release
       - name: Package uac-direct.exe and licences beside runner
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $out = "build\windows\x64\runner\Debug"
+          $out = "build\windows\x64\runner\Release"
           Copy-Item "..\winfork\core\direct\target\release\uac-direct.exe" "$out\uac-direct.exe"
           New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
           Copy-Item "..\winfork\core\direct\LICENSE" "$out\licenses\AGPL-3.0-direct.txt"
@@ -114,5 +135,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: tipstopnetwork-redesign-windows
-          path: tipstopnetwork-redesign/build/windows/x64/runner/Debug/
+          path: tipstopnetwork-redesign/build/windows/x64/runner/Release/
           retention-days: 1
