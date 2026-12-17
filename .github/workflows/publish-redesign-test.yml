@@ -11,16 +11,15 @@ jobs:
       - name: Download artifacts from green run
         uses: actions/download-artifact@v4
         with:
-          run-id: 50030616014
+          run-id: 50061284987
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts
       - name: Prepare assets
         run: |
           set -e
           mkdir -p out
-          unzip -o artifacts/tipstopnetwork-redesign-android/app-debug.apk -d /tmp/apk || true
           ls -R artifacts | head -50
-          cp artifacts/tipstopnetwork-redesign-android/app-debug.apk out/TipsTopNetwork-Redesign-Test-Android.apk
+          cp artifacts/tipstopnetwork-redesign-android/*.apk out/TipsTopNetwork-Redesign-Test-Android.apk
           cd artifacts/tipstopnetwork-redesign-windows && zip -r ../../out/TipsTopNetwork-Redesign-Test-Windows.zip . >/dev/null && cd ../..
           sha256sum out/*
           ls -l out
