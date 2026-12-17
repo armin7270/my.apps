@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'core/adapters.dart';
@@ -280,31 +281,85 @@ class _HomePageState extends State<HomePage>
   String updateStatus = '';
 
   /// In-app update via Google Drive only (no other source).
-  Future<void> _checkUpdate() async {
+  /// Automatic check on app open (throttled to once per 6 hours) plus
+  /// the manual button in Settings. A newer build prompts first;
+  /// download shows progress, size+SHA-256 are verified, then the
+  /// system installer opens. Nothing installs unverified.
+  Future<void> _autoCheckUpdate() async {
+    try {
+      final stamp = File('${Directory.systemTemp.path}/ttn_update_check.txt');
+      if (await stamp.exists()) {
+        final last = DateTime.tryParse((await stamp.readAsString()).trim());
+        if (last != null &&
+            DateTime.now().difference(last) < const Duration(hours: 6)) {
+          _log('update auto-check skipped (throttle 6h)');
+          return;
+        }
+      }
+      await stamp.writeAsString(DateTime.now().toIso8601String());
+    } catch (_) {
+      // Throttle storage failure must never block the check itself.
+    }
+    await _checkUpdate(auto: true);
+  }
+
+  Future<void> _checkUpdate({bool auto = false}) async {
     if (updateBusy) return;
     setState(() {
       updateBusy = true;
       updateProgress = null;
-      updateStatus = t('در حال بررسی آپدیت از گوگل درایو…',
-          'Checking for updates on Google Drive…');
+      if (!auto) {
+        updateStatus = t('در حال بررسی آپدیت از گوگل درایو…',
+            'Checking for updates on Google Drive…');
+      }
     });
     try {
       final info = await checkForUpdate();
-      _log('update check (Drive): remote=${info.version} code=${info.code} '
+      _log('update check (Drive${auto ? ', auto' : ''}): '
+          'remote=${info.version} code=${info.code} '
           'installed=$currentVersionCode');
       if (!info.isNewer) {
-        if (mounted) {
+        if (mounted && !auto) {
           setState(() => updateStatus = t(
               'برنامه به‌روز است ($currentVersion)',
               'App is up to date ($currentVersion)'));
         }
         return;
       }
-      if (mounted) {
-        setState(() => updateStatus = t(
-            'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
-            'Downloading ${info.version} from Google Drive…'));
+      if (!mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: tk.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Text(t('آپدیت تازه آماده است', 'Update available'),
+              style: TextStyle(color: tk.text)),
+          content: Text(
+              t('نسخه ${info.version} از گوگل درایو دانلود و نصب شود؟',
+                  'Download and install version ${info.version} from Google Drive?'),
+              style: TextStyle(color: tk.muted)),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(t('بعداً', 'Later'))),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(t('آپدیت کن', 'Update'))),
+          ],
+        ),
+      );
+      if (go != true || !mounted) {
+        if (mounted) {
+          setState(() => updateStatus = t(
+              'نسخه تازه ${info.version} آماده است؛ از تنظیمات آپدیت کن',
+              'Version ${info.version} is ready; update from Settings'));
+        }
+        return;
       }
+      setState(() => updateStatus = t(
+          'نسخه تازه ${info.version} در حال دانلود از گوگل درایو…',
+          'Downloading ${info.version} from Google Drive…'));
       final path = await downloadUpdate(info, onProgress: (v) {
         if (mounted) setState(() => updateProgress = v);
       });
@@ -318,7 +373,7 @@ class _HomePageState extends State<HomePage>
       }
     } catch (e) {
       _log('update failed: $e');
-      if (mounted) {
+      if (mounted && !auto) {
         setState(() => updateStatus =
             t('آپدیت ناموفق بود؛ جزئیات در لاگ', 'Update failed; see log'));
       }
@@ -331,6 +386,7 @@ class _HomePageState extends State<HomePage>
       }
     }
   }
+
   String? lock;
   bool busy = false;
   bool connected = false;
@@ -366,7 +422,10 @@ class _HomePageState extends State<HomePage>
     WidgetsBinding.instance.addObserver(this);
     // Restore real state from the native VPN service: the widget tree /
     // Activity may be recreated while the tunnel stays up.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncNativeState());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncNativeState();
+      _autoCheckUpdate();
+    });
   }
 
   @override
@@ -575,8 +634,13 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _pickCountry() async {
     var query = '';
-    final picked = await showDialog<String?>(
+    _log('country picker opened');
+    final picked = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: tk.surface,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           bool match((String, String, String) c) =>
@@ -605,16 +669,18 @@ class _HomePageState extends State<HomePage>
                     : null,
                 onTap: () => Navigator.pop(ctx, c.$1),
               );
-          return AlertDialog(
-            backgroundColor: tk.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24)),
-            title: Text(t('انتخاب کشور', 'Choose country'),
-                style: TextStyle(color: tk.text)),
-            content: SizedBox(
-              width: 420,
-              height: 480,
-              child: Column(children: [
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.78,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Column(children: [
+                Text(t('انتخاب کشور', 'Choose country'),
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: tk.text)),
+                const SizedBox(height: 10),
                 TextField(
                   onChanged: (v) =>
                       setLocal(() => query = v.trim().toLowerCase()),
@@ -658,7 +724,8 @@ class _HomePageState extends State<HomePage>
                     for (final c in _countries.where(match)) row(c),
                   ]),
                 ),
-              ]),
+                ]),
+              ),
             ),
           );
         },
@@ -666,6 +733,14 @@ class _HomePageState extends State<HomePage>
     );
     if (picked != null && mounted) {
       setState(() => lock = picked.isEmpty ? null : picked);
+      _log('country lock selected: ${lock ?? 'auto'}');
+      _snack(
+          lock == null
+              ? 'کشور: خودکار (بدون قفل)'
+              : 'کشور انتخابی: ${_countryName(lock)}',
+          lock == null
+              ? 'Country: automatic (no lock)'
+              : 'Selected country: ${_countryName(lock)}');
     }
   }
 
@@ -1301,7 +1376,7 @@ class _HomePageState extends State<HomePage>
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: busy ? null : _pickCountry,
+        onTap: _pickCountry,
         borderRadius: BorderRadius.circular(20),
         child: Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -1460,7 +1535,7 @@ class _HomePageState extends State<HomePage>
 
   Widget _tiles() {
     final tiles = <(IconData, String, VoidCallback)>[
-      (Icons.public, t('کشور', 'Country'), () { if (!busy) _pickCountry(); }),
+      (Icons.public, t('کشور', 'Country'), _pickCountry),
       (Icons.bolt, t('فعالیت', 'Activity'), () => setState(() => tab = 1)),
       (Icons.list_alt, t('پنل/SSH', 'Panel/SSH'),
           () => setState(() => tab = 2)),
@@ -1576,70 +1651,116 @@ class _HomePageState extends State<HomePage>
     return d.length > 90 ? '${d.substring(0, 90)}…' : d;
   }
 
-  /// Live connection steps at the TOP of home, like the original UAC:
-  /// every real thing happening while connecting, with a real timer.
-  /// Latest state per engine+phase; clean short FA/EN, no raw errors.
+  /// Compact live-steps strip at the TOP of home, like the original
+  /// UAC video Armin sent: one small clean card, NOT a full page.
+  /// Shows the real timer, the step happening right now, a thin
+  /// progress line and the last finished facts (scan count, ping,
+  /// exit). Full step list stays in Activity/log. Tapping the strip
+  /// opens Activity. The power disc stays visible below it.
   Widget _liveStepsCard() {
     final latest = <String, ConnectionStep>{};
     for (final step in steps) {
       latest['${step.engine}|${step.phase.name}'] = step;
     }
     final shown = latest.values.toList();
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: _cardDeco(busy ? tk.amber : tk.green, radius: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Icon(busy ? Icons.hourglass_top : Icons.check_circle,
-                size: 18, color: busy ? tk.amber : tk.green),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                busy
-                    ? t('در حال اتصال… قدم‌های زنده',
-                        'Connecting… live steps')
-                    : connected
-                        ? t('اتصال برقرار شد', 'Connected')
-                        : t('قدم‌های اتصال', 'Connection steps'),
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: tk.text),
+    final testing = shown.where((e) => e.state == StepState.testing).toList();
+    final doneCount = shown.where((e) => e.state == StepState.done).length;
+    final current = testing.isNotEmpty
+        ? testing.last
+        : (shown.isEmpty ? null : shown.last);
+    final facts = <String>[
+      for (final e in shown)
+        if (e.state == StepState.done && _cleanDetail(e).isNotEmpty)
+          _cleanDetail(e),
+    ];
+    final headline = busy
+        ? (current == null
+            ? t('در حال آماده‌سازی…', 'Preparing…')
+            : '${current.engine} · ${_phaseLabel(current)}')
+        : connected
+            ? t('اتصال برقرار شد', 'Connected')
+            : t('قدم‌های اتصال', 'Connection steps');
+    final sub = busy
+        ? [
+            if (current != null) _stateLabel(current.state),
+            if (current != null && _cleanDetail(current).isNotEmpty)
+              _cleanDetail(current),
+            if (facts.isNotEmpty) facts.last,
+          ].join(' · ')
+        : facts.isEmpty
+            ? ''
+            : facts.last;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => setState(() => tab = 1),
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: _cardDeco(busy ? tk.amber : tk.green, radius: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(busy ? Icons.hourglass_top : Icons.check_circle,
+                    size: 16, color: busy ? tk.amber : tk.green),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(headline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: tk.text)),
+                ),
+                if (lastPingMs != null) ...[
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text('$lastPingMs ms',
+                        style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: tk.green)),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(_connectElapsedText,
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: tk.accent)),
+                ),
+              ]),
+              if (sub.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: tk.muted)),
+              ],
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: shown.isEmpty
+                      ? null
+                      : (doneCount / shown.length).clamp(0.05, 1.0),
+                  minHeight: 4,
+                  backgroundColor: tk.border,
+                  color: busy ? tk.amber : tk.green,
+                ),
               ),
-            ),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(_connectElapsedText,
-                  style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: tk.accent)),
-            ),
-          ]),
-          if (shown.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(t('در حال آماده‌سازی…', 'Preparing…'),
-                  style: TextStyle(fontSize: 12.5, color: tk.muted)),
-            ),
-          for (var i = 0; i < shown.length; i++)
-            _StepTile(
-              key: ValueKey(
-                  'live-${shown[i].engine}-${shown[i].phase}-${shown[i].state}'),
-              step: shown[i],
-              index: i,
-              tk: tk,
-              last: i == shown.length - 1,
-              title: '${shown[i].engine} · ${_phaseLabel(shown[i])}',
-              subtitle:
-                  '${_stateLabel(shown[i].state)}${_cleanDetail(shown[i]).isEmpty ? '' : ' · ${_cleanDetail(shown[i])}'}',
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1761,7 +1882,7 @@ class _HomePageState extends State<HomePage>
                     fontWeight: FontWeight.w700, color: tk.text)),
             const SizedBox(height: 8),
             FilledButton.tonalIcon(
-              onPressed: busy ? null : _pickCountry,
+              onPressed: _pickCountry,
               icon: const Icon(Icons.public, size: 18),
               label: Text(lock == null
                   ? t('خودکار (بدون قفل)', 'Automatic (no lock)')
@@ -1783,13 +1904,13 @@ class _HomePageState extends State<HomePage>
                   updateBusy
                       ? t('در حال انجام…', 'Working…')
                       : t('بررسی آپدیت', 'Check update'),
-                  updateBusy ? () {} : _checkUpdate),
+                  updateBusy ? () {} : () => _checkUpdate()),
             ),
             const SizedBox(height: 8),
             Text(
               updateStatus.isEmpty
-                  ? t('نسخه فعلی: $currentVersion',
-                      'Current version: $currentVersion')
+                  ? t('نسخه فعلی: $currentVersion · بررسی خودکار هنگام بازشدن برنامه (فقط گوگل درایو)',
+                      'Current version: $currentVersion · auto-check on open (Google Drive only)')
                   : updateStatus,
               style: TextStyle(fontSize: 12.5, color: tk.muted),
             ),
