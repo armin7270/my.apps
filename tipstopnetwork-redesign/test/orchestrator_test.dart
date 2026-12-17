@@ -5,24 +5,39 @@ import 'package:tipstopnetwork/core/orchestrator.dart';
 
 class Fake extends EngineAdapter {
   Fake(this.name, this.country,
-      {this.networkDecided = false, this.proofs});
+      {this.networkDecided = false,
+      this.proofs,
+      this.group,
+      this.deliverable,
+      this.tracker});
   @override
   final String name;
   final String? country;
   final bool networkDecided;
   final List<ExitProof>? proofs;
+  final String? group;
+  final Set<String>? deliverable;
+  final List<String>? tracker;
   bool tun = false;
   bool stopped = false;
 
   @override
   bool get networkDecidedExit => networkDecided;
+  @override
+  String? get resourceGroup => group;
+  @override
+  Set<String>? get deliverableCountries => deliverable;
 
   @override
   Future<ScanResult> scan({String? lock}) async =>
       const ScanResult(checked: 48, total: 48, accepted: 15, selected: 'peer');
 
   @override
-  Future<void> start(ScanResult scan) async {}
+  Future<void> start(ScanResult scan) async {
+    tracker?.add('start:$name');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    tracker?.add('started:$name');
+  }
 
   @override
   Future<int> probeTraffic() async => 42;
@@ -113,6 +128,42 @@ void main() {
     expect(
         r.steps.any((s) => s.detail.contains('timed out after 150s')),
         isTrue);
+  });
+
+  test('shared-resource group runs sequentially, foreign lock skips Direct',
+      () async {
+    final tracker = <String>[];
+    final direct = Fake('TIP Direct', 'IR',
+        networkDecided: true,
+        group: 'warp-outer',
+        deliverable: const {'IR'},
+        tracker: tracker);
+    final pow = Fake('TIP PoW', 'US', group: 'warp-outer', tracker: tracker);
+    final steps = <ConnectionStep>[];
+    final r = await Orchestrator([pow, direct], onStep: steps.add)
+        .connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    // Direct never started under a US lock; it was skipped up front.
+    expect(tracker, ['start:TIP PoW', 'started:TIP PoW']);
+    expect(
+        steps.any((s) =>
+            s.engine == 'TIP Direct' &&
+            s.state == StepState.skipped &&
+            s.detail == 'cannot deliver US'),
+        isTrue);
+  });
+
+  test('same group without lock: Direct first, PoW only after failure',
+      () async {
+    final tracker = <String>[];
+    final direct = Fake('TIP Direct', 'IR',
+        networkDecided: true, group: 'warp-outer', tracker: tracker);
+    final pow = Fake('TIP PoW', 'US', group: 'warp-outer', tracker: tracker);
+    final r = await Orchestrator([pow, direct]).connect();
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP Direct');
+    expect(tracker, ['start:TIP Direct', 'started:TIP Direct']);
   });
 
   test('bridge dedupe keeps last fingerprint', () {

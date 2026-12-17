@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
+import android.os.Looper
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -63,19 +64,29 @@ class PowEngine(
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     @Volatile private var lastDiagnostic: String = ""
 
-    // IPC client state (one Psiphon service binding per start attempt).
+    // IPC client state. A FRESH ServiceConnection is created per
+    // strategy attempt and discarded after stop, exactly like the
+    // current app's PowPsiphonClient lifecycle: the ":uacpow" service
+    // destroys its own process on unbind/onDestroy, so rebinding the
+    // same connection object immediately after stopPsiphon() races a
+    // dying process and onServiceConnected may never arrive — the
+    // 2026-12-17 23:58 device failure ("Psiphon service did not bind
+    // (last: stopping Psiphon library)").
     private val ipcThread =
         HandlerThread("tipstopnetwork-pow-ipc", Process.THREAD_PRIORITY_BACKGROUND)
             .apply { start() }
     private val incoming = Messenger(Handler(ipcThread.looper, ::onIncoming))
     @Volatile private var outgoing: Messenger? = null
+    @Volatile private var connection: ServiceConnection? = null
+    @Volatile private var bindRequested = AtomicBoolean(false)
     @Volatile private var bound = AtomicBoolean(false)
     @Volatile private var connectedLatch = CountDownLatch(1)
     @Volatile private var bindLatch = CountDownLatch(1)
+    @Volatile private var stoppedLatch = CountDownLatch(1)
     @Volatile private var startFailure: String? = null
     @Volatile private var exited = AtomicBoolean(false)
 
-    private val connection = object : ServiceConnection {
+    private fun newConnection(): ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(component: ComponentName?, service: IBinder?) {
             outgoing = Messenger(service)
             bound.set(true)
@@ -87,7 +98,30 @@ class PowEngine(
             bound.set(false)
             exited.set(true)
             connectedLatch.countDown()
+            stoppedLatch.countDown()
         }
+    }
+
+    /** bind/unbind must run on the main thread (current app does the
+     *  same via Dispatchers.Main); callbacks then arrive reliably. */
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+            return
+        }
+        val latch = CountDownLatch(1)
+        var failure: Throwable? = null
+        Handler(Looper.getMainLooper()).post {
+            try {
+                block()
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(5, TimeUnit.SECONDS)
+        failure?.let { throw it }
     }
 
     // ------------------------------------------------------------------
@@ -167,17 +201,33 @@ class PowEngine(
 
         connectedLatch = CountDownLatch(1)
         bindLatch = CountDownLatch(1)
+        stoppedLatch = CountDownLatch(1)
         startFailure = null
         exited.set(false)
         serverRegion = null
+        // Never attribute a previous attempt's diagnostic to this one.
+        lastDiagnostic = ""
 
         val intent = Intent().setClassName(context.packageName, PowPsiphonIpc.SERVICE_CLASS)
-        context.startService(intent)
-        val ok = context.bindService(
-            intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
-        )
-        if (!ok) throw EngineException("START_FAILED", "could not bind TIP PoW Psiphon service")
+        val conn = newConnection()
+        connection = conn
+        var ok = false
+        onMain {
+            runCatching { context.startService(intent) }
+            bindRequested.set(true)
+            ok = context.bindService(
+                intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+            )
+        }
+        if (!ok) {
+            bindRequested.set(false)
+            connection = null
+            throw EngineException("START_FAILED", "could not bind TIP PoW Psiphon service")
+        }
         if (!bindLatch.await(minOf(budgetMs, 15_000), TimeUnit.MILLISECONDS)) {
+            // Release the pending bind so it cannot poison the next
+            // strategy attempt, then report honestly.
+            stopPsiphon()
             throw EngineException("START_FAILED", "TIP PoW Psiphon service did not bind")
         }
         val target = outgoing
@@ -338,21 +388,48 @@ class PowEngine(
         socksPort = -1
     }
 
+    /**
+     * Orderly Psiphon shutdown, mirroring the current app: send
+     * MSG_STOP, wait for the MSG_STOPPED acknowledgement (bounded),
+     * then unbind + stopService on the main thread, and finally wait
+     * for the ":uacpow" process to finish destroying itself before
+     * any rebind. Skipping the ack/wait was the bind race above.
+     */
     private fun stopPsiphon() {
-        runCatching {
-            outgoing?.send(Message.obtain(null, PowPsiphonIpc.MSG_STOP).apply {
-                replyTo = incoming
-            })
+        val conn = connection
+        if (conn == null && !bindRequested.get()) {
+            outgoing = null
+            return
         }
-        if (bound.getAndSet(false)) {
-            runCatching { context.unbindService(connection) }
+        if (bound.get()) {
+            stoppedLatch = CountDownLatch(1)
+            runCatching {
+                outgoing?.send(Message.obtain(null, PowPsiphonIpc.MSG_STOP).apply {
+                    replyTo = incoming
+                })
+            }
+            runCatching { stoppedLatch.await(STOP_ACK_MS, TimeUnit.MILLISECONDS) }
         }
-        runCatching {
-            context.stopService(
-                Intent().setClassName(context.packageName, PowPsiphonIpc.SERVICE_CLASS),
-            )
+        if (conn != null && bindRequested.getAndSet(false)) {
+            runCatching {
+                onMain {
+                    runCatching { context.unbindService(conn) }
+                    runCatching {
+                        context.stopService(
+                            Intent().setClassName(
+                                context.packageName, PowPsiphonIpc.SERVICE_CLASS,
+                            ),
+                        )
+                    }
+                }
+            }
+            // The service kills its process in onDestroy; give it time
+            // to die before the next strategy binds a fresh process.
+            runCatching { Thread.sleep(PROCESS_DEATH_WAIT_MS) }
         }
+        bound.set(false)
         outgoing = null
+        connection = null
     }
 
     // ------------------------------------------------------------------
@@ -378,6 +455,7 @@ class PowEngine(
                 // diagnostics can carry server details.
                 if (text.isNotBlank()) lastDiagnostic = text.substringBefore(':').take(60)
             }
+            PowPsiphonIpc.MSG_STOPPED -> stoppedLatch.countDown()
             PowPsiphonIpc.MSG_START_FAILED ->
                 startFailure = message.data.getString(PowPsiphonIpc.KEY_ERROR)
                     .orEmpty().ifBlank { "Psiphon failed to start" }
@@ -424,6 +502,8 @@ class PowEngine(
 
     private companion object {
         const val OUTER_BUDGET_MS = 45_000L
+        const val STOP_ACK_MS = 3_000L
+        const val PROCESS_DEATH_WAIT_MS = 1_200L
 
         // Behind-WARP ladder from the current app: light direct
         // protocols first, fronted meek (TCP only, SOCKS-chainable)
@@ -431,14 +511,14 @@ class PowEngine(
         val STRATEGIES = listOf(
             Strategy(
                 label = "direct through WARP",
-                timeoutMs = 25_000,
+                timeoutMs = 40_000,
                 protocols = listOf("TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"),
                 workerPool = 6,
                 candidateCount = 16,
             ),
             Strategy(
                 label = "domain-fronted (CDN)",
-                timeoutMs = 45_000,
+                timeoutMs = 60_000,
                 protocols = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"),
                 workerPool = 12,
                 candidateCount = 24,

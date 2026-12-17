@@ -192,22 +192,64 @@ class Orchestrator {
   /// engine never blocks lock-capable engines while its exit is checked.
   /// The remembered healthy engine is tried first in ordering, but it is
   /// still raced and re-proven, never trusted blind.
+  ///
+  /// Engines sharing one native resource ([EngineAdapter.resourceGroup],
+  /// e.g. TIP Direct + TIP PoW on the same WARP outer core) are the one
+  /// exception: inside a group they run one at a time, because starting
+  /// both together starves the shared core (2026-12-17 23:58 log).
+  /// Group order: remembered first; under a foreign lock the lock-capable
+  /// member first (the other is pre-rejected anyway); otherwise the
+  /// direct/fast member first. Different groups still race in parallel.
   Future<EngineResult> connect(
       {String? lock, String networkFp = 'default', String? manualEngine}) async {
     final pool = adapters
         .where((a) => manualEngine == null || a.name == manualEngine)
         .toList();
     final remembered = memory.lookup(networkFp, lock)?['engine'];
-    pool.sort((x, y) =>
-        (x.name == remembered ? 0 : 1).compareTo(y.name == remembered ? 0 : 1));
+    int rank(EngineAdapter a) {
+      if (a.name == remembered) return 0;
+      final deliverable = a.deliverableCountries;
+      final canDeliver =
+          lock == null || deliverable == null || deliverable.contains(lock);
+      if (!canDeliver) return 3;
+      // Foreign lock: only lock-capable engines matter, try them first.
+      // No/IR lock: the plain outer engine (Direct) is the fast path.
+      if (lock != null && lock != 'IR') return a.networkDecidedExit ? 2 : 1;
+      return a.networkDecidedExit ? 1 : 2;
+    }
+
+    pool.sort((x, y) => rank(x).compareTo(rank(y)));
 
     for (final a in pool) {
       onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.queued));
     }
+
+    // One pending future per resource group (or per ungrouped engine).
+    // A group future tries its members sequentially until one connects.
+    final groups = <String, List<EngineAdapter>>{};
+    for (final a in pool) {
+      groups.putIfAbsent(a.resourceGroup ?? a.name, () => []).add(a);
+    }
+    Future<EngineResult> runGroup(List<EngineAdapter> members) async {
+      final results = <EngineResult>[];
+      for (final a in members) {
+        final r =
+            await _runEngine(a, lock, networkFp, auto: manualEngine == null);
+        if (r.connected) return r;
+        results.add(r);
+      }
+      if (results.length == 1) return results.single;
+      return EngineResult(
+          engine: results.map((r) => r.engine).join('+'),
+          connected: false,
+          reason: results.map((r) => '${r.engine}: ${r.reason}').join('; '),
+          error: results.first.error,
+          steps: [for (final r in results) ...r.steps]);
+    }
+
     final failures = <EngineResult>[];
     final pending = <String, Future<EngineResult>>{
-      for (final a in pool)
-        a.name: _runEngine(a, lock, networkFp, auto: manualEngine == null),
+      for (final e in groups.entries) e.key: runGroup(e.value),
     };
     while (pending.isNotEmpty) {
       final tagged = pending.entries
@@ -215,7 +257,7 @@ class Orchestrator {
       final first = await Future.any(tagged);
       pending.remove(first.name);
       if (first.result.connected) {
-        for (final a in pool.where((a) => pending.containsKey(a.name))) {
+        for (final a in pool.where((a) => a.name != first.result.engine)) {
           unawaited(a.stop());
         }
         return first.result;
@@ -230,4 +272,3 @@ class Orchestrator {
         steps: [for (final f in failures) ...f.steps]);
   }
 }
-

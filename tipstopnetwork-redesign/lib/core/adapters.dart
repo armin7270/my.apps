@@ -130,6 +130,17 @@ class DirectAdapter extends NativeEngineAdapter {
   @override
   bool get networkDecidedExit => true;
 
+  /// WARP exit from Iran is IR (proven on device: 104.28.x IR in every
+  /// log). Under a foreign country lock Direct can never honestly
+  /// deliver, so it is rejected up front like GameDNS instead of
+  /// occupying the shared outer core while PoW tries to bootstrap
+  /// (Armin's hard rule + 2026-12-17 23:58 US-lock log).
+  @override
+  Set<String>? get deliverableCountries => const {'IR'};
+
+  @override
+  String? get resourceGroup => 'warp-outer';
+
   @override
   Map<String, dynamic> scanParams(String? lock) {
     final candidates =
@@ -196,6 +207,8 @@ class PowAdapter extends NativeEngineAdapter {
   String get engineId => 'tip_pow';
   @override
   Set<String>? get deliverableCountries => countries;
+  @override
+  String? get resourceGroup => 'warp-outer';
 
   @override
   Map<String, dynamic> scanParams(String? lock) =>
@@ -335,6 +348,8 @@ class CleanIpAdapter extends NativeEngineAdapter {
   String get engineId => 'clean_ip';
   @override
   bool get networkDecidedExit => true;
+  @override
+  Set<String>? get deliverableCountries => const {'IR'};
 
   @override
   Map<String, dynamic> scanParams(String? lock) =>

@@ -322,6 +322,13 @@ void main() {
       final bridge = fakeBridge([]);
       expect(PowAdapter(bridge).deliverableCountries, contains('US'));
       expect(GameDnsAdapter(bridge).deliverableCountries, isEmpty);
+      // WARP-family exits from Iran are IR: a foreign lock must
+      // pre-reject Direct/Clean IP instead of starting them.
+      expect(DirectAdapter(bridge).deliverableCountries, {'IR'});
+      expect(CleanIpAdapter(bridge).deliverableCountries, {'IR'});
+      // Direct and PoW share the WARP outer core resource group.
+      expect(DirectAdapter(bridge).resourceGroup, 'warp-outer');
+      expect(PowAdapter(bridge).resourceGroup, 'warp-outer');
     });
 
     test('buildAdapters returns the full real set', () {

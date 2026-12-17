@@ -126,8 +126,11 @@ class PhaseTimeouts {
   const PhaseTimeouts({
     this.scan = const Duration(seconds: 60),
     this.start = const Duration(seconds: 45),
-    this.probeTraffic = const Duration(seconds: 20),
-    this.proveExit = const Duration(seconds: 20),
+    // 35s, not 20s: on Iranian networks a healthy tunnel's first real
+    // request can take well over 20s while the core warms up (Direct
+    // probe timed out at exactly 20s on device, 2026-12-17 23:58).
+    this.probeTraffic = const Duration(seconds: 35),
+    this.proveExit = const Duration(seconds: 35),
     this.startTun = const Duration(seconds: 30),
     this.stop = const Duration(seconds: 10),
   });

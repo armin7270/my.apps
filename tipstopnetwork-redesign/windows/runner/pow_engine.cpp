@@ -26,9 +26,9 @@ struct Strategy {
 // first, fronted meek (TCP only, SOCKS-chainable) as fallback.
 const std::vector<Strategy>& Strategies() {
   static const std::vector<Strategy> strategies = {
-      {"direct through WARP", 25000,
+      {"direct through WARP", 40000,
        {"TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"}, 6, 16},
-      {"domain-fronted (CDN)", 45000,
+      {"domain-fronted (CDN)", 60000,
        {"FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"}, 12, 24},
   };
   return strategies;

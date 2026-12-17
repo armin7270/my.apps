@@ -83,6 +83,16 @@ abstract class EngineAdapter {
   /// the same network, never by serially starting and hoping.
   bool get networkDecidedExit => false;
 
+  /// Engines sharing one native resource (TIP Direct and TIP PoW both
+  /// ride the same WARP outer core) carry the same group id. In Auto
+  /// they must not start concurrently: the shared core can only be
+  /// raised once, and Psiphon dialling through it starves Direct's
+  /// traffic probe (device log 2026-12-17 23:58, Auto + US lock:
+  /// Direct probe timed out at 20s while PoW was starting). The
+  /// orchestrator tries group members one at a time; other engines
+  /// still race in parallel.
+  String? get resourceGroup => null;
+
   /// Visible clean IP/config scan. Mandatory for every engine, every
   /// network, every operator — no exceptions.
   Future<ScanResult> scan({String? lock});
