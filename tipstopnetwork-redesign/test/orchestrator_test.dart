@@ -93,7 +93,7 @@ void main() {
     expect(r.connected, isFalse);
     // User-facing reason is short/readable, never raw EngineException;
     // the raw detail stays in the steps (Activity/log).
-    expect(r.reason, 'This engine is not configured');
+    expect(r.reason, 'TIP Panel: This engine is not configured');
     expect(r.reason, isNot(contains('EngineException')));
     expect(r.error, isA<EngineException>());
     expect(
@@ -107,7 +107,7 @@ void main() {
     final r = await Orchestrator([_TimingOut('TIP PoW')])
         .connect(manualEngine: 'TIP PoW');
     expect(r.connected, isFalse);
-    expect(r.reason, 'Connection timed out; try again');
+    expect(r.reason, 'TIP PoW: Connection timed out; try again');
     expect(friendlyEngineError(r.error!, fa: true),
         'مهلت اتصال تمام شد؛ دوباره تلاش کن');
     expect(
