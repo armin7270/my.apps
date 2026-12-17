@@ -11,9 +11,25 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.11+12', () {
-    expect(currentVersion, '3.0.11');
-    expect(currentVersionCode, 12);
+  test('current version is 3.0.12+13', () {
+    expect(currentVersion, '3.0.12');
+    expect(currentVersionCode, 13);
+  });
+
+  test('update APK lives under the FileProvider cache root', () {
+    // Regression 3.0.10: APK downloaded into code_cache (systemTemp)
+    // but file_paths.xml only exposes cacheDir -> installer failed
+    // with "Failed to find configured root".
+    final paths =
+        File('android/app/src/main/res/xml/file_paths.xml').readAsStringSync();
+    expect(paths, contains('<cache-path name="updates" path="updates/" />'));
+    final activity = File(
+            'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt')
+        .readAsStringSync();
+    expect(activity, contains('File(cacheDir, "updates")'));
+    expect(activity, contains('"updateDir"'));
+    final updater = File('lib/core/updater.dart').readAsStringSync();
+    expect(updater, contains('updateDirPath'));
   });
 
   test('newer code wins, same/older does not', () {
