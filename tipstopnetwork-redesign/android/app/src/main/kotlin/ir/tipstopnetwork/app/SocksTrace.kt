@@ -95,6 +95,46 @@ object SocksTrace {
         }
     }
 
+    /** Independent second source via the same engine SOCKS (ipwho.is). */
+    fun fetchIpWho(socksPort: Int, timeoutMs: Long, cancelled: () -> Boolean): Map<String, String> {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        fun remaining(): Int {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) throw EngineException("TIMEOUT", "ipwho trace exceeded ${timeoutMs}ms")
+            if (cancelled()) throw EngineException("CANCELLED", "ipwho probe cancelled")
+            return left.toInt()
+        }
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", socksPort), remaining())
+            socket.soTimeout = remaining()
+            val out = socket.getOutputStream(); val input = socket.getInputStream()
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greeting = readExactly(input, 2)
+            check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) { "SOCKS greeting rejected" }
+            val host = "ipwho.is".toByteArray(Charsets.US_ASCII)
+            out.write(byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host + byteArrayOf(1, 0xBB.toByte())); out.flush()
+            val head = readExactly(input, 4)
+            check(head[0].toInt() == 5 && head[1].toInt() == 0) { "SOCKS CONNECT failed, reply code ${head[1].toInt()}" }
+            val boundLength = when (head[3].toInt()) { 1 -> 6; 3 -> readExactly(input, 1)[0].toInt() + 2; 4 -> 18; else -> error("unknown address type") }
+            readExactly(input, boundLength)
+            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(socket, "ipwho.is", 443, true) as SSLSocket
+            ssl.sslParameters = SSLParameters().apply {
+                serverNames = listOf(SNIHostName("ipwho.is"))
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
+            ssl.soTimeout = remaining(); ssl.startHandshake()
+            ssl.outputStream.write(("GET / HTTP/1.1\r\nHost: ipwho.is\r\nUser-Agent: TipsTopNetwork\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            ssl.outputStream.flush(); ssl.soTimeout = remaining()
+            val response = ssl.inputStream.readBytes().toString(Charsets.UTF_8)
+            check(response.lineSequence().firstOrNull().orEmpty().contains(" 200")) { "ipwho HTTP status" }
+            val body = response.substringAfter("\r\n\r\n", "")
+            val ip = Regex("\"ip\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            val cc = Regex("\"country_code\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            return mapOf("ip" to (ip ?: ""), "loc" to (cc ?: ""))
+        }
+    }
+
     private fun readExactly(input: InputStream, count: Int): ByteArray {
         val buffer = ByteArray(count)
         var offset = 0
