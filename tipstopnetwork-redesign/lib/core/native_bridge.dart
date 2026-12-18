@@ -307,6 +307,7 @@ class NativeBridge {
       total: _asInt(raw['total'], 'total', 'scan', engine),
       accepted: _asInt(raw['accepted'], 'accepted', 'scan', engine),
       selected: raw['selected']?.toString(),
+      detail: raw['detail']?.toString() ?? '',
     );
   }
 
