@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
+from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -130,7 +130,11 @@ class MainWindow(QMainWindow):
     def __init__(self, store: SettingsStore | None = None,
                  adapter: EngineAdapter | None = None,
                  log_buffer: LogBuffer | None = None,
-                 output_manager=None):
+                 output_manager=None,
+                 admin_check=None,
+                 elevation_launcher=None,
+                 connect_after_start: bool = False,
+                 platform: str | None = None):
         super().__init__()
         self.store = store or SettingsStore()
         self.adapter = adapter or EngineAdapter()
@@ -153,6 +157,13 @@ class MainWindow(QMainWindow):
         self.connect_done.connect(self._on_connect_done)
         self.engine_died.connect(self._on_engine_died)
         self._connect_detail_text = ""
+        # Elevation gate (3.1.1): injectable for tests; production
+        # checks real admin rights and relaunches via UAC "runas".
+        self._admin_check = admin_check or output_mod.is_admin
+        self._elevation_launcher = (elevation_launcher
+                                    or elevation.relaunch_as_admin)
+        self._connect_after_start = connect_after_start
+        self._platform = platform or sys.platform
         self._build_ui()
         self._setup_tray()
         self.log.add(f"TipFree Windows {VERSION} code {VERSION_CODE} started; "
@@ -181,8 +192,11 @@ class MainWindow(QMainWindow):
         self._traffic_timer = QTimer(self)
         self._traffic_timer.timeout.connect(self._poll_traffic)
         self._traffic_timer.start(2000)
-        if self.store.settings.auto_connect and \
+        if (self.store.settings.auto_connect
+                or self._connect_after_start) and \
                 self.store.settings.first_run_done:
+            # connect_after_start: elevated relaunch continues the
+            # connect the user already asked for (settings preserved).
             QTimer.singleShot(600, self.attempt_connect)
         if not self.store.settings.first_run_done:
             QTimer.singleShot(400, self.open_wizard)
@@ -1005,17 +1019,129 @@ class MainWindow(QMainWindow):
         else:
             self.attempt_connect()
 
-    def attempt_connect(self, instant: bool = False):
+    def _elevation_dialog(self, need, note: str = "") -> str:
+        """Choice dialog when TUN/Kill Switch need admin (3.1.1).
+
+        Never a raw error, never a silent bypass: restart as
+        administrator (real UAC), connect without Kill Switch/TUN
+        for this session only with a leak warning, or cancel.
+        """
         s = self.store.settings
+        dlg = QDialog(self)
+        dlg.setWindowTitle(self.t("elev_title"))
+        dlg.setMinimumWidth(520)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+        title = QLabel(self.t("elev_title"), objectName="cardTitle")
+        lay.addWidget(title)
+        body = QLabel(self.t("elev_body_both" if need.kill_switch
+                             else "elev_body_tun"),
+                      objectName="cardHint")
+        body.setWordWrap(True)
+        lay.addWidget(body)
+        if note:
+            note_lab = QLabel(note, objectName="cardHint")
+            note_lab.setWordWrap(True)
+            lay.addWidget(note_lab)
+        warn = QLabel(self.t("elev_leak_warn"), objectName="cardHint")
+        warn.setWordWrap(True)
+        lay.addWidget(warn)
+        choice = {"value": elevation.CHOICE_CANCEL}
+
+        def pick(value):
+            choice["value"] = value
+            dlg.accept()
+
+        admin_btn = QPushButton(self.t("elev_admin"),
+                                objectName="primary")
+        admin_btn.clicked.connect(
+            lambda: pick(elevation.CHOICE_ADMIN))
+        lay.addWidget(admin_btn)
+        # GameDNS is TUN-only; an unelevated fallback cannot work
+        # for it, so do not offer a choice that must fail.
+        if s.engine != "gamedns":
+            without_btn = QPushButton(
+                self.t("elev_without_ks" if need.kill_switch
+                       else "elev_without_tun"))
+            without_btn.clicked.connect(
+                lambda: pick(elevation.CHOICE_WITHOUT))
+            lay.addWidget(without_btn)
+        cancel_btn = QPushButton(self.t("elev_cancel"))
+        cancel_btn.clicked.connect(
+            lambda: pick(elevation.CHOICE_CANCEL))
+        lay.addWidget(cancel_btn)
+        self._elevation_dlg = dlg  # render QA grabs the real dialog
+        dlg.exec()
+        return choice["value"]
+
+    def attempt_connect(self, instant: bool = False,
+                        _session_mode: str | None = None,
+                        _session_kill: bool | None = None):
+        s = self.store.settings
+        mode = _session_mode or s.connection_mode
+        kill = s.kill_switch if _session_kill is None else _session_kill
+        if _session_mode is None:
+            # Elevation gate BEFORE any engine/output starts: TUN and
+            # the WFP Kill Switch need admin; proxy/local do not.
+            need = elevation.needs_elevation(
+                mode, kill, is_admin=bool(self._admin_check()),
+                platform=self._platform)
+            if need.required:
+                note = ""
+                while True:
+                    choice = self._elevation_dialog(need, note)
+                    if choice == elevation.CHOICE_CANCEL:
+                        self.log.add("connect cancelled at elevation "
+                                     "dialog; nothing started")
+                        self.refresh_all()
+                        return
+                    if choice == elevation.CHOICE_WITHOUT:
+                        fb_mode, fb_kill = elevation.session_fallback(
+                            mode, kill)
+                        self.log.add(
+                            "connecting without Kill Switch/TUN for "
+                            f"this session only (mode={fb_mode}); "
+                            "saved settings unchanged, leak possible "
+                            "if the tunnel drops", "WARN")
+                        return self.attempt_connect(
+                            instant=instant, _session_mode=fb_mode,
+                            _session_kill=fb_kill)
+                    # CHOICE_ADMIN: save settings, real UAC relaunch,
+                    # elevated copy auto-continues this connect.
+                    self.store.save()
+                    result = self._elevation_launcher()
+                    if result.status == "started":
+                        self.log.add("restarting as administrator "
+                                     "(UAC accepted); elevated copy "
+                                     "continues the connect")
+                        self._quitting = True
+                        self.shutdown_once()
+                        QApplication.quit()
+                        return
+                    if result.status == "cancelled":
+                        self.log.add("UAC prompt declined; back to "
+                                     "elevation choices", "WARN")
+                        note = self.t("elev_declined")
+                        continue
+                    self.log.add(f"elevation relaunch failed: "
+                                 f"{result.detail}", "ERROR")
+                    note = (f"{self.t('elev_failed')}: "
+                            f"{result.detail}")
+        # Session snapshot: overrides never touch saved settings.
+        import copy as _copy
+        snap = _copy.deepcopy(s)
+        snap.connection_mode = mode
+        snap.kill_switch = kill
         self.state.begin_connect(s.engine)
         self._connect_detail_text = ""
-        self.log.add(f"connect attempt engine={s.engine} mode={s.connection_mode} "
+        self.log.add(f"connect attempt engine={s.engine} mode={mode} "
                      f"country={s.country} lock={s.country_lock}")
         self.refresh_all()
         request = ConnectRequest(
-            engine=s.engine, connection_mode=s.connection_mode,
+            engine=s.engine, connection_mode=mode,
             country=s.country, country_lock=s.country_lock,
-            kill_switch=s.kill_switch, iran_direct=s.iran_direct,
+            kill_switch=kill, iran_direct=s.iran_direct,
             routing_mode=s.routing_mode, proxy_port=s.proxy_port)
 
         def work():
@@ -1023,7 +1149,7 @@ class MainWindow(QMainWindow):
                 result = self.adapter.connect(
                     request,
                     lambda step: self.connect_step.emit(step),
-                    settings=s)
+                    settings=snap)
                 self.connect_done.emit(result, "")
             except EngineNotWired as exc:
                 self.connect_done.emit(None, f"not-wired: {exc}")
