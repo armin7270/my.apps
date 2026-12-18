@@ -150,7 +150,8 @@ jobs:
           # --- install-type detection from the installed exe ---
           $infoPath = Join-Path $env:TEMP "tipfree-install-info.json"
           if (Test-Path $infoPath) { Remove-Item $infoPath -Force }
-          & "$dir\TipFree.exe" --install-info --out $infoPath | Out-Null
+          Start-Process -FilePath "$dir\TipFree.exe" -ArgumentList `
+            "--install-info", "--out", $infoPath -Wait | Out-Null
           $info = Get-Content $infoPath -Raw | ConvertFrom-Json
           if ($info.install_type -ne "setup") { throw "install type not setup: $($info.install_type)" }
           if ($info.version -ne $env:TIPFREE_VERSION) { throw "installed version mismatch" }
@@ -179,8 +180,9 @@ jobs:
           $pending | Set-Content $pendingPath
           $planPath = Join-Path $env:TEMP "tipfree-worker-plan.json"
           if (Test-Path $planPath) { Remove-Item $planPath -Force }
-          & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run `
-            --out $planPath | Out-Null
+          Start-Process -FilePath "$dir\TipFree.exe" -ArgumentList `
+            "--update-worker", $pendingPath, "--dry-run", "--out", `
+            $planPath -Wait | Out-Null
           $plan = Get-Content $planPath -Raw | ConvertFrom-Json
           if ($plan.version -ne "3.1.1" -or $plan.size -ne $size) {
             throw "worker dry-run plan mismatch"
@@ -191,8 +193,12 @@ jobs:
                     sha256 = ("0" * 64); size = $size; created_at = 0 } |
             ConvertTo-Json
           $bad | Set-Content $pendingPath
-          & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run
-          if ($LASTEXITCODE -ne 3) { throw "worker accepted wrong SHA: $LASTEXITCODE" }
+          $badRun = Start-Process -FilePath "$dir\TipFree.exe" `
+            -ArgumentList "--update-worker", $pendingPath, "--dry-run" `
+            -Wait -PassThru
+          if ($badRun.ExitCode -ne 3) {
+            throw "worker accepted wrong SHA: $($badRun.ExitCode)"
+          }
           Write-Host "update worker wrong-SHA refusal OK"
           # --- uninstall: no exe/shortcut/Run key left, data kept ---
           $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
