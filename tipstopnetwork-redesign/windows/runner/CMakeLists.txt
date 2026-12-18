@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "direct_engine.cpp"
   "pow_engine.cpp"
   "tor_engine.cpp"
+  "windows_tun.cpp"
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
@@ -44,8 +45,7 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
-# TUN helper: separate elevated process (tun_helper/README.md). Protocol
-# skeleton only; start answers NOT_IMPLEMENTED until Wintun is vendored.
+# TUN helper: separate elevated sing-box/Wintun process (UAC Windows strategy).
 add_executable(tipstopnetwork_tun_helper "../tun_helper/main.cpp")
 apply_standard_settings(tipstopnetwork_tun_helper)
 add_dependencies(${BINARY_NAME} tipstopnetwork_tun_helper)
