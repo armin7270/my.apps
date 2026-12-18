@@ -75,6 +75,24 @@ function Invoke-Checked([string]$What, [scriptblock]$Block) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 
+function Invoke-Download([string]$Uri, [string]$OutFile, [string]$What) {
+    # Transient network refusals on CI runners must not kill staging;
+    # the pinned SHA-256 checks after download still decide validity.
+    $lastError = $null
+    foreach ($attempt in 1..4) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile
+            Assert-File $OutFile $What
+            return
+        } catch {
+            $lastError = $_
+            Write-Warning "$What download attempt $attempt failed: $($_.Exception.Message)"
+            if ($attempt -lt 4) { Start-Sleep -Seconds (5 * $attempt) }
+        }
+    }
+    throw "$What download failed after 4 attempts: $($lastError.Exception.Message)"
+}
+
 # --- WFP Kill Switch guard (branch 5) ---------------------------------
 & (Join-Path $PSScriptRoot "build-wfp-guard.ps1") `
     -Destination (Join-Path $Destination "tipfree-wfp-guard.exe")
@@ -184,8 +202,8 @@ if ($SkipGeph) {
     Copy-Required (Join-Path $gephDir "target\release\geph5-client.exe") `
         "geph5-client.exe" "geph5-client.exe" | Out-Null
     $mpl = Join-Path $licenses "geph-MPL-2.0.txt"
-    Invoke-WebRequest -Uri "https://www.mozilla.org/media/MPL/2.0/index.txt" `
-        -OutFile $mpl
+    Invoke-Download "https://www.mozilla.org/media/MPL/2.0/index.txt" `
+        $mpl "MPL-2.0 licence"
     if (-not (Select-String -LiteralPath $mpl `
             -Pattern "Mozilla Public License Version 2.0" -Quiet)) {
         throw "MPL-2.0 licence text invalid"
@@ -201,7 +219,7 @@ if ($SkipTor) {
     $torUrl = "https://dist.torproject.org/torbrowser/$TorBundleVersion/" +
         "tor-expert-bundle-windows-x86_64-$TorBundleVersion.tar.gz"
     $torTar = Join-Path $WorkDir "tor-expert-bundle-$TorBundleVersion.tar.gz"
-    Invoke-WebRequest -Uri $torUrl -OutFile $torTar
+    Invoke-Download $torUrl $torTar "Tor Expert Bundle archive"
     Assert-File $torTar "Tor Expert Bundle archive"
     $torHash = (Get-FileHash -LiteralPath $torTar -Algorithm SHA256).Hash.ToLower()
     Write-Host "tor-expert-bundle $TorBundleVersion sha256=$torHash"
@@ -275,7 +293,7 @@ if ($SkipSingBox) {
     $sbUrl = "https://github.com/SagerNet/sing-box/releases/download/" +
         "v$SingBoxVersion/sing-box-$SingBoxVersion-windows-amd64.zip"
     $sbZip = Join-Path $WorkDir "sing-box-$SingBoxVersion.zip"
-    Invoke-WebRequest -Uri $sbUrl -OutFile $sbZip
+    Invoke-Download $sbUrl $sbZip "sing-box archive"
     Assert-File $sbZip "sing-box archive"
     $sbHash = (Get-FileHash -LiteralPath $sbZip -Algorithm SHA256).Hash.ToLower()
     if ($sbHash -ne $SingBoxSha256) {

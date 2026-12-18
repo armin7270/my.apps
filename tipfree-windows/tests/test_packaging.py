@@ -43,8 +43,10 @@ def test_stage_helpers_pins_every_free_engine():
                     "tor-BSD-3-Clause.txt", "sing-box-LICENSE.txt",
                     "NOTICE.md", "GPL-3.0.txt"):
         assert licence in script, licence
-    # required set fails loudly
+    # required set fails loudly; downloads retry transient refusals
     assert "required helper" in script
+    assert "Invoke-Download" in script
+    assert "download failed after 4 attempts" in script
 
 
 def test_no_forbidden_engines_in_packaging():
