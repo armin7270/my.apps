@@ -43,7 +43,6 @@ OutputBaseFilename=TipFree-{#AppVersion}-Setup
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
-UninstallDisplayVersion={#AppVersion}
 LicenseFile=..\NOTICE.md
 Compression=lzma2/ultra64
 SolidCompression=yes
