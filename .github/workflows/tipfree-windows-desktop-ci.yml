@@ -25,7 +25,7 @@ jobs:
         working-directory: tipfree-windows
     env:
       QT_QPA_PLATFORM: offscreen
-      TIPFREE_VERSION: "3.1.0"
+      TIPFREE_VERSION: "3.1.1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -222,8 +222,8 @@ jobs:
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:
-          name: tipfree-windows-desktop-3.1.0-test
+          name: tipfree-windows-desktop-3.1.1-test
           path: |
-            tipfree-windows/installer/Output/TipFree-3.1.0-Setup.exe
+            tipfree-windows/installer/Output/TipFree-3.1.1-Setup.exe
             tipfree-windows/qa/*.png
           if-no-files-found: error
