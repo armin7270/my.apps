@@ -42,6 +42,8 @@ class MainActivity : FlutterActivity() {
             EngineRegistry.register(PowEngine(applicationContext, direct))
             EngineRegistry.register(TorEngine(applicationContext))
             EngineRegistry.register(GephEngine(applicationContext))
+            EngineRegistry.register(CleanIpEngine(applicationContext, direct))
+            EngineRegistry.register(GameDnsEngine(applicationContext))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
