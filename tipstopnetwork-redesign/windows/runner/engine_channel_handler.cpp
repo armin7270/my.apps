@@ -126,6 +126,26 @@ void EmitEngineProgress(const std::string& engine,
       "engineProgress", std::make_unique<EncodableValue>(args));
 }
 
+
+namespace {
+// Theme mode persistence (Settings only): a small text file under
+// %LOCALAPPDATA%\TipsTopNetwork. Missing/invalid = no saved choice,
+// and the Dart side then defaults to light, never to system.
+std::filesystem::path ThemeModeFile() {
+  char* buf = nullptr;
+  size_t len = 0;
+  _dupenv_s(&buf, &len, "LOCALAPPDATA");
+  std::filesystem::path dir =
+      buf != nullptr ? std::filesystem::path(buf) / "TipsTopNetwork"
+                     : std::filesystem::temp_directory_path() / "TipsTopNetwork";
+  std::free(buf);
+  return dir / "theme_mode.txt";
+}
+bool ValidThemeMode(const std::string& m) {
+  return m == "system" || m == "light" || m == "dark" || m == "black";
+}
+}  // namespace
+
 EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "tipstopnetwork/engine",
@@ -214,6 +234,34 @@ void EngineChannelHandler::HandleMethodCall(
         {EncodableValue("connected"), EncodableValue(false)},
         {EncodableValue("tunUp"), EncodableValue(false)},
     }));
+    return;
+  }
+  if (method == "getThemeMode") {
+    std::ifstream in(ThemeModeFile());
+    std::string mode;
+    if (in && std::getline(in, mode) && ValidThemeMode(mode)) {
+      result->Success(EncodableValue(mode));
+    } else {
+      result->Success(EncodableValue());
+    }
+    return;
+  }
+  if (method == "setThemeMode") {
+    const std::string mode = StringArg(a, "mode");
+    if (!ValidThemeMode(mode)) {
+      result->Error("INVALID_ARGUMENT", "unknown theme mode");
+      return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(ThemeModeFile().parent_path(), ec);
+    std::ofstream out(ThemeModeFile(), std::ios::binary | std::ios::trunc);
+    out << mode;
+    out.close();
+    if (!out) {
+      result->Error("THEME_SAVE_FAILED", "cannot save theme mode");
+      return;
+    }
+    result->Success(EncodableValue(true));
     return;
   }
   if (method == "requestVpnConsent") {

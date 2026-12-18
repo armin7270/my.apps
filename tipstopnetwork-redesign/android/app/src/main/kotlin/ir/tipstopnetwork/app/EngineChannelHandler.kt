@@ -52,6 +52,21 @@ class EngineChannelHandler(
                 runPhase(call, result)
             "stop" -> stopEngine(call, result)
             "connectionStatus" -> result.success(ConnectionState.snapshot(context))
+            // Theme mode (Settings only): null = no saved choice, and
+            // the Dart side then defaults to light, never to system.
+            "getThemeMode" -> result.success(
+                context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                    .getString("theme_mode", null))
+            "setThemeMode" -> {
+                val mode = call.argument<String>("mode")
+                if (mode in setOf("system", "light", "dark", "black")) {
+                    context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                        .edit().putString("theme_mode", mode).apply()
+                    result.success(true)
+                } else {
+                    result.error("INVALID_ARGUMENT", "unknown theme mode", null)
+                }
+            }
             else -> result.notImplemented()
         }
     }

@@ -8,8 +8,7 @@ import 'package:tipstopnetwork/core/updater.dart';
 import 'package:tipstopnetwork/main.dart';
 
 void main() {
-  testWidgets('home renders without exception on phone size',
-      (tester) async {
+  testWidgets('home renders without exception on phone size', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -21,8 +20,7 @@ void main() {
     expect(find.text('لوکیشن من'), findsOneWidget);
   });
 
-  testWidgets('home renders without exception on narrow size',
-      (tester) async {
+  testWidgets('home renders without exception on narrow size', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -35,6 +33,7 @@ void main() {
   countryPickerTests();
   manualUpdateTests();
   originalLayoutTests();
+  themeModeTests();
 }
 
 Future<void> _openPickerAndChooseGermany(
@@ -92,7 +91,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.16'), findsOneWidget);
+    expect(find.text('v3.0.17'), findsOneWidget);
     expect(find.text('AUTO ENGINE'), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
@@ -120,8 +119,8 @@ void manualUpdateTests() {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(TipsTopApp(
-        updateCheckerForTest: () async => info(currentVersionCode)));
+    await tester.pumpWidget(
+        TipsTopApp(updateCheckerForTest: () async => info(currentVersionCode)));
     await tester.pump(const Duration(milliseconds: 300));
     // Go to Settings tab.
     await tester.tap(find.text('تنظیمات').last);
@@ -140,18 +139,16 @@ void manualUpdateTests() {
     await tester.tap(button);
     await tester.pump(const Duration(milliseconds: 100));
     // Immediate feedback in the status text…
-    var status = tester
-        .widget<Text>(find.byKey(const ValueKey('update-status')))
-        .data!;
+    var status =
+        tester.widget<Text>(find.byKey(const ValueKey('update-status'))).data!;
     expect(
       status.contains('بررسی') || status.contains('به‌روز'),
       isTrue,
       reason: 'manual check must show a result immediately: $status',
     );
     await tester.pump(const Duration(milliseconds: 600));
-    status = tester
-        .widget<Text>(find.byKey(const ValueKey('update-status')))
-        .data!;
+    status =
+        tester.widget<Text>(find.byKey(const ValueKey('update-status'))).data!;
     expect(status, contains('به‌روز'));
     // …and a SnackBar, so the result cannot be missed.
     expect(find.byType(SnackBar), findsOneWidget);
@@ -174,8 +171,7 @@ void manualUpdateTests() {
     // …and dismissing it leaves a visible banner with an update
     // button at the top of home (never lost).
     expect(find.byKey(const ValueKey('update-banner')), findsOneWidget);
-    expect(
-        find.byKey(const ValueKey('update-banner-action')), findsOneWidget);
+    expect(find.byKey(const ValueKey('update-banner-action')), findsOneWidget);
     final banner = tester.getRect(find.byKey(const ValueKey('update-banner')));
     expect(banner.top, greaterThanOrEqualTo(0));
     expect(banner.bottom, lessThanOrEqualTo(844));
@@ -189,8 +185,7 @@ void manualUpdateTests() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TipsTopApp(
       updateCheckerForTest: () async => info(currentVersionCode + 1),
-      updateDownloaderForTest: (info,
-          {onProgress, onPhase, onLog}) async {
+      updateDownloaderForTest: (info, {onProgress, onPhase, onLog}) async {
         onLog?.call('update download started (test)');
         onPhase?.call(UpdatePhase.downloading);
         onProgress?.call(0.42);
@@ -206,8 +201,8 @@ void manualUpdateTests() {
     await tester.pump(const Duration(milliseconds: 300));
     // Progress is ON THE HOME BANNER: bar + percent, not hidden in
     // Settings (regression: Armin saw no download at all).
-    expect(find.byKey(const ValueKey('update-banner-progress')),
-        findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('update-banner-progress')), findsOneWidget);
     final bar = tester.widget<LinearProgressIndicator>(
         find.byKey(const ValueKey('update-banner-progress')));
     expect(bar.value, closeTo(0.42, 0.001));
@@ -236,8 +231,7 @@ void originalLayoutTests() {
     final disc = tester.getRect(find.byKey(const ValueKey('power-disc')));
     expect((disc.center.dx - 195).abs(), lessThan(2),
         reason: 'power disc must sit on the exact screen centre');
-    final rail =
-        tester.getRect(find.byKey(const ValueKey('engine-rail-top')));
+    final rail = tester.getRect(find.byKey(const ValueKey('engine-rail-top')));
     expect((rail.center.dx - 195).abs(), lessThan(2),
         reason: 'top engine rail must be centred');
     expect(rail.top, lessThan(disc.top),
@@ -251,5 +245,99 @@ void originalLayoutTests() {
     for (final label in ['کشور', 'اسکن', 'امنیت', 'تنظیمات']) {
       expect(find.text(label), findsWidgets, reason: 'tile $label');
     }
+  });
+}
+
+void themeModeTests() {
+  Color scaffoldBg(WidgetTester tester) => tester
+      .widget<MaterialApp>(find.byType(MaterialApp))
+      .theme!
+      .scaffoldBackgroundColor;
+
+  Future<void> pumpApp(WidgetTester tester,
+      {ShellThemeMode? saved, void Function(ShellThemeMode)? onSaved}) async {
+    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox()); // fresh app state
+    await tester.pumpWidget(TipsTopApp(
+      themeModeForTest: saved,
+      onThemeModeSavedForTest: onSaved,
+      updateCheckerForTest: () async => UpdateInfo(
+          version: currentVersion,
+          code: currentVersionCode,
+          apkFileId: 'id',
+          sha256: 'a' * 64,
+          size: 1),
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('default is light, header has no theme button', (tester) async {
+    await pumpApp(tester);
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(find.byIcon(Icons.dark_mode), findsNothing);
+    expect(find.byIcon(Icons.light_mode), findsNothing);
+  });
+
+  testWidgets('each saved mode renders its own background', (tester) async {
+    await pumpApp(tester, saved: ShellThemeMode.dark);
+    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    await pumpApp(tester, saved: ShellThemeMode.black);
+    expect(scaffoldBg(tester), Colors.black);
+    await pumpApp(tester, saved: ShellThemeMode.light);
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+  });
+
+  testWidgets('system follows platform only when chosen', (tester) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await pumpApp(tester); // no saved choice: stays light on dark system
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    await pumpApp(tester, saved: ShellThemeMode.system);
+    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+  });
+
+  testWidgets('settings picker: four modes, choice saved and reopens selected',
+      (tester) async {
+    final saved = <ShellThemeMode>[];
+    await pumpApp(tester, onSaved: saved.add);
+    await tester.tap(find.text('تنظیمات').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    final row = find.byKey(const ValueKey('theme-mode-row'));
+    await tester.ensureVisible(row);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('theme-mode-value')))
+            .data,
+        'حالت روشن');
+    for (final mode in ShellThemeMode.values) {
+      await tester.tap(row);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('حالت پوسته'), findsWidgets);
+      for (final label in [
+        'پیش‌فرض سیستم',
+        'حالت روشن',
+        'حالت تیره',
+        'حالت مشکی'
+      ]) {
+        expect(find.text(label), findsWidgets, reason: label);
+      }
+      await tester.tap(find.byKey(ValueKey('theme-option-${mode.name}')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(saved.last, mode);
+    }
+    // Reopen: last choice (black) is the selected radio.
+    await tester.tap(row);
+    await tester.pump(const Duration(milliseconds: 500));
+    final group = tester.widget<RadioGroup<ShellThemeMode>>(
+        find.byType(RadioGroup<ShellThemeMode>));
+    expect(group.groupValue, ShellThemeMode.black);
+    expect(scaffoldBg(tester), Colors.black);
+    await tester.tap(find.text('لغو'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
   });
 }

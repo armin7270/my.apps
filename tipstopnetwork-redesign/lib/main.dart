@@ -65,27 +65,59 @@ void main() {
   runApp(const TipsTopApp());
 }
 
-/// v3 design tokens (dark/light), straight from the approved preview.
+/// Shell theme chosen in Settings only (Armin, 2026-12-18, like
+/// TipClient): system / light / dark (approved navy) / black.
+/// The app default is LIGHT — a fresh install, or an existing user
+/// with no saved choice, stays light and never follows the system
+/// until the user explicitly picks "system" in Settings.
+enum ShellThemeMode { system, light, dark, black }
+
+ShellThemeMode shellThemeFromName(String? name) => ShellThemeMode.values
+    .firstWhere((m) => m.name == name, orElse: () => ShellThemeMode.light);
+
+/// v3 design tokens (light / approved navy dark / true black),
+/// straight from the approved preview.
 class _T {
-  const _T(this.dark);
-  final bool dark;
-  Color get bg => dark ? const Color(0xFF0A1F44) : const Color(0xFFF6F8FB);
-  Color get surface => dark ? const Color(0xFF163468) : Colors.white;
+  const _T(this.mode);
+  final ShellThemeMode mode; // effective: light, dark or black
+  bool get dark => mode != ShellThemeMode.light;
+  bool get black => mode == ShellThemeMode.black;
+  Color get bg => black
+      ? Colors.black
+      : dark
+          ? const Color(0xFF0A1F44)
+          : const Color(0xFFF6F8FB);
+  Color get surface => black
+      ? const Color(0xFF05080F)
+      : dark
+          ? const Color(0xFF163468)
+          : Colors.white;
   // Stitch design-system elevated surface (2026-12-17 reference).
-  Color get surfaceElevated =>
-      dark ? const Color(0xFF26508F) : const Color(0xFFEDF0FF);
-  Color get outline =>
-      dark ? const Color(0xFF1A3A6E) : const Color(0xFFDBE3F0);
+  Color get surfaceElevated => black
+      ? const Color(0xFF101827)
+      : dark
+          ? const Color(0xFF26508F)
+          : const Color(0xFFEDF0FF);
+  Color get outline => black
+      ? const Color(0xFF1E2A3D)
+      : dark
+          ? const Color(0xFF1A3A6E)
+          : const Color(0xFFDBE3F0);
   Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0E1A2B);
-  Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
+  Color get muted => black
+      ? const Color(0xFF9FB0C3)
+      : dark
+          ? const Color(0xFF8CA3BF)
+          : const Color(0xFF5B718C);
   Color get accent => const Color(0xFF2196F3);
   Color get cyan => const Color(0xFF22D3EE);
   Color get amber => const Color(0xFFF59E0B);
   Color get orange => const Color(0xFFFF8A1E);
   Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
   Color get red => const Color(0xFFFF3344);
-  Color get border =>
-      dark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
+  Color get border => dark
+      ? Colors.white.withValues(alpha: 0.10)
+      : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
   Color get disc1 => dark ? const Color(0xFF174A9E) : const Color(0xFFF4F7FA);
   Color get discA1 => dark ? const Color(0xFF2F7FE0) : Colors.white;
   Color get discA2 => dark ? const Color(0xFF7FC4FF) : const Color(0xFFD9E4F2);
@@ -114,23 +146,85 @@ typedef UpdateDownloaderForTest = Future<String> Function(
 
 class TipsTopApp extends StatefulWidget {
   const TipsTopApp(
-      {super.key, this.updateCheckerForTest, this.updateDownloaderForTest});
+      {super.key,
+      this.updateCheckerForTest,
+      this.updateDownloaderForTest,
+      this.themeModeForTest,
+      this.onThemeModeSavedForTest});
 
   /// Test seam only; production always checks Google Drive.
   @visibleForTesting
   final Future<UpdateInfo> Function()? updateCheckerForTest;
   @visibleForTesting
   final UpdateDownloaderForTest? updateDownloaderForTest;
+
+  /// Test seam: saved theme choice (null = no saved choice = light).
+  @visibleForTesting
+  final ShellThemeMode? themeModeForTest;
+  @visibleForTesting
+  final void Function(ShellThemeMode)? onThemeModeSavedForTest;
   @override
   State<TipsTopApp> createState() => _TipsTopAppState();
 }
 
-class _TipsTopAppState extends State<TipsTopApp> {
+class _TipsTopAppState extends State<TipsTopApp> with WidgetsBindingObserver {
   bool fa = true;
-  bool dark = true;
 
-  ThemeData _theme(bool isDark) {
-    final t = _T(isDark);
+  /// Default LIGHT until the user picks otherwise in Settings.
+  ShellThemeMode themeMode = ShellThemeMode.light;
+  static const _channel = MethodChannel('tipstopnetwork/engine');
+
+  ShellThemeMode get _effective {
+    if (themeMode != ShellThemeMode.system) return themeMode;
+    return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark
+        ? ShellThemeMode.dark
+        : ShellThemeMode.light;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.themeModeForTest != null) {
+      themeMode = widget.themeModeForTest!;
+    } else {
+      _loadThemeMode();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    // Only a user who explicitly chose "system" follows the system.
+    if (themeMode == ShellThemeMode.system && mounted) setState(() {});
+  }
+
+  Future<void> _loadThemeMode() async {
+    try {
+      final saved = await _channel.invokeMethod<String>('getThemeMode');
+      if (!mounted || saved == null) return; // no choice -> stay light
+      setState(() => themeMode = shellThemeFromName(saved));
+    } catch (_) {
+      // No native store (tests/desktop shell): stay light.
+    }
+  }
+
+  void _setThemeMode(ShellThemeMode mode) {
+    setState(() => themeMode = mode);
+    widget.onThemeModeSavedForTest?.call(mode);
+    _channel.invokeMethod<void>(
+        'setThemeMode', {'mode': mode.name}).catchError((Object _) {});
+  }
+
+  ThemeData _theme(ShellThemeMode effective) {
+    final t = _T(effective);
+    final isDark = t.dark;
     return ThemeData(
       brightness: isDark ? Brightness.dark : Brightness.light,
       scaffoldBackgroundColor: t.bg,
@@ -145,6 +239,7 @@ class _TipsTopAppState extends State<TipsTopApp> {
         surface: t.surface,
         onSurface: t.text,
       ),
+      dialogTheme: DialogThemeData(backgroundColor: t.surface),
       // Vazirmatn (OFL, bundled in assets/fonts) for Persian;
       // Rubik for Latin — declared here, but no valid local Rubik
       // file exists in the repo yet, so it falls back until bundled.
@@ -155,20 +250,22 @@ class _TipsTopAppState extends State<TipsTopApp> {
 
   @override
   Widget build(BuildContext context) {
+    final effective = _effective;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-      theme: _theme(false),
-      darkTheme: _theme(true),
+      theme: _theme(effective),
+      darkTheme: _theme(effective),
+      themeMode: ThemeMode.light,
       home: Directionality(
         textDirection: fa ? TextDirection.rtl : TextDirection.ltr,
         child: HomePage(
           fa: fa,
-          dark: dark,
+          themeMode: themeMode,
+          effectiveTheme: effective,
           updateCheckerForTest: widget.updateCheckerForTest,
           updateDownloaderForTest: widget.updateDownloaderForTest,
           onToggleLang: () => setState(() => fa = !fa),
-          onToggleTheme: () => setState(() => dark = !dark),
+          onThemeModeChanged: _setThemeMode,
         ),
       ),
     );
@@ -179,42 +276,85 @@ class _TipsTopAppState extends State<TipsTopApp> {
 /// modelled on the UAC video Armin sent. Code is the ISO exit country
 /// that must be proven through the engine's own path before "connected".
 const _countries = <(String, String, String)>[
-  ('US', 'ایالات متحده', 'United States'), ('DE', 'آلمان', 'Germany'),
-  ('NL', 'هلند', 'Netherlands'), ('GB', 'بریتانیا', 'United Kingdom'),
-  ('FR', 'فرانسه', 'France'), ('CH', 'سوئیس', 'Switzerland'),
-  ('SE', 'سوئد', 'Sweden'), ('CA', 'کانادا', 'Canada'),
-  ('AT', 'اتریش', 'Austria'), ('PL', 'لهستان', 'Poland'),
-  ('FI', 'فنلاند', 'Finland'), ('RO', 'رومانی', 'Romania'),
-  ('BG', 'بلغارستان', 'Bulgaria'), ('CZ', 'چک', 'Czechia'),
-  ('ES', 'اسپانیا', 'Spain'), ('IT', 'ایتالیا', 'Italy'),
-  ('UA', 'اوکراین', 'Ukraine'), ('SG', 'سنگاپور', 'Singapore'),
-  ('JP', 'ژاپن', 'Japan'), ('AU', 'استرالیا', 'Australia'),
-  ('TR', 'ترکیه', 'Turkey'), ('AE', 'امارات', 'UAE'),
-  ('IR', 'ایران', 'Iran'), ('NO', 'نروژ', 'Norway'),
-  ('DK', 'دانمارک', 'Denmark'), ('IE', 'ایرلند', 'Ireland'),
-  ('BE', 'بلژیک', 'Belgium'), ('PT', 'پرتغال', 'Portugal'),
-  ('HU', 'مجارستان', 'Hungary'), ('GR', 'یونان', 'Greece'),
-  ('KR', 'کره جنوبی', 'South Korea'), ('IN', 'هند', 'India'),
-  ('BR', 'برزیل', 'Brazil'), ('MX', 'مکزیک', 'Mexico'),
-  ('ZA', 'آفریقای جنوبی', 'South Africa'), ('NZ', 'نیوزیلند', 'New Zealand'),
+  ('US', 'ایالات متحده', 'United States'),
+  ('DE', 'آلمان', 'Germany'),
+  ('NL', 'هلند', 'Netherlands'),
+  ('GB', 'بریتانیا', 'United Kingdom'),
+  ('FR', 'فرانسه', 'France'),
+  ('CH', 'سوئیس', 'Switzerland'),
+  ('SE', 'سوئد', 'Sweden'),
+  ('CA', 'کانادا', 'Canada'),
+  ('AT', 'اتریش', 'Austria'),
+  ('PL', 'لهستان', 'Poland'),
+  ('FI', 'فنلاند', 'Finland'),
+  ('RO', 'رومانی', 'Romania'),
+  ('BG', 'بلغارستان', 'Bulgaria'),
+  ('CZ', 'چک', 'Czechia'),
+  ('ES', 'اسپانیا', 'Spain'),
+  ('IT', 'ایتالیا', 'Italy'),
+  ('UA', 'اوکراین', 'Ukraine'),
+  ('SG', 'سنگاپور', 'Singapore'),
+  ('JP', 'ژاپن', 'Japan'),
+  ('AU', 'استرالیا', 'Australia'),
+  ('TR', 'ترکیه', 'Turkey'),
+  ('AE', 'امارات', 'UAE'),
+  ('IR', 'ایران', 'Iran'),
+  ('NO', 'نروژ', 'Norway'),
+  ('DK', 'دانمارک', 'Denmark'),
+  ('IE', 'ایرلند', 'Ireland'),
+  ('BE', 'بلژیک', 'Belgium'),
+  ('PT', 'پرتغال', 'Portugal'),
+  ('HU', 'مجارستان', 'Hungary'),
+  ('GR', 'یونان', 'Greece'),
+  ('KR', 'کره جنوبی', 'South Korea'),
+  ('IN', 'هند', 'India'),
+  ('BR', 'برزیل', 'Brazil'),
+  ('MX', 'مکزیک', 'Mexico'),
+  ('ZA', 'آفریقای جنوبی', 'South Africa'),
+  ('NZ', 'نیوزیلند', 'New Zealand'),
 ];
 const _suggestedCountries = ['US', 'DE', 'NL', 'GB', 'FR', 'CH', 'SE', 'CA'];
 
 const engines = [
-  'Auto', 'TIP PoW', 'TIP Direct', 'Geph', 'Tor+WebTunnel',
-  'Clean IP', 'GameDNS',
+  'Auto',
+  'TIP PoW',
+  'TIP Direct',
+  'Geph',
+  'Tor+WebTunnel',
+  'Clean IP',
+  'GameDNS',
 ];
 
 /// Short rail labels + icons + cheerful two-colour pairs per engine
 /// (Auto first; colours from Armin's approved 3.0.8 preview).
 const _railMeta = <String, (String, IconData, Color, Color)>{
   'Auto': ('Auto', Icons.radar, Color(0xFF0EA5E9), Color(0xFFF59E0B)),
-  'TIP PoW': ('PoW', Icons.shield_outlined, Color(0xFF8B5CF6), Color(0xFFF59E0B)),
+  'TIP PoW': (
+    'PoW',
+    Icons.shield_outlined,
+    Color(0xFF8B5CF6),
+    Color(0xFFF59E0B)
+  ),
   'TIP Direct': ('Direct', Icons.bolt, Color(0xFFF59E0B), Color(0xFFEF4444)),
   'Geph': ('Geph', Icons.public, Color(0xFF22C55E), Color(0xFF0EA5E9)),
-  'Tor+WebTunnel': ('Tor', Icons.blur_circular, Color(0xFFA855F7), Color(0xFFEC4899)),
-  'Clean IP': ('Clean', Icons.radar_outlined, Color(0xFF14B8A6), Color(0xFF0EA5E9)),
-  'GameDNS': ('DNS', Icons.sports_esports_outlined, Color(0xFFEC4899), Color(0xFF8B5CF6)),
+  'Tor+WebTunnel': (
+    'Tor',
+    Icons.blur_circular,
+    Color(0xFFA855F7),
+    Color(0xFFEC4899)
+  ),
+  'Clean IP': (
+    'Clean',
+    Icons.radar_outlined,
+    Color(0xFF14B8A6),
+    Color(0xFF0EA5E9)
+  ),
+  'GameDNS': (
+    'DNS',
+    Icons.sports_esports_outlined,
+    Color(0xFFEC4899),
+    Color(0xFF8B5CF6)
+  ),
 };
 
 /// Multi-colour gradient icon (approved preview): mature, cheerful,
@@ -237,19 +377,22 @@ class HomePage extends StatefulWidget {
   const HomePage(
       {super.key,
       required this.fa,
-      required this.dark,
+      required this.themeMode,
+      required this.effectiveTheme,
       required this.onToggleLang,
-      required this.onToggleTheme,
+      required this.onThemeModeChanged,
       this.updateCheckerForTest,
       this.updateDownloaderForTest});
   final bool fa;
-  final bool dark;
+  final ShellThemeMode themeMode;
+  final ShellThemeMode effectiveTheme;
   @visibleForTesting
   final Future<UpdateInfo> Function()? updateCheckerForTest;
   @visibleForTesting
   final UpdateDownloaderForTest? updateDownloaderForTest;
+
   final VoidCallback onToggleLang;
-  final VoidCallback onToggleTheme;
+  final void Function(ShellThemeMode) onThemeModeChanged;
   @override
   State<HomePage> createState() => _HomePageState();
 }
@@ -264,8 +407,8 @@ class _HomePageState extends State<HomePage>
   final List<String> logLines = [];
   static const _logChannel = MethodChannel('tipstopnetwork/engine');
 
-  void _log(String line) =>
-      logLines.add('[${logTimestamp(DateTime.now())}] ${sanitizeLogLine(line)}');
+  void _log(String line) => logLines
+      .add('[${logTimestamp(DateTime.now())}] ${sanitizeLogLine(line)}');
 
   String get _logText => buildLogText(
         lines: logLines,
@@ -278,8 +421,8 @@ class _HomePageState extends State<HomePage>
 
   void _snack(String faText, String enText) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(t(faText, enText))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(t(faText, enText))));
   }
 
   Future<void> _copyLog() async {
@@ -444,7 +587,8 @@ class _HomePageState extends State<HomePage>
       );
       if (go != true || !mounted) {
         if (mounted && !auto) {
-          _snack('نسخه تازه ${info.version} آماده است؛ از بنر بالای صفحه اصلی آپدیت کن',
+          _snack(
+              'نسخه تازه ${info.version} آماده است؛ از بنر بالای صفحه اصلی آپدیت کن',
               'Version ${info.version} is ready; update from the banner on home');
         }
         return;
@@ -521,8 +665,7 @@ class _HomePageState extends State<HomePage>
     String? updateDirPath;
     if (widget.updateDownloaderForTest == null) {
       try {
-        updateDirPath =
-            await _logChannel.invokeMethod<String>('updateDir');
+        updateDirPath = await _logChannel.invokeMethod<String>('updateDir');
       } catch (_) {}
     }
     final path = widget.updateDownloaderForTest != null
@@ -597,12 +740,12 @@ class _HomePageState extends State<HomePage>
   late final AnimationController _pulse = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 2600))
     ..repeat();
-  late final AnimationController _orbit = AnimationController(
-      vsync: this, duration: const Duration(seconds: 7))
-    ..repeat();
-  late final AnimationController _breathe = AnimationController(
-      vsync: this, duration: const Duration(seconds: 2))
-    ..repeat(reverse: true);
+  late final AnimationController _orbit =
+      AnimationController(vsync: this, duration: const Duration(seconds: 7))
+        ..repeat();
+  late final AnimationController _breathe =
+      AnimationController(vsync: this, duration: const Duration(seconds: 2))
+        ..repeat(reverse: true);
 
   @override
   void initState() {
@@ -613,8 +756,7 @@ class _HomePageState extends State<HomePage>
     bridge.onProgress = (engineId, detail) {
       if (!mounted || detail.isEmpty) return;
       final name = _engineDisplay[engineId] ?? engineId;
-      final step = ConnectionStep(
-          name, StepPhase.start, StepState.testing,
+      final step = ConnectionStep(name, StepPhase.start, StepState.testing,
           detail: detail);
       logLines.add(stepLogLine(step, DateTime.now()));
       setState(() => steps.add(step));
@@ -689,7 +831,7 @@ class _HomePageState extends State<HomePage>
   }
 
   String t(String faText, String enText) => widget.fa ? faText : enText;
-  _T get tk => _T(widget.dark);
+  _T get tk => _T(widget.effectiveTheme);
 
   void _startTicker({DateTime? from}) {
     _ticker?.cancel();
@@ -859,11 +1001,10 @@ class _HomePageState extends State<HomePage>
                         color: lock == c.$1
                             ? tk.accent.withValues(alpha: 0.65)
                             : Colors.transparent)),
-                tileColor: lock == c.$1
-                    ? tk.accent.withValues(alpha: 0.12)
-                    : null,
-                leading: Text(_flag(c.$1),
-                    style: const TextStyle(fontSize: 22)),
+                tileColor:
+                    lock == c.$1 ? tk.accent.withValues(alpha: 0.12) : null,
+                leading:
+                    Text(_flag(c.$1), style: const TextStyle(fontSize: 22)),
                 title: Text(widget.fa ? c.$2 : c.$3,
                     style: TextStyle(color: tk.text)),
                 trailing: lock == c.$1
@@ -877,55 +1018,58 @@ class _HomePageState extends State<HomePage>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Column(children: [
-                Text(t('انتخاب کشور', 'Choose country'),
-                    style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: tk.text)),
-                const SizedBox(height: 10),
-                TextField(
-                  onChanged: (v) =>
-                      setLocal(() => query = v.trim().toLowerCase()),
-                  style: TextStyle(color: tk.text),
-                  decoration: InputDecoration(
-                    hintText: t('جست‌وجوی کشور', 'Search country'),
-                    prefixIcon: const Icon(Icons.search),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ListView(children: [
-                    ListTile(
-                      leading: const Icon(Icons.auto_awesome),
-                      title: Text(t('خودکار (بدون قفل)', 'Automatic (no lock)'),
-                          style: TextStyle(color: tk.text)),
-                      trailing: lock == null
-                          ? Icon(Icons.check_circle, color: tk.green)
-                          : null,
-                      onTap: () => Navigator.pop(ctx, ''),
+                  Text(t('انتخاب کشور', 'Choose country'),
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: tk.text)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    onChanged: (v) =>
+                        setLocal(() => query = v.trim().toLowerCase()),
+                    style: TextStyle(color: tk.text),
+                    decoration: InputDecoration(
+                      hintText: t('جست‌وجوی کشور', 'Search country'),
+                      prefixIcon: const Icon(Icons.search),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14)),
                     ),
-                    if (query.isEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Text(t('پیشنهادی', 'Suggested'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700, color: tk.muted)),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView(children: [
+                      ListTile(
+                        leading: const Icon(Icons.auto_awesome),
+                        title: Text(
+                            t('خودکار (بدون قفل)', 'Automatic (no lock)'),
+                            style: TextStyle(color: tk.text)),
+                        trailing: lock == null
+                            ? Icon(Icons.check_circle, color: tk.green)
+                            : null,
+                        onTap: () => Navigator.pop(ctx, ''),
                       ),
-                      for (final c in _countries
-                          .where((c) => _suggestedCountries.contains(c.$1)))
-                        row(c),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Text(t('همه کشورها', 'All countries'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700, color: tk.muted)),
-                      ),
-                    ],
-                    for (final c in _countries.where(match)) row(c),
-                  ]),
-                ),
+                      if (query.isEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(t('پیشنهادی', 'Suggested'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: tk.muted)),
+                        ),
+                        for (final c in _countries
+                            .where((c) => _suggestedCountries.contains(c.$1)))
+                          row(c),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(t('همه کشورها', 'All countries'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: tk.muted)),
+                        ),
+                      ],
+                      for (final c in _countries.where(match)) row(c),
+                    ]),
+                  ),
                 ]),
               ),
             ),
@@ -949,15 +1093,32 @@ class _HomePageState extends State<HomePage>
   String _countryName(String? code) {
     if (code == null || code.isEmpty) return '—';
     const faNames = {
-      'US': 'آمریکا', 'DE': 'آلمان', 'NL': 'هلند', 'GB': 'بریتانیا',
-      'FR': 'فرانسه', 'IR': 'ایران', 'TR': 'ترکیه', 'AE': 'امارات',
-      'FI': 'فنلاند', 'SE': 'سوئد', 'CA': 'کانادا', 'JP': 'ژاپن',
+      'US': 'آمریکا',
+      'DE': 'آلمان',
+      'NL': 'هلند',
+      'GB': 'بریتانیا',
+      'FR': 'فرانسه',
+      'IR': 'ایران',
+      'TR': 'ترکیه',
+      'AE': 'امارات',
+      'FI': 'فنلاند',
+      'SE': 'سوئد',
+      'CA': 'کانادا',
+      'JP': 'ژاپن',
     };
     const enNames = {
-      'US': 'United States', 'DE': 'Germany', 'NL': 'Netherlands',
-      'GB': 'United Kingdom', 'FR': 'France', 'IR': 'Iran',
-      'TR': 'Turkey', 'AE': 'UAE', 'FI': 'Finland', 'SE': 'Sweden',
-      'CA': 'Canada', 'JP': 'Japan',
+      'US': 'United States',
+      'DE': 'Germany',
+      'NL': 'Netherlands',
+      'GB': 'United Kingdom',
+      'FR': 'France',
+      'IR': 'Iran',
+      'TR': 'Turkey',
+      'AE': 'UAE',
+      'FI': 'Finland',
+      'SE': 'Sweden',
+      'CA': 'Canada',
+      'JP': 'Japan',
     };
     final name = (widget.fa ? faNames : enNames)[code.toUpperCase()];
     return name == null ? code : '$name ($code)';
@@ -1080,10 +1241,10 @@ class _HomePageState extends State<HomePage>
           width: 92,
           child: Center(
             child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: Text('v$currentVersion',
-                style: TextStyle(
-                    fontFamily: 'monospace', fontSize: 11, color: tk.muted)),
+              textDirection: TextDirection.ltr,
+              child: Text('v$currentVersion',
+                  style: TextStyle(
+                      fontFamily: 'monospace', fontSize: 11, color: tk.muted)),
             ),
           ),
         ),
@@ -1143,10 +1304,9 @@ class _HomePageState extends State<HomePage>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              // Language only: theme lives in Settings, never in the
+              // header beside the language button (Armin, 2026-12-18).
               _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
-              const SizedBox(width: 8),
-              _iconButton(widget.dark ? Icons.light_mode : Icons.dark_mode,
-                  widget.onToggleTheme),
             ],
           ),
         ),
@@ -1180,9 +1340,7 @@ class _HomePageState extends State<HomePage>
           ),
           child: Text(label,
               style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: tk.accent)),
+                  fontSize: 13, fontWeight: FontWeight.w800, color: tk.accent)),
         ),
       ),
     );
@@ -1215,35 +1373,6 @@ class _HomePageState extends State<HomePage>
           ),
         );
       },
-    );
-  }
-
-  Widget _iconButton(IconData icon, VoidCallback onTap) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [tk.surface, tk.bg]),
-            border: Border.all(color: tk.border),
-            boxShadow: [
-              BoxShadow(
-                  color: tk.accent.withValues(alpha: 0.35),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8)),
-            ],
-          ),
-          child: Icon(icon, size: 20, color: tk.text),
-        ),
-      ),
     );
   }
 
@@ -1292,8 +1421,8 @@ class _HomePageState extends State<HomePage>
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: _cardDeco(updateError != null ? tk.red : tk.green,
-          radius: 16),
+      decoration:
+          _cardDeco(updateError != null ? tk.red : tk.green, radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1310,9 +1439,7 @@ class _HomePageState extends State<HomePage>
                             'Version ${info.version} is ready'),
                 key: const ValueKey('update-banner-status'),
                 style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: tk.text),
+                    fontSize: 14, fontWeight: FontWeight.w800, color: tk.text),
               ),
             ),
             const SizedBox(width: 8),
@@ -1342,9 +1469,7 @@ class _HomePageState extends State<HomePage>
               _updateProgressText,
               key: const ValueKey('update-banner-progress-text'),
               style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: tk.muted),
+                  fontSize: 12.5, fontWeight: FontWeight.w700, color: tk.muted),
             ),
           ],
         ],
@@ -1397,8 +1522,7 @@ class _HomePageState extends State<HomePage>
                     tk.accent.withValues(alpha: 0.38),
                     tk.cyan.withValues(alpha: 0.14),
                   ]),
-                  border:
-                      Border.all(color: tk.accent.withValues(alpha: 0.65)),
+                  border: Border.all(color: tk.accent.withValues(alpha: 0.65)),
                   boxShadow: [
                     BoxShadow(
                         color: tk.accent.withValues(alpha: 0.5),
@@ -1453,8 +1577,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Color get _stateColor =>
-      connected ? tk.green : (busy ? tk.amber : tk.accent);
+  Color get _stateColor => connected ? tk.green : (busy ? tk.amber : tk.accent);
 
   Widget _connectMain({required bool narrow}) {
     final avail = MediaQuery.of(context).size.width;
@@ -1464,7 +1587,9 @@ class _HomePageState extends State<HomePage>
         if (busy || steps.isNotEmpty) _liveStepsCard(),
         // Disc centred in the content column; cards below share the
         // exact same column width, so everything aligns on one grid.
-        Center(child: KeyedSubtree(key: const ValueKey('power-disc'), child: _powerDisc(disc))),
+        Center(
+            child: KeyedSubtree(
+                key: const ValueKey('power-disc'), child: _powerDisc(disc))),
         const SizedBox(height: 8),
         Text(
           connected
@@ -1493,26 +1618,28 @@ class _HomePageState extends State<HomePage>
           style: TextStyle(fontSize: 12.5, color: tk.muted),
         ),
         const SizedBox(height: 6),
-        FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration:
-                BoxDecoration(shape: BoxShape.circle, color: tk.accent),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              '${t('انتخاب‌شده', 'Selected')} ${connectedEngine ?? engine} · ${lock == null ? t('خودکار', 'Automatic') : _countryName(lock)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: tk.accent),
-            ),
-          ),
-        ])),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration:
+                    BoxDecoration(shape: BoxShape.circle, color: tk.accent),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '${t('انتخاب‌شده', 'Selected')} ${connectedEngine ?? engine} · ${lock == null ? t('خودکار', 'Automatic') : _countryName(lock)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: tk.accent),
+                ),
+              ),
+            ])),
         if (status.isNotEmpty && !connected && !busy) ...[
           const SizedBox(height: 6),
           Text(status,
@@ -1604,8 +1731,8 @@ class _HomePageState extends State<HomePage>
                             Positioned.fill(
                               child: CustomPaint(
                                 key: const ValueKey('disc-sheen'),
-                                painter: _DiscSheenPainter(
-                                    _breathe.value, tk.dark),
+                                painter:
+                                    _DiscSheenPainter(_breathe.value, tk.dark),
                               ),
                             ),
                             Column(
@@ -1674,8 +1801,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  BoxDecoration _cardDeco(Color glow, {double radius = 20}) =>
-      BoxDecoration(
+  BoxDecoration _cardDeco(Color glow, {double radius = 20}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
             begin: Alignment.topCenter,
@@ -1688,8 +1814,7 @@ class _HomePageState extends State<HomePage>
   String _flag(String? code) {
     if (code == null || code.length != 2) return '';
     final up = code.toUpperCase();
-    return String.fromCharCodes(
-        up.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
+    return String.fromCharCodes(up.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
   }
 
   /// Stitch home: two side-by-side cards — «لوکیشن من» (real exit
@@ -1823,9 +1948,7 @@ class _HomePageState extends State<HomePage>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      color: tk.accent),
+                      fontFamily: 'monospace', fontSize: 12, color: tk.accent),
                 ),
               ),
             ),
@@ -1840,8 +1963,7 @@ class _HomePageState extends State<HomePage>
                   color: tk.green,
                   shadows: [
                     Shadow(
-                        color: tk.green.withValues(alpha: 0.6),
-                        blurRadius: 14)
+                        color: tk.green.withValues(alpha: 0.6), blurRadius: 14)
                   ],
                 ),
               ),
@@ -1852,8 +1974,7 @@ class _HomePageState extends State<HomePage>
             SizedBox(
               height: 24,
               width: double.infinity,
-              child: CustomPaint(
-                  painter: _SparkPainter(pingHistory, tk.green)),
+              child: CustomPaint(painter: _SparkPainter(pingHistory, tk.green)),
             ),
           ],
         ],
@@ -1864,8 +1985,8 @@ class _HomePageState extends State<HomePage>
   Widget _countryLockCard() {
     return _infoCardShell(
       key: const ValueKey('country-lock-card'),
-      semanticsLabel:
-          t('انتخاب کشور از کارت قفل کشور', 'Choose country from country lock card'),
+      semanticsLabel: t('انتخاب کشور از کارت قفل کشور',
+          'Choose country from country lock card'),
       glow: tk.cyan,
       onTap: _pickCountry,
       child: Column(
@@ -1893,9 +2014,7 @@ class _HomePageState extends State<HomePage>
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: tk.text),
+                fontSize: 13, fontWeight: FontWeight.w600, color: tk.text),
           ),
           const SizedBox(height: 6),
           Text(
@@ -1914,11 +2033,13 @@ class _HomePageState extends State<HomePage>
     // fabricated speed. Wired counters will fill these in.
     return Row(
       children: [
-        Expanded(child: _trafficCard(Icons.arrow_downward, tk.cyan,
-            t('دریافت', 'Download'))),
+        Expanded(
+            child: _trafficCard(
+                Icons.arrow_downward, tk.cyan, t('دریافت', 'Download'))),
         const SizedBox(width: 10),
-        Expanded(child: _trafficCard(Icons.arrow_upward, tk.amber,
-            t('ارسال', 'Upload'))),
+        Expanded(
+            child: _trafficCard(
+                Icons.arrow_upward, tk.amber, t('ارسال', 'Upload'))),
       ],
     );
   }
@@ -1967,15 +2088,34 @@ class _HomePageState extends State<HomePage>
     // Approved preview tiles: country / scan / security / settings,
     // each with its own cheerful two-colour icon.
     final tiles = <(IconData, String, VoidCallback, Color, Color)>[
-      (Icons.public, t('کشور', 'Country'), _pickCountry,
-          const Color(0xFF0EA5E9), const Color(0xFFF59E0B)),
-      (Icons.radar, t('اسکن', 'Scan'), () => setState(() => tab = 1),
-          const Color(0xFF8B5CF6), const Color(0xFF22C55E)),
-      (Icons.shield_outlined, t('امنیت', 'Security'),
-          () => setState(() => tab = 2),
-          const Color(0xFF10B981), const Color(0xFFF59E0B)),
-      (Icons.tune, t('تنظیمات', 'Settings'), () => setState(() => tab = 2),
-          const Color(0xFFF97316), const Color(0xFF0EA5E9)),
+      (
+        Icons.public,
+        t('کشور', 'Country'),
+        _pickCountry,
+        const Color(0xFF0EA5E9),
+        const Color(0xFFF59E0B)
+      ),
+      (
+        Icons.radar,
+        t('اسکن', 'Scan'),
+        () => setState(() => tab = 1),
+        const Color(0xFF8B5CF6),
+        const Color(0xFF22C55E)
+      ),
+      (
+        Icons.shield_outlined,
+        t('امنیت', 'Security'),
+        () => setState(() => tab = 2),
+        const Color(0xFF10B981),
+        const Color(0xFFF59E0B)
+      ),
+      (
+        Icons.tune,
+        t('تنظیمات', 'Settings'),
+        () => setState(() => tab = 2),
+        const Color(0xFFF97316),
+        const Color(0xFF0EA5E9)
+      ),
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -2096,9 +2236,8 @@ class _HomePageState extends State<HomePage>
     final shown = latest.values.toList();
     final testing = shown.where((e) => e.state == StepState.testing).toList();
     final doneCount = shown.where((e) => e.state == StepState.done).length;
-    final current = testing.isNotEmpty
-        ? testing.last
-        : (shown.isEmpty ? null : shown.last);
+    final current =
+        testing.isNotEmpty ? testing.last : (shown.isEmpty ? null : shown.last);
     final facts = <String>[
       for (final e in shown)
         if (e.state == StepState.done && _cleanDetail(e).isNotEmpty)
@@ -2226,8 +2365,8 @@ class _HomePageState extends State<HomePage>
   }
 
   /// Stitch section header card: title + status badge + subtitle.
-  Widget _sectionHeader(String title, String badge, Color badgeColor,
-      String subtitle) {
+  Widget _sectionHeader(
+      String title, String badge, Color badgeColor, String subtitle) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -2243,11 +2382,12 @@ class _HomePageState extends State<HomePage>
                       fontWeight: FontWeight.w800,
                       color: tk.text)),
             ),
-            Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _chip(badge, badgeColor))),
+            Flexible(
+                child: FittedBox(
+                    fit: BoxFit.scaleDown, child: _chip(badge, badgeColor))),
           ]),
           const SizedBox(height: 4),
-          Text(subtitle,
-              style: TextStyle(fontSize: 12.5, color: tk.muted)),
+          Text(subtitle, style: TextStyle(fontSize: 12.5, color: tk.muted)),
         ],
       ),
     );
@@ -2353,9 +2493,7 @@ class _HomePageState extends State<HomePage>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: tk.text)),
+                  fontSize: 15, fontWeight: FontWeight.w800, color: tk.text)),
         ),
       ]),
     );
@@ -2447,14 +2585,54 @@ class _HomePageState extends State<HomePage>
               _updateProgressText,
               key: const ValueKey('settings-update-progress-text'),
               style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: tk.muted),
+                  fontSize: 12.5, fontWeight: FontWeight.w700, color: tk.muted),
             ),
           ],
         ],
       ),
     );
+  }
+
+  String _themeModeLabel(ShellThemeMode mode) => switch (mode) {
+        ShellThemeMode.system => t('پیش‌فرض سیستم', 'System default'),
+        ShellThemeMode.light => t('حالت روشن', 'Light mode'),
+        ShellThemeMode.dark => t('حالت تیره', 'Dark mode'),
+        ShellThemeMode.black => t('حالت مشکی', 'Black mode'),
+      };
+
+  Future<void> _pickThemeMode() async {
+    final chosen = await showDialog<ShellThemeMode>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('حالت پوسته', 'Theme mode')),
+        content: RadioGroup<ShellThemeMode>(
+          groupValue: widget.themeMode,
+          onChanged: (v) => Navigator.pop(context, v),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final mode in ShellThemeMode.values)
+                RadioListTile<ShellThemeMode>(
+                  key: ValueKey('theme-option-${mode.name}'),
+                  value: mode,
+                  title: Text(_themeModeLabel(mode)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, ShellThemeMode.light),
+            child: Text(t('بازنشانی', 'Reset')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('لغو', 'Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (chosen != null) widget.onThemeModeChanged(chosen);
   }
 
   Widget _settingsTab() {
@@ -2479,7 +2657,8 @@ class _HomePageState extends State<HomePage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _groupTitle(Icons.tune, t('زبان، ظاهر و هسته', 'Language, theme & core')),
+            _groupTitle(
+                Icons.tune, t('زبان، ظاهر و هسته', 'Language, theme & core')),
             _settingRow(
               t('زبان رابط کاربری', 'UI language'),
               SegmentedButton<bool>(
@@ -2494,25 +2673,41 @@ class _HomePageState extends State<HomePage>
               ),
             ),
             const SizedBox(height: 12),
-            _settingRow(
-              t('پوسته ظاهری (Theme)', 'Theme'),
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(
-                      value: true, label: Text(t('تیره', 'Dark'))),
-                  ButtonSegment(
-                      value: false, label: Text(t('روشن', 'Light'))),
-                ],
-                selected: {widget.dark},
-                onSelectionChanged: (v) {
-                  if (v.first != widget.dark) widget.onToggleTheme();
-                },
+            InkWell(
+              key: const ValueKey('theme-mode-row'),
+              onTap: _pickThemeMode,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome_outlined,
+                        size: 22, color: tk.accent),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(t('حالت پوسته', 'Theme mode'),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, color: tk.text)),
+                          const SizedBox(height: 2),
+                          Text(_themeModeLabel(widget.themeMode),
+                              key: const ValueKey('theme-mode-value'),
+                              style:
+                                  TextStyle(fontSize: 12.5, color: tk.muted)),
+                        ],
+                      ),
+                    ),
+                    Icon(widget.fa ? Icons.chevron_left : Icons.chevron_right,
+                        color: tk.muted),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 16),
             Text(t('قفل کشور', 'Country lock'),
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, color: tk.text)),
+                style: TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
             const SizedBox(height: 8),
             FilledButton.tonalIcon(
               onPressed: _pickCountry,
@@ -2552,7 +2747,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -2567,7 +2762,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
@@ -2626,14 +2821,30 @@ class _HomePageState extends State<HomePage>
 
   Widget _navBar() {
     final tabs = <(IconData, String, Color, Color)>[
-      (Icons.shield_outlined, t('اتصال', 'Connect'),
-          const Color(0xFF0EA5E9), const Color(0xFF22C55E)),
-      (Icons.bar_chart, t('فعالیت', 'Activity'),
-          const Color(0xFF8B5CF6), const Color(0xFFEC4899)),
-      (Icons.tune, t('تنظیمات', 'Settings'),
-          const Color(0xFFF97316), const Color(0xFF0EA5E9)),
-      (Icons.history, t('تغییرات', 'Changelog'),
-          const Color(0xFF22C55E), const Color(0xFFF59E0B)),
+      (
+        Icons.shield_outlined,
+        t('اتصال', 'Connect'),
+        const Color(0xFF0EA5E9),
+        const Color(0xFF22C55E)
+      ),
+      (
+        Icons.bar_chart,
+        t('فعالیت', 'Activity'),
+        const Color(0xFF8B5CF6),
+        const Color(0xFFEC4899)
+      ),
+      (
+        Icons.tune,
+        t('تنظیمات', 'Settings'),
+        const Color(0xFFF97316),
+        const Color(0xFF0EA5E9)
+      ),
+      (
+        Icons.history,
+        t('تغییرات', 'Changelog'),
+        const Color(0xFF22C55E),
+        const Color(0xFFF59E0B)
+      ),
     ];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
@@ -2651,8 +2862,7 @@ class _HomePageState extends State<HomePage>
                 color: Colors.black.withValues(alpha: tk.shadowA * 0.8),
                 blurRadius: 44,
                 offset: const Offset(0, 22)),
-            BoxShadow(
-                color: tk.accent.withValues(alpha: 0.35), blurRadius: 32),
+            BoxShadow(color: tk.accent.withValues(alpha: 0.35), blurRadius: 32),
           ],
         ),
         child: LayoutBuilder(
@@ -2701,8 +2911,7 @@ class _HomePageState extends State<HomePage>
                                 children: [
                                   AnimatedScale(
                                     scale: tab == i ? 1.14 : 1,
-                                    duration:
-                                        const Duration(milliseconds: 300),
+                                    duration: const Duration(milliseconds: 300),
                                     child: tab == i
                                         ? Icon(tabs[i].$1,
                                             size: 21, color: Colors.white)
@@ -2716,14 +2925,14 @@ class _HomePageState extends State<HomePage>
                                       child: Text(tabs[i].$2,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: tab == i
-                                              ? FontWeight.w700
-                                              : FontWeight.normal,
-                                          color: tab == i
-                                              ? Colors.white
-                                              : tk.muted)),
+                                          style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: tab == i
+                                                  ? FontWeight.w700
+                                                  : FontWeight.normal,
+                                              color: tab == i
+                                                  ? Colors.white
+                                                  : tk.muted)),
                                     ),
                                   ),
                                 ],
@@ -2792,13 +3001,11 @@ class _StepTileState extends State<_StepTile>
       StepState.testing => (Icons.hourglass_top, tk.amber),
       StepState.queued => (Icons.schedule, tk.muted),
     };
-    final curved =
-        CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+    final curved = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
     return FadeTransition(
       opacity: curved,
       child: SlideTransition(
-        position: Tween<Offset>(
-                begin: const Offset(0, 0.35), end: Offset.zero)
+        position: Tween<Offset>(begin: const Offset(0, 0.35), end: Offset.zero)
             .animate(curved),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -2812,13 +3019,9 @@ class _StepTileState extends State<_StepTile>
               if (s.state == StepState.testing)
                 _PulseDot(color: tk.amber)
               else
-                Icon(icon,
-                    size: 18,
-                    color: color,
-                    shadows: [
-                      Shadow(
-                          color: color.withValues(alpha: 0.7), blurRadius: 10)
-                    ]),
+                Icon(icon, size: 18, color: color, shadows: [
+                  Shadow(color: color.withValues(alpha: 0.7), blurRadius: 10)
+                ]),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -2927,10 +3130,11 @@ class _HaloPainter extends CustomPainter {
             0.012;
         final pos = center +
             Offset(math.cos(angle), math.sin(angle)) * (radius + wobble);
-        final twinkle =
-            0.35 + 0.65 * (0.5 + 0.5 * math.sin((frac * 9 - progress * 4) * 2 * math.pi));
-        final color = (i % 3 == 0 ? warm : cool)
-            .withValues(alpha: twinkle * strength);
+        final twinkle = 0.35 +
+            0.65 *
+                (0.5 + 0.5 * math.sin((frac * 9 - progress * 4) * 2 * math.pi));
+        final color =
+            (i % 3 == 0 ? warm : cool).withValues(alpha: twinkle * strength);
         canvas.drawCircle(
             pos,
             (ring == 0 ? 2.6 : 1.9) * twinkle + 0.7,
@@ -3003,10 +3207,8 @@ class _DiscSheenPainter extends CustomPainter {
             x - size.width * 0.15, y - size.height * amp, x, y);
       }
       path
-        ..lineTo(size.width * 1.1 + dx,
-            size.height * (y0 + thick) + dy)
-        ..lineTo(-size.width * 0.1 + dx,
-            size.height * (y0 + thick) + dy)
+        ..lineTo(size.width * 1.1 + dx, size.height * (y0 + thick) + dy)
+        ..lineTo(-size.width * 0.1 + dx, size.height * (y0 + thick) + dy)
         ..close();
       final paint = Paint()
         ..shader = LinearGradient(colors: [
@@ -3072,9 +3274,8 @@ class _SparkPainter extends CustomPainter {
     final path = Path();
     for (var i = 0; i < points.length; i++) {
       final x = size.width * i / (points.length - 1);
-      final y = size.height -
-          3 -
-          ((points[i] - minV) / span) * (size.height - 6);
+      final y =
+          size.height - 3 - ((points[i] - minV) / span) * (size.height - 6);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
