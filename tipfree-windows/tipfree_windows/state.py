@@ -3,9 +3,8 @@
 Honesty rule: ``connected`` is reachable ONLY through
 :meth:`ConnectionState.mark_connected`, which demands proof of real
 in-tunnel traffic and a proven exit (country/IP). No UI timer, scan or
-helper start can fake it. In branches 1-2 no engine coordinator is
-wired yet, so a connect attempt walks the live steps and ends in an
-explicit ``error`` naming the missing branch — never in ``connected``.
+helper start can fake it; branch 6 coordinators earn it through scan,
+start, traffic, exit and output, or the attempt ends in ``error``.
 """
 
 from __future__ import annotations
@@ -70,7 +69,7 @@ class ConnectionState:
 
     def mark_connected(self, *, exit_country: str, exit_ip: str,
                        ping_ms: float | None = None) -> None:
-        """Only real traffic + proven exit may call this (branch 6)."""
+        """Only real traffic + proven exit may call this."""
         if not exit_country or not exit_ip:
             raise ValueError("connected requires proven exit country and IP")
         self.done_steps = list(STEPS)

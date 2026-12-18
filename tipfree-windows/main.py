@@ -1,11 +1,10 @@
 """TipFree for Windows — native desktop entry point.
 
-Branch 3 lifecycle: single instance with raise-existing-window handoff,
-pre-UI recovery of proxy/TUN/gateway/helper leftovers proven by the
-owner record, detached proxy watchdog mode, and a guaranteed ordered
-shutdown on every exit path. Skeleton on the UAC-SNI-Spoofer-Windows
-1.1.4 desktop architecture (PySide6/Qt), rebuilt for TipFree's own
-free engines only.
+Branch 3 lifecycle (single instance, pre-UI owner-record recovery,
+proxy watchdog, ordered shutdown) plus branch 6 real engine
+coordinators behind the adapter contract. Skeleton on the
+UAC-SNI-Spoofer-Windows 1.1.4 desktop architecture (PySide6/Qt),
+rebuilt for TipFree's own free engines only.
 """
 
 from __future__ import annotations
@@ -19,6 +18,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from tipfree_windows import gateway, lifecycle, output, paths
+from tipfree_windows.adapter import EngineAdapter
+from tipfree_windows.coordinators import EngineCoordinator
 from tipfree_windows.state import LogBuffer
 from tipfree_windows.ui import MainWindow
 from tipfree_windows.version import VERSION
@@ -65,9 +66,23 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # recovery must never block startup
         log.add(f"pre-UI recovery error: {exc}", "ERROR")
 
-    window = MainWindow(log_buffer=log,
-                        output_manager=output.OutputManager(
-                            log=lambda m: log.add(m)))
+    output_manager = output.OutputManager(log=lambda m: log.add(m))
+
+    def detail(engine: str, message: str) -> None:
+        window = window_holder.get("window")
+        if window is not None:
+            window.connect_detail.emit(engine, message)
+
+    def on_death(message: str) -> None:
+        window = window_holder.get("window")
+        if window is not None:
+            window.engine_died.emit(message)
+
+    coordinator = EngineCoordinator(
+        log=lambda m: log.add(m), output_manager=output_manager,
+        detail=detail, on_death=on_death)
+    window = MainWindow(log_buffer=log, adapter=EngineAdapter(coordinator),
+                        output_manager=output_manager)
     window_holder["window"] = window
     app.aboutToQuit.connect(window.shutdown_once)
     window.show()

@@ -54,7 +54,7 @@ def test_disc_attempt_fails_honestly_never_connected(window):
     window.attempt_connect(instant=True)
     assert window.state.phase is Phase.ERROR
     assert window.state.summary.exit_ip == ""
-    assert "شاخه ۶" in window.state.summary.last_error
+    assert "کوئوردینیتور" in window.state.summary.last_error
     assert window.disc.property("state") == "error"
 
 

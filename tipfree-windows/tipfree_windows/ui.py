@@ -5,7 +5,7 @@ connect / routing / activity / settings / support pages with every tile
 from the approved preview. Settings, routing rules, theme/language,
 backup, update check, diagnostics, native tray/close lifecycle and
 ordered shutdown are wired to real logic (branch 3). Engine connection
-itself is branch 6: the disc walks the
+itself is real: the disc walks the
 live steps and fails honestly through the adapter contract — it never
 shows a fake "connected".
 """
@@ -118,6 +118,10 @@ class Segment(QFrame):
 
 class MainWindow(QMainWindow):
     update_result = Signal(object, str)   # WindowsUpdate|None, error
+    connect_step = Signal(str)
+    connect_detail = Signal(str, str)     # engine key, live detail
+    connect_done = Signal(object, str)    # ConnectResult|None, error
+    engine_died = Signal(str)
 
     def __init__(self, store: SettingsStore | None = None,
                  adapter: EngineAdapter | None = None,
@@ -137,6 +141,11 @@ class MainWindow(QMainWindow):
         self.resize(1400, 900)
         self.setMinimumSize(1080, 700)
         self.update_result.connect(self._on_update_result)
+        self.connect_step.connect(self._on_connect_step)
+        self.connect_detail.connect(self._on_connect_detail)
+        self.connect_done.connect(self._on_connect_done)
+        self.engine_died.connect(self._on_engine_died)
+        self._connect_detail_text = ""
         self._build_ui()
         self._setup_tray()
         self.log.add(f"TipFree Windows {VERSION} code {VERSION_CODE} started; "
@@ -322,7 +331,7 @@ class MainWindow(QMainWindow):
         self.exit_label = QLabel("— · —", objectName="cardValue")
         country_lay.addWidget(self.exit_label)
         grid.addWidget(country, 0, 2)
-        # ping / traffic (honest placeholders until branch 6 proof)
+        # ping / traffic (real proof values; traffic counters never faked)
         ping, ping_lay = _card(self.t("ping_title"), self.t("ping_hint"), "ping")
         self.ping_label = QLabel("— ms", objectName="cardValue")
         ping_lay.addWidget(self.ping_label)
@@ -675,6 +684,10 @@ class MainWindow(QMainWindow):
 
     def pick_engine(self, key: str):
         get_engine(key)  # raises for forbidden/unknown engines
+        if key != self.store.settings.engine and self.state.phase in (
+                Phase.CONNECTED, Phase.CONNECTING):
+            # Switching engines collects the previous one completely.
+            self.disconnect_now("engine switch")
         self.store.settings.engine = key
         self.state.engine = key
         self.save_settings(f"engine={key}")
@@ -745,15 +758,16 @@ class MainWindow(QMainWindow):
         self.refresh_activity()
         return report
 
-    # connection attempt: honest skeleton behavior (branch 6 wires cores)
+    # connection attempt: real coordinators, honest proof before connected
     def disconnect_now(self, reason: str = "user"):
         """Disconnect engine + restore output (tray, disc, close, quit)."""
         self.adapter.disconnect()
-        if self.output is not None:
-            self.output.stop()
-        else:
-            lifecycle.restore_own_output(
-                log=lambda m: self.log.add(m))
+        if getattr(self.adapter, "coordinator", None) is None:
+            if self.output is not None:
+                self.output.stop()
+            else:
+                lifecycle.restore_own_output(
+                    log=lambda m: self.log.add(m))
         self.state.disconnect()
         self.log.add(f"disconnected ({reason}); output restored")
         self.refresh_all()
@@ -767,32 +781,71 @@ class MainWindow(QMainWindow):
     def attempt_connect(self, instant: bool = False):
         s = self.store.settings
         self.state.begin_connect(s.engine)
+        self._connect_detail_text = ""
         self.log.add(f"connect attempt engine={s.engine} mode={s.connection_mode} "
                      f"country={s.country} lock={s.country_lock}")
         self.refresh_all()
+        request = ConnectRequest(
+            engine=s.engine, connection_mode=s.connection_mode,
+            country=s.country, country_lock=s.country_lock,
+            kill_switch=s.kill_switch, iran_direct=s.iran_direct,
+            routing_mode=s.routing_mode, proxy_port=s.proxy_port)
 
-        def finish():
-            request = ConnectRequest(
-                engine=s.engine, connection_mode=s.connection_mode,
-                country=s.country, country_lock=s.country_lock,
-                kill_switch=s.kill_switch, iran_direct=s.iran_direct,
-                routing_mode=s.routing_mode, proxy_port=s.proxy_port)
+        def work():
             try:
-                self.adapter.connect(
-                    request, lambda step: (self.state.advance(step),
-                                           self.refresh_all()))
+                result = self.adapter.connect(
+                    request,
+                    lambda step: self.connect_step.emit(step),
+                    settings=s)
+                self.connect_done.emit(result, "")
             except EngineNotWired as exc:
-                self.state.mark_error(self.t("engine_not_wired"))
-                self.log.add(f"connect failed honestly: {exc}", "WARN")
-            except Exception as exc:  # coordinator errors land here in branch 6
-                self.state.mark_error(str(exc))
-                self.log.add(f"connect error: {exc}", "ERROR")
-            self.refresh_all()
+                self.connect_done.emit(None, f"not-wired: {exc}")
+            except Exception as exc:  # honest coordinator reason
+                self.connect_done.emit(None, str(exc))
 
         if instant:
-            finish()
+            # Render QA / tests: run inline, signals deliver directly.
+            work()
         else:
-            QTimer.singleShot(650, finish)
+            threading.Thread(target=work, name="tipfree-connect",
+                             daemon=True).start()
+
+    def _on_connect_step(self, step: str):
+        if self.state.phase is Phase.CONNECTING:
+            self.state.advance(step)
+            self.refresh_all()
+
+    def _on_connect_detail(self, engine: str, detail: str):
+        self._connect_detail_text = detail
+        self.log.add(f"[{engine}] {detail}")
+        if self.state.phase in (Phase.CONNECTING, Phase.CONNECTED):
+            self.refresh_all()
+
+    def _on_connect_done(self, result, error: str):
+        if error:
+            if error.startswith("not-wired:"):
+                self.state.mark_error(self.t("engine_not_wired"))
+                self.log.add(f"connect failed honestly: {error}", "WARN")
+            else:
+                self.state.mark_error(error)
+                self.log.add(f"connect error: {error}", "ERROR")
+        elif result is not None:
+            self.state.engine = result.engine
+            self.state.summary.engine = result.engine
+            self.state.mark_connected(
+                exit_country=result.exit_country, exit_ip=result.exit_ip,
+                ping_ms=result.ping_ms)
+            engine = get_engine(result.engine)
+            label = engine.label_fa if self.lang == "fa" else engine.label_en
+            self.log.add(f"connected via {label} {result.exit_country} "
+                         f"{result.exit_ip} ping={result.ping_ms:.0f}ms")
+        self.refresh_all()
+
+    def _on_engine_died(self, message: str):
+        if self.state.phase is Phase.CONNECTED:
+            self.state.mark_error(message)
+            self.log.add(message, "ERROR")
+            self.refresh_all()
 
     # updater (real Drive manifest, windows section only)
     def _set_update_ui(self, text=None, btn_text=None, enabled=None):
@@ -982,6 +1035,12 @@ class MainWindow(QMainWindow):
         """Ordered shutdown with time caps; safe to call twice."""
         if self._shutdown_coordinator is None:
             def restore_output():
+                # With a coordinator, engine-disconnect already stopped
+                # engine + output + Kill Switch in that order; calling
+                # output.stop() again here could only race it. The
+                # fallback covers adapter-less windows/tests.
+                if getattr(self.adapter, "coordinator", None) is not None:
+                    return
                 if self.output is not None:
                     self.output.stop()
                 else:
@@ -989,7 +1048,7 @@ class MainWindow(QMainWindow):
                         log=lambda m: self.log.add(m))
 
             self._shutdown_coordinator = lifecycle.ShutdownCoordinator([
-                ("engine-disconnect", self.adapter.disconnect, 5.0),
+                ("engine-disconnect", self.adapter.disconnect, 20.0),
                 ("output-restore", restore_output, 8.0),
                 ("state-off", self.state.disconnect, 1.0),
                 ("settings-save", self.store.save, 2.0),
@@ -1152,8 +1211,6 @@ class MainWindow(QMainWindow):
         self.disc.style().polish(self.disc)
         if phase == Phase.ERROR:
             err = self.state.summary.last_error
-            if "شاخه ۶" in err or "branch 6" in err:
-                err = self.t("engine_not_wired")
             self.state_hint.setText(err)
         elif phase == Phase.CONNECTED:
             self.state_hint.setText(
@@ -1162,6 +1219,8 @@ class MainWindow(QMainWindow):
             self.state_hint.setText(self.t("state_off_hint"))
         if phase == Phase.OFF:
             self.steps_label.setText(self.t("steps_ready"))
+        elif getattr(self, "_connect_detail_text", ""):
+            self.steps_label.setText(self._connect_detail_text)
         else:
             done = " ✓ ".join(self.t(f"step_{s}") for s in self.state.done_steps)
             self.steps_label.setText(done or self.t("state_connecting"))

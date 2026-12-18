@@ -17,9 +17,47 @@ sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication
 
+from tipfree_windows.coordinators import ConnectResult
+from tipfree_windows.helpers import EngineError
 from tipfree_windows.settings import SettingsStore
 from tipfree_windows.state import Phase
 from tipfree_windows.ui import PAGES, MainWindow
+
+
+class QaAdapter:
+    """QA-only adapter: proves connected/error rendering without
+    pretending a real engine ran. Production uses EngineCoordinator."""
+
+    def __init__(self):
+        self.coordinator = object()
+        self.mode = "connected"
+        self._kill = "off"
+
+    def connect(self, request, on_step, settings=None):
+        for step in ("scan", "engine", "traffic", "exit", "output"):
+            on_step(step)
+        if self.mode == "error":
+            self._kill = "blocking"
+            raise EngineError(
+                "Tor helper tor.exe is not packaged in bin/; "
+                "Kill Switch stays blocking, no direct leak",
+                code="HELPER_MISSING")
+        self._kill = "tunnel"
+        return ConnectResult(engine="pow", exit_country="DE",
+                             exit_ip="185.220.1.1", ping_ms=84,
+                             detail="QA connected state")
+
+    def disconnect(self):
+        self._kill = "off"
+
+    def kill_switch_status(self):
+        return self._kill
+
+    def kill_switch_error(self):
+        return ""
+
+    def engine_status(self, key):
+        return {}
 
 
 def main() -> int:
@@ -139,6 +177,74 @@ def main() -> int:
                        and "WFP" not in win.kill_status_label.text()
                        or "آماده" in win.kill_status_label.text()))
         shot("branch5-killswitch-fa.png")
+        # branch 6: Auto scan detail, connected dark/light, honest
+        # error with Kill Switch blocking (QA adapter, clearly fake
+        # transport; the real coordinator contract is unit-tested).
+        store6 = SettingsStore(Path(tmp) / "settings6.json")
+        store6.settings.first_run_done = True
+        store6.settings.theme = "dark"
+        store6.settings.language = "fa"
+        store6.settings.engine = "auto"
+        store6.settings.connection_mode = "tun"
+        store6.settings.kill_switch = True
+        qa_adapter = QaAdapter()
+        win6 = MainWindow(store=store6, adapter=qa_adapter)
+        win6.resize(1400, 900)
+        win6.show()
+        app.processEvents()
+
+        def shot6(name: str):
+            app.processEvents()
+            pix = win6.grab()
+            path = out / name
+            ok = pix.save(str(path)) and path.stat().st_size > 10000
+            checks.append((f"screenshot {name}", ok))
+            print(f"{'OK ' if ok else 'FAIL'} {path} "
+                  f"{pix.width()}x{pix.height()}")
+
+        win6.state.begin_connect("auto")
+        win6.state.advance("scan")
+        win6._connect_detail_text = (
+            "Auto scan: Direct 24/48 accepted=3 · Tor bridges live=5 · "
+            "Geph exits=12")
+        win6.refresh_all()
+        shot6("branch6-auto-scan-fa.png")
+        checks.append(("auto scan detail visible",
+                       "Auto scan" in win6.steps_label.text()))
+        win6.attempt_connect(instant=True)
+        app.processEvents()
+        checks.append(("connected state with proven exit",
+                       win6.state.phase is Phase.CONNECTED
+                       and win6.state.summary.exit_country == "DE"
+                       and win6.state.summary.exit_ip == "185.220.1.1"
+                       and win6.disc.property("state") == "connected"))
+        checks.append(("kill switch tunnel label",
+                       "TUN" in win6.kill_status_label.text()))
+        shot6("branch6-connected-dark-fa.png")
+        win6.toggle_theme()
+        app.processEvents()
+        checks.append(("connected light theme",
+                       win6.store.settings.theme == "light"
+                       and win6.state.phase is Phase.CONNECTED))
+        shot6("branch6-connected-light-fa.png")
+        win6.toggle_theme()
+        app.processEvents()
+        qa_adapter.mode = "error"
+        win6.disconnect_now("qa")
+        win6.pick_engine("tor")
+        win6.attempt_connect(instant=True)
+        app.processEvents()
+        checks.append(("error state honest, kill blocking",
+                       win6.state.phase is Phase.ERROR
+                       and "not packaged" in
+                       win6.state.summary.last_error
+                       and "WFP" in win6.kill_status_label.text()))
+        shot6("branch6-error-fa.png")
+        win6.disconnect_now("qa-done")
+        checks.append(("disconnect releases kill label",
+                       "WFP" not in win6.kill_status_label.text()))
+        win6._quitting = True
+        win6.close()
         results = win.shutdown_once()
         checks.append(("ordered shutdown ok",
                        all(outcome == "ok" for _, outcome in results)))

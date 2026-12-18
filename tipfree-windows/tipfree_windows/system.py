@@ -45,12 +45,13 @@ def set_start_with_windows(enabled: bool) -> tuple[bool, str]:
         return False, str(exc)
 
 
-# Helper binaries the current Windows build ships beside the exe; the
-# coordinators (branch 6) will drive them. Presence is reported, never
-# faked: a missing helper is a diagnostic line, not a silent pass.
+# Helper binaries branch 6 ships in bin/ beside the exe (bundle:
+# _internal/bin). Presence is reported, never faked: a missing helper
+# is a diagnostic line and that engine fails honestly.
 EXPECTED_HELPERS = (
-    "sing-box.exe", "tipfree-tun-helper.exe", "tor.exe",
-    "geph4-client.exe", "pow-helper.exe",
+    "sing-box.exe", "tipfree-wfp-guard.exe", "uac-direct.exe",
+    "uac-psiphon.exe", "server_entries.txt", "tor.exe", "lyrebird.exe",
+    "geoip", "geoip6", "tor-bridges-webtunnel.txt", "geph5-client.exe",
 )
 
 
@@ -88,7 +89,8 @@ def run_diagnostics() -> list[tuple[str, bool, str]]:
                      "system state left untouched"))
     elif record:
         alive = identity_alive(record.get("pid"), record.get("create_time"))
-        parts = [name for name in ("proxy", "tun", "gateway")
+        parts = [name for name in ("proxy", "tun", "gateway",
+                                   "kill_switch")
                  if record.get(name)]
         if record.get("helpers"):
             parts.append(f"{len(record['helpers'])} helper(s)")
@@ -113,16 +115,16 @@ def run_diagnostics() -> list[tuple[str, bool, str]]:
         rows.append(("singbox", binary is not None,
                      f"sing-box {output_mod.SING_BOX_VERSION} present"
                      if binary else
-                     "sing-box helper not packaged yet (branch 6/7); "
+                     "sing-box helper missing from bin/; "
                      "output start fails honestly"))
     except Exception as exc:
         rows.append(("output_config", False, f"config build failed: {exc}"))
-    app = paths.app_dir()
+    from .helpers import find_helper
     for helper in EXPECTED_HELPERS:
-        present = (app / helper).exists()
+        present = find_helper(helper) is not None
         rows.append((f"helper:{helper}", present,
-                     "present beside exe" if present
-                     else "missing (output layer reports honestly; packaging branch 6/7)"))
+                     "present in bin/" if present
+                     else "missing from bin/ (that engine fails honestly)"))
     rows.append(("appdata_env", bool(os.environ.get("APPDATA")) or sys.platform != "win32",
                  "APPDATA set" if os.environ.get("APPDATA") else "APPDATA unset (dev)"))
     return rows

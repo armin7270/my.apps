@@ -260,7 +260,8 @@ class WindowsProxy:
                 raise
             record["proxy"] = None
             if not record.get("helpers") and not record.get("tun") \
-                    and not record.get("gateway"):
+                    and not record.get("gateway") \
+                    and not record.get("kill_switch"):
                 self.store.clear(record["token"])
                 self._token = None
             else:
@@ -281,7 +282,8 @@ class WindowsProxy:
         result = restore_from_record(record, self.backend, self.log)
         record["proxy"] = None
         if not record.get("helpers") and not record.get("tun") \
-                and not record.get("gateway"):
+                and not record.get("gateway") \
+                and not record.get("kill_switch"):
             self.store.clear(record["token"])
         else:
             self.store.write(record)

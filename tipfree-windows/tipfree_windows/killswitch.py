@@ -153,7 +153,12 @@ def find_guard(app_dir: Path | None = None) -> Path | None:
     if override and Path(override).exists():
         return Path(override)
     root = app_dir or paths.app_dir()
-    for candidate in (root / "bin" / GUARD_EXE, root / GUARD_EXE):
+    override_dir = os.environ.get("TIPFREE_BIN_DIR", "").strip()
+    roots = [Path(override_dir)] if override_dir else []
+    roots += [root / "bin", root, paths.bundle_root() / "bin",
+              paths.bundle_root()]
+    for candidate_root in roots:
+        candidate = candidate_root / GUARD_EXE
         if candidate.exists():
             return candidate
     return None
@@ -162,9 +167,14 @@ def find_guard(app_dir: Path | None = None) -> Path | None:
 def allowed_helper_paths(app_dir: Path | None = None) -> list[Path]:
     """Existing engine/output helpers beside the app (bin/ or root)."""
     root = app_dir or paths.app_dir()
+    override_dir = os.environ.get("TIPFREE_BIN_DIR", "").strip()
+    roots = [Path(override_dir)] if override_dir else []
+    roots += [root / "bin", root, paths.bundle_root() / "bin",
+              paths.bundle_root()]
     found: list[Path] = []
     for name in ALLOWED_HELPER_NAMES:
-        for candidate in (root / "bin" / name, root / name):
+        for candidate_root in roots:
+            candidate = candidate_root / name
             if candidate.exists():
                 found.append(candidate)
                 break

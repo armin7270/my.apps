@@ -4,11 +4,20 @@ from pathlib import Path
 
 ROOT = Path(SPECPATH)
 
+datas = [(str(ROOT / "assets"), "assets"),
+         (str(ROOT / "NOTICE.md"), "."),
+         (str(ROOT / "LICENSE"), ".")]
+# Branch 6 helpers staged by tools/stage-helpers.ps1 land in
+# _internal/bin, where helpers.find_helper / output.find_singbox /
+# killswitch.find_guard look first inside the bundle.
+if (ROOT / "bin").is_dir():
+    datas.append((str(ROOT / "bin"), "bin"))
+
 a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[(str(ROOT / "assets"), "assets")],
+    datas=datas,
     hiddenimports=[],
     hookspath=[],
     runtime_hooks=[],

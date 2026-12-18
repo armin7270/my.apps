@@ -1,11 +1,11 @@
-"""Engine adapter contract between the desktop skeleton and cores.
+"""Engine adapter contract between the desktop UI and coordinators.
 
-Branches 1-2 deliver identity + skeleton. The healthy native cores of
-the current Windows build (direct/pow/tor/geph/clean-ip C++ engines and
-the TUN helper under tipstopnetwork-redesign/windows) are preserved and
-will be driven by per-engine coordinators in branch 6 through this
-contract. Until then the adapter fails honestly: the UI walks the live
-steps and reports the missing wiring instead of faking a connection.
+Branch 6 makes this real: the adapter delegates to
+``coordinators.EngineCoordinator`` (per-engine coordinator/status/store,
+Auto race, unified sing-box output, WFP Kill Switch). "Connected" is
+returned only after scan -> start -> real traffic -> exit proof ->
+output, exactly like the current app. ``EngineNotWired`` remains for
+callers that construct the adapter without coordinators (tests).
 """
 
 from __future__ import annotations
@@ -30,12 +30,37 @@ class ConnectRequest:
 
 
 class EngineAdapter:
-    """Branch-6 coordinators implement this; skeleton raises."""
+    """UI-facing adapter; real coordinators injected by main.py."""
 
-    def connect(self, request: ConnectRequest, on_step) -> None:
-        on_step("scan")
-        raise EngineNotWired(
-            f"engine coordinator for {request.engine!r} is branch 6 work")
+    def __init__(self, coordinator=None):
+        self.coordinator = coordinator
+
+    def connect(self, request: ConnectRequest, on_step,
+                settings=None):
+        if self.coordinator is None:
+            on_step("scan")
+            raise EngineNotWired(
+                f"engine coordinator for {request.engine!r} is not "
+                "constructed")
+        if settings is None:
+            raise EngineNotWired("connect requires the settings snapshot")
+        return self.coordinator.connect(settings, on_step)
 
     def disconnect(self) -> None:
-        return None
+        if self.coordinator is not None:
+            self.coordinator.disconnect("adapter")
+
+    def kill_switch_status(self) -> str:
+        if self.coordinator is None:
+            return ""
+        return self.coordinator.kill_switch_status()
+
+    def kill_switch_error(self) -> str:
+        if self.coordinator is None:
+            return ""
+        return self.coordinator.kill_switch_error()
+
+    def engine_status(self, key: str) -> dict:
+        if self.coordinator is None:
+            return {}
+        return self.coordinator.engine_status(key)

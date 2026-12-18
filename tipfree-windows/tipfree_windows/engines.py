@@ -2,8 +2,8 @@
 
 Hard rule (Armin): Xray, TIP SNI / Pattern SNI spoofing, user configs,
 subscriptions and paid/panel engines never come back into TipFree.
-The registry is the single source the UI switch, Auto and the future
-coordinators (branch 6) read from, so a removed engine cannot sneak
+The registry is the single source the UI switch, Auto and the
+coordinators read from, so a removed engine cannot sneak
 back through a stray UI tile.
 """
 
@@ -19,8 +19,7 @@ class Engine:
     label_en: str
     color: str  # identity color (TipsTopNetwork UI skill)
     # Healthy native cores/helpers from the current Windows build that
-    # branch 6 will drive through coordinators. Paths are repo-relative
-    # references, not copies.
+    # the coordinators drive. Paths are repo-relative references.
     core_ref: str
 
 
@@ -30,7 +29,7 @@ ENGINES: tuple[Engine, ...] = (
            "tipstopnetwork-redesign/windows/runner/direct_engine.cpp"),
     Engine("pow", "TIP PoW", "TIP PoW", "#4FC3F7",
            "tipstopnetwork-redesign/windows/runner/pow_engine.cpp"),
-    Engine("tor", "Tor", "Tor", "#90CAF9",
+    Engine("tor", "Tor+WebTunnel", "Tor+WebTunnel", "#90CAF9",
            "tipstopnetwork-redesign/windows/runner/tor_engine.cpp"),
     Engine("geph", "Geph", "Geph", "#29B6F6",
            "tipstopnetwork-redesign/windows/runner/geph_engine.cpp"),

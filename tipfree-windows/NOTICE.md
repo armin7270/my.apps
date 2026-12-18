@@ -26,12 +26,24 @@ across all TipsTopNetwork projects.
 - PySide6 / Qt — LGPL-3.0 (dynamically linked via PyInstaller bundle).
 - Vazirmatn / Rubik fonts, when bundled — SIL Open Font License 1.1.
 - sing-box (SagerNet, GPL-3.0) is the unified TUN/proxy output core,
-  pinned at 1.13.14; its license ships beside the binary before any
-  release that contains it. CI downloads the pinned upstream release
-  only to validate generated configs and run output integration tests.
-- Tor, Geph and Psiphon cores are wired in later branches; their
-  licenses will be listed here and shipped beside the binaries before
-  any release that contains them.
+  pinned at 1.13.14 with the release-archive SHA-256 enforced in
+  `tools/stage-helpers.ps1`; its license ships in `bin/licenses`.
+- TIP Direct / Clean IP / PoW outer core (`uac-direct.exe`) is built
+  from this repository's `winfork/core/direct` (AGPL-3.0-only; licence
+  and NOTICE in `bin/licenses`).
+- TIP PoW uses Psiphon tunnel-core through this repository's
+  `winfork/pow_helper` (`uac-psiphon.exe`, pinned revision checked at
+  staging; licence copied from the pinned module when present, with
+  the bundled server entries from the repo assets).
+- Tor + WebTunnel uses the official Tor Expert Bundle 16.0.4
+  (tor 0.4.9.18, lyrebird) from dist.torproject.org, BSD-3-Clause
+  (licence in `bin/licenses`), with the repo's bundled WebTunnel
+  bridges and geoip data.
+- Geph (`geph5-client.exe`) is built from the pinned
+  geph-official/geph5 commit (geph5-client-v0.5.5), MPL-2.0
+  (licence in `bin/licenses`).
+- Every staged helper, source pin and SHA-256 is inventoried in
+  `bin/HELPER-MANIFEST.txt` inside the bundle.
 - The WFP Kill Switch guard (`native/tipfree-wfp-guard.c`, built as
   `bin/tipfree-wfp-guard.exe`) is adapted from UAC-SNI-Spoofer-Windows
   1.1.4 `tools/pow-guard.c` by Floxu1, GPL-3.0 (see `LICENSE`); it is

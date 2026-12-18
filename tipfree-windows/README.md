@@ -63,8 +63,8 @@ home network; the automatic ARP gateway needs Npcap + administrator +
 real-LAN verification and is explicitly not faked. The output manager
 writes the owner record before mutating anything, runs sing-box in the
 kill-on-close job, verifies the generated config with the real
-`sing-box check`, and fails honestly when the helper is not packaged
-yet (packaging is branch 6/7).
+`sing-box check`, and fails honestly when the helper is missing.
+sing-box is packaged by branch 6 staging (below).
 
 ## Kill Switch (branch 5)
 
@@ -86,15 +86,46 @@ CI builds the guard with MSVC and validates the policy in an aborted
 WFP transaction (`--check`); it deliberately does not install a live
 block on the shared runner. Live leak proof needs Armin's PC.
 
-Not wired yet (honest, never faked): engine coordinators and real
-connection (branch 6), installer/update worker polish (branch 7).
-Pressing Connect walks the live steps and reports the missing wiring;
-"Connected" requires proven in-tunnel traffic and exit.
+## Engine coordinators (branch 6)
 
-The healthy native cores of the current Windows build
-(`tipstopnetwork-redesign/windows/runner/*_engine.cpp`, TUN helper)
-are preserved in place and will be driven through
-`tipfree_windows/adapter.py` in branch 6.
+Every free engine has its own coordinator, status and store
+(`%APPDATA%\TipFree\engines\<key>.json`), separate from the shared
+connection settings: Auto, TIP Direct, TIP PoW, Tor+WebTunnel, Geph,
+Clean IP and GameDNS. The adapter contract is real
+(`tipfree_windows/adapter.py` -> `coordinators.EngineCoordinator`):
+visible clean scan first, then engine start, real in-tunnel traffic,
+exit IP/country proof and country-lock judgement (unknown/T1/wrong
+country rejected, Tor retries with NEWNYM), and only then the unified
+output and "Connected". Auto races the engines (Direct/PoW/Clean IP
+sequential inside the shared WARP outer core, the rest parallel;
+GameDNS excluded), picks the lowest proven ping inside its race
+window, stops every loser completely and remembers the healthy route
+per network fingerprint + lock, re-proving it next time. Switching
+engines or disconnecting collects the previous engine, output and
+Kill Switch in order; an engine/output death seals the Kill Switch
+blocking instead of leaking. GameDNS is DNS-only: it races real UDP
+resolvers, requires TUN mode, never changes the exit IP and rejects
+any country lock honestly. A missing helper fails that engine
+honestly and never breaks the others.
+
+Helpers are staged into `bin/` by `tools/stage-helpers.ps1` with
+pinned, verified sources and shipped in the bundle as `_internal/bin`
+(licences in `bin/licenses`, inventory in `bin/HELPER-MANIFEST.txt`):
+sing-box 1.13.14 (release zip SHA-256 enforced), Tor Expert Bundle
+16.0.4 / tor 0.4.9.18 from dist.torproject.org (archive SHA-256
+printed and enforced once pinned), geph5-client from the pinned
+geph-official/geph5 commit, `uac-direct.exe` from this repo's
+`winfork/core/direct` (Cargo --locked, contract checked),
+`uac-psiphon.exe` from `winfork/pow_helper` (Psiphon revision pin
+checked) plus the repo server entries and WebTunnel bridges, and the
+branch 5 WFP guard. Sibling sources are read for packaging only and
+never modified.
+
+Not done yet (honest, never faked): installer/update worker polish
+(branch 7), automatic ARP gateway (Npcap + real-LAN test), and real
+connection/leak proof on Armin's PC and Iran network — CI proves
+contracts, staging, bundle and silent install/uninstall only. The
+CI Setup is a test artifact, not a release.
 
 ## Develop / test
 
@@ -108,9 +139,13 @@ python main.py
 ## Build
 
 ```powershell
-.\build.ps1   # PyInstaller bundle + Inno Setup -> installer\Output\TipFree-3.1.0-Setup.exe
+.\build.ps1   # stage helpers + PyInstaller + Inno Setup -> installer\Output\TipFree-3.1.0-Setup.exe
+.\build.ps1 -SkipHelpers   # dev skeleton only; engines fail honestly
 ```
 
 CI: `.github/workflows/tipfree-windows-desktop-ci.yml` (Windows only;
-tests, offscreen render QA, PyInstaller + Inno Setup, artifact upload;
-no release publishing and no manifest/Drive changes).
+tests, offscreen render QA, pinned helper staging, WFP transaction
+check, PyInstaller bundle + helper verification, Inno Setup test
+build, silent install/helper-contract/uninstall verification,
+artifact upload; no release publishing and no manifest/Drive
+changes).

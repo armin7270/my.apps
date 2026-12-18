@@ -69,11 +69,14 @@ class OutputRequest:
     gateway_port: int = 10810
     gateway_network: str = ""            # e.g. 192.168.1.0/24
     rule_set_dir: Path | None = None     # packaged geoip/geosite .srs
+    dns_only: bool = False               # GameDNS: DNS-only TUN
+    dns_server: str = ""                 # GameDNS winner resolver
 
     @classmethod
     def from_settings(cls, settings, upstream_socks_port: int,
                       gateway_listen: str = "",
-                      gateway_network: str = "") -> "OutputRequest":
+                      gateway_network: str = "",
+                      dns_server: str = "") -> "OutputRequest":
         return cls(
             mode=settings.connection_mode,
             upstream_socks_port=upstream_socks_port,
@@ -93,6 +96,8 @@ class OutputRequest:
             gateway_listen=gateway_listen,
             gateway_network=gateway_network,
             rule_set_dir=paths.bundle_root() / "assets" / "rules",
+            dns_only=bool(dns_server),
+            dns_server=dns_server,
         )
 
 
@@ -104,13 +109,24 @@ def validate_request(req: OutputRequest) -> list[str]:
         errors.append(f"unknown routing mode {req.routing_mode!r}")
     if req.stack not in STACKS:
         errors.append(f"unknown TUN stack {req.stack!r}")
-    for name, port in (("upstream_socks_port", req.upstream_socks_port),
-                       ("listen_port", req.listen_port),
-                       ("gateway_port", req.gateway_port)):
+    ports = [("listen_port", req.listen_port),
+             ("gateway_port", req.gateway_port)]
+    if not req.dns_only:
+        ports.append(("upstream_socks_port", req.upstream_socks_port))
+    for name, port in ports:
         if not (1 <= int(port or 0) <= 65535):
             errors.append(f"{name} out of range: {port}")
-    if req.listen_port == req.upstream_socks_port:
+    if not req.dns_only and req.listen_port == req.upstream_socks_port:
         errors.append("listen_port must differ from upstream_socks_port")
+    if req.dns_only:
+        if req.mode != "tun":
+            errors.append("GameDNS DNS-only output requires TUN mode")
+        try:
+            routing.normalize_ip_or_cidr(req.dns_server)
+            if "/" in req.dns_server:
+                raise ValueError
+        except ValueError:
+            errors.append(f"invalid GameDNS resolver {req.dns_server!r}")
     if not (1200 <= int(req.mtu or 0) <= 1500):
         errors.append(f"MTU out of range 1200-1500: {req.mtu}")
     for app in req.bypass_apps:
@@ -217,15 +233,16 @@ def build_singbox_config(req: OutputRequest) -> dict:
             rules.append({"rule_set": iran_tags, "action": "route",
                           "outbound": "direct"})
     # Phone gateway clients always tunnel (after direct exceptions).
-    if req.gateway_enabled and req.gateway_network:
+    if req.gateway_enabled and req.gateway_network and not req.dns_only:
         rules.append({"source_ip_cidr": [req.gateway_network],
                       "action": "route", "outbound": "proxy"})
-    # Split tunneling by process name.
-    final = "proxy"
-    if req.routing_mode == "bypass" and apps:
+    # Split tunneling by process name. GameDNS is DNS-only: everything
+    # except hijacked DNS goes direct (lowest ping, exit unchanged).
+    final = "direct" if req.dns_only else "proxy"
+    if not req.dns_only and req.routing_mode == "bypass" and apps:
         rules.append({"process_name": apps, "action": "route",
                       "outbound": "direct"})
-    elif req.routing_mode == "only":
+    elif not req.dns_only and req.routing_mode == "only":
         if apps:
             rules.append({"process_name": apps, "action": "route",
                           "outbound": "proxy"})
@@ -248,7 +265,8 @@ def build_singbox_config(req: OutputRequest) -> dict:
                          "listen": req.gateway_listen,
                          "listen_port": int(req.gateway_port)})
 
-    remote_server = "8.8.8.8" if req.dns == "google" else "1.1.1.1"
+    remote_server = (req.dns_server if req.dns_only else
+                     "8.8.8.8" if req.dns == "google" else "1.1.1.1")
     dns_rules: list[dict] = []
     local_suffixes = list(domains) + (["ir"] if req.iran_direct else [])
     if local_suffixes and req.dns != "system":
@@ -258,21 +276,23 @@ def build_singbox_config(req: OutputRequest) -> dict:
         "log": {"level": "warn", "timestamp": True},
         "dns": {
             "servers": [
-                {"type": "tcp", "tag": "remote-dns",
+                {"type": "udp" if req.dns_only else "tcp",
+                 "tag": "remote-dns",
                  "server": remote_server, "server_port": 53,
-                 "detour": "proxy"},
+                 "detour": "direct" if req.dns_only else "proxy"},
                 {"type": "local", "tag": "local-dns"},
             ],
             "rules": dns_rules,
-            "final": "local-dns" if req.dns == "system" else "remote-dns",
+            "final": ("remote-dns" if req.dns_only else
+                      "local-dns" if req.dns == "system" else "remote-dns"),
             "strategy": "ipv4_only" if req.filter_ipv6 else "prefer_ipv4",
         },
         "inbounds": inbounds,
-        "outbounds": [
-            {"type": "socks", "tag": "proxy", "server": "127.0.0.1",
-             "server_port": int(req.upstream_socks_port), "version": "5"},
-            {"type": "direct", "tag": "direct"},
-        ],
+        "outbounds": (
+            [{"type": "direct", "tag": "direct"}] if req.dns_only else
+            [{"type": "socks", "tag": "proxy", "server": "127.0.0.1",
+              "server_port": int(req.upstream_socks_port), "version": "5"},
+             {"type": "direct", "tag": "direct"}]),
         "route": {
             "rules": rules,
             "final": final,
@@ -351,7 +371,12 @@ def find_singbox(app_dir: Path | None = None) -> Path | None:
         return Path(override)
     root = app_dir or paths.app_dir()
     name = "sing-box.exe" if sys.platform == "win32" else "sing-box"
-    for candidate in (root / name, root / "bin" / name):
+    override_dir = os.environ.get("TIPFREE_BIN_DIR", "").strip()
+    roots = [Path(override_dir)] if override_dir else []
+    roots += [root / "bin", root, paths.bundle_root() / "bin",
+              paths.bundle_root()]
+    for candidate_root in roots:
+        candidate = candidate_root / name
         if candidate.exists():
             return candidate
     return None
@@ -423,8 +448,9 @@ class OutputManager:
         binary = self.singbox_path or find_singbox()
         if binary is None or not Path(binary).exists():
             raise OutputError(
-                f"sing-box {SING_BOX_VERSION} helper is not packaged yet "
-                "(branch 6/7); output not started, nothing faked")
+                f"sing-box {SING_BOX_VERSION} helper is not packaged "
+                "in bin/ beside TipFree.exe; output not started, "
+                "nothing faked")
         config = build_singbox_config(req)
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.config_path.with_suffix(".json.tmp")
@@ -434,8 +460,15 @@ class OutputManager:
         ok, detail = check_with_binary(Path(binary), self.config_path)
         if not ok:
             raise OutputError(f"sing-box config check failed: {detail}")
-        # Owner record before any system mutation.
-        record = new_record(req.mode)
+        # Owner record before any system mutation. Merge into our
+        # existing record so Kill Switch / engine sections (branches
+        # 5/6) are never wiped by the output layer.
+        existing = self.store.read_or_none()
+        if existing is not None and existing.get("pid") == os.getpid():
+            record = existing
+            record["mode"] = req.mode
+        else:
+            record = new_record(req.mode)
         if req.mode == "tun":
             record["tun"] = {"interface": "TipFree", "stack": req.stack,
                              "mtu": int(req.mtu)}
@@ -455,8 +488,11 @@ class OutputManager:
             self._proc = self._job.spawn(
                 [str(binary), "run", "-c", str(self.config_path)],
                 stdout=self._log_handle, stderr=self._log_handle)
-            record["helpers"] = [helper_identity(self._proc.pid,
-                                                 "sing-box.exe")]
+            others = [h for h in (record.get("helpers") or [])
+                      if str(h.get("exe") or "").lower()
+                      != "sing-box.exe"]
+            record["helpers"] = others + [
+                helper_identity(self._proc.pid, "sing-box.exe")]
             self.store.write(record)
             self._wait_listen(req)
             if req.mode == "proxy":
@@ -528,7 +564,17 @@ class OutputManager:
             self._log_handle = None
         # Clear only our own record (token check inside disable already
         # handled the proxy section; helpers/tun/gateway die with stop).
+        # An armed Kill Switch section survives: its guard identity is
+        # still owed to recovery until the coordinator releases it.
         record = self.store.read_or_none()
         if record is not None and record.get("pid") == os.getpid():
-            self.store.clear(record.get("token"))
+            if record.get("kill_switch"):
+                record["helpers"] = [h for h in
+                                     (record.get("helpers") or [])
+                                     if not h.get("pid")]
+                record["tun"] = None
+                record["gateway"] = None
+                self.store.write(record)
+            else:
+                self.store.clear(record.get("token"))
         self._request = None
