@@ -58,6 +58,7 @@
 
 #include "direct_engine.h"
 #include "engine_channel_handler.h"
+#include "windows_tun.h"
 
 namespace tipstopnetwork {
 
@@ -118,6 +119,7 @@ class PowEngine : public NativeEngine {
   std::string server_region_;    // ConnectedServerRegion notice
   std::string last_diagnostic_;  // last Diagnostic/ActiveTunnel notice
   std::string last_failure_;     // last non-notice stdout/stderr line
+  WindowsTun tun_;
 };
 
 }  // namespace tipstopnetwork
