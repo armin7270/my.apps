@@ -456,6 +456,17 @@ jobs:
           }
           $startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TipFree\TipFree.lnk"
           if (-not (Test-Path $startMenu)) { throw "Start menu shortcut missing: $startMenu" }
+          $crashLog = "$env:LOCALAPPDATA\TipsTopNetwork\crash.log"
+          $crashBefore = if (Test-Path $crashLog) { (Get-Item $crashLog).Length } else { 0 }
+          $gui = Start-Process -FilePath (Join-Path $dir "TipFree.exe") -WorkingDirectory $env:TEMP -PassThru
+          Start-Sleep -Seconds 10
+          if ($gui.HasExited) { throw "TipFree GUI exited early with $($gui.ExitCode)" }
+          [void]$gui.CloseMainWindow()
+          if (-not $gui.WaitForExit(30000)) { $gui.Kill(); throw "TipFree did not exit within 30s after window close" }
+          if ($gui.ExitCode -ne 0) { throw "TipFree close exit code $($gui.ExitCode)" }
+          $crashAfter = if (Test-Path $crashLog) { (Get-Item $crashLog).Length } else { 0 }
+          if ($crashAfter -ne $crashBefore) { throw "crash.log grew on clean close" }
+          Write-Host "GUI close-while-disconnected OK (exit 0, no crash.log growth)"
           $test = Start-Process -FilePath (Join-Path $dir "TipFree.exe") -ArgumentList "--engine-self-test" -WorkingDirectory $env:TEMP -Wait -PassThru
           Get-Content "$env:LOCALAPPDATA\TipsTopNetwork\self-test.txt"
           if ($test.ExitCode -ne 0) { throw "installed engine self-test failed with exit $($test.ExitCode)" }

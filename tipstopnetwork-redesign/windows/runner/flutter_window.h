@@ -6,6 +6,8 @@
 
 #include <memory>
 
+#include <functional>
+
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -18,6 +20,14 @@ class FlutterWindow : public Win32Window {
   // TipsTopNetwork: engine channel registration needs the controller.
   flutter::FlutterViewController* flutter_controller() {
     return flutter_controller_.get();
+  }
+  // Invoked once on WM_CLOSE, BEFORE the Flutter controller/messenger
+  // is destroyed: stop engines/TUN/helper and restore system proxy
+  // (UAC close lifecycle). Root cause of the 3.0.19 close crash: the
+  // window/messenger died while engines and the elevated TUN helper
+  // were still running and worker completions posted into it.
+  void SetOnClose(std::function<void()> on_close) {
+    on_close_ = std::move(on_close);
   }
 
  protected:
@@ -33,6 +43,8 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::function<void()> on_close_;
+  bool close_handled_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -60,4 +60,30 @@ void main() {
     expect(ui, contains('MIUI/HyperOS'));
     expect(ui, contains('برنامه‌های بیرون از VPN'));
   });
+
+  test('Windows close lifecycle stops engines before messenger dies', () {
+    final main = File('windows/runner/main.cpp').readAsStringSync();
+    final fw = File('windows/runner/flutter_window.cpp').readAsStringSync();
+    final handler =
+        File('windows/runner/engine_channel_handler.cpp').readAsStringSync();
+    expect(main, contains('SetOnClose'));
+    expect(main, contains('ShutdownEngines'));
+    expect(fw, contains('WM_CLOSE'));
+    expect(fw, contains('close_handled_'));
+    expect(handler, contains('void EngineRegistry::StopAll()'));
+    expect(handler, contains('KillSwitchTun().Stop()'));
+    expect(handler, contains('g_shutting_down'));
+    final ci = File('.github/workflows/flutter-ci.yml').readAsStringSync();
+    expect(ci, contains('CloseMainWindow'));
+    expect(ci, contains('crash.log grew on clean close'));
+  });
+
+  test('quick-start wizard probes for real, no invented numbers', () {
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main, contains('wizard-open'));
+    expect(main, contains('wizard-connect'));
+    expect(main, contains('cdn-cgi/trace'));
+    expect(main, contains('generate_204'));
+    expect(main, contains("engine = 'Auto'"));
+  });
 }

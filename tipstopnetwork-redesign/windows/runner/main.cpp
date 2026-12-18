@@ -89,12 +89,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         controller->engine()->messenger());
   }
 
+  window.SetOnClose([]() { tipstopnetwork::ShutdownEngines(); });
+
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }
 
+  tipstopnetwork::ShutdownEngines();
   engine_handler.reset();
   ::CoUninitialize();
   return EXIT_SUCCESS;

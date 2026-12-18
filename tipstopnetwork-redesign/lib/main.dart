@@ -9,6 +9,7 @@ import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 
@@ -2718,6 +2719,121 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+
+  /// Quick-start wizard (UAC-inspired, our design/engines): real
+  /// direct probes only — Cloudflare trace for current IP/country and
+  /// a timed HTTPS check to classify filtering. No invented numbers:
+  /// every shown value comes from the probe or says "unknown".
+  /// Recommendation is Auto (race picks lowest proven ping) with an
+  /// optional country lock; one button connects through the normal
+  /// orchestrator so scan/steps/proof stay identical to manual use.
+  Future<void> _openWizard() async {
+    var probing = true;
+    var probeText = t('در حال تست واقعی اینترنت…', 'Probing your connection…');
+    String? chosenLock = lock;
+    Future<void> probe(StateSetter setLocal) async {
+      final sw = Stopwatch()..start();
+      String ip = '?', loc = '?', filter;
+      try {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 8);
+        final req = await client
+            .getUrl(Uri.parse('https://www.cloudflare.com/cdn-cgi/trace'))
+            .timeout(const Duration(seconds: 10));
+        final resp = await req.close().timeout(const Duration(seconds: 10));
+        final body = await resp.transform(utf8.decoder).join();
+        for (final line in body.split('\n')) {
+          if (line.startsWith('ip=')) ip = line.substring(3).trim();
+          if (line.startsWith('loc=')) loc = line.substring(4).trim();
+        }
+        client.close(force: true);
+      } catch (_) {}
+      final traceMs = sw.elapsedMilliseconds;
+      var httpsOk = false;
+      var httpsMs = 0;
+      try {
+        final sw2 = Stopwatch()..start();
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 8);
+        final req = await client
+            .getUrl(Uri.parse('https://www.google.com/generate_204'))
+            .timeout(const Duration(seconds: 10));
+        final resp = await req.close().timeout(const Duration(seconds: 10));
+        httpsOk = resp.statusCode == 204 || resp.statusCode == 200;
+        httpsMs = sw2.elapsedMilliseconds;
+        client.close(force: true);
+      } catch (_) {}
+      filter = !httpsOk
+          ? t('HTTPS خارجی مسدود/مختل است؛ موتورهای مقاوم (PoW/Geph/Tor) در مسابقه Auto تست می‌شوند.',
+              'Foreign HTTPS looks blocked/disrupted; resilient engines race in Auto.')
+          : httpsMs > 3000
+              ? t('HTTPS خارجی کند است ($httpsMs ms)؛ Auto سریع‌ترین اثبات‌شده را انتخاب می‌کند.',
+                  'Foreign HTTPS is slow ($httpsMs ms); Auto picks the fastest proven engine.')
+              : t('HTTPS خارجی پاسخ می‌دهد ($httpsMs ms).',
+                  'Foreign HTTPS responds ($httpsMs ms).');
+      _log('wizard probe ip=$ip loc=$loc traceMs=$traceMs httpsOk=$httpsOk httpsMs=$httpsMs');
+      setLocal(() {
+        probing = false;
+        probeText =
+            '${t('آی‌پی فعلی', 'Current IP')}: $ip · ${t('کشور', 'Country')}: $loc · ${t('تست', 'probe')} $traceMs ms\n$filter\n${t('پیشنهاد: Auto با اسکن تمیز و مسابقه پینگ واقعی؛ کشور را اگر خواستی قفل کن.', 'Recommendation: Auto with clean scan and real-ping race; lock a country if you want.')}';
+      });
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) {
+        if (probing && probeText.startsWith(t('در حال', 'Probing'))) {
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => probe(setLocal));
+        }
+        return AlertDialog(
+          key: const ValueKey('wizard-dialog'),
+          title: Text(t('راهنمای جادویی شروع سریع', 'Quick-start wizard')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (probing) const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                Text(probeText),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, children: [
+                  for (final c in <String?>[null, 'US', 'DE', 'FR', 'NL'])
+                    ChoiceChip(
+                      label: Text(c ?? t('بدون قفل', 'No lock')),
+                      selected: chosenLock == c,
+                      onSelected: (_) => setLocal(() => chosenLock = c),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(t('بستن', 'Close')),
+            ),
+            FilledButton(
+              key: const ValueKey('wizard-connect'),
+              onPressed: probing || busy
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      setState(() {
+                        engine = 'Auto';
+                        lock = chosenLock;
+                      });
+                      connect();
+                    },
+              child: Text(t('اتصال یک‌دکمه‌ای', 'One-tap connect')),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
   Future<void> _pickSplitApps() async {
     List<dynamic> apps = [];
     try {
@@ -2843,6 +2959,13 @@ class _HomePageState extends State<HomePage>
               t('برنامه‌های تیک‌خورده از VPN عبور نمی‌کنند و مستقیم با اینترنت خودت می‌روند؛ بقیه از VPN. مثلاً یک مرورگر از VPN و مرورگر دیگر مستقیم.',
                   'Ticked apps bypass the VPN and go direct; everything else uses the VPN. E.g. one browser via VPN, another direct.'),
               style: TextStyle(fontSize: 12.5, color: tk.muted),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              key: const ValueKey('wizard-open'),
+              onPressed: _openWizard,
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+              label: Text(t('راهنمای جادویی شروع سریع', 'Quick-start wizard')),
             ),
             const SizedBox(height: 8),
             FilledButton.tonalIcon(

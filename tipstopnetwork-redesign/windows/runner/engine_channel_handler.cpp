@@ -108,6 +108,25 @@ NativeEngine* EngineRegistry::Get(const std::string& name) {
   return it == engines_.end() ? nullptr : it->second.get();
 }
 
+void EngineRegistry::StopAll() {
+  std::vector<std::shared_ptr<NativeEngine>> engines;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& kv : engines_) engines.push_back(kv.second);
+  }
+  for (const auto& engine : engines) {
+    try { engine->Stop(); } catch (...) {}
+  }
+}
+
+void ShutdownEngines() {
+  // Kill Switch TUN first (it owns no engine), then every engine:
+  // each Stop tears down its TUN helper (system proxy restored by the
+  // helper) and child processes. Idempotent; safe when disconnected.
+  try { WindowsTun::KillSwitchTun().Stop(); } catch (...) {}
+  EngineRegistry::Instance().StopAll();
+}
+
 std::vector<std::string> EngineRegistry::RegisteredNames() {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<std::string> names;
@@ -130,6 +149,7 @@ flutter::MethodChannel<EncodableValue>* g_progress_channel = nullptr;
 // work items; every worker-thread completion goes through here.
 constexpr UINT kPostToPlatformMessage = WM_APP + 0x54;
 HWND g_post_window = nullptr;
+bool g_shutting_down = false;
 DWORD g_platform_thread_id = 0;
 
 LRESULT CALLBACK PostWindowProc(HWND hwnd, UINT message, WPARAM wparam,
@@ -163,6 +183,7 @@ void EnsurePostWindow() {
 }
 
 void PostToPlatform(std::function<void()> work) {
+  if (g_shutting_down) return;  // window/messenger dying: drop, never run inline
   if (g_post_window == nullptr ||
       ::GetCurrentThreadId() == g_platform_thread_id) {
     work();
@@ -240,6 +261,11 @@ EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
 }
 
 EngineChannelHandler::~EngineChannelHandler() {
+  g_shutting_down = true;
+  if (g_post_window != nullptr) {
+    ::DestroyWindow(g_post_window);
+    g_post_window = nullptr;
+  }
   {
     std::lock_guard<std::mutex> lock(g_progress_mutex);
     if (g_progress_channel == channel_.get()) g_progress_channel = nullptr;

@@ -95,6 +95,7 @@ class NativeEngine {
 
 // Live engine progress (Tor bootstrap %, bridge scan facts) pushed to
 // Dart as `engineProgress` on the engine channel. Real facts only.
+void ShutdownEngines();
 void EmitEngineProgress(const std::string& engine,
                         const std::string& detail);
 
@@ -106,6 +107,9 @@ class EngineRegistry {
   // the core must outlive the PoW engine regardless of the registry
   // map's destruction order at process exit.
   void Register(std::shared_ptr<NativeEngine> engine);
+  // UAC close lifecycle: stop every engine (TUN/helper/proxy restore
+  // inside each engine Stop) before the Flutter window/messenger dies.
+  void StopAll();
   NativeEngine* Get(const std::string& name);
   std::vector<std::string> RegisteredNames();
   static EngineRegistry& Instance();
