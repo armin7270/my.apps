@@ -106,19 +106,14 @@ void main() {
         isTrue);
   });
 
-  test('manual unconfigured engine keeps honest rejection', () async {
-    final r = await Orchestrator([_Unconfigured('Geph')])
-        .connect(manualEngine: 'Geph');
+  test('manual unwired engine skips honestly, no scary raw error', () async {
+    final r = await Orchestrator([_Unconfigured('Clean IP')])
+        .connect(manualEngine: 'Clean IP');
     expect(r.connected, isFalse);
-    // User-facing reason is short/readable, never raw EngineException;
-    // the raw detail stays in the steps (Activity/log).
-    expect(r.reason, 'Geph: This engine is not configured');
+    expect(r.reason, 'Clean IP: not configured');
     expect(r.reason, isNot(contains('EngineException')));
-    expect(r.error, isA<EngineException>());
-    expect(
-        r.steps.any((s) => s.detail.contains('EngineException')), isTrue);
-    expect(friendlyEngineError(r.error!, fa: true),
-        'این موتور تنظیم نشده است');
+    expect(r.steps.last.state, StepState.skipped);
+    expect(r.steps.last.detail, 'not configured');
   });
 
   test('manual timeout reason is short FA/EN, raw stays in steps',
