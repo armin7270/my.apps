@@ -165,6 +165,7 @@ class DirectAdapter extends NativeEngineAdapter {
       total: parsed.total,
       accepted: parsed.accepted,
       selected: fastest.peer,
+      detail: parsed.detail,
     );
   }
 }
@@ -300,6 +301,8 @@ class CleanIpAdapter extends NativeEngineAdapter {
   bool get networkDecidedExit => true;
   @override
   Set<String>? get deliverableCountries => const {'IR'};
+  @override
+  String? get resourceGroup => 'warp-outer';
 
   @override
   Map<String, dynamic> scanParams(String? lock) =>
