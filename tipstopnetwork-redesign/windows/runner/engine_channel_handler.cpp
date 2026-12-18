@@ -24,6 +24,9 @@
 #include <future>
 #include <thread>
 #include <shellapi.h>
+#include <tlhelp32.h>
+#include <set>
+#include "windows_tun.h"
 #include <utility>
 
 namespace tipstopnetwork {
@@ -204,6 +207,17 @@ std::filesystem::path ThemeModeFile() {
   std::free(buf);
   return dir / "theme_mode.txt";
 }
+std::filesystem::path SplitFile() {
+  return ThemeModeFile().parent_path() / "split-processes.txt";
+}
+std::filesystem::path KillSwitchFile() {
+  return ThemeModeFile().parent_path() / "kill_switch.txt";
+}
+bool ReadKillSwitch() {
+  std::ifstream in(KillSwitchFile());
+  std::string v;
+  return in && std::getline(in, v) && v == "1";
+}
 bool ValidThemeMode(const std::string& m) {
   return m == "system" || m == "light" || m == "dark" || m == "black";
 }
@@ -357,6 +371,170 @@ void EngineChannelHandler::HandleMethodCall(
       return;
     }
     result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "getSplitSelection") {
+    EncodableList out;
+    std::ifstream in(SplitFile());
+    std::string line;
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (!line.empty()) out.push_back(EncodableValue(line));
+    }
+    result->Success(EncodableValue(out));
+    return;
+  }
+  if (method == "setSplitSelection") {
+    std::error_code ec;
+    std::filesystem::create_directories(SplitFile().parent_path(), ec);
+    std::ofstream out(SplitFile(), std::ios::binary | std::ios::trunc);
+    for (const auto& name : StringListArg(a, "packages")) {
+      if (!name.empty()) out << name << "\n";
+    }
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "listSplitCandidates") {
+    // Installed apps (Uninstall registry, real display name + exe
+    // path) merged with running processes. Selection id is the exe
+    // path when known (sing-box process_path) else the exe name
+    // (process_name): ticked apps go direct, the rest via VPN —
+    // e.g. one browser through VPN, another on Iranian internet.
+    std::set<std::string> seen;
+    EncodableList out;
+    auto add_candidate = [&](const std::string& name, const std::string& id) {
+      if (name.empty() || id.empty() || !seen.insert(id).second) return;
+      EncodableMap item;
+      item[EncodableValue("name")] = EncodableValue(name);
+      item[EncodableValue("id")] = EncodableValue(id);
+      item[EncodableValue("icon")] = EncodableValue();
+      out.push_back(EncodableValue(item));
+    };
+    auto wide_to_utf8 = [](const std::wstring& wide) {
+      int n = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                    (int)wide.size(), nullptr, 0,
+                                    nullptr, nullptr);
+      std::string out((size_t)n, '\0');
+      ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), (int)wide.size(),
+                            out.data(), n, nullptr, nullptr);
+      return out;
+    };
+    const wchar_t* uninstall =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+      for (DWORD view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
+        HKEY key = nullptr;
+        if (::RegOpenKeyExW(root, uninstall, 0, KEY_READ | view, &key) !=
+            ERROR_SUCCESS) {
+          continue;
+        }
+        wchar_t sub[512];
+        for (DWORD i = 0;; ++i) {
+          DWORD sub_len = ARRAYSIZE(sub);
+          if (::RegEnumKeyExW(key, i, sub, &sub_len, nullptr, nullptr,
+                              nullptr, nullptr) != ERROR_SUCCESS) {
+            break;
+          }
+          HKEY app = nullptr;
+          if (::RegOpenKeyExW(key, sub, 0, KEY_READ | view, &app) !=
+              ERROR_SUCCESS) {
+            continue;
+          }
+          auto read_str = [&](const wchar_t* value) {
+            wchar_t buf[1024];
+            DWORD size = sizeof(buf);
+            DWORD type = 0;
+            if (::RegQueryValueExW(app, value, nullptr, &type, (BYTE*)buf,
+                                   &size) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ)) {
+              return std::wstring(buf);
+            }
+            return std::wstring();
+          };
+          std::wstring display = read_str(L"DisplayName");
+          std::wstring icon = read_str(L"DisplayIcon");
+          ::RegCloseKey(app);
+          if (display.empty() || icon.empty()) continue;
+          // DisplayIcon: "C:\path\app.exe",0 or C:\path\app.exe,0
+          std::wstring exe = icon;
+          if (!exe.empty() && exe.front() == L'"') {
+            size_t end = exe.find(L'"', 1);
+            if (end != std::wstring::npos) exe = exe.substr(1, end - 1);
+          } else {
+            size_t comma = exe.rfind(L",");
+            if (comma != std::wstring::npos) exe = exe.substr(0, comma);
+          }
+          std::wstring lower = exe;
+          for (auto& c : lower) c = (wchar_t)::towlower(c);
+          if (lower.size() < 4 ||
+              lower.compare(lower.size() - 4, 4, L".exe") != 0) {
+            continue;
+          }
+          add_candidate(wide_to_utf8(display), wide_to_utf8(exe));
+        }
+        ::RegCloseKey(key);
+      }
+    }
+    HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+      PROCESSENTRY32W entry{};
+      entry.dwSize = sizeof(entry);
+      if (::Process32FirstW(snap, &entry)) {
+        do {
+          std::string name = wide_to_utf8(entry.szExeFile);
+          add_candidate(name, name);
+        } while (::Process32NextW(snap, &entry));
+      }
+      ::CloseHandle(snap);
+    }
+    result->Success(EncodableValue(out));
+    return;
+  }
+  if (method == "getKillSwitch") {
+    result->Success(EncodableValue(ReadKillSwitch()));
+    return;
+  }
+  if (method == "setKillSwitch") {
+    const EncodableValue* v = FindArg(a, "on");
+    bool on = v != nullptr && std::holds_alternative<bool>(*v) &&
+              std::get<bool>(*v);
+    std::error_code ec;
+    std::filesystem::create_directories(KillSwitchFile().parent_path(), ec);
+    std::ofstream out(KillSwitchFile(), std::ios::binary | std::ios::trunc);
+    out << (on ? "1" : "0");
+    if (!on) WindowsTun::KillSwitchTun().Stop();
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "killSwitchEngage") {
+    if (!ReadKillSwitch()) {
+      result->Success(EncodableValue(false));
+      return;
+    }
+    auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+        result.release());
+    std::thread([shared]() {
+      try {
+        WindowsTun::KillSwitchTun().StartKillSwitch(30000);
+        PostToPlatform([shared]() {
+          shared->Success(EncodableValue(true));
+        });
+      } catch (const EngineError& e) {
+        std::string msg = e.message;
+        PostToPlatform([shared, msg]() {
+          shared->Error("KILL_SWITCH_FAILED", msg);
+        });
+      }
+    }).detach();
+    return;
+  }
+  if (method == "killSwitchBlocking") {
+    result->Success(EncodableValue(WindowsTun::KillSwitchTun().Running()));
+    return;
+  }
+  if (method == "openBatterySettings" ||
+      method == "requestNotificationPermission") {
+    result->Success(EncodableValue(false));
     return;
   }
   if (method == "requestVpnConsent") {

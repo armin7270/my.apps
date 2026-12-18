@@ -101,6 +101,11 @@ object ConnectionState {
             .apply()
     }
 
+    /** True when prefs claim a connection (used after process death). */
+    fun persistedConnected(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("tunUp", false)
+
     private fun restore(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         engine = p.getString("engine", null)

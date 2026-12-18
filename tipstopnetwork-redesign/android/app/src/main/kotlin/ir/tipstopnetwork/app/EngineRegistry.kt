@@ -105,4 +105,9 @@ object EngineRegistry {
     fun get(name: String): NativeEngine? = engines[name]
 
     fun registeredNames(): Set<String> = engines.keys.toSet()
+
+    /** Stop every engine (notification Disconnect). Idempotent per engine. */
+    fun stopAll() {
+        for (engine in engines.values) runCatching { engine.stop() }
+    }
 }

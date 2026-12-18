@@ -3,6 +3,7 @@ package ir.tipstopnetwork.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
@@ -55,10 +56,69 @@ class TipsVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISCONNECT) {
+            // Only the in-app button or this notification action may
+            // disconnect; swiping the app from Recents must not.
+            CrashLog.breadcrumb(this, "disconnect from notification")
+            Thread { EngineRegistry.stopAll() }.start()
+            ConnectionState.markDisconnected(this)
+            if (SplitKill.killSwitch(this)) {
+                // Kill Switch on: block instead of leaking direct.
+                engageKillSwitch()
+            } else {
+                stopTun()
+            }
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_KILL_OFF) {
+            SplitKill.setKillSwitch(this, false)
+            CrashLog.breadcrumb(this, "kill switch turned off manually")
+            stopTun()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_KILL_ENGAGE) {
+            engageKillSwitch()
+            return START_STICKY
+        }
+        if (intent == null && !isTunUp && ConnectionState.persistedConnected(this)) {
+            // Process death while connected (Armin, 2026-12-18: app
+            // force-closed mid-call and he was talking without VPN).
+            // START_STICKY restarted us, but the engine/TUN are dead:
+            // never claim connected, never show a fake "active"
+            // notification. Record it, clear state honestly, stop.
+            CrashLog.note(
+                this,
+                "process was killed while VPN was up; tunnel lost and " +
+                    "state cleared honestly. Reconnect from the app; " +
+                    "check battery restriction (MIUI/HyperOS) in Settings.",
+            )
+            ConnectionState.markDisconnected(this)
+            if (SplitKill.killSwitch(this)) {
+                // No leak after process death: blocking TUN up now.
+                engageKillSwitch()
+                return START_STICKY
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Foreground immediately: Android kills background VPN services
         // that do not promote themselves promptly.
         startForegroundCompat()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping TipFree away from Recents must NOT disconnect the
+        // VPN (MIUI/HyperOS kill aggressively). The foreground
+        // service + ongoing notification keep the tunnel alive;
+        // only the in-app button or the notification Disconnect
+        // action stops it.
+        if (isTunUp) {
+            CrashLog.breadcrumb(this, "task removed from recents; VPN kept")
+            startForegroundCompat()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onRevoke() {
@@ -103,6 +163,12 @@ class TipsVpnService : VpnService() {
         udpBlocked: Boolean = false,
     ) {
         if (tunFd != null && hevRunning) return // already up; idempotent
+        if (killSwitchBlocking) {
+            // Reconnect: block TUN is replaced by the real tunnel.
+            killSwitchBlocking = false
+            try { tunFd?.close() } catch (_: Exception) {}
+            tunFd = null
+        }
         if (!HevSocks5Tunnel.isLoaded()) {
             throw EngineException(
                 "TUN_FAILED",
@@ -122,7 +188,7 @@ class TipsVpnService : VpnService() {
         // full-size QUIC vanish on Iranian mobile paths (current app).
         val relayMtu = mtu.coerceIn(1280, 1500)
         val builder = Builder()
-            .setSession("TipsTopNetwork")
+            .setSession("TipFree")
             .setBlocking(false)
             .setMtu(relayMtu)
             .addAddress(TUN_ADDRESS, 32)
@@ -137,6 +203,12 @@ class TipsVpnService : VpnService() {
         // bridge traffic would loop straight back into the TUN.
         if (disallowOwnPackage) {
             runCatching { builder.addDisallowedApplication(packageName) }
+        }
+        // Split tunneling: user-selected apps stay out of the TUN.
+        for (pkg in SplitKill.splitPackages(this)) {
+            if (pkg != packageName) {
+                runCatching { builder.addDisallowedApplication(pkg) }
+            }
         }
 
         val configFile = File(filesDir, "hev-direct.yaml")
@@ -177,6 +249,7 @@ class TipsVpnService : VpnService() {
     /** Idempotent: safe when never started, safe twice. */
     @Synchronized
     fun stopTun() {
+        killSwitchBlocking = false
         if (hevRunning) {
             hevRunning = false
             if (HevSocks5Tunnel.isLoaded()) {
@@ -190,6 +263,62 @@ class TipsVpnService : VpnService() {
     }
 
     val isTunUp: Boolean get() = tunFd != null && hevRunning
+
+    @Volatile var killSwitchBlocking: Boolean = false
+        private set
+
+    /**
+     * Blocking TUN: routes everything into a fd nobody forwards, so
+     * traffic dies instead of leaking direct. Split-selected apps and
+     * our own package stay out (app must reconnect; split preserved).
+     */
+    @Synchronized
+    fun engageKillSwitch() {
+        if (killSwitchBlocking) { startForegroundCompat(); return }
+        if (prepare(this) != null) {
+            CrashLog.note(this, "kill switch could not engage: VPN consent missing")
+            return
+        }
+        // Tear down forwarding first; the block replaces it.
+        if (hevRunning) {
+            hevRunning = false
+            if (HevSocks5Tunnel.isLoaded()) {
+                runCatching { HevSocks5Tunnel.TProxyStopService() }
+            }
+        }
+        try { tunFd?.close() } catch (_: Exception) {}
+        tunFd = null
+        val builder = Builder()
+            .setSession("TipFree Kill Switch")
+            .setBlocking(false)
+            .setMtu(1500)
+            .addAddress(TUN_ADDRESS, 32)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer(MAP_DNS)
+            .allowFamily(OsConstants.AF_INET)
+        runCatching { builder.addDisallowedApplication(packageName) }
+        for (pkg in SplitKill.splitPackages(this)) {
+            if (pkg != packageName) {
+                runCatching { builder.addDisallowedApplication(pkg) }
+            }
+        }
+        val fd = builder.establish()
+        if (fd == null) {
+            CrashLog.note(this, "kill switch TUN establish returned null")
+            return
+        }
+        tunFd = fd
+        killSwitchBlocking = true
+        CrashLog.breadcrumb(this, "kill switch blocking TUN up")
+        startForegroundCompat()
+    }
+
+    @Synchronized
+    fun disengageKillSwitch() {
+        if (!killSwitchBlocking) return
+        killSwitchBlocking = false
+        stopTun()
+    }
 
     // ------------------------------------------------------------------
 
@@ -234,7 +363,7 @@ class TipsVpnService : VpnService() {
             manager?.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "TipsTopNetwork",
+                    "TipFree VPN",
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
@@ -245,10 +374,26 @@ class TipsVpnService : VpnService() {
             } else {
                 @Suppress("DEPRECATION") Notification.Builder(this)
             }
-                .setContentTitle("TipsTopNetwork")
-                .setContentText("VPN tunnel active")
+                .setContentTitle("TipFree")
+                .setContentText(
+                    if (killSwitchBlocking) {
+                        "Kill Switch: اینترنت بسته است تا اتصال دوباره"
+                    } else {
+                        "VPN متصل است · VPN connected"
+                    },
+                )
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setOngoing(true)
+                .setContentIntent(openAppIntent())
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    if (killSwitchBlocking) {
+                        "خاموش‌کردن Kill Switch"
+                    } else {
+                        "قطع · Disconnect"
+                    },
+                    if (killSwitchBlocking) killOffIntent() else disconnectIntent(),
+                )
                 .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
@@ -261,7 +406,41 @@ class TipsVpnService : VpnService() {
         }
     }
 
+    private fun openAppIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this, 1, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun disconnectIntent(): PendingIntent {
+        val intent = Intent(this, TipsVpnService::class.java).apply {
+            action = ACTION_DISCONNECT
+        }
+        return PendingIntent.getService(
+            this, 2, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun killOffIntent(): PendingIntent {
+        val intent = Intent(this, TipsVpnService::class.java).apply {
+            action = ACTION_KILL_OFF
+        }
+        return PendingIntent.getService(
+            this, 3, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     companion object {
+        const val ACTION_DISCONNECT = "ir.tipstopnetwork.app.DISCONNECT"
+        const val ACTION_KILL_OFF = "ir.tipstopnetwork.app.KILL_OFF"
+        const val ACTION_KILL_ENGAGE = "ir.tipstopnetwork.app.KILL_ENGAGE"
         private const val CHANNEL_ID = "tipstopnetwork_vpn"
         private const val NOTIFICATION_ID = 7270
         private const val TUN_ADDRESS = "198.18.0.1"

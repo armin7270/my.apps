@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 
@@ -730,6 +731,9 @@ class _HomePageState extends State<HomePage>
   }
 
   String? lock;
+  bool killSwitch = false;
+  bool killBlocking = false;
+  Set<String> splitSelection = {};
   bool busy = false;
   bool connected = false;
   String status = '';
@@ -778,6 +782,7 @@ class _HomePageState extends State<HomePage>
     // Activity may be recreated while the tunnel stays up.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _showLastCrash();
+      _loadSplitKill();
       _syncNativeState();
       _autoCheckUpdate();
     });
@@ -839,6 +844,7 @@ class _HomePageState extends State<HomePage>
     } else if (connected) {
       // Native truth wins (e.g. VPN revoked while away).
       _stopTicker();
+      _engageKillSwitch('native state lost');
       setState(() {
         connected = false;
         connectedEngine = null;
@@ -974,7 +980,12 @@ class _HomePageState extends State<HomePage>
             'Connection failed; details in Activity');
       }
     });
-    if (result.connected) _startTicker();
+    if (result.connected) {
+      setState(() => killBlocking = false);
+      _startTicker();
+    } else {
+      await _engageKillSwitch('connect failed');
+    }
   }
 
   Future<void> disconnect() async {
@@ -984,6 +995,8 @@ class _HomePageState extends State<HomePage>
     if (!mounted) return;
     _stopTicker();
     _log('disconnected');
+    await _engageKillSwitch('manual disconnect');
+    if (!mounted) return;
     setState(() {
       busy = false;
       connected = false;
@@ -2665,6 +2678,143 @@ class _HomePageState extends State<HomePage>
     if (chosen != null) widget.onThemeModeChanged(chosen);
   }
 
+  Future<void> _loadSplitKill() async {
+    try {
+      final ks = await _logChannel.invokeMethod<bool>('getKillSwitch');
+      final split =
+          await _logChannel.invokeMethod<List<dynamic>>('getSplitSelection');
+      final blocking =
+          await _logChannel.invokeMethod<bool>('killSwitchBlocking');
+      if (!mounted) return;
+      setState(() {
+        killSwitch = ks ?? false;
+        splitSelection = (split ?? []).map((e) => e.toString()).toSet();
+        killBlocking = blocking ?? false;
+        if (killBlocking) {
+          status = t('Kill Switch فعال است؛ اینترنت بسته است تا اتصال دوباره',
+              'Kill Switch is blocking internet until you reconnect');
+        }
+      });
+    } catch (_) {
+      // Platform without split/kill channel; settings stay hidden-safe.
+    }
+  }
+
+  Future<void> _engageKillSwitch(String why) async {
+    if (!killSwitch) return;
+    try {
+      final ok = await _logChannel.invokeMethod<bool>('killSwitchEngage');
+      if (!mounted) return;
+      setState(() {
+        killBlocking = ok ?? false;
+        if (killBlocking) {
+          status = t('Kill Switch فعال است؛ اینترنت بسته است تا اتصال دوباره',
+              'Kill Switch is blocking internet until you reconnect');
+        }
+      });
+      _log('kill switch engage ($why) -> $ok');
+    } catch (e) {
+      _log('kill switch engage failed: $e');
+    }
+  }
+
+  Future<void> _pickSplitApps() async {
+    List<dynamic> apps = [];
+    try {
+      apps = await _logChannel
+              .invokeMethod<List<dynamic>>('listSplitCandidates') ??
+          [];
+    } catch (e) {
+      _log('split candidates failed: $e');
+    }
+    if (!mounted) return;
+    final selected = {...splitSelection};
+    var query = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filtered = apps.where((a) {
+            final m = a as Map;
+            return query.isEmpty ||
+                m['name'].toString().toLowerCase().contains(query) ||
+                m['id'].toString().toLowerCase().contains(query);
+          }).toList();
+          return AlertDialog(
+            title: Text(t('برنامه‌های بیرون از VPN',
+                'Apps outside the VPN (split tunneling)')),
+            content: SizedBox(
+              width: 420,
+              height: 480,
+              child: Column(
+                children: [
+                  TextField(
+                    key: const ValueKey('split-search'),
+                    decoration: InputDecoration(
+                      hintText: t('جستجو…', 'Search…'),
+                      prefixIcon: const Icon(Icons.search),
+                    ),
+                    onChanged: (v) =>
+                        setLocal(() => query = v.trim().toLowerCase()),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) {
+                        final m = filtered[i] as Map;
+                        final id = m['id'].toString();
+                        final icon = m['icon']?.toString();
+                        return CheckboxListTile(
+                          key: ValueKey('split-$id'),
+                          value: selected.contains(id),
+                          secondary: icon != null && icon.isNotEmpty
+                              ? Image.memory(base64Decode(icon),
+                                  width: 36, height: 36)
+                              : const Icon(Icons.apps),
+                          title: Text(m['name'].toString()),
+                          subtitle: Text(id,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          onChanged: (v) => setLocal(() {
+                            if (v == true) {
+                              selected.add(id);
+                            } else {
+                              selected.remove(id);
+                            }
+                          }),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(t('انصراف', 'Cancel')),
+              ),
+              FilledButton(
+                key: const ValueKey('split-save'),
+                onPressed: () async {
+                  await _logChannel.invokeMethod<void>('setSplitSelection',
+                      {'packages': selected.toList()});
+                  if (!mounted) return;
+                  setState(() => splitSelection = selected);
+                  _log('split selection saved: ${selected.length} apps');
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _snack('ذخیره شد؛ برای اعمال روی اتصال فعلی قطع و وصل کن',
+                      'Saved; reconnect to apply to the current connection');
+                },
+                child: Text(t('ذخیره', 'Save')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _settingsTab() {
     return _page([
       _sectionHeader(
@@ -2680,6 +2830,82 @@ class _HomePageState extends State<HomePage>
       // Update first, big and impossible to miss (Armin, 3.0.9: the
       // old small pill in the second card was never found).
       _updateCard(),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDeco(tk.accent),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _groupTitle(Icons.call_split,
+                t('Split tunneling و Kill Switch', 'Split tunneling & Kill Switch')),
+            Text(
+              t('برنامه‌های تیک‌خورده از VPN عبور نمی‌کنند و مستقیم با اینترنت خودت می‌روند؛ بقیه از VPN. مثلاً یک مرورگر از VPN و مرورگر دیگر مستقیم.',
+                  'Ticked apps bypass the VPN and go direct; everything else uses the VPN. E.g. one browser via VPN, another direct.'),
+              style: TextStyle(fontSize: 12.5, color: tk.muted),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              key: const ValueKey('split-pick'),
+              onPressed: _pickSplitApps,
+              icon: const Icon(Icons.apps, size: 18),
+              label: Text(t(
+                  'انتخاب برنامه‌ها (${splitSelection.length} تیک‌خورده)',
+                  'Choose apps (${splitSelection.length} ticked)')),
+            ),
+            SwitchListTile(
+              key: const ValueKey('kill-switch-toggle'),
+              contentPadding: EdgeInsets.zero,
+              title: Text('Kill Switch',
+                  style:
+                      TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
+              subtitle: Text(
+                t('وقتی VPN قطع شود یا موتور بمیرد، اینترنت بسته می‌ماند تا اتصال دوباره یا خاموش‌کردن دستی؛ نشت مستقیم نمی‌شود.',
+                    'If the VPN drops or the engine dies, internet stays blocked until reconnect or manual off; no direct leak.'),
+                style: TextStyle(fontSize: 12.5, color: tk.muted),
+              ),
+              value: killSwitch,
+              onChanged: (v) async {
+                await _logChannel
+                    .invokeMethod<void>('setKillSwitch', {'on': v});
+                if (!mounted) return;
+                setState(() {
+                  killSwitch = v;
+                  if (!v) killBlocking = false;
+                });
+                _log('kill switch ${v ? 'on' : 'off'}');
+              },
+            ),
+            if (killBlocking)
+              Text(
+                t('همین حالا Kill Switch اینترنت را بسته است.',
+                    'Kill Switch is blocking internet right now.'),
+                style: TextStyle(
+                    fontSize: 12.5,
+                    color: tk.accent,
+                    fontWeight: FontWeight.w700),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              t('راهنمای باتری MIUI/HyperOS: تنظیمات ← برنامه‌ها ← TipFree ← باتری ← «بدون محدودیت» و روشن‌کردن «شروع خودکار»؛ وگرنه شیائومی ممکن است برنامه را وسط کار ببندد. اجباری نیست، ولی برای وصل‌ماندن VPN پیشنهاد می‌شود.',
+                  'MIUI/HyperOS battery guide: Settings → Apps → TipFree → Battery → No restrictions, and enable Autostart; otherwise Xiaomi may kill the app mid-work. Optional, but recommended to stay connected.'),
+              style: TextStyle(fontSize: 12.5, color: tk.muted),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('battery-settings'),
+              onPressed: () async {
+                await _logChannel.invokeMethod<bool>('openBatterySettings');
+                await _logChannel
+                    .invokeMethod<bool>('requestNotificationPermission');
+              },
+              icon: const Icon(Icons.battery_saver, size: 18),
+              label: Text(t('بازکردن تنظیمات باتری و اعلان',
+                  'Open battery & notification settings')),
+            ),
+          ],
+        ),
+      ),
       const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.all(16),
@@ -2777,7 +3003,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -2792,7 +3018,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',

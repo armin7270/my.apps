@@ -22,6 +22,11 @@ class WindowsTun {
              const std::atomic<bool>& cancelled);
   void Stop();
   bool Running();
+  // Kill Switch blocking TUN (sing-box final=block, split processes
+  // direct). Shared instance so disconnect paths can engage it.
+  static WindowsTun& KillSwitchTun();
+  void StartKillSwitch(int64_t timeout_ms);
+  bool kill_switch_ = false;
  private:
   std::mutex mutex_;
   HANDLE process_ = nullptr;

@@ -36,10 +36,14 @@ void WindowsTun::Start(int socks_port, int64_t mtu, int64_t timeout_ms,
   stop_file_ = dir + L"\\stop-" + stamp + L".txt";
   ::DeleteFileW(status_file_.c_str());
   ::DeleteFileW(stop_file_.c_str());
-  std::wstring params = L"--run " + std::to_wstring(socks_port) + L" " +
-                        std::to_wstring(mtu > 0 ? mtu : 1400) + L" " +
-                        detail::QuoteArg(status_file_) + L" " +
-                        detail::QuoteArg(stop_file_);
+  std::wstring split_file =
+      detail::LocalAppDataSubdir(L"", "TUN") + L"\\split-processes.txt";
+  std::wstring params =
+      (kill_switch_ ? L"--killswitch " : L"--run ") +
+      std::to_wstring(socks_port) + L" " +
+      std::to_wstring(mtu > 0 ? mtu : 1400) + L" " +
+      detail::QuoteArg(status_file_) + L" " +
+      detail::QuoteArg(stop_file_) + L" " + detail::QuoteArg(split_file);
   SHELLEXECUTEINFOW sei{};
   sei.cbSize = sizeof(sei);
   sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -84,6 +88,15 @@ void WindowsTun::Start(int socks_port, int64_t mtu, int64_t timeout_ms,
     }
     ::Sleep(200);
   }
+}
+WindowsTun& WindowsTun::KillSwitchTun() {
+  static WindowsTun tun;
+  return tun;
+}
+void WindowsTun::StartKillSwitch(int64_t timeout_ms) {
+  kill_switch_ = true;
+  std::atomic<bool> never{false};
+  Start(1080, 1400, timeout_ms, never);
 }
 void WindowsTun::Stop() {
   HANDLE process = nullptr;

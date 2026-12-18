@@ -51,6 +51,19 @@ object CrashLog {
         }
     }
 
+    /**
+     * Lifecycle diagnostic (not a crash): e.g. the process was killed
+     * while the VPN was up and START_STICKY restarted the service with
+     * a dead tunnel. Shown on next launch exactly like a crash report
+     * so a silent force-close is never silent again. No secrets.
+     */
+    fun note(context: Context, text: String) {
+        runCatching {
+            File(context.applicationContext.filesDir, FILE)
+                .writeText("TipFree lifecycle: ${sanitize(text)}")
+        }
+    }
+
     /** Read + clear the stored crash report; null when none. */
     fun consume(context: Context): String? {
         val f = File(context.applicationContext.filesDir, FILE)

@@ -1,0 +1,63 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+String read(String path) => File(path).readAsStringSync();
+
+void main() {
+  const svc =
+      'android/app/src/main/kotlin/ir/tipstopnetwork/app/TipsVpnService.kt';
+  test('Android: recents swipe keeps VPN, notification disconnects', () {
+    final s = read(svc);
+    expect(s, contains('onTaskRemoved'));
+    expect(s, contains('VPN kept'));
+    expect(s, contains('ACTION_DISCONNECT'));
+    expect(s, contains('قطع · Disconnect'));
+    expect(s, contains('START_STICKY'));
+    expect(s, contains('setOngoing(true)'));
+  });
+
+  test('Android: process death is honest, kill switch blocks leak', () {
+    final s = read(svc);
+    expect(s, contains('persistedConnected'));
+    expect(s, contains('process was killed while VPN was up'));
+    expect(s, contains('engageKillSwitch'));
+    expect(s, contains('killSwitchBlocking'));
+    expect(s, contains('ACTION_KILL_OFF'));
+  });
+
+  test('Android split: selected apps disallowed from TUN + block TUN', () {
+    final s = read(svc);
+    expect('addDisallowedApplication(pkg)'.allMatches(s).length,
+        greaterThanOrEqualTo(2));
+    final main = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt');
+    expect(main, contains('listLauncherApps'));
+    expect(main, contains('POST_NOTIFICATIONS'));
+    expect(main, contains('openBatterySettings'));
+    final manifest = read('android/app/src/main/AndroidManifest.xml');
+    expect(manifest, contains('android.intent.category.LAUNCHER'));
+    expect(manifest, isNot(contains('permission.QUERY_ALL_PACKAGES')));
+  });
+
+  test('Windows split/kill: sing-box process rules + block outbound', () {
+    final helper = read('windows/tun_helper/main.cpp');
+    expect(helper, contains('process_name'));
+    expect(helper, contains('process_path'));
+    expect(helper, contains('"block"'));
+    expect(helper, contains('--killswitch'));
+    expect(helper, contains('TipFree.exe'));
+    final handler = read('windows/runner/engine_channel_handler.cpp');
+    expect(handler, contains('listSplitCandidates'));
+    expect(handler, contains('Uninstall'));
+    expect(handler, contains('killSwitchEngage'));
+  });
+
+  test('UI: split picker, kill switch toggle, battery guide FA/EN', () {
+    final ui = read('lib/main.dart');
+    expect(ui, contains('split-pick'));
+    expect(ui, contains('kill-switch-toggle'));
+    expect(ui, contains('MIUI/HyperOS'));
+    expect(ui, contains('برنامه‌های بیرون از VPN'));
+  });
+}

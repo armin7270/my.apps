@@ -41,19 +41,61 @@ void WriteText(const std::wstring& p, const std::string& t) {
   std::ofstream o(p, std::ios::binary | std::ios::trunc); o << t;
 }
 bool Exists(const std::wstring& p) { return ::GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
-std::string ConfigJson(int socks_port, int mtu) {
+std::string JsonEscape(const std::string& v) {
+  std::string o;
+  for (char c : v) {
+    if (c == '"' || c == '\\') o += '\\';
+    if ((unsigned char)c >= 0x20) o += c;
+  }
+  return o;
+}
+std::vector<std::string> ReadSplitFile(const std::wstring& path) {
+  std::vector<std::string> names;
+  if (path.empty()) return names;
+  std::ifstream in(path);
+  std::string line;
+  while (std::getline(in, line)) {
+    while (!line.empty() && (line.back()=='\r' || line.back()==' ')) line.pop_back();
+    if (!line.empty()) names.push_back(line);
+  }
+  return names;
+}
+std::string ConfigJson(int socks_port, int mtu,
+                       const std::vector<std::string>& split = {},
+                       bool kill_switch = false) {
+  std::string direct_processes =
+      "\"TipFree.exe\",\"TipsTopNetwork.exe\",\"uac-direct.exe\","
+      "\"uac-psiphon.exe\",\"tor.exe\",\"lyrebird.exe\",\"geph5-client.exe\","
+      "\"sing-box.exe\",\"tipstopnetwork_tun_helper.exe\"";
+  std::string direct_paths;
+  for (const auto& n : split) {
+    if (n.find('\\') != std::string::npos || n.find('/') != std::string::npos) {
+      if (!direct_paths.empty()) direct_paths += ",";
+      direct_paths += "\"" + JsonEscape(n) + "\"";
+    } else {
+      direct_processes += ",\"" + JsonEscape(n) + "\"";
+    }
+  }
+  std::string path_rule;
+  if (!direct_paths.empty()) {
+    path_rule = "{\"process_path\":[" + direct_paths +
+                "],\"action\":\"route\",\"outbound\":\"direct\"},";
+  }
   std::ostringstream c;
   c << "{\"log\":{\"level\":\"warn\",\"timestamp\":true},"
     << "\"dns\":{\"servers\":[{\"type\":\"tcp\",\"tag\":\"remote-dns\",\"server\":\"1.1.1.1\",\"server_port\":53,\"detour\":\"proxy\"}],\"final\":\"remote-dns\",\"strategy\":\"ipv4_only\"},"
-    << "\"inbounds\":[{\"type\":\"tun\",\"tag\":\"tun-in\",\"interface_name\":\"TipsTopNetwork\","
+    << "\"inbounds\":[{\"type\":\"tun\",\"tag\":\"tun-in\",\"interface_name\":\"TipFree\","
     << "\"address\":[\"172.19.0.1/30\",\"fdfe:dcba:9876::1/126\"],\"mtu\":" << mtu
     << ",\"auto_route\":true,\"strict_route\":true,\"stack\":\"mixed\"}],"
     << "\"outbounds\":[{\"type\":\"socks\",\"tag\":\"proxy\",\"server\":\"127.0.0.1\",\"server_port\":"
-    << socks_port << ",\"version\":\"5\"},{\"type\":\"direct\",\"tag\":\"direct\"}],"
+    << socks_port << ",\"version\":\"5\"},{\"type\":\"direct\",\"tag\":\"direct\"},{\"type\":\"block\",\"tag\":\"block\"}],"
     << "\"route\":{\"auto_detect_interface\":true,\"rules\":["
-    << "{\"process_name\":[\"TipsTopNetwork.exe\",\"uac-direct.exe\",\"uac-psiphon.exe\",\"tor.exe\",\"lyrebird.exe\",\"sing-box.exe\",\"tipstopnetwork_tun_helper.exe\"],\"action\":\"route\",\"outbound\":\"direct\"},"
+    << path_rule
+    << "{\"process_name\":[" << direct_processes
+    << "],\"action\":\"route\",\"outbound\":\"direct\"},"
     << "{\"port\":53,\"action\":\"hijack-dns\"},"
-    << "{\"ip_is_private\":true,\"action\":\"route\",\"outbound\":\"direct\"}],\"final\":\"proxy\"}}";
+    << "{\"ip_is_private\":true,\"action\":\"route\",\"outbound\":\"direct\"}],\"final\":\""
+    << (kill_switch ? "block" : "proxy") << "\"}}";
   return c.str();
 }
 struct ProxyBackup { bool present=false; DWORD enable=0; std::wstring server, override_; bool has_server=false, has_override=false; };
@@ -96,7 +138,8 @@ HANDLE Spawn(const std::wstring& exe, std::wstring cmd, const std::wstring& dir)
 int RunCheck(int socks_port) {
   std::wstring dir = ExeDir();
   std::wstring cfg = dir + L"\\tun-check-config.json";
-  WriteText(cfg, ConfigJson(socks_port, 1400));
+  // Validate split + kill-switch shapes too (sample process name).
+  WriteText(cfg, ConfigJson(socks_port, 1400, {"chrome.exe"}, true));
   HANDLE p = Spawn(dir+L"\\sing-box.exe",
                    L"\""+dir+L"\\sing-box.exe\" check -c \""+cfg+L"\"", dir);
   if (!p) return 2;
@@ -109,15 +152,17 @@ int RunCheck(int socks_port) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   int argc=0; LPWSTR* argv=::CommandLineToArgvW(::GetCommandLineW(), &argc);
   if (argc>=3 && std::wstring(argv[1])==L"--check") return RunCheck(_wtoi(argv[2]));
-  if (argc<6 || std::wstring(argv[1])!=L"--run") return 2;
+  bool kill_switch = std::wstring(argv[1])==L"--killswitch";
+  if (argc<6 || (std::wstring(argv[1])!=L"--run" && !kill_switch)) return 2;
   int socks_port=_wtoi(argv[2]); int mtu=_wtoi(argv[3]);
   std::wstring status=argv[4], stop=argv[5];
+  std::wstring split_file = argc>=7 ? argv[6] : L"";
   if (!::IsUserAnAdmin()) { WriteText(status,"error Windows TUN requires administrator access"); return 3; }
   std::wstring dir=ExeDir();
   std::wstring singbox=dir+L"\\sing-box.exe";
   if (!Exists(singbox)) { WriteText(status,"error sing-box.exe not packaged next to the app"); return 4; }
   std::wstring cfg=status+L".singbox.json";
-  WriteText(cfg, ConfigJson(socks_port, mtu>0?mtu:1400));
+  WriteText(cfg, ConfigJson(socks_port, mtu>0?mtu:1400, ReadSplitFile(split_file), kill_switch));
   HANDLE check=Spawn(singbox, L"\""+singbox+L"\" check -c \""+cfg+L"\"", dir);
   if (!check) { WriteText(status,"error could not run sing-box config check"); return 5; }
   ::WaitForSingleObject(check,30000); DWORD code=1; ::GetExitCodeProcess(check,&code); ::CloseHandle(check);
