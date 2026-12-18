@@ -70,11 +70,12 @@ jobs:
           # assets, Tor BSD-3-Clause licence text beside the others.
           mkdir -p android/app/src/main/assets/tor
           cp ../app/src/main/assets/tor/bridges-webtunnel.txt android/app/src/main/assets/tor/bridges-webtunnel.txt
-          cp ../app/src/main/assets/tor/geoip.gz android/app/src/main/assets/tor/geoip.gz
-          cp ../app/src/main/assets/tor/geoip6.gz android/app/src/main/assets/tor/geoip6.gz
+          # .gz assets lose their extension in AAPT; ship as .bin
+          cp ../app/src/main/assets/tor/geoip.gz android/app/src/main/assets/tor/geoip.bin
+          cp ../app/src/main/assets/tor/geoip6.gz android/app/src/main/assets/tor/geoip6.bin
           test -s android/app/src/main/assets/tor/bridges-webtunnel.txt
-          test -s android/app/src/main/assets/tor/geoip.gz
-          test -s android/app/src/main/assets/tor/geoip6.gz
+          test -s android/app/src/main/assets/tor/geoip.bin
+          test -s android/app/src/main/assets/tor/geoip6.bin
           grep -c '^webtunnel ' android/app/src/main/assets/tor/bridges-webtunnel.txt
           cp docs/licenses/tor-BSD-3-Clause.txt android/app/src/main/assets/licenses/tor-BSD-3-Clause.txt
           find android/app/src/main/jniLibs -name '*.so' -exec sha256sum {} \;
@@ -136,7 +137,7 @@ jobs:
             grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
             grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
-            for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.gz assets/tor/geoip6.gz assets/licenses/tor-BSD-3-Clause.txt; do
+            for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.bin assets/tor/geoip6.bin assets/licenses/tor-BSD-3-Clause.txt; do
               grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
             done
             # gomobile loads libgojni.so BY NAME (go.Seq.<clinit>);
