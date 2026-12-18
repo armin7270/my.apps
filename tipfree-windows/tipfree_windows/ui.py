@@ -1,0 +1,1041 @@
+"""Native desktop skeleton (branch 2) — approved preview, real Qt window.
+
+Sidebar (brand, engine switch, 5 pages, theme/language/data folder) +
+connect / routing / activity / settings / support pages with every tile
+from the approved preview. Settings, routing rules, theme/language,
+backup, update check, diagnostics, tray and close behavior are wired to
+real logic. Engine connection itself is branch 6: the disc walks the
+live steps and fails honestly through the adapter contract — it never
+shows a fake "connected".
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import (
+    QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
+    QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
+)
+
+from . import icons, paths, routing, system, theme as theme_mod, updater
+from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
+from .engines import ENGINES, get_engine
+from .i18n import tr
+from .settings import COUNTRIES, SettingsStore
+from .state import ConnectionState, LogBuffer, Phase, STEPS
+from .version import VERSION, VERSION_CODE
+
+PAGES = ("connect", "routing", "activity", "settings", "support")
+PAGE_ICONS = {"connect": "shield", "routing": "route", "activity": "activity",
+              "settings": "settings", "support": "support"}
+
+
+def _card(title: str = "", hint: str = "", icon_name: str = "") -> tuple[QFrame, QVBoxLayout]:
+    frame = QFrame(objectName="card")
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(16, 14, 16, 14)
+    lay.setSpacing(6)
+    if title:
+        row = QHBoxLayout()
+        if icon_name:
+            lab = QLabel()
+            lab.setPixmap(icons.icon(icon_name, 20).pixmap(20, 20))
+            row.addWidget(lab)
+        t = QLabel(title, objectName="cardTitle")
+        row.addWidget(t)
+        row.addStretch(1)
+        lay.addLayout(row)
+    if hint:
+        h = QLabel(hint, objectName="cardHint")
+        h.setWordWrap(True)
+        lay.addWidget(h)
+    return frame, lay
+
+
+class Toggle(QPushButton):
+    """Pill on/off switch bound to a settings attribute."""
+
+    def __init__(self, window: "MainWindow", attr: str):
+        super().__init__()
+        self.window = window
+        self.attr = attr
+        self.setCheckable(True)
+        self.setFixedWidth(96)
+        self.setChecked(bool(getattr(window.store.settings, attr)))
+        self._refresh()
+        self.toggled.connect(self._on_toggle)
+
+    def _refresh(self):
+        self.setText(tr(self.window.lang, "on" if self.isChecked() else "off"))
+        color = "#22C55E" if self.isChecked() else "#64748B"
+        self.setStyleSheet(
+            f"QPushButton{{background:{color};color:white;border:none;"
+            "border-radius:14px;padding:6px 14px;font-weight:700;}")
+
+    def _on_toggle(self, value: bool):
+        setattr(self.window.store.settings, self.attr, value)
+        self.window.save_settings(f"{self.attr}={'on' if value else 'off'}")
+        self._refresh()
+        self.window.refresh_connect_tiles()
+
+
+class Segment(QFrame):
+    """Segmented control (connection mode / routing mode)."""
+
+    def __init__(self, window: "MainWindow", attr: str,
+                 options: list[tuple[str, str]]):
+        super().__init__(objectName="stepsCard")
+        self.window = window
+        self.attr = attr
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
+        self.group = QButtonGroup(self)
+        self.buttons: dict[str, QPushButton] = {}
+        current = getattr(window.store.settings, attr)
+        for value, label in options:
+            btn = QPushButton(label, objectName="segment")
+            btn.setCheckable(True)
+            btn.setChecked(value == current)
+            btn.clicked.connect(lambda _=False, v=value: self._pick(v))
+            self.group.addButton(btn)
+            self.buttons[value] = btn
+            lay.addWidget(btn)
+
+    def _pick(self, value: str):
+        setattr(self.window.store.settings, self.attr, value)
+        self.window.save_settings(f"{self.attr}={value}")
+        self.window.refresh_connect_tiles()
+
+
+class MainWindow(QMainWindow):
+    update_result = Signal(object, str)   # WindowsUpdate|None, error
+
+    def __init__(self, store: SettingsStore | None = None,
+                 adapter: EngineAdapter | None = None):
+        super().__init__()
+        self.store = store or SettingsStore()
+        self.adapter = adapter or EngineAdapter()
+        self.state = ConnectionState(engine=self.store.settings.engine)
+        self.log = LogBuffer()
+        self.page = "connect"
+        self._quitting = False
+        self._pending_update: updater.WindowsUpdate | None = None
+        self.setWindowTitle(tr(self.lang, "window_title"))
+        self.resize(1400, 900)
+        self.setMinimumSize(1080, 700)
+        self.update_result.connect(self._on_update_result)
+        self._build_ui()
+        self._setup_tray()
+        self.log.add(f"TipFree Windows {VERSION} code {VERSION_CODE} started; "
+                     f"data={paths.data_dir().name} engine={self.store.settings.engine}")
+        self.refresh_all()
+        if self.store.settings.auto_connect:
+            QTimer.singleShot(600, self.attempt_connect)
+        if not self.store.settings.first_run_done:
+            QTimer.singleShot(400, self.open_wizard)
+
+    @property
+    def lang(self) -> str:
+        return self.store.settings.language
+
+    def t(self, key: str) -> str:
+        return tr(self.lang, key)
+
+    # ---------- construction ----------
+    def _build_ui(self):
+        s = self.store.settings
+        app = QApplication.instance()
+        if app is not None:
+            app.setLayoutDirection(
+                Qt.LayoutDirection.RightToLeft if self.lang == "fa"
+                else Qt.LayoutDirection.LeftToRight)
+            app.setStyleSheet(theme_mod.stylesheet(s.theme, self.lang))
+        self._update_widgets = []
+        root = QWidget(objectName="root")
+        outer = QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._sidebar())
+        self.stack = QStackedWidget()
+        self.page_widgets = {}
+        for page in PAGES:
+            widget = getattr(self, f"_page_{page}")()
+            self.page_widgets[page] = widget
+            self.stack.addWidget(widget)
+        outer.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+        self.show_page(self.page)
+
+    def _sidebar(self) -> QWidget:
+        s = self.store.settings
+        side = QWidget(objectName="sidebar")
+        side.setFixedWidth(286)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(18, 18, 18, 18)
+        lay.setSpacing(12)
+        brand_row = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(icons.logo_pixmap(38))
+        logo.setFixedSize(42, 42)
+        logo.setScaledContents(True)
+        brand_col = QVBoxLayout()
+        name = QLabel(objectName="brandName")
+        name.setText('TipsTop<font color="#22D3EE">Network</font>')
+        brand_col.addWidget(name)
+        brand_col.addWidget(QLabel(self.t("subtitle"), objectName="brandSub"))
+        brand_row.addWidget(logo)
+        brand_row.addLayout(brand_col)
+        brand_row.addStretch(1)
+        lay.addLayout(brand_row)
+
+        # engine switch (2-column grid, like the approved preview)
+        engine_card, engine_lay = _card()
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.engine_group = QButtonGroup(self)
+        self.engine_buttons: dict[str, QPushButton] = {}
+        for i, engine in enumerate(ENGINES):
+            label = engine.label_fa if self.lang == "fa" else engine.label_en
+            btn = QPushButton(label, objectName="engine")
+            btn.setCheckable(True)
+            btn.setChecked(engine.key == s.engine)
+            btn.clicked.connect(lambda _=False, k=engine.key: self.pick_engine(k))
+            self.engine_group.addButton(btn)
+            self.engine_buttons[engine.key] = btn
+            grid.addWidget(btn, i // 2, i % 2)
+        engine_lay.addLayout(grid)
+        lay.addWidget(engine_card)
+
+        self.nav_buttons: dict[str, QPushButton] = {}
+        nav_group = QButtonGroup(self)
+        for page in PAGES:
+            btn = QPushButton(self.t(f"page_{page}"), objectName="nav")
+            btn.setIcon(icons.icon(PAGE_ICONS[page], 20))
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _=False, p=page: self.show_page(p))
+            nav_group.addButton(btn)
+            self.nav_buttons[page] = btn
+            lay.addWidget(btn)
+        lay.addStretch(1)
+
+        theme_btn = QPushButton(self.t("theme_toggle"))
+        theme_btn.setIcon(icons.icon("moon", 18))
+        theme_btn.clicked.connect(self.toggle_theme)
+        lay.addWidget(theme_btn)
+        lang_btn = QPushButton(self.t("lang_toggle"))
+        lang_btn.setIcon(icons.icon("globe", 18))
+        lang_btn.clicked.connect(self.toggle_language)
+        lay.addWidget(lang_btn)
+        data_btn = QPushButton(self.t("data_folder"))
+        data_btn.setIcon(icons.icon("folder", 18))
+        data_btn.clicked.connect(self.open_data_folder)
+        lay.addWidget(data_btn)
+        version_lab = QLabel(f"TipFree {VERSION} · code {VERSION_CODE}",
+                             objectName="muted")
+        version_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(version_lab)
+        return side
+
+    def _scroll_page(self, title_key: str, hint_key: str = "") -> tuple[QWidget, QVBoxLayout]:
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(24, 20, 24, 24)
+        lay.setSpacing(14)
+        lay.addWidget(QLabel(self.t(title_key), objectName="pageTitle"))
+        if hint_key:
+            hint = QLabel(self.t(hint_key), objectName="pageHint")
+            hint.setWordWrap(True)
+            lay.addWidget(hint)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inner)
+        return scroll, lay
+
+    # ---------- connect page ----------
+    def _page_connect(self) -> QWidget:
+        s = self.store.settings
+        page, lay = self._scroll_page("connect_title", "connect_hint")
+        steps = QFrame(objectName="stepsCard")
+        steps_lay = QHBoxLayout(steps)
+        steps_lay.setContentsMargins(14, 8, 14, 8)
+        self.steps_label = QLabel(self.t("steps_ready"), objectName="muted")
+        steps_lay.addWidget(self.steps_label)
+        steps_lay.addStretch(1)
+        self.step_chips: dict[str, QLabel] = {}
+        for step in STEPS:
+            chip = QLabel(self.t(f"step_{step}"), objectName="muted")
+            self.step_chips[step] = chip
+            steps_lay.addWidget(chip)
+        lay.addWidget(steps)
+
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        # hero: disc + state
+        hero, hero_lay = _card()
+        hero_row = QHBoxLayout()
+        self.disc = QPushButton(self.t("disc_connect"), objectName="disc")
+        self.disc.setFixedSize(168, 168)
+        self.disc.setProperty("state", "off")
+        self.disc.clicked.connect(self.on_disc)
+        hero_row.addWidget(self.disc)
+        hero_col = QVBoxLayout()
+        self.state_label = QLabel(self.t("state_off"), objectName="stateLabel")
+        hero_col.addWidget(self.state_label)
+        self.state_hint = QLabel(self.t("state_off_hint"), objectName="cardHint")
+        self.state_hint.setWordWrap(True)
+        hero_col.addWidget(self.state_hint)
+        self.mode_chip = QLabel(objectName="muted")
+        hero_col.addWidget(self.mode_chip)
+        hero_col.addStretch(1)
+        hero_row.addLayout(hero_col, 1)
+        hero_lay.addLayout(hero_row)
+        grid.addWidget(hero, 0, 0, 1, 2)
+        # country + lock
+        country, country_lay = _card(self.t("country_title"),
+                                     self.t("country_hint"), "globe")
+        self.country_combo = QComboBox()
+        for code, fa, en in COUNTRIES:
+            self.country_combo.addItem(fa if self.lang == "fa" else en, code)
+        idx = self.country_combo.findData(s.country)
+        self.country_combo.setCurrentIndex(max(idx, 0))
+        self.country_combo.currentIndexChanged.connect(self._pick_country)
+        country_lay.addWidget(self.country_combo)
+        lock_row = QHBoxLayout()
+        lock_row.addWidget(QLabel(self.t("country_lock"), objectName="cardTitle"))
+        lock_row.addStretch(1)
+        self.country_lock_toggle = Toggle(self, "country_lock")
+        lock_row.addWidget(self.country_lock_toggle)
+        country_lay.addLayout(lock_row)
+        self.exit_label = QLabel("— · —", objectName="cardValue")
+        country_lay.addWidget(self.exit_label)
+        grid.addWidget(country, 0, 2)
+        # ping / traffic (honest placeholders until branch 6 proof)
+        ping, ping_lay = _card(self.t("ping_title"), self.t("ping_hint"), "ping")
+        self.ping_label = QLabel("— ms", objectName="cardValue")
+        ping_lay.addWidget(self.ping_label)
+        grid.addWidget(ping, 1, 0)
+        traffic, traffic_lay = _card(self.t("traffic_title"),
+                                     self.t("traffic_hint"), "traffic")
+        self.traffic_label = QLabel("0 / 0 MB", objectName="cardValue")
+        traffic_lay.addWidget(self.traffic_label)
+        grid.addWidget(traffic, 1, 1)
+        # connection mode
+        mode, mode_lay = _card(self.t("mode_title"), self.t("mode_hint"), "route")
+        self.mode_segment = Segment(self, "connection_mode", [
+            ("tun", self.t("mode_tun")), ("proxy", self.t("mode_proxy")),
+            ("local", self.t("mode_local"))])
+        mode_lay.addWidget(self.mode_segment)
+        grid.addWidget(mode, 1, 2)
+        # kill / split / iran / gateway
+        kill, kill_lay = _card(self.t("kill_title"), self.t("kill_hint"), "kill")
+        self.kill_toggle = Toggle(self, "kill_switch")
+        kill_lay.addWidget(self.kill_toggle)
+        grid.addWidget(kill, 2, 0)
+        split, split_lay = _card(self.t("split_title"), self.t("split_hint"), "split")
+        self.split_label = QLabel(objectName="cardValue")
+        split_lay.addWidget(self.split_label)
+        split_btn = QPushButton(self.t("page_routing"))
+        split_btn.clicked.connect(lambda: self.show_page("routing"))
+        split_lay.addWidget(split_btn)
+        grid.addWidget(split, 2, 1)
+        iran, iran_lay = _card(self.t("iran_title"), self.t("iran_hint"), "iran")
+        self.iran_toggle = Toggle(self, "iran_direct")
+        iran_lay.addWidget(self.iran_toggle)
+        grid.addWidget(iran, 2, 2)
+        gateway, gateway_lay = _card(self.t("gateway_title"),
+                                     self.t("gateway_hint"), "gateway")
+        self.gateway_toggle = Toggle(self, "gateway_lan")
+        gateway_lay.addWidget(self.gateway_toggle)
+        grid.addWidget(gateway, 3, 0)
+        # update tile
+        update_card, update_lay = self._update_card()
+        grid.addWidget(update_card, 3, 1, 1, 2)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
+        lay.addLayout(grid)
+        lay.addStretch(1)
+        return page
+
+    def _update_card(self) -> tuple[QFrame, QVBoxLayout]:
+        card, lay = _card(self.t("update_title"), self.t("update_hint"), "update")
+        row = QHBoxLayout()
+        status = QLabel(f"v{VERSION} · code {VERSION_CODE}", objectName="muted")
+        row.addWidget(status)
+        row.addStretch(1)
+        btn = QPushButton(self.t("update_check"), objectName="primary")
+        btn.clicked.connect(self.check_update)
+        row.addWidget(btn)
+        if not hasattr(self, "_update_widgets"):
+            self._update_widgets = []
+        self._update_widgets.append((status, btn))
+        self.update_status, self.update_btn = status, btn
+        lay.addLayout(row)
+        return card, lay
+
+    # ---------- routing page ----------
+    def _rule_list(self, title_key: str, attr: str, placeholder: str,
+                   normalizer) -> QFrame:
+        card, lay = _card(self.t(title_key))
+        lst = QListWidget()
+        lst.addItems(getattr(self.store.settings, attr))
+        lst.setMaximumHeight(150)
+        lay.addWidget(lst)
+        row = QHBoxLayout()
+        entry = QLineEdit()
+        entry.setPlaceholderText(placeholder)
+        entry.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        add_btn = QPushButton(self.t("add"), objectName="primary")
+        remove_btn = QPushButton(self.t("remove"))
+        row.addWidget(entry, 1)
+        row.addWidget(add_btn)
+        row.addWidget(remove_btn)
+        lay.addLayout(row)
+
+        def add():
+            try:
+                value = normalizer(entry.text())
+            except ValueError:
+                QMessageBox.warning(self, self.t("invalid_entry"), entry.text())
+                return
+            items = getattr(self.store.settings, attr)
+            routing.add_unique(items, value)
+            lst.clear()
+            lst.addItems(items)
+            entry.clear()
+            self.save_settings(f"{attr} += {value}")
+            self.refresh_connect_tiles()
+
+        def remove():
+            item = lst.currentItem()
+            if item is None:
+                return
+            items = getattr(self.store.settings, attr)
+            if item.text() in items:
+                items.remove(item.text())
+            lst.clear()
+            lst.addItems(items)
+            self.save_settings(f"{attr} -= {item.text()}")
+            self.refresh_connect_tiles()
+
+        add_btn.clicked.connect(add)
+        entry.returnPressed.connect(add)
+        remove_btn.clicked.connect(remove)
+        return card
+
+    def _page_routing(self) -> QWidget:
+        page, lay = self._scroll_page("routing_title", "routing_hint")
+        mode_card, mode_lay = _card(self.t("routing_title"), self.t("routing_hint"),
+                                    "route")
+        self.routing_segment = Segment(self, "routing_mode", [
+            ("all", self.t("routing_all")), ("bypass", self.t("routing_bypass")),
+            ("only", self.t("routing_only"))])
+        mode_lay.addWidget(self.routing_segment)
+        lay.addWidget(mode_card)
+        lay.addWidget(self._rule_list("apps_title", "bypass_apps",
+                                      self.t("app_placeholder"),
+                                      routing.normalize_process))
+        lay.addWidget(self._rule_list("domains_title", "direct_domains",
+                                      self.t("domain_placeholder"),
+                                      routing.normalize_domain))
+        lay.addWidget(self._rule_list("ips_title", "direct_ips",
+                                      self.t("ip_placeholder"),
+                                      routing.normalize_ip_or_cidr))
+        lay.addStretch(1)
+        return page
+
+    # ---------- activity page ----------
+    def _page_activity(self) -> QWidget:
+        page, lay = self._scroll_page("activity_title")
+        summary, summary_lay = _card(self.t("summary_title"), "", "activity")
+        self.summary_labels: dict[str, QLabel] = {}
+        grid = QGridLayout()
+        for i, key in enumerate(("sum_engine", "sum_exit", "sum_ping",
+                                 "sum_traffic", "sum_time", "sum_attempts",
+                                 "sum_error")):
+            grid.addWidget(QLabel(self.t(key), objectName="muted"), i, 0)
+            value = QLabel("—", objectName="cardTitle")
+            value.setWordWrap(True)
+            self.summary_labels[key] = value
+            grid.addWidget(value, i, 1)
+        summary_lay.addLayout(grid)
+        lay.addWidget(summary)
+        log_card, log_lay = _card(self.t("log_title"))
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.log_view.setMinimumHeight(260)
+        log_lay.addWidget(self.log_view)
+        row = QHBoxLayout()
+        clear_btn = QPushButton(self.t("log_clear"))
+        clear_btn.clicked.connect(lambda: self.log_view.clear())
+        copy_btn = QPushButton(self.t("log_copy"))
+        copy_btn.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.log.text()))
+        file_btn = QPushButton(self.t("log_open_file"))
+        file_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.log_file()))))
+        row.addWidget(clear_btn)
+        row.addWidget(copy_btn)
+        row.addWidget(file_btn)
+        row.addStretch(1)
+        log_lay.addLayout(row)
+        lay.addWidget(log_card)
+        lay.addStretch(1)
+        return page
+
+    # ---------- settings page ----------
+    def _setting_row(self, lay: QVBoxLayout, label_key: str, widget: QWidget):
+        row = QHBoxLayout()
+        row.addWidget(QLabel(self.t(label_key), objectName="cardTitle"))
+        row.addStretch(1)
+        row.addWidget(widget)
+        lay.addLayout(row)
+
+    def _page_settings(self) -> QWidget:
+        s = self.store.settings
+        page, lay = self._scroll_page("settings_title")
+        general, general_lay = _card(self.t("settings_title"), "", "settings")
+        self.auto_toggle = Toggle(self, "auto_connect")
+        self._setting_row(general_lay, "auto_connect", self.auto_toggle)
+        self.start_toggle = Toggle(self, "start_with_windows")
+        self.start_toggle.toggled.connect(self._on_start_toggle)
+        self._setting_row(general_lay, "start_windows", self.start_toggle)
+        self.close_combo = QComboBox()
+        for value, key in (("tray", "close_tray"), ("quit", "close_quit"),
+                           ("ask", "close_ask")):
+            self.close_combo.addItem(self.t(key), value)
+        self.close_combo.setCurrentIndex(
+            max(self.close_combo.findData(s.close_behavior), 0))
+        self.close_combo.currentIndexChanged.connect(
+            lambda: self._set_setting("close_behavior",
+                                      self.close_combo.currentData()))
+        self._setting_row(general_lay, "close_behavior", self.close_combo)
+        lay.addWidget(general)
+
+        net, net_lay = _card(self.t("dns_title"), "", "globe")
+        self.dns_combo = QComboBox()
+        for value, key in (("tunnel", "dns_tunnel"),
+                           ("cloudflare", "dns_cloudflare"),
+                           ("google", "dns_google"), ("system", "dns_system")):
+            self.dns_combo.addItem(self.t(key), value)
+        self.dns_combo.setCurrentIndex(max(self.dns_combo.findData(s.dns), 0))
+        self.dns_combo.currentIndexChanged.connect(
+            lambda: self._set_setting("dns", self.dns_combo.currentData()))
+        self._setting_row(net_lay, "dns_title", self.dns_combo)
+        self.port_spin = QSpinBox()
+        self.port_spin.setRange(1024, 65535)
+        self.port_spin.setValue(s.proxy_port)
+        self.port_spin.valueChanged.connect(
+            lambda v: self._set_setting("proxy_port", int(v)))
+        self._setting_row(net_lay, "proxy_port", self.port_spin)
+        lay.addWidget(net)
+
+        filters, filters_lay = _card(self.t("tun_filters"), "", "kill")
+        self.ipv6_toggle = Toggle(self, "tun_filter_ipv6")
+        self._setting_row(filters_lay, "filter_ipv6", self.ipv6_toggle)
+        self.webrtc_toggle = Toggle(self, "tun_filter_webrtc")
+        self._setting_row(filters_lay, "filter_webrtc", self.webrtc_toggle)
+        self.quic_toggle = Toggle(self, "tun_filter_quic")
+        self._setting_row(filters_lay, "filter_quic", self.quic_toggle)
+        lay.addWidget(filters)
+
+        backup, backup_lay = _card(self.t("backup_title"), "", "backup")
+        row = QHBoxLayout()
+        export_btn = QPushButton(self.t("backup_export"), objectName="primary")
+        export_btn.clicked.connect(self.export_backup)
+        import_btn = QPushButton(self.t("backup_import"))
+        import_btn.clicked.connect(self.import_backup)
+        row.addWidget(export_btn)
+        row.addWidget(import_btn)
+        row.addStretch(1)
+        backup_lay.addLayout(row)
+        lay.addWidget(backup)
+
+        appearance, appearance_lay = _card(self.t("appearance"), "", "moon")
+        theme_btn = QPushButton(self.t("theme_toggle"))
+        theme_btn.clicked.connect(self.toggle_theme)
+        lang_btn = QPushButton(self.t("lang_toggle"))
+        lang_btn.clicked.connect(self.toggle_language)
+        data_btn = QPushButton(self.t("data_folder"))
+        data_btn.setIcon(icons.icon("folder", 18))
+        data_btn.clicked.connect(self.open_data_folder)
+        row2 = QHBoxLayout()
+        row2.addWidget(theme_btn)
+        row2.addWidget(lang_btn)
+        row2.addWidget(data_btn)
+        row2.addStretch(1)
+        appearance_lay.addLayout(row2)
+        lay.addWidget(appearance)
+        lay.addStretch(1)
+        return page
+
+    # ---------- support page ----------
+    def _page_support(self) -> QWidget:
+        page, lay = self._scroll_page("support_title")
+        update_card, _ = self._update_card()
+        # second update card shares status/button refs with connect page;
+        # keep the connect-page refs authoritative after rebuild
+        lay.addWidget(update_card)
+        wizard, wizard_lay = _card(self.t("wizard_title"),
+                                   self.t("wizard_hint"), "wizard")
+        wizard_btn = QPushButton(self.t("wizard_start"), objectName="primary")
+        wizard_btn.clicked.connect(self.open_wizard)
+        wizard_lay.addWidget(wizard_btn)
+        lay.addWidget(wizard)
+        diag, diag_lay = _card(self.t("diag_title"), self.t("diag_hint"), "diag")
+        self.diag_view = QPlainTextEdit()
+        self.diag_view.setReadOnly(True)
+        self.diag_view.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.diag_view.setMinimumHeight(170)
+        diag_lay.addWidget(self.diag_view)
+        row = QHBoxLayout()
+        run_btn = QPushButton(self.t("diag_run"), objectName="primary")
+        run_btn.clicked.connect(self.run_diagnostics)
+        copy_btn = QPushButton(self.t("diag_copy"))
+        copy_btn.clicked.connect(
+            lambda: QApplication.clipboard().setText(system.diagnostics_report()))
+        row.addWidget(run_btn)
+        row.addWidget(copy_btn)
+        row.addStretch(1)
+        diag_lay.addLayout(row)
+        lay.addWidget(diag)
+        about, about_lay = _card(self.t("about_title"), "", "support")
+        body = QLabel(self.t("about_body"), objectName="cardHint")
+        body.setWordWrap(True)
+        about_lay.addWidget(body)
+        about_lay.addWidget(QLabel(
+            f"{self.t('version_label')}: {VERSION} · code {VERSION_CODE}",
+            objectName="cardTitle"))
+        lay.addWidget(about)
+        lay.addStretch(1)
+        return page
+
+    # ---------- behavior ----------
+    def show_page(self, page: str):
+        self.page = page
+        self.stack.setCurrentWidget(self.page_widgets[page])
+        for key, btn in self.nav_buttons.items():
+            btn.setChecked(key == page)
+        if page == "activity":
+            self.refresh_activity()
+
+    def save_settings(self, note: str = ""):
+        self.store.save()
+        if note:
+            self.log.add(f"settings saved: {note}")
+            self.refresh_activity()
+
+    def _set_setting(self, attr: str, value):
+        setattr(self.store.settings, attr, value)
+        self.save_settings(f"{attr}={value}")
+        self.refresh_connect_tiles()
+
+    def pick_engine(self, key: str):
+        get_engine(key)  # raises for forbidden/unknown engines
+        self.store.settings.engine = key
+        self.state.engine = key
+        self.save_settings(f"engine={key}")
+        self.refresh_connect_tiles()
+
+    def _pick_country(self):
+        self._set_setting("country", self.country_combo.currentData())
+
+    def _on_start_toggle(self, value: bool):
+        ok, detail = system.set_start_with_windows(value)
+        self.log.add(f"start_with_windows={value} result={detail}",
+                     "INFO" if ok else "WARN")
+        self.refresh_activity()
+
+    def toggle_theme(self):
+        s = self.store.settings
+        s.theme = "light" if s.theme == "dark" else "dark"
+        self.save_settings(f"theme={s.theme}")
+        self._build_ui()
+        self.refresh_all()
+
+    def toggle_language(self):
+        s = self.store.settings
+        s.language = "en" if s.language == "fa" else "fa"
+        self.save_settings(f"language={s.language}")
+        self.setWindowTitle(self.t("window_title"))
+        self._build_ui()
+        self.refresh_all()
+
+    def open_data_folder(self):
+        paths.ensure_data_dir()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.data_dir())))
+
+    def export_backup(self):
+        dest, _ = QFileDialog.getSaveFileName(
+            self, self.t("backup_export"), "tipfree-windows-backup.json",
+            "JSON (*.json)")
+        if not dest:
+            return
+        try:
+            self.store.export_backup(Path(dest))
+            self.log.add("settings backup exported")
+            QMessageBox.information(self, self.t("backup_title"),
+                                    self.t("backup_done"))
+        except OSError as exc:
+            QMessageBox.warning(self, self.t("backup_failed"), str(exc))
+        self.refresh_activity()
+
+    def import_backup(self):
+        src, _ = QFileDialog.getOpenFileName(
+            self, self.t("backup_import"), "", "JSON (*.json)")
+        if not src:
+            return
+        try:
+            self.store.import_backup(Path(src))
+            self.log.add("settings backup restored")
+            self._build_ui()
+            self.refresh_all()
+            QMessageBox.information(self, self.t("backup_title"),
+                                    self.t("backup_done"))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, self.t("backup_failed"), str(exc))
+
+    def run_diagnostics(self):
+        report = system.diagnostics_report()
+        self.diag_view.setPlainText(report)
+        self.log.add("diagnostics run")
+        self.refresh_activity()
+        return report
+
+    # connection attempt: honest skeleton behavior (branch 6 wires cores)
+    def on_disc(self):
+        if self.state.phase in (Phase.CONNECTED, Phase.CONNECTING):
+            self.adapter.disconnect()
+            self.state.disconnect()
+            self.log.add("disconnected by user; output restored")
+            self.refresh_all()
+        else:
+            self.attempt_connect()
+
+    def attempt_connect(self, instant: bool = False):
+        s = self.store.settings
+        self.state.begin_connect(s.engine)
+        self.log.add(f"connect attempt engine={s.engine} mode={s.connection_mode} "
+                     f"country={s.country} lock={s.country_lock}")
+        self.refresh_all()
+
+        def finish():
+            request = ConnectRequest(
+                engine=s.engine, connection_mode=s.connection_mode,
+                country=s.country, country_lock=s.country_lock,
+                kill_switch=s.kill_switch, iran_direct=s.iran_direct,
+                routing_mode=s.routing_mode, proxy_port=s.proxy_port)
+            try:
+                self.adapter.connect(
+                    request, lambda step: (self.state.advance(step),
+                                           self.refresh_all()))
+            except EngineNotWired as exc:
+                self.state.mark_error(self.t("engine_not_wired"))
+                self.log.add(f"connect failed honestly: {exc}", "WARN")
+            except Exception as exc:  # coordinator errors land here in branch 6
+                self.state.mark_error(str(exc))
+                self.log.add(f"connect error: {exc}", "ERROR")
+            self.refresh_all()
+
+        if instant:
+            finish()
+        else:
+            QTimer.singleShot(650, finish)
+
+    # updater (real Drive manifest, windows section only)
+    def _set_update_ui(self, text=None, btn_text=None, enabled=None):
+        for status, btn in getattr(self, "_update_widgets", []):
+            if text is not None:
+                status.setText(text)
+            if btn_text is not None:
+                btn.setText(btn_text)
+            if enabled is not None:
+                btn.setEnabled(enabled)
+
+    def check_update(self):
+        if self._pending_update and self._pending_update.is_newer:
+            self._download_pending()
+            return
+        self._set_update_ui(self.t("update_checking"), enabled=False)
+
+        def work():
+            try:
+                self.update_result.emit(updater.fetch_manifest(), "")
+            except Exception as exc:
+                self.update_result.emit(None, str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_result(self, update, error: str):
+        self._set_update_ui(enabled=True)
+        if error:
+            self._set_update_ui(f"{self.t('update_failed')}: {error}")
+            self.log.add(f"update check failed: {error}", "WARN")
+        elif update is None or not update.is_complete:
+            self._set_update_ui(self.t("update_incomplete"))
+            self.log.add("update manifest has no complete windows section", "WARN")
+        elif update.is_newer:
+            self._pending_update = update
+            self._set_update_ui(
+                f"{self.t('update_available')}: v{update.version} · code {update.code}",
+                btn_text=self.t("update_download"))
+            self.log.add(f"windows update available v{update.version} code {update.code}")
+        else:
+            self._set_update_ui(
+                f"v{VERSION} · code {VERSION_CODE} · {self.t('update_uptodate')} "
+                f"(manifest windows v{update.version} code {update.code})")
+            self.log.add(f"update check: up to date (windows manifest "
+                         f"v{update.version} code {update.code})")
+        self.refresh_activity()
+
+    def _download_pending(self):
+        update = self._pending_update
+        if update is None:
+            return
+        self._set_update_ui(self.t("update_checking"), enabled=False)
+
+        def work():
+            try:
+                dest = updater.download_update(
+                    update, paths.ensure_data_dir() / "updates")
+                self.log.add(f"update downloaded+verified: {dest.name}")
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest)))
+                self.update_result.emit(update, "")
+            except Exception as exc:
+                self.update_result.emit(None, str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # wizard (quick-start assistant)
+    def open_wizard(self):
+        s = self.store.settings
+        dlg = QDialog(self)
+        dlg.setWindowTitle(self.t("wizard_title"))
+        dlg.setMinimumWidth(420)
+        lay = QVBoxLayout(dlg)
+        stack = QStackedWidget()
+        engine_combo = QComboBox()
+        for engine in ENGINES:
+            engine_combo.addItem(
+                engine.label_fa if self.lang == "fa" else engine.label_en,
+                engine.key)
+        engine_combo.setCurrentIndex(max(engine_combo.findData(s.engine), 0))
+        mode_combo = QComboBox()
+        for value, key in (("tun", "mode_tun"), ("proxy", "mode_proxy"),
+                           ("local", "mode_local")):
+            mode_combo.addItem(self.t(key), value)
+        mode_combo.setCurrentIndex(max(mode_combo.findData(s.connection_mode), 0))
+        lang_combo = QComboBox()
+        lang_combo.addItem("فارسی", "fa")
+        lang_combo.addItem("English", "en")
+        lang_combo.setCurrentIndex(max(lang_combo.findData(s.language), 0))
+        theme_combo = QComboBox()
+        theme_combo.addItem(self.t("theme_dark"), "dark")
+        theme_combo.addItem(self.t("theme_light"), "light")
+        theme_combo.setCurrentIndex(max(theme_combo.findData(s.theme), 0))
+        for title_key, widgets in (
+                ("wizard_step_engine", [engine_combo]),
+                ("wizard_step_mode", [mode_combo]),
+                ("wizard_step_lang", [lang_combo, theme_combo])):
+            page = QWidget()
+            page_lay = QVBoxLayout(page)
+            page_lay.addWidget(QLabel(self.t(title_key), objectName="cardTitle"))
+            for w in widgets:
+                page_lay.addWidget(w)
+            page_lay.addStretch(1)
+            stack.addWidget(page)
+        lay.addWidget(stack)
+        row = QHBoxLayout()
+        back_btn = QPushButton(self.t("back"))
+        next_btn = QPushButton(self.t("next"), objectName="primary")
+        row.addWidget(back_btn)
+        row.addStretch(1)
+        row.addWidget(next_btn)
+        lay.addLayout(row)
+
+        def sync():
+            back_btn.setEnabled(stack.currentIndex() > 0)
+            next_btn.setText(self.t("finish")
+                             if stack.currentIndex() == stack.count() - 1
+                             else self.t("next"))
+
+        def go_back():
+            stack.setCurrentIndex(max(0, stack.currentIndex() - 1))
+            sync()
+
+        def go_next():
+            if stack.currentIndex() < stack.count() - 1:
+                stack.setCurrentIndex(stack.currentIndex() + 1)
+                sync()
+                return
+            s.engine = engine_combo.currentData()
+            s.connection_mode = mode_combo.currentData()
+            s.language = lang_combo.currentData()
+            s.theme = theme_combo.currentData()
+            s.first_run_done = True
+            self.save_settings("quick-start wizard")
+            dlg.accept()
+            self._build_ui()
+            self.refresh_all()
+
+        back_btn.clicked.connect(go_back)
+        next_btn.clicked.connect(go_next)
+        sync()
+        dlg.exec()
+
+    # tray + close behavior (branch 3 deepens lifecycle)
+    def _setup_tray(self):
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(icons.icon("shield", 24), self)
+        menu = QMenu(self)
+        show_action = QAction(self.t("tray_show"), self)
+        show_action.triggered.connect(self._show_from_tray)
+        quit_action = QAction(self.t("tray_quit"), self)
+        quit_action.triggered.connect(self.quit_app)
+        menu.addAction(show_action)
+        menu.addAction(quit_action)
+        tray.setContextMenu(menu)
+        tray.setToolTip(f"TipFree {VERSION}")
+        tray.activated.connect(
+            lambda reason: self._show_from_tray()
+            if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        self.tray = tray
+
+    def _show_from_tray(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if self.tray is not None:
+            self.tray.hide()
+
+    def quit_app(self):
+        self._quitting = True
+        self.adapter.disconnect()
+        self.state.disconnect()
+        self.log.add("quit: shutdown clean")
+        if self.tray is not None:
+            self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        if self._quitting:
+            event.accept()
+            return
+        behavior = self.store.settings.close_behavior
+        if behavior == "ask":
+            box = QMessageBox(self)
+            box.setWindowTitle(self.t("close_dlg_title"))
+            box.setText(self.t("close_dlg_body"))
+            tray_btn = box.addButton(self.t("close_dlg_tray"),
+                                     QMessageBox.ButtonRole.AcceptRole)
+            quit_btn = box.addButton(self.t("close_dlg_quit"),
+                                     QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is tray_btn:
+                behavior = "tray"
+            elif box.clickedButton() is quit_btn:
+                behavior = "quit"
+            else:
+                event.ignore()
+                return
+        if behavior == "tray" and self.tray is not None:
+            event.ignore()
+            self.hide()
+            self.tray.show()
+            self.log.add("window closed to tray")
+            return
+        self._quitting = True
+        self.adapter.disconnect()
+        self.log.add("window closed: quit")
+        event.accept()
+
+    # ---------- refresh ----------
+    def refresh_connect_tiles(self):
+        if not hasattr(self, "split_label"):
+            return
+        s = self.store.settings
+        self.split_label.setText(f"{len(s.bypass_apps)} {self.t('apps_count')}")
+        mode_label = {"tun": "TUN", "proxy": self.t("mode_proxy"),
+                      "local": self.t("mode_local")}[s.connection_mode]
+        engine = get_engine(s.engine)
+        label = engine.label_fa if self.lang == "fa" else engine.label_en
+        self.mode_chip.setText(f"{label} · {mode_label} · Windows")
+
+    def refresh_activity(self):
+        if not hasattr(self, "log_view"):
+            return
+        self.log_view.setPlainText(self.log.text())
+        bar = self.log_view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        summary = self.state.summary
+        engine = get_engine(summary.engine or self.store.settings.engine)
+        self.summary_labels["sum_engine"].setText(
+            engine.label_fa if self.lang == "fa" else engine.label_en)
+        self.summary_labels["sum_exit"].setText(
+            f"{summary.exit_country} · {summary.exit_ip}"
+            if summary.exit_ip else "—")
+        self.summary_labels["sum_ping"].setText(
+            f"{summary.ping_ms:.0f} ms" if summary.ping_ms else "—")
+        self.summary_labels["sum_traffic"].setText(
+            f"{summary.download_bytes / 1e6:.1f} / "
+            f"{summary.upload_bytes / 1e6:.1f} MB")
+        self.summary_labels["sum_time"].setText(
+            f"{summary.connect_seconds}s" if summary.connect_seconds else "—")
+        self.summary_labels["sum_attempts"].setText(str(summary.attempts))
+        self.summary_labels["sum_error"].setText(summary.last_error or "—")
+
+    def refresh_all(self):
+        phase = self.state.phase
+        labels = {Phase.OFF: "state_off", Phase.CONNECTING: "state_connecting",
+                  Phase.CONNECTED: "state_connected", Phase.ERROR: "state_error",
+                  Phase.DISCONNECTING: "state_connecting"}
+        self.state_label.setText(self.t(labels[phase]))
+        disc_text = {Phase.OFF: "disc_connect", Phase.ERROR: "disc_connect",
+                     Phase.CONNECTING: "disc_connecting",
+                     Phase.CONNECTED: "disc_disconnect",
+                     Phase.DISCONNECTING: "disc_connecting"}[phase]
+        self.disc.setText(self.t(disc_text))
+        self.disc.setProperty("state", phase.value)
+        self.disc.style().unpolish(self.disc)
+        self.disc.style().polish(self.disc)
+        if phase == Phase.ERROR:
+            err = self.state.summary.last_error
+            if "شاخه ۶" in err or "branch 6" in err:
+                err = self.t("engine_not_wired")
+            self.state_hint.setText(err)
+        elif phase == Phase.CONNECTED:
+            self.state_hint.setText(
+                f"{self.state.summary.exit_country} · {self.state.summary.exit_ip}")
+        else:
+            self.state_hint.setText(self.t("state_off_hint"))
+        if phase == Phase.OFF:
+            self.steps_label.setText(self.t("steps_ready"))
+        else:
+            done = " ✓ ".join(self.t(f"step_{s}") for s in self.state.done_steps)
+            self.steps_label.setText(done or self.t("state_connecting"))
+        for step, chip in self.step_chips.items():
+            mark = "✓ " if step in self.state.done_steps else \
+                ("● " if step == self.state.step else "")
+            chip.setText(mark + self.t(f"step_{step}"))
+        self.exit_label.setText(
+            f"{self.state.summary.exit_country} · {self.state.summary.exit_ip}"
+            if self.state.summary.exit_ip else "— · —")
+        self.ping_label.setText(
+            f"{self.state.summary.ping_ms:.0f} ms"
+            if self.state.summary.ping_ms else "— ms")
+        self.traffic_label.setText(
+            f"{self.state.summary.download_bytes / 1e6:.1f} / "
+            f"{self.state.summary.upload_bytes / 1e6:.1f} MB")
+        self.refresh_connect_tiles()
+        self.refresh_activity()

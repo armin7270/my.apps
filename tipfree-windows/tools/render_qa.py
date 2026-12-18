@@ -1,0 +1,93 @@
+"""Offscreen render QA: dark / light / EN screenshots + interaction checks.
+
+Usage: python tools/render_qa.py [output-dir]
+Exits non-zero if any check fails. Screenshots are the real Qt window
+grabbed offscreen — not a mockup.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtWidgets import QApplication
+
+from tipfree_windows.settings import SettingsStore
+from tipfree_windows.state import Phase
+from tipfree_windows.ui import PAGES, MainWindow
+
+
+def main() -> int:
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "qa"
+    out.mkdir(parents=True, exist_ok=True)
+    app = QApplication([])
+    checks: list[tuple[str, bool]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["TIPFREE_DATA_DIR"] = tmp
+        store = SettingsStore(Path(tmp) / "settings.json")
+        store.settings.first_run_done = True
+        win = MainWindow(store=store)
+        win.resize(1400, 900)
+        win.show()
+        app.processEvents()
+
+        def shot(name: str):
+            app.processEvents()
+            pix = win.grab()
+            path = out / name
+            ok = pix.save(str(path)) and path.stat().st_size > 10000
+            checks.append((f"screenshot {name}", ok))
+            print(f"{'OK ' if ok else 'FAIL'} {path} {pix.width()}x{pix.height()}")
+
+        shot("branch2-dark-fa.png")
+        # every page renders
+        for page in PAGES:
+            win.show_page(page)
+            app.processEvents()
+            checks.append((f"page {page}", win.page == page))
+        win.show_page("connect")
+        # honest connect attempt
+        win.attempt_connect(instant=True)
+        app.processEvents()
+        checks.append(("disc fails honestly, never connected",
+                       win.state.phase is Phase.ERROR
+                       and not win.state.summary.exit_ip))
+        shot("branch2-connect-error-fa.png")
+        # light theme
+        win.toggle_theme()
+        app.processEvents()
+        checks.append(("light theme", win.store.settings.theme == "light"))
+        shot("branch2-light-fa.png")
+        # English LTR
+        win.toggle_language()
+        app.processEvents()
+        from PySide6.QtCore import Qt
+        checks.append(("EN LTR", app.layoutDirection()
+                       == Qt.LayoutDirection.LeftToRight))
+        shot("branch2-light-en.png")
+        win.show_page("routing")
+        app.processEvents()
+        shot("branch2-routing-en.png")
+        win.show_page("settings")
+        app.processEvents()
+        shot("branch2-settings-en.png")
+        # settings persisted through toggles
+        saved = SettingsStore(Path(tmp) / "settings.json").settings
+        checks.append(("settings persisted",
+                       saved.theme == "light" and saved.language == "en"))
+        win._quitting = True
+        win.close()
+    failed = [name for name, ok in checks if not ok]
+    for name, ok in checks:
+        print(f"{'PASS' if ok else 'FAIL'} {name}")
+    print(f"render QA: {len(checks) - len(failed)}/{len(checks)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

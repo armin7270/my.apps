@@ -1,8 +1,9 @@
 name: TipFree Windows Desktop CI
 
 # Windows-only CI for the native desktop rebuild (tipfree-windows/).
-# Branch 1: identity/version/data core tests. No release publishing,
-# no Drive/manifest changes, Android untouched.
+# Tests + offscreen render QA + PyInstaller/Inno Setup test build as an
+# artifact. No release publishing, no Drive/manifest changes, Android
+# untouched.
 on:
   workflow_dispatch:
   push:
@@ -22,6 +23,7 @@ jobs:
         working-directory: tipfree-windows
     env:
       QT_QPA_PLATFORM: offscreen
+      TIPFREE_VERSION: "3.1.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,5 +33,33 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
-      - name: Branch 1 core tests (identity/version/data/updater/routing)
-        run: python -m pytest tests/test_core.py tests/test_state_updater_routing.py -q
+      - name: Unit + UI skeleton tests
+        run: python -m pytest tests -q
+      - name: Render QA (dark/light/EN screenshots)
+        run: python tools/render_qa.py qa
+      - name: Build portable bundle (PyInstaller)
+        run: |
+          python -m PyInstaller --noconfirm TipFree.spec
+          if (-not (Test-Path "dist\TipFree\TipFree.exe")) { throw "bundle missing" }
+          Get-Item "dist\TipFree\TipFree.exe" | Select-Object Name, Length
+      - name: Build test Setup (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          & $iscc "/DDistDir=$PWD\dist\TipFree" "/DAppVersion=$env:TIPFREE_VERSION" "installer\TipFree.iss"
+          $setup = "installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Setup missing" }
+          Get-FileHash $setup -Algorithm SHA256 | Format-List
+          Get-Item $setup | Select-Object Name, Length
+      - name: Upload test build + screenshots (artifact only, no release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tipfree-windows-desktop-3.1.0-test
+          path: |
+            tipfree-windows/installer/Output/TipFree-3.1.0-Setup.exe
+            tipfree-windows/qa/*.png
+          if-no-files-found: error
