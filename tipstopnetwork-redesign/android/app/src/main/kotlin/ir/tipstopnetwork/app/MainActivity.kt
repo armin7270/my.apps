@@ -53,6 +53,12 @@ class MainActivity : FlutterActivity() {
             EngineRegistry.register(
                 PowEngine(applicationContext, null, PowEngine.Mode.CONDUIT),
             )
+            // TIP Front CDN = Akamai/Fastly-style CDN-fronting
+            // prototype (custom GPL core built in CI, built-in live
+            // edge scan, manual-only, not in Auto).
+            EngineRegistry.register(
+                PowEngine(applicationContext, null, PowEngine.Mode.FRONT_CDN),
+            )
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler

@@ -380,6 +380,33 @@ class ConduitAdapter extends NativeEngineAdapter {
   String? get resourceGroup => 'psiphon-prototype';
 }
 
+/// TIP Front CDN (PROTOTYPE, manual-only): Akamai/Fastly-style
+/// CDN-fronting (FRONTED-MEEK-CDN-* only), no WARP. Needs the custom
+/// GPL-3.0 Psiphon core built in CI; the stock pinned core has no
+/// CDN protocol at all. Edge IP/SNI come from the core's built-in
+/// live scan — nothing public is hardcoded (public pairs burn).
+class FrontCdnAdapter extends NativeEngineAdapter {
+  FrontCdnAdapter(super.bridge,
+      {this.countries = const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'}});
+
+  final Set<String> countries;
+
+  /// Built-in edge scan over a large candidate corpus can be slow.
+  @override
+  Duration? get startTimeout => const Duration(seconds: 210);
+
+  @override
+  String get name => 'TIP Front CDN';
+  @override
+  String get engineId => 'tip_front_cdn';
+  @override
+  bool get autoEligible => false;
+  @override
+  Set<String>? get deliverableCountries => countries;
+  @override
+  String? get resourceGroup => 'psiphon-prototype';
+}
+
 /// The full real adapter set wired into main.dart. Only this app's
 /// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
 /// TIP SSH and subscriptions are config/user-server engines and
@@ -397,5 +424,6 @@ List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
     // Prototypes last; autoEligible=false keeps them out of Auto.
     FrontAdapter(b),
     ConduitAdapter(b),
+    FrontCdnAdapter(b),
   ];
 }

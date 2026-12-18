@@ -39,6 +39,86 @@ jobs:
           packages: platform-tools
       - name: Install NDK 26.3, CMake 3.22.1 and build-tools
         run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1" "build-tools;36.0.0"
+      # TIP Front CDN prototype (branch-only): the stock pinned core
+      # psiphontunnel-2.0.44 has NO FRONTED-MEEK-CDN-* protocol or
+      # FrontedMeekCDNScan* config keys (verified in libgojni.so
+      # strings 2026-12-19). Build the GPL-3.0 community core
+      # shirokhorshid/psiphon-tunnel-core at a pinned commit instead
+      # (same MobileLibrary psi/PsiphonTunnel API, inproxy enabled).
+      # Build recipe adapted from that project's own GPL-3.0
+      # workflow (shirokhorshid-android build.yml).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.3'
+          cache: false
+      - name: Build custom Psiphon core AAR with CDN-fronting (pinned, GPL-3.0)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: |
+          set -euo pipefail
+          CORE_COMMIT=520f37c980df6909830ad541b42c305e648ed60d
+          git init /tmp/psiphon-core
+          git -C /tmp/psiphon-core remote add origin https://github.com/shirokhorshid/psiphon-tunnel-core.git
+          git -C /tmp/psiphon-core fetch --depth 1 origin "$CORE_COMMIT"
+          git -C /tmp/psiphon-core checkout FETCH_HEAD
+          test "$(git -C /tmp/psiphon-core rev-parse HEAD)" = "$CORE_COMMIT"
+          grep -q "GNU GENERAL PUBLIC LICENSE" /tmp/psiphon-core/LICENSE
+          grep -rq 'FRONTED-MEEK-CDN-OSSH' /tmp/psiphon-core/psiphon/common/protocol/protocol.go
+          grep -rq 'FrontedMeekCDNScanUseBuiltInSpec' /tmp/psiphon-core/psiphon/common/parameters/parameters.go
+          sdkmanager "platforms;android-30" >/dev/null
+          export GOPATH=/tmp/gopath GO111MODULE=off GOCACHE=/tmp/go-cache
+          export PATH="$GOPATH/bin:$PATH"
+          mkdir -p "$GOPATH/src/github.com/Psiphon-Labs" "$GOPATH/src/golang.org/x"
+          ln -s /tmp/psiphon-core "$GOPATH/src/github.com/Psiphon-Labs/psiphon-tunnel-core"
+          cp -r /tmp/psiphon-core/MobileLibrary/go-mobile "$GOPATH/src/golang.org/x/mobile"
+          sed -i 's/golang.org\/x\/mobile\/cmd\/gobind@latest/golang.org\/x\/mobile\/cmd\/gobind/' \
+            "$GOPATH/src/golang.org/x/mobile/cmd/gomobile/init.go"
+          go install golang.org/x/mobile/cmd/gomobile
+          go install golang.org/x/mobile/cmd/gobind
+          gomobile init -v
+          cd "$GOPATH/src/github.com/Psiphon-Labs/psiphon-tunnel-core/MobileLibrary/Android"
+          LDFLAGS="-checklinkname=0 -s -w"
+          LDFLAGS="$LDFLAGS -X github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo.buildDate=$(date --iso-8601=seconds)"
+          LDFLAGS="$LDFLAGS -X github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo.buildRepo=https://github.com/shirokhorshid/psiphon-tunnel-core"
+          LDFLAGS="$LDFLAGS -X github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo.buildRev=$CORE_COMMIT"
+          LDFLAGS="$LDFLAGS -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384"
+          export CGO_LDFLAGS="-Wl,-z,max-page-size=16384,-z,common-page-size=16384"
+          gomobile bind -v \
+            -target=android/arm,android/arm64,android/amd64 \
+            -tags="PSIPHON_ENABLE_INPROXY" \
+            -ldflags="$LDFLAGS" \
+            -o psi.aar \
+            github.com/Psiphon-Labs/psiphon-tunnel-core/MobileLibrary/psi
+          mkdir -p aar_tmp && cd aar_tmp
+          unzip -o -q ../psi.aar
+          cp ../PsiphonTunnel/AndroidManifest.xml .
+          mkdir -p res/xml
+          cp ../PsiphonTunnel/ca_psiphon_psiphontunnel_backup_rules.xml res/xml/
+          mkdir -p compiled_classes
+          javac -source 8 -target 8 \
+            -bootclasspath "$ANDROID_HOME/platforms/android-30/android.jar" \
+            -classpath classes.jar \
+            -d compiled_classes \
+            ../PsiphonTunnel/PsiphonTunnel.java
+          (cd compiled_classes && jar uf ../classes.jar .)
+          echo "-keep class ca.psiphon.** { *; }" >> proguard.txt
+          echo "-keep class psi.** { *; }" >> proguard.txt
+          rm -f /tmp/psiphon-cdn-core.aar
+          zip -q -r /tmp/psiphon-cdn-core.aar . -x '*.DS_Store'
+          cd ..
+          test -s /tmp/psiphon-cdn-core.aar
+          # Proof the built core really carries the CDN protocol +
+          # built-in scan config (stock 2.0.44 has neither).
+          rm -rf /tmp/aar-check && mkdir -p /tmp/aar-check
+          unzip -o -q /tmp/psiphon-cdn-core.aar 'jni/arm64-v8a/libgojni.so' -d /tmp/aar-check
+          for s in FRONTED-MEEK-CDN-OSSH FRONTED-MEEK-CDN-HTTP-OSSH \
+              FRONTED-MEEK-CDN-QUIC-OSSH FrontedMeekCDNScanUseBuiltInSpec \
+              INPROXY-WEBRTC-OSSH; do
+            grep -a -q "$s" /tmp/aar-check/jni/arm64-v8a/libgojni.so || {
+              echo "custom core AAR missing $s"; exit 1; }
+            echo "custom core carries $s"
+          done
+          sha256sum /tmp/psiphon-cdn-core.aar
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -113,15 +193,18 @@ jobs:
           cp ../third_party/hev-socks5-tunnel-LICENSE.txt android/app/src/main/assets/licenses/hev-socks5-tunnel-MIT.txt
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
           cp ../THIRD_PARTY_NOTICES.md android/app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
-          # TIP PoW: pinned Psiphon AAR (same fetch+SHA as the current
-          # app's build.gradle.kts), go.* + libgojni.so kept (gomobile
-          # loads "gojni" by name; renaming crash-looped :uacpow), plus
-          # the repo's own server entries asset.
+          # TIP PoW/Front/Conduit/Front-CDN prototype: custom GPL-3.0
+          # Psiphon core AAR built above from the pinned
+          # shirokhorshid/psiphon-tunnel-core commit (stock 2.0.44
+          # lacks FRONTED-MEEK-CDN-*), go.* + libgojni.so kept
+          # (gomobile loads "gojni" by name), plus the repo's own
+          # server entries asset and the GPL-3.0 text beside it.
           mkdir -p android/app/libs
-          curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
-          echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  /tmp/psiphontunnel-2.0.44.aar' | sha256sum -c -
-          POW_PSIPHON_SRC=/tmp/psiphontunnel-2.0.44.aar POW_PSIPHON_DST="$PWD/android/app/libs/psiphontunnel-isolated.aar" python3 scripts/isolate_psiphon_aar.py
+          test -s /tmp/psiphon-cdn-core.aar
+          POW_PSIPHON_SRC=/tmp/psiphon-cdn-core.aar POW_PSIPHON_DST="$PWD/android/app/libs/psiphontunnel-isolated.aar" python3 scripts/isolate_psiphon_aar.py
           test -s android/app/libs/psiphontunnel-isolated.aar
+          cp /tmp/psiphon-core/LICENSE android/app/src/main/assets/licenses/psiphon-GPL-3.0.txt
+          grep -q "GNU GENERAL PUBLIC LICENSE" android/app/src/main/assets/licenses/psiphon-GPL-3.0.txt
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
           # Tor+WebTunnel: bundled bridges + geoip from the repo's own
@@ -196,6 +279,14 @@ jobs:
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/geph-MPL-2.0.txt" /tmp/apk-list.txt || { echo "APK missing Geph MPL-2.0 licence"; exit 1; }
             grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
+            grep -q "assets/licenses/psiphon-GPL-3.0.txt" /tmp/apk-list.txt || { echo "APK missing Psiphon GPL-3.0 licence"; exit 1; }
+            rm -rf /tmp/apk-lib && mkdir -p /tmp/apk-lib
+            unzip -o -q "$apk" 'lib/*/libgojni.so' -d /tmp/apk-lib
+            for so in /tmp/apk-lib/lib/*/libgojni.so; do
+              grep -a -q 'FRONTED-MEEK-CDN-OSSH' "$so" || { echo "APK $so lacks FRONTED-MEEK-CDN-OSSH"; exit 1; }
+              grep -a -q 'FrontedMeekCDNScanUseBuiltInSpec' "$so" || { echo "APK $so lacks CDN scan config"; exit 1; }
+              echo "CDN core verified in $so"
+            done
             for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.bin assets/tor/geoip6.bin assets/licenses/tor-BSD-3-Clause.txt; do
               grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
             done

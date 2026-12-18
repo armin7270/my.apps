@@ -60,6 +60,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    INPROXY-WEBRTC-* protocols, no WARP. Broker matching depends
  *    on tactics/compartment IDs the core obtains; if no volunteer
  *    is matched the start times out honestly, never fake-connected.
+ *  - TIP Front CDN: the Akamai/Fastly-style CDN-fronting model
+ *    Armin tested before (fast on his network): only
+ *    FRONTED-MEEK-CDN-* protocols, no WARP. The stock pinned core
+ *    (psiphontunnel-2.0.44) has NO such protocol/config keys at all
+ *    (verified in its libgojni.so strings, 2026-12-19), so this
+ *    prototype APK builds the GPL-3.0 community core
+ *    shirokhorshid/psiphon-tunnel-core at a pinned commit in CI.
+ *    Edge IP/SNI selection is the core's built-in live CDN scan
+ *    (FrontedMeekCDNScanUseBuiltInSpec): no public edge IP or SNI
+ *    is hardcoded in this app, because public pairs burn fast.
  * Both disallow our own package from the TUN (the PoW DNS-loop
  * lesson) and log protocol/region/connect time for device judging.
  */
@@ -68,18 +78,20 @@ class PowEngine(
     private val outer: DirectEngine?,
     private val mode: Mode = Mode.POW,
 ) : NativeEngine {
-    enum class Mode { POW, FRONT, CONDUIT }
+    enum class Mode { POW, FRONT, CONDUIT, FRONT_CDN }
 
     override val name: String = when (mode) {
         Mode.POW -> "tip_pow"
         Mode.FRONT -> "tip_front"
         Mode.CONDUIT -> "tip_conduit"
+        Mode.FRONT_CDN -> "tip_front_cdn"
     }
 
     private val label: String = when (mode) {
         Mode.POW -> "TIP PoW"
         Mode.FRONT -> "TIP Front (prototype)"
         Mode.CONDUIT -> "TIP Conduit (prototype)"
+        Mode.FRONT_CDN -> "TIP Front CDN (prototype)"
     }
 
     @Volatile private var lock: String? = null
@@ -190,6 +202,11 @@ class PowEngine(
         val detail = if (entries > 0) {
             "prototype inventory: $entries bundled Psiphon server entries; " +
                 "protocols=$protocols; egress=${lock ?: "auto"}; " +
+                (if (mode == Mode.FRONT_CDN) {
+                    "edge IP/SNI chosen by core built-in live CDN scan; "
+                } else {
+                    ""
+                }) +
                 "connection proof happens in start/probe"
         } else {
             "prototype inventory: server_entries.txt asset missing/empty"
@@ -224,6 +241,19 @@ class PowEngine(
             ),
             workerPool = 8,
             candidateCount = 16,
+        )
+        Mode.FRONT_CDN -> Strategy(
+            label = "fronted-meek-cdn direct (prototype)",
+            // The core's built-in edge scan walks a large candidate
+            // corpus live; give it a longer honest budget.
+            timeoutMs = 180_000,
+            protocols = listOf(
+                "FRONTED-MEEK-CDN-OSSH",
+                "FRONTED-MEEK-CDN-HTTP-OSSH",
+                "FRONTED-MEEK-CDN-QUIC-OSSH",
+            ),
+            workerPool = 24,
+            candidateCount = 24,
         )
         Mode.POW -> STRATEGIES.first()
     }
@@ -302,6 +332,9 @@ class PowEngine(
             val hint = if (mode == Mode.CONDUIT) {
                 " (inproxy broker may not have matched a volunteer " +
                     "for this config/network, or WebRTC/NAT failed)"
+            } else if (mode == Mode.FRONT_CDN) {
+                " (built-in CDN edge scan found no live Akamai/Fastly " +
+                    "edge+SNI pair on this network, or pairs are burned)"
             } else {
                 " (fronted-meek CDN path may be blocked/throttled " +
                     "on this network)"
@@ -371,6 +404,7 @@ class PowEngine(
                 Mode.POW -> "pow-psiphon"
                 Mode.FRONT -> "front-psiphon"
                 Mode.CONDUIT -> "conduit-psiphon"
+                Mode.FRONT_CDN -> "front-cdn-psiphon"
             },
         ).apply { mkdirs() }
         val config = buildConfig(strategy, outerPort, port, dataDir.absolutePath)
@@ -509,6 +543,14 @@ class PowEngine(
         if (outerPort != null) {
             put("UpstreamProxyURL", "socks5://127.0.0.1:$outerPort")
         }
+        // TIP Front CDN only: enable the core's built-in live edge
+        // scan (Akamai/Fastly/... candidate sets baked into the
+        // custom core). No edge IP/SNI is hardcoded here; public
+        // pairs burn, so selection must stay live on-device.
+        if (mode == Mode.FRONT_CDN) {
+            put("FrontedMeekCDNScanUseBuiltInSpec", true)
+            put("FrontedMeekDialOverridesProbability", 1.0)
+        }
         // Inproxy client only for TIP Conduit; off everywhere else.
         put("InproxyEnabled", mode == Mode.CONDUIT)
         put("InproxyAllowClient", mode == Mode.CONDUIT)
@@ -627,12 +669,12 @@ class PowEngine(
             service.startTun(
                 mtu, dns, socksPort,
                 disallowOwnPackage = true,
-                udpBlocked = mode == Mode.FRONT,
+                udpBlocked = mode == Mode.FRONT || mode == Mode.FRONT_CDN,
             )
             EngineProgress.emit(
                 name,
                 "$label TUN up: socksPort=$socksPort disallowOwnPackage=true " +
-                    "udpBlocked=${mode == Mode.FRONT} protocol=${activeProtocol ?: "unknown"} " +
+                    "udpBlocked=${mode == Mode.FRONT || mode == Mode.FRONT_CDN} protocol=${activeProtocol ?: "unknown"} " +
                     "exit=${lastExitCountry ?: "unknown"} pingMs=$lastPingMs " +
                     "connectMs=$connectElapsedMs",
             )

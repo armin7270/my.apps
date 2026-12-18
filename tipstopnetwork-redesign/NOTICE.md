@@ -95,14 +95,23 @@
 می‌آید: متن کامل لایسنس، انتساب در این فایل، و ثبت محل اتصال در
 `docs/NATIVE-BRIDGE.md`. باینری بدون لایسنس وندور نمی‌شود.
 - **Psiphon tunnel-core (TIP PoW): GNU GPL v3**، اثر Psiphon Labs
-  (https://github.com/Psiphon-Labs/psiphon-tunnel-core). در اندروید
-  همان AAR پین‌شده نسخه فعلی (`psiphontunnel-2.0.44.aar`، با
-  SHA-256 بررسی‌شده در CI) با اسکریپت `scripts/isolate_psiphon_aar.py`
-  ایزوله می‌شود (`libgojni.so` ← `libgopsi.so`) و در پروسس `:uacpow`
-  اجرا می‌شود؛ در ویندوز هلپر `uac-psiphon.exe` از سورس
-  `winfork/pow_helper` در CI ساخته می‌شود. فهرست سرورها
+  (https://github.com/Psiphon-Labs/psiphon-tunnel-core). در نسخه
+  رسمی اندروید همان AAR پین‌شده نسخه فعلی
+  (`psiphontunnel-2.0.44.aar`، با SHA-256 بررسی‌شده در CI) با
+  اسکریپت `scripts/isolate_psiphon_aar.py` ایزوله می‌شود و در
+  پروسس `:uacpow` اجرا می‌شود؛ در ویندوز هلپر `uac-psiphon.exe`
+  از سورس `winfork/pow_helper` در CI ساخته می‌شود. فهرست سرورها
   (`server_entries.txt`) از دارایی خود ریپو می‌آید. متن NOTICE
   شخص ثالث ریپو (`THIRD_PARTY_NOTICES.md`) همراه بسته می‌آید.
+- **هسته کاستوم CDN-fronting (فقط نمونه آزمایشی TIP Front CDN روی
+  شاخه prototype): GNU GPL v3**، فورک جامعه‌ای
+  `shirokhorshid/psiphon-tunnel-core` (شاخه `shirokhorshid`، کامیت
+  پین‌شده در CI) که پروتکل‌های `FRONTED-MEEK-CDN-*` و اسکنر داخلی
+  لبه CDN را دارد؛ هسته رسمی پین‌شده این پروتکل‌ها را ندارد.
+  AAR در CI از همان سورس ساخته می‌شود، متن GPL-3.0 کنار باینری در
+  APK می‌آید و سورس متناظر همان کامیت پین‌شده است. این هسته روی
+  main/نسخه رسمی نیست و تا تست دستگاه و تصمیم آرمین وارد انتشار
+  نمی‌شود.
 
 ## Tor + WebTunnel (3.0.15)
 

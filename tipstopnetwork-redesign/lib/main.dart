@@ -334,6 +334,7 @@ const engines = [
   'GameDNS',
   'TIP Front',
   'TIP Conduit',
+  'TIP Front CDN',
 ];
 
 /// Short rail labels + icons + cheerful two-colour pairs per engine
@@ -378,6 +379,12 @@ const _railMeta = <String, (String, IconData, Color, Color)>{
     Icons.hub_outlined,
     Color(0xFFF97316),
     Color(0xFF22C55E)
+  ),
+  'TIP Front CDN': (
+    'Front CDN',
+    Icons.cloud_sync_outlined,
+    Color(0xFF22C55E),
+    Color(0xFF06B6D4)
   ),
 };
 
@@ -824,6 +831,7 @@ class _HomePageState extends State<HomePage>
     'game_dns': 'GameDNS',
     'tip_front': 'TIP Front',
     'tip_conduit': 'TIP Conduit',
+    'tip_front_cdn': 'TIP Front CDN',
   };
 
   /// A crash from the previous run is shown, never silent: status on

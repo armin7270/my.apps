@@ -1,4 +1,4 @@
-"""Static contract tests for the TIP Front / TIP Conduit prototypes.
+"""Static contract tests for the TIP Front / TIP Conduit / TIP Front CDN prototypes.
 
 No Flutter/Kotlin toolchain is assumed here; these assert the native
 config-construction invariants in PowEngine.kt source (the same file
@@ -6,6 +6,8 @@ CI compiles), mirroring the Dart adapter/orchestrator tests:
 
 - Front: direct Psiphon, NO UpstreamProxyURL, only FRONTED-MEEK-*.
 - Conduit: inproxy client on, only INPROXY-WEBRTC-* protocols.
+- Front CDN: only FRONTED-MEEK-CDN-*, core built-in live edge scan
+  enabled, no hardcoded public edge IP/SNI in app code.
 - Inproxy off for PoW/Front; EgressRegion carries the lock.
 - Prototype TUN disallows our own package (DNS-loop lesson).
 - Prototypes are manual-only (autoEligible=false in Dart).
@@ -27,9 +29,10 @@ class PrototypeEngineContractTests(unittest.TestCase):
             'protocols = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH")',
             POW,
         )
-        # Not the custom Akamai/Fastly model.
-        self.assertNotIn("FRONTED-MEEK-CDN-OSSH", POW.replace(
-            "NOT the custom Akamai/Fastly\n *    FRONTED-MEEK-CDN-OSSH", ""))
+        # Official Front stays the stock fronted-meek family; the CDN
+        # family belongs only to the separate FRONT_CDN strategy.
+        front_block = POW.split("Mode.FRONT -> Strategy(")[1].split("Mode.CONDUIT")[0]
+        self.assertNotIn("CDN", front_block)
 
     def test_conduit_protocols_only_inproxy_webrtc(self):
         for proto in (
@@ -56,7 +59,7 @@ class PrototypeEngineContractTests(unittest.TestCase):
 
     def test_prototype_tun_disallows_own_package(self):
         self.assertIn("disallowOwnPackage = true", POW)
-        self.assertIn("udpBlocked = mode == Mode.FRONT", POW)
+        self.assertIn("udpBlocked = mode == Mode.FRONT || mode == Mode.FRONT_CDN", POW)
 
     def test_prototype_probe_is_fresh_not_cached(self):
         self.assertIn("fresh = mode != Mode.POW", POW)
@@ -68,6 +71,9 @@ class PrototypeEngineContractTests(unittest.TestCase):
         self.assertIn("'TIP Conduit'", MAIN_DART)
         self.assertIn("'tip_front': 'TIP Front'", MAIN_DART)
         self.assertIn("'tip_conduit': 'TIP Conduit'", MAIN_DART)
+        self.assertIn("PowEngine.Mode.FRONT_CDN", MAIN_KT)
+        self.assertIn("'TIP Front CDN'", MAIN_DART)
+        self.assertIn("'tip_front_cdn': 'TIP Front CDN'", MAIN_DART)
 
     def test_wrong_protocol_connection_rejected_and_retried(self):
         # 2026-12-19 device log: Front connected QUIC-OSSH and
@@ -101,8 +107,27 @@ class PrototypeEngineContractTests(unittest.TestCase):
         self.assertIn("lastAttemptEngine = engine;", MAIN_DART)
         self.assertEqual(MAIN_DART.count("engine: lastAttemptEngine ?? engine"), 2)
 
+    def test_front_cdn_protocols_only_cdn_family(self):
+        for proto in (
+            "FRONTED-MEEK-CDN-OSSH",
+            "FRONTED-MEEK-CDN-HTTP-OSSH",
+            "FRONTED-MEEK-CDN-QUIC-OSSH",
+        ):
+            self.assertIn(f'"{proto}"', POW)
+        self.assertIn('Mode.FRONT_CDN -> "tip_front_cdn"', POW)
+
+    def test_front_cdn_builtin_live_scan_no_hardcoded_edge(self):
+        # Edge IP/SNI selection is the custom core's built-in live
+        # scan; app code must not hardcode public (burned) pairs.
+        self.assertIn('put("FrontedMeekCDNScanUseBuiltInSpec", true)', POW)
+        self.assertIn("if (mode == Mode.FRONT_CDN) {", POW)
+        for burned in ("pypi.org", "a248.e.akamai.net", "23.215.", "92.123."):
+            self.assertNotIn(burned, POW)
+        # CDN scan keys only for FRONT_CDN, never for PoW/Front/Conduit.
+        self.assertEqual(POW.count('put("FrontedMeekCDNScanUseBuiltInSpec"'), 1)
+
     def test_manual_only_in_dart(self):
-        self.assertEqual(ADAPTERS.count("bool get autoEligible => false"), 2)
+        self.assertEqual(ADAPTERS.count("bool get autoEligible => false"), 3)
         self.assertIn("? a.autoEligible", ORCH)
 
 

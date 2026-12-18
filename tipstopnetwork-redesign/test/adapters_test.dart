@@ -273,6 +273,7 @@ void main() {
         'GameDNS',
         'TIP Front',
         'TIP Conduit',
+        'TIP Front CDN',
       });
     });
 
@@ -280,17 +281,23 @@ void main() {
       final bridge = fakeBridge([]);
       final front = FrontAdapter(bridge);
       final conduit = ConduitAdapter(bridge);
+      final frontCdn = FrontCdnAdapter(bridge);
       expect(front.autoEligible, isFalse);
       expect(conduit.autoEligible, isFalse);
+      expect(frontCdn.autoEligible, isFalse);
       expect(front.engineId, 'tip_front');
       expect(conduit.engineId, 'tip_conduit');
+      expect(frontCdn.engineId, 'tip_front_cdn');
+      expect(frontCdn.deliverableCountries, contains('US'));
       // Same egress region promise as PoW; lock outside is rejected
       // up front by the orchestrator prefilter.
       expect(front.deliverableCountries, contains('US'));
       expect(conduit.deliverableCountries, contains('US'));
       // Every pre-existing engine stays Auto-eligible.
       for (final a in buildAdapters(bridge: bridge)) {
-        if (a.name == 'TIP Front' || a.name == 'TIP Conduit') continue;
+        if (a.name == 'TIP Front' ||
+            a.name == 'TIP Conduit' ||
+            a.name == 'TIP Front CDN') continue;
         expect(a.autoEligible, isTrue, reason: a.name);
       }
     });
