@@ -110,11 +110,15 @@ class Orchestrator {
           detail:
               '${scan.safeChecked}/${scan.total} accepted=${scan.safeAccepted} selected=${scan.selected} elapsedMs=${phaseWatch.elapsedMilliseconds}');
       if (scan.safeAccepted == 0) {
-        st(StepPhase.start, StepState.rejected, detail: 'no clean candidate');
+        // Honest scan fact wins (Geph Free: no US exit, available
+        // countries listed) — never the raw 'scan found nothing'.
+        final detail =
+            scan.detail.isNotEmpty ? scan.detail : 'no clean candidate';
+        st(StepPhase.start, StepState.skipped, detail: detail);
         return EngineResult(
             engine: a.name,
             connected: false,
-            reason: 'scan found nothing',
+            reason: detail,
             steps: steps);
       }
       phase = StepPhase.start;
@@ -220,11 +224,11 @@ class Orchestrator {
             reason: 'cancelled',
             steps: steps);
       }
-      // Auto must not confront the user with a wall of errors for engines
-      // that simply are not wired/configured yet: quiet skip with a short
-      // reason in the log. Manual selection keeps the full honest error.
-      final quiet = auto &&
-          e is EngineException &&
+      // Engines that simply are not wired/configured yet (Clean IP /
+      // GameDNS skeletons) are an honest quiet skip in Auto AND manual
+      // selection — never a scary raw error (Armin, 3.0.20 device test:
+      // "the rest all errored").
+      final quiet = e is EngineException &&
           (e.code == EngineErrorCode.invalidConfig ||
               e.nativeCode == 'NOT_IMPLEMENTED');
       if (quiet) {
