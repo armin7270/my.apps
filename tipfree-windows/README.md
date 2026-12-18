@@ -113,7 +113,7 @@ pinned, verified sources and shipped in the bundle as `_internal/bin`
 (licences in `bin/licenses`, inventory in `bin/HELPER-MANIFEST.txt`):
 sing-box 1.13.14 (release zip SHA-256 enforced), Tor Expert Bundle
 16.0.4 / tor 0.4.9.18 from dist.torproject.org (archive SHA-256
-printed and enforced once pinned), geph5-client from the pinned
+pinned in the staging script and enforced), geph5-client from the pinned
 geph-official/geph5 commit, `uac-direct.exe` from this repo's
 `winfork/core/direct` (Cargo --locked, contract checked),
 `uac-psiphon.exe` from `winfork/pow_helper` (Psiphon revision pin

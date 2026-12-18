@@ -8,7 +8,7 @@
 # Pins:
 #   sing-box 1.13.14        GitHub release zip, SHA-256 enforced below
 #   Tor Expert Bundle 16.0.4 (tor 0.4.9.18), official dist.torproject.org;
-#                            archive SHA-256 enforced when pinned below
+#                            archive SHA-256 enforced below
 #   geph5-client            geph-official/geph5 commit cf2d90fb... (v0.5.5)
 #   uac-direct              this repo winfork/core/direct (Cargo --locked)
 #   uac-psiphon             this repo winfork/pow_helper (Go, -revision pin)
@@ -36,10 +36,11 @@ $SingBoxVersion = "1.13.14"
 $SingBoxSha256 = "f580782c6dd10f7691c66cea1d7c421813c5fbf7e305d1ee7ce0c3a40d196341"
 $TorBundleVersion = "16.0.4"
 $TorDaemonVersion = "0.4.9.18"
-# Observed SHA-256 of the official 16.0.4 archive, pinned after the
-# first verified CI download (Tor publishes signatures, not a plain
-# SHA-256 list, for the expert bundle). Empty = print + warn only.
-$TorBundleSha256 = ""
+# SHA-256 of the official 16.0.4 archive, observed on the first
+# verified CI download from dist.torproject.org and pinned here
+# (Tor publishes signatures, not a plain SHA-256 list, for the
+# expert bundle). Enforced on every staging run.
+$TorBundleSha256 = "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9"
 $GephCommit = "cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35"
 
 New-Item -ItemType Directory -Force $Destination | Out-Null

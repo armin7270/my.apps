@@ -24,6 +24,8 @@ def test_stage_helpers_pins_every_free_engine():
     # Tor expert bundle pinned, daemon version checked
     assert '"16.0.4"' in script and '"0.4.9.18"' in script
     assert "dist.torproject.org" in script
+    assert "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9" in script
+    assert "Tor archive checksum mismatch" in script
     assert "tor-bridges-webtunnel.txt" in script
     # Geph pinned commit
     assert "cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35" in script
