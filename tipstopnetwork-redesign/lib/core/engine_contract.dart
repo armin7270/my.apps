@@ -27,7 +27,8 @@ class ScanResult {
       {required this.checked,
       required this.total,
       required this.accepted,
-      this.selected});
+      this.selected,
+      this.detail = ''});
 
   /// Clamped construction for native payloads: checked/accepted can
   /// never exceed total (device 3.0.19 showed 96/48 — a duplicate SNI
@@ -36,19 +37,25 @@ class ScanResult {
       {required int checked,
       required int total,
       required int accepted,
-      String? selected}) {
+      String? selected,
+      String detail = ''}) {
     final safeTotal = total < 0 ? 0 : total;
     int clampCount(int v) => v < 0 ? 0 : (v > safeTotal ? safeTotal : v);
     return ScanResult(
         checked: clampCount(checked),
         total: safeTotal,
         accepted: clampCount(accepted),
-        selected: selected);
+        selected: selected,
+        detail: detail);
   }
   final int checked;
   final int total;
   final int accepted;
   final String? selected;
+
+  /// Honest scan fact for accepted==0 (e.g. Geph Free has no US exit;
+  /// available countries listed). Never a fake candidate.
+  final String detail;
   int get safeChecked =>
       checked < 0 ? 0 : (checked > total ? total : checked);
   int get safeAccepted =>
