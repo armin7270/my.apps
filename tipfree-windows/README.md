@@ -10,7 +10,7 @@ configs, no subscriptions, no paid/panel engines.
 
 ## Identity (branch 1)
 
-- Version **3.1.0**, code **23** — Windows-only, independent from
+- Version **3.1.1**, code **24** — Windows-only, independent from
   Android (3.0.21+22) and from the manifest top level. The updater
   reads only the Drive manifest `windows` section.
 - Data in `%APPDATA%\TipFree` (`settings.json`, log, backups);
@@ -139,7 +139,7 @@ python main.py
 ## Build
 
 ```powershell
-.\build.ps1   # stage helpers + PyInstaller + Inno Setup -> installer\Output\TipFree-3.1.0-Setup.exe
+.\build.ps1   # stage helpers + PyInstaller + Inno Setup -> installer\Output\TipFree-3.1.1-Setup.exe
 .\build.ps1 -SkipHelpers   # dev skeleton only; engines fail honestly
 ```
 
