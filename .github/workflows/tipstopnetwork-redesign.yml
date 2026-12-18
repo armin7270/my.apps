@@ -61,8 +61,10 @@ jobs:
             build --release --locked -p geph5-client)
           # Vendored OpenSSL x86_64 asm (SM3/SM4) does not assemble
           # with the NDK clang; x86_64 builds without asm instead.
-          (cd /tmp/geph5 && OPENSSL_NO_ASM=1 cargo ndk \
-            -t x86_64 --platform 24 \
+          (cd /tmp/geph5 && cargo clean --target x86_64-linux-android -p openssl-sys || true)
+          (cd /tmp/geph5 && OPENSSL_NO_ASM=1 \
+            CFLAGS_x86_64_linux_android="-mvaes -mavx2" \
+            cargo ndk -t x86_64 --platform 24 \
             build --release --locked -p geph5-client)
           for pair in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi" "x86_64:x86_64-linux-android"; do
             abi="${pair%%:*}"; triple="${pair##*:}"
