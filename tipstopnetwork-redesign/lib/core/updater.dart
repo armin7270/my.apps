@@ -15,8 +15,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.14';
-const currentVersionCode = 15;
+const currentVersion = '3.0.16';
+const currentVersionCode = 17;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
@@ -97,7 +97,7 @@ String describeUpdateError(Object error, {required bool fa}) {
 
 /// No bytes for this long = stalled download: abort, delete the
 /// partial file and say so, instead of hanging forever invisibly.
-const updateStallTimeout = Duration(seconds: 30);
+const updateStallTimeout = Duration(seconds: 60);
 
 /// Automatic update checks run on every app open. There is deliberately
 /// no time throttle: a 6-hour throttle hid a fresh build from the user
@@ -153,7 +153,7 @@ class UpdateInfo {
 
 Future<UpdateInfo> checkForUpdate() async {
   final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 20);
+    ..connectionTimeout = const Duration(seconds: 45);
   try {
     final req = await client.getUrl(Uri.parse(driveDirectUrl(_manifestFileId)));
     req.headers.set(HttpHeaders.userAgentHeader, 'TipsTopNetwork');
@@ -225,6 +225,7 @@ Future<String> downloadUpdate(
   void Function(String line)? onLog,
   Duration stallTimeout = updateStallTimeout,
   String? updateDirPath,
+  int attempt = 0,
 }) async {
   if (info.apkFileId.isEmpty || info.sha256.length != 64 || info.size <= 0) {
     throw const UpdateException(
@@ -242,7 +243,7 @@ Future<String> downloadUpdate(
   onProgress?.call(0);
   var lastLoggedPercent = 0;
   final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 20);
+    ..connectionTimeout = const Duration(seconds: 45);
   try {
     final req = await client.getUrl(Uri.parse(driveDirectUrl(info.apkFileId)));
     req.headers.set(HttpHeaders.userAgentHeader, 'TipsTopNetwork');
@@ -267,8 +268,25 @@ Future<String> downloadUpdate(
     );
     onLog?.call('update download finished: $received/${info.size} bytes');
   } catch (e) {
-    onLog?.call('update download failed: $e');
+    onLog?.call('update download failed (attempt ${attempt + 1}): $e');
     if (await file.exists()) await file.delete();
+    final retryable = e is TimeoutException ||
+        e is SocketException ||
+        e is HandshakeException ||
+        (e is UpdateException &&
+            (e.kind == UpdateErrorKind.network ||
+                e.kind == UpdateErrorKind.stalled));
+    if (retryable && attempt == 0) {
+      onLog?.call('update download retrying once from Google Drive');
+      client.close(force: true);
+      return downloadUpdate(info,
+          onProgress: onProgress,
+          onPhase: onPhase,
+          onLog: onLog,
+          stallTimeout: stallTimeout,
+          updateDirPath: updateDirPath,
+          attempt: 1);
+    }
     if (e is UpdateException) rethrow;
     if (e is TimeoutException) {
       throw UpdateException(UpdateErrorKind.stalled, '$e');
