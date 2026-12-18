@@ -94,7 +94,7 @@ int RunEngineSelfTest() {
   const wchar_t* required[] = {
       L"flutter_windows.dll",        L"data\\app.so",
       L"data\\icudtl.dat",           L"uac-direct.exe",
-      L"uac-psiphon.exe",            L"tor.exe",
+      L"uac-psiphon.exe",            L"tor.exe", L"geph5-client.exe",
       L"lyrebird.exe",               L"geoip",
       L"geoip6",                     L"tor-bridges-webtunnel.txt",
       L"server_entries.txt",         L"tipstopnetwork_tun_helper.exe",

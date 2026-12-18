@@ -85,12 +85,16 @@ class DirectEngine(private val context: Context) : NativeEngine {
         val remembered = rememberedRoute()
         val pool = (0 until 48).map { "162.159.198.${2 + it * 5}" }
         val candidates = (listOfNotNull(remembered?.first) + pool).distinct().take(48)
-        val sniPriority = listOf("chatgpt.com", "chatgpt.com")
+        val sniPriority = listOf("chatgpt.com", "chess.com")
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
-        for (sni in sniPriority) {
-            if (accepted.size >= 3 && sni != sniPriority.first()) break
-            val targets = if (sni == sniPriority.first()) candidates
+        // Root cause of 96/48 (3.0.19 device): sniPriority listed
+        // "chatgpt.com" TWICE and counting compared VALUES
+        // (sni == first), so both passes counted every candidate.
+        // Count by pass INDEX and clamp; checked can never exceed total.
+        for ((sniIndex, sni) in sniPriority.withIndex()) {
+            if (accepted.size >= 3 && sniIndex > 0) break
+            val targets = if (sniIndex == 0) candidates
                 else candidates.filter { ip -> accepted.none { it.first == ip } }
             if (targets.isEmpty()) break
             val exec = Executors.newFixedThreadPool(12)
@@ -118,7 +122,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 for (f in futures) {
                     if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
                     val r = try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
-                    if (sni == sniPriority.first()) checked++
+                    if (sniIndex == 0) checked = minOf(checked + 1, candidates.size)
                     if (r != null) accepted.add(r)
                 }
             } finally {
@@ -136,9 +140,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
         selectedSni = winner?.third ?: remembered?.second ?: "chatgpt.com"
         acceptedRoutes = accepted.map { "${it.first}:443" to it.third }
         return mapOf(
-            "checked" to checked,
+            "checked" to checked.coerceIn(0, candidates.size),
             "total" to candidates.size,
-            "accepted" to accepted.size,
+            "accepted" to accepted.size.coerceIn(0, candidates.size),
             "selected" to selectedPeer,
             "selectedSni" to selectedSni,
             "acceptedPeers" to accepted.take(12).map {

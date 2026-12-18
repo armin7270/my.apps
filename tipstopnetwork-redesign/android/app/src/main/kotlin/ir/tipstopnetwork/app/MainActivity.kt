@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        CrashLog.install(applicationContext)
         // Register once per process: re-registering on Activity recreation
         // replaced the live engine (worker/TUN up, new instance idle) and
         // desynced the UI from the real VPN state.
@@ -30,6 +31,7 @@ class MainActivity : FlutterActivity() {
             // (ownership-counted so Auto race losers cannot kill it).
             EngineRegistry.register(PowEngine(applicationContext, direct))
             EngineRegistry.register(TorEngine(applicationContext))
+            EngineRegistry.register(GephEngine(applicationContext))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
@@ -48,7 +50,9 @@ class MainActivity : FlutterActivity() {
             }
         }
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "requestVpnConsent") {
+            if (call.method == "lastCrash") {
+                result.success(CrashLog.consume(applicationContext))
+            } else if (call.method == "requestVpnConsent") {
                 requestVpnConsent(result)
             } else if (call.method == "updateDir") {
                 // cacheDir/updates == file_paths.xml cache-path root.

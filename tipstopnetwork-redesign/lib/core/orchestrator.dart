@@ -26,13 +26,34 @@ class ConnectionMemory {
 
 class Orchestrator {
   Orchestrator(this.adapters,
-      {ConnectionMemory? memory, this.maxExitRetries = 2, this.onStep})
+      {ConnectionMemory? memory,
+      this.maxExitRetries = 2,
+      this.onStep,
+      this.fastPingMs = 1800,
+      this.raceWindow = const Duration(seconds: 25),
+      this.raceWindowMid = const Duration(seconds: 10)})
       : memory = memory ?? ConnectionMemory();
 
   final List<EngineAdapter> adapters;
   final ConnectionMemory memory;
   final int maxExitRetries;
   final void Function(ConnectionStep step)? onStep;
+
+  /// Auto race (device 2026-12-18): Tor proved US at ping=5973ms and
+  /// won instantly while PoW (manual US, ping=1456ms, ~17s total) was
+  /// still coming. A proven ping at/below [fastPingMs] wins at once;
+  /// a slower first proof opens a LIMITED window ([raceWindow] for
+  /// very slow, [raceWindowMid] otherwise) and the lowest proven ping
+  /// inside it wins. TUN is deferred until the winner is chosen, so
+  /// no loser ever raises the TUN. The window never extends.
+  final int fastPingMs;
+  final Duration raceWindow;
+  final Duration raceWindowMid;
+
+  Duration windowForPing(int? pingMs) {
+    if (pingMs == null || pingMs <= fastPingMs) return Duration.zero;
+    return pingMs > 4000 ? raceWindow : raceWindowMid;
+  }
 
   void _emit(List<ConnectionStep> steps, ConnectionStep step) {
     steps.add(step);
@@ -41,7 +62,9 @@ class Orchestrator {
 
   Future<EngineResult> _runEngine(
       EngineAdapter a, String? lock, String networkFp,
-      {required bool auto}) async {
+      {required bool auto,
+      bool deferTun = false,
+      bool Function()? isCancelled}) async {
     final steps = <ConnectionStep>[];
     void st(StepPhase phase, StepState state,
             {String detail = '', int? pingMs}) =>
@@ -67,7 +90,7 @@ class Orchestrator {
         // serially while lock-capable engines wait.
         final scan = await a.scan(lock: lock);
         st(StepPhase.scan, StepState.done,
-            detail: '${scan.checked}/${scan.total} accepted=${scan.accepted}');
+            detail: '${scan.safeChecked}/${scan.total} accepted=${scan.safeAccepted}');
         st(StepPhase.exit, StepState.rejected,
             detail: 'remembered exit ${remembered?['exitCountry']} != $lock');
         return EngineResult(
@@ -85,8 +108,8 @@ class Orchestrator {
       final scan = await a.scan(lock: lock);
       st(StepPhase.scan, StepState.done,
           detail:
-              '${scan.checked}/${scan.total} accepted=${scan.accepted} selected=${scan.selected} elapsedMs=${phaseWatch.elapsedMilliseconds}');
-      if (scan.accepted == 0) {
+              '${scan.safeChecked}/${scan.total} accepted=${scan.safeAccepted} selected=${scan.selected} elapsedMs=${phaseWatch.elapsedMilliseconds}');
+      if (scan.safeAccepted == 0) {
         st(StepPhase.start, StepState.rejected, detail: 'no clean candidate');
         return EngineResult(
             engine: a.name,
@@ -141,6 +164,34 @@ class Orchestrator {
         }
       }
       st(StepPhase.exit, StepState.done, detail: '${proof.ip} ${proof.country}');
+      if (isCancelled?.call() == true) {
+        st(StepPhase.tun, StepState.skipped,
+            detail: 'cancelled (another engine won)');
+        await a.stop();
+        return EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'cancelled',
+            exitIp: proof.ip,
+            exitCountry: proof.country,
+            pingMs: ping,
+            steps: steps);
+      }
+      if (deferTun) {
+        // Proven (real traffic + exit country) but TUN waits for the
+        // Auto race verdict: lowest proven ping wins.
+        st(StepPhase.tun, StepState.queued,
+            detail: 'proven ping=${ping}ms; awaiting race verdict',
+            pingMs: ping);
+        return EngineResult(
+            engine: a.name,
+            connected: true,
+            reason: 'proven',
+            exitIp: proof.ip,
+            exitCountry: proof.country,
+            pingMs: ping,
+            steps: steps);
+      }
       phase = StepPhase.tun;
       st(StepPhase.tun, StepState.testing);
       await a.startTun();
@@ -154,8 +205,21 @@ class Orchestrator {
           reason: 'connected',
           exitIp: proof.ip,
           exitCountry: proof.country,
+          pingMs: ping,
           steps: steps);
     } catch (e) {
+      if (isCancelled?.call() == true) {
+        st(phase, StepState.skipped,
+            detail: 'cancelled (another engine won)');
+        try {
+          await a.stop();
+        } catch (_) {}
+        return EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'cancelled',
+            steps: steps);
+      }
       // Auto must not confront the user with a wall of errors for engines
       // that simply are not wired/configured yet: quiet skip with a short
       // reason in the log. Manual selection keeps the full honest error.
@@ -248,20 +312,30 @@ class Orchestrator {
     }
 
     // One pending future per resource group (or per ungrouped engine).
-    // A group future tries its members sequentially until one connects.
+    // A group future tries its members sequentially until one proves.
     final groups = <String, List<EngineAdapter>>{};
     for (final a in pool) {
       groups.putIfAbsent(a.resourceGroup ?? a.name, () => []).add(a);
     }
+    final auto = manualEngine == null;
+    var raceOver = false;
+    bool cancelled() => raceOver;
     Future<EngineResult> runGroup(List<EngineAdapter> members) async {
       final results = <EngineResult>[];
       for (final a in members) {
-        final r =
-            await _runEngine(a, lock, networkFp, auto: manualEngine == null);
+        if (raceOver) break;
+        final r = await _runEngine(a, lock, networkFp,
+            auto: auto, deferTun: auto, isCancelled: cancelled);
         if (r.connected) return r;
         results.add(r);
       }
       if (results.length == 1) return results.single;
+      if (results.isEmpty) {
+        return EngineResult(
+            engine: members.map((a) => a.name).join('+'),
+            connected: false,
+            reason: 'cancelled');
+      }
       return EngineResult(
           engine: results.map((r) => r.engine).join('+'),
           connected: false,
@@ -271,22 +345,117 @@ class Orchestrator {
     }
 
     final failures = <EngineResult>[...prefiltered];
+    final proven = <EngineResult>[];
     final pending = <String, Future<EngineResult>>{
       for (final e in groups.entries) e.key: runGroup(e.value),
     };
+    DateTime? windowEndsAt;
     while (pending.isNotEmpty) {
-      final tagged = pending.entries
-          .map((e) async => (name: e.key, result: await e.value));
-      final first = await Future.any(tagged);
+      final tagged = pending.entries.map(
+          (e) async =>
+              (name: e.key, result: await e.value)
+                  as ({String name, EngineResult result})?);
+      ({String name, EngineResult result})? first;
+      if (windowEndsAt == null) {
+        first = await Future.any(tagged);
+      } else {
+        final left = windowEndsAt.difference(DateTime.now());
+        if (left <= Duration.zero) break;
+        first = await Future.any(tagged).timeout(left, onTimeout: () => null);
+        if (first == null) break; // window closed; verdict below
+      }
+      if (first == null) break;
       pending.remove(first.name);
-      if (first.result.connected) {
-        for (final a in pool.where((a) => a.name != first.result.engine)) {
-          unawaited(a.stop());
-        }
+      if (!first.result.connected) {
+        failures.add(first.result);
+        continue;
+      }
+      if (!auto) {
+        // Manual: _runEngine already raised TUN; done.
         return first.result;
       }
-      failures.add(first.result);
+      proven.add(first.result);
+      final ping = first.result.pingMs;
+      onStep?.call(ConnectionStep(first.result.engine, StepPhase.traffic,
+          StepState.done,
+          detail:
+              'race: proven ping=${ping}ms${pending.isEmpty ? '' : '; window ${windowForPing(ping).inSeconds}s for a faster engine'}',
+          pingMs: ping));
+      if (pending.isEmpty || windowForPing(ping) == Duration.zero) break;
+      // First slow proof opens the limited window; it never extends,
+      // even if another slow engine proves inside it.
+      windowEndsAt ??= DateTime.now().add(windowForPing(ping));
     }
+
+    if (proven.isEmpty) {
+      raceOver = true;
+      return EngineResult(
+          engine: 'auto',
+          connected: false,
+          reason: failures.map((f) => '${f.engine}: ${f.reason}').join('; '),
+          error: failures.isEmpty ? null : failures.first.error,
+          steps: [for (final f in failures) ...f.steps]);
+    }
+
+    // Verdict: lowest proven ping wins; TUN only now, only for it.
+    proven.sort((x, y) =>
+        (x.pingMs ?? 1 << 30).compareTo(y.pingMs ?? 1 << 30));
+    raceOver = true;
+    final byName = {for (final a in pool) a.name: a};
+    EngineResult? winner;
+    for (final candidate in proven) {
+      final adapter = byName[candidate.engine];
+      if (adapter == null) continue;
+      final steps = [...candidate.steps];
+      void st(StepState state, {String detail = ''}) {
+        final step = ConnectionStep(
+            candidate.engine, StepPhase.tun, state,
+            detail: detail, pingMs: candidate.pingMs);
+        steps.add(step);
+        onStep?.call(step);
+      }
+
+      st(StepState.testing,
+          detail: 'race winner ping=${candidate.pingMs}ms');
+      try {
+        await adapter.startTun();
+      } catch (e) {
+        st(StepState.rejected, detail: '$e');
+        failures.add(EngineResult(
+            engine: candidate.engine,
+            connected: false,
+            reason: friendlyEngineError(e, fa: false),
+            error: e,
+            steps: steps));
+        unawaited(adapter.stop());
+        continue;
+      }
+      st(StepState.done);
+      final connectedStep = ConnectionStep(
+          candidate.engine, StepPhase.connected, StepState.done,
+          detail: 'via ${candidate.engine}', pingMs: candidate.pingMs);
+      steps.add(connectedStep);
+      onStep?.call(connectedStep);
+      memory.store(networkFp, lock,
+          engine: candidate.engine,
+          exitCountry: candidate.exitCountry,
+          exitIp: candidate.exitIp);
+      winner = EngineResult(
+          engine: candidate.engine,
+          connected: true,
+          reason: 'connected',
+          exitIp: candidate.exitIp,
+          exitCountry: candidate.exitCountry,
+          pingMs: candidate.pingMs,
+          steps: steps);
+      break;
+    }
+    // Losers (proven or still racing) stop; cancelled flag is already
+    // set so a late phase can never raise TUN behind the winner.
+    for (final a in pool.where((a) => a.name != winner?.engine)) {
+      unawaited(a.stop());
+    }
+    if (winner != null) return winner;
     return EngineResult(
         engine: 'auto',
         connected: false,

@@ -50,6 +50,7 @@ class TipsVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         instance = this
     }
 
@@ -193,6 +194,10 @@ class TipsVpnService : VpnService() {
     // ------------------------------------------------------------------
 
     /**
+     * Session bounds are capped (512 sessions, 64KiB buffers, 120s):
+     * unlimited sessions on a slow Tor circuit piled up until Android
+     * killed the process mid-work (2026-12-18). Dead sessions must
+     * die fast instead of accumulating.
      * hev-socks5-tunnel yaml, same shape as the current app's
      * TorTunRelayConfig.yaml but UDP left alive (Direct's SOCKS carries
      * UDP through WARP; only Tor needed the 1 s dead-session timeout)
@@ -216,11 +221,11 @@ class TipsVpnService : VpnService() {
           cache-size: 10000
         misc:
           log-level: warn
-          connect-timeout: 30000
-          tcp-read-write-timeout: 300000
+          connect-timeout: 15000
+          tcp-read-write-timeout: 120000
           udp-read-write-timeout: ${if (udpBlocked) 1000 else 15000}
-          max-session-count: 0
-          tcp-buffer-size: 262144
+          max-session-count: 512
+          tcp-buffer-size: 65536
     """.trimIndent() + "\n"
 
     private fun startForegroundCompat() {

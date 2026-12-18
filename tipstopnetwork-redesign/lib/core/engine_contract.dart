@@ -28,10 +28,31 @@ class ScanResult {
       required this.total,
       required this.accepted,
       this.selected});
+
+  /// Clamped construction for native payloads: checked/accepted can
+  /// never exceed total (device 3.0.19 showed 96/48 — a duplicate SNI
+  /// pass was counted twice natively; Dart must never display that).
+  factory ScanResult.clamped(
+      {required int checked,
+      required int total,
+      required int accepted,
+      String? selected}) {
+    final safeTotal = total < 0 ? 0 : total;
+    int clampCount(int v) => v < 0 ? 0 : (v > safeTotal ? safeTotal : v);
+    return ScanResult(
+        checked: clampCount(checked),
+        total: safeTotal,
+        accepted: clampCount(accepted),
+        selected: selected);
+  }
   final int checked;
   final int total;
   final int accepted;
   final String? selected;
+  int get safeChecked =>
+      checked < 0 ? 0 : (checked > total ? total : checked);
+  int get safeAccepted =>
+      accepted < 0 ? 0 : (accepted > total ? total : accepted);
 }
 
 class ExitProof {
@@ -52,6 +73,7 @@ class EngineResult {
       this.error,
       this.exitIp,
       this.exitCountry,
+      this.pingMs,
       this.steps = const []});
   final String engine;
   final bool connected;
@@ -64,6 +86,10 @@ class EngineResult {
   final Object? error;
   final String? exitIp;
   final String? exitCountry;
+
+  /// Measured real-traffic ping (probeTraffic) that proved this
+  /// engine; the Auto race winner is the lowest proven ping.
+  final int? pingMs;
   final List<ConnectionStep> steps;
 }
 

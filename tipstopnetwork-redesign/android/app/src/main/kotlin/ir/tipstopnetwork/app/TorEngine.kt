@@ -16,6 +16,7 @@ import java.net.URI
 import java.security.SecureRandom
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.SNIHostName
@@ -75,6 +76,7 @@ class TorEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastPingMs: Int? = null
     @Volatile private var traceCache: Map<String, String>? = null
     @Volatile private var usedBatch: List<Bridge> = emptyList()
+    @Volatile private var liveBridgeCount = 0
 
     // ------------------------------------------------------------------
     // Scan: visible WebTunnel bridge handshake check.
@@ -101,8 +103,13 @@ class TorEngine(private val context: Context) : NativeEngine {
         // unprobed remainder (a probe miss on a filtered network does
         // not prove the bridge dead — fragment may still get through).
         val liveLines = live.map { it.first.line }.toSet()
-        ranked = live.sortedBy { it.second }.map { it.first } +
-            ordered.filter { it.line !in liveLines }
+        val liveRanked = live.sortedBy { it.second }.map { it.first }
+        // Speed: when the handshake scan measured >=3 live bridges,
+        // launch ONLY from those fastest measured ones first; mixing
+        // unprobed bridges into batch 1 let Tor pick a slow guard
+        // (ping ~6s on device). Unprobed remain as later batches.
+        liveBridgeCount = liveRanked.size
+        ranked = liveRanked + ordered.filter { it.line !in liveLines }
         val detail = buildString {
             append("bridges=${ordered.size} probed=${probeSet.size} live=${live.size}")
             if (warm != null) append(" warm=last-good-first")
@@ -300,7 +307,10 @@ class TorEngine(private val context: Context) : NativeEngine {
         val deadline = System.currentTimeMillis() + timeoutMs
         val fragmentFirst = !prefs.getBoolean(KEY_PT_PROXY_UNSUPPORTED, false)
         var lastError: EngineException? = null
-        val batches = ranked.chunked(BATCH).take(MAX_BATCHES)
+        val firstBatchSize =
+            if (liveBridgeCount >= 3) minOf(BATCH, liveBridgeCount) else BATCH
+        val batches = listOf(ranked.take(firstBatchSize)) +
+            ranked.drop(firstBatchSize).chunked(BATCH).take(MAX_BATCHES - 1)
         for ((index, batch) in batches.withIndex()) {
             if (cancelled()) throw EngineException("CANCELLED", "Tor start cancelled")
             if (System.currentTimeMillis() >= deadline) break
@@ -461,6 +471,11 @@ class TorEngine(private val context: Context) : NativeEngine {
             appendLine("StrictNodes 1")
         }
         appendLine("ConfluxEnabled 1")
+        appendLine("CircuitBuildTimeout 30")
+        appendLine("LearnCircuitBuildTimeout 1")
+        appendLine("NewCircuitPeriod 30")
+        appendLine("MaxCircuitDirtiness 600")
+        appendLine("KeepalivePeriod 30")
         appendLine("FetchDirInfoEarly 1")
         appendLine("SafeLogging 1")
         appendLine("AvoidDiskWrites 0")
@@ -633,6 +648,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             disallowOwnPackage = true, udpBlocked = true,
         )
         tunOwner = true
+        CrashLog.breadcrumb(context, "tor tun up lock=${lock ?: "none"}")
         rememberHealthyBridge()
         ConnectionState.markConnected(
             context, name, lastExitIp, lastExitCountry, lastPingMs ?: 0,
@@ -823,6 +839,9 @@ class TorEngine(private val context: Context) : NativeEngine {
 internal class FragmentProxy {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var running = false
+    // Bounded: unbounded thread-per-connection on a slow circuit
+    // piled up until Android killed the app (2026-12-18).
+    private val slots = Semaphore(64)
 
     fun start(): Int {
         val socket = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
@@ -835,7 +854,13 @@ internal class FragmentProxy {
                 } catch (_: Exception) {
                     break
                 }
-                Thread { handle(client) }.apply { isDaemon = true; start() }
+                if (!slots.tryAcquire()) {
+                    runCatching { client.close() }
+                    continue
+                }
+                Thread {
+                    try { handle(client) } finally { slots.release() }
+                }.apply { isDaemon = true; start() }
             }
         }.apply { isDaemon = true; start() }
         return socket.localPort
@@ -962,6 +987,9 @@ internal object DomesticDirect {
 internal class DomesticSocksSplit(private val daemonPort: Int) {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var running = false
+    // Bounded sessions (see FragmentProxy): excess connections are
+    // refused fast instead of exhausting threads/memory.
+    private val slots = Semaphore(256)
 
     fun start(): Int {
         val socket = ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"))
@@ -974,7 +1002,13 @@ internal class DomesticSocksSplit(private val daemonPort: Int) {
                 } catch (_: Exception) {
                     break
                 }
-                Thread { handle(client) }.apply { isDaemon = true; start() }
+                if (!slots.tryAcquire()) {
+                    runCatching { client.close() }
+                    continue
+                }
+                Thread {
+                    try { handle(client) } finally { slots.release() }
+                }.apply { isDaemon = true; start() }
             }
         }.apply { isDaemon = true; start() }
         return socket.localPort
@@ -1079,7 +1113,7 @@ internal class DomesticSocksSplit(private val daemonPort: Int) {
 
     private fun relay(input: InputStream, out: OutputStream) {
         try {
-            val buffer = ByteArray(32 * 1024)
+            val buffer = ByteArray(16 * 1024)
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break

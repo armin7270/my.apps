@@ -291,14 +291,18 @@ class NativeBridge {
     String engine, {
     Map<String, dynamic> params = const {},
     CancelToken? cancelToken,
+    Duration? timeout,
   }) async {
     final raw = await call('scan',
-        engine: engine, params: params, cancelToken: cancelToken);
+        engine: engine,
+        params: params,
+        cancelToken: cancelToken,
+        timeout: timeout);
     return _asMap(raw, 'scan', engine);
   }
 
   ScanResult parseScan(Map<String, dynamic> raw, String engine) {
-    return ScanResult(
+    return ScanResult.clamped(
       checked: _asInt(raw['checked'], 'checked', 'scan', engine),
       total: _asInt(raw['total'], 'total', 'scan', engine),
       accepted: _asInt(raw['accepted'], 'accepted', 'scan', engine),

@@ -37,8 +37,8 @@ void main() {
       lock: 'US',
       status: 'Rejected: x',
     );
-    expect(appVersion, '3.0.19+20');
-    expect(text, contains('version: 3.0.19+20'));
+    expect(appVersion, '3.0.20+21');
+    expect(text, contains('version: 3.0.20+21'));
     expect(text, contains('generated: 2026-12-16 20:30:45'));
     expect(text, contains('country-lock: US'));
     expect(logFileName(at),

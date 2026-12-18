@@ -15,8 +15,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.19';
-const currentVersionCode = 20;
+const currentVersion = '3.0.20';
+const currentVersionCode = 21;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
@@ -126,6 +126,15 @@ String driveDirectUrl(String fileId) =>
     'https://drive.usercontent.google.com/download'
     '?id=$fileId&export=download&confirm=t';
 
+enum UpdatePlatform { android, windows }
+
+/// The platform whose file this build must download. Root cause of
+/// the Windows 3.0.18 failure: the manifest carried ONLY the Android
+/// APK, Windows downloaded that APK, then `installApk` did not exist
+/// on the Windows channel and the UI said «آپدیت ناموفق بود».
+UpdatePlatform get currentUpdatePlatform =>
+    Platform.isWindows ? UpdatePlatform.windows : UpdatePlatform.android;
+
 class UpdateInfo {
   const UpdateInfo({
     required this.version,
@@ -133,22 +142,72 @@ class UpdateInfo {
     required this.apkFileId,
     required this.sha256,
     required this.size,
+    this.platform = UpdatePlatform.android,
+    this.fileName = '',
   });
   final String version;
   final int code;
+
+  /// Drive file id of THIS platform's file (APK on Android, Setup.exe
+  /// on Windows). Name kept for the legacy manifest fields.
   final String apkFileId;
   final String sha256;
   final int size;
+  final UpdatePlatform platform;
+  final String fileName;
+
+  String get fileId => apkFileId;
+  String get downloadFileName => fileName.isNotEmpty
+      ? fileName
+      : platform == UpdatePlatform.windows
+          ? 'TipsTopNetwork-$version-Setup.exe'
+          : 'TipsTopNetwork-$version.apk';
 
   bool get isNewer => code > currentVersionCode;
 
-  factory UpdateInfo.fromJson(Map<String, dynamic> j) => UpdateInfo(
+  /// Manifest v2 (backward compatible): top-level apkFileId/sha256/size
+  /// stay the Android universal APK so old Android clients keep
+  /// working; `android`/`windows` objects carry each platform's own
+  /// {fileId, sha256, size, fileName}. A platform with no entry gets
+  /// an empty fileId -> manifestIncomplete, never the other
+  /// platform's file.
+  factory UpdateInfo.fromJson(Map<String, dynamic> j,
+      {UpdatePlatform? platform}) {
+    final p = platform ?? currentUpdatePlatform;
+    final section = j[p.name];
+    if (section is Map) {
+      final m = section.map((k, v) => MapEntry(k.toString(), v));
+      return UpdateInfo(
         version: j['version']?.toString() ?? '',
         code: (j['code'] as num?)?.toInt() ?? 0,
-        apkFileId: j['apkFileId']?.toString() ?? '',
-        sha256: (j['sha256']?.toString() ?? '').toLowerCase(),
-        size: (j['size'] as num?)?.toInt() ?? 0,
+        apkFileId: (m['fileId'] ?? m['apkFileId'])?.toString() ?? '',
+        sha256: (m['sha256']?.toString() ?? '').toLowerCase(),
+        size: (m['size'] as num?)?.toInt() ?? 0,
+        platform: p,
+        fileName: m['fileName']?.toString() ?? '',
       );
+    }
+    if (p == UpdatePlatform.windows) {
+      // Legacy manifest has no Windows file: refuse honestly instead
+      // of downloading the Android APK on Windows (3.0.18 bug).
+      return UpdateInfo(
+        version: j['version']?.toString() ?? '',
+        code: (j['code'] as num?)?.toInt() ?? 0,
+        apkFileId: '',
+        sha256: '',
+        size: 0,
+        platform: p,
+      );
+    }
+    return UpdateInfo(
+      version: j['version']?.toString() ?? '',
+      code: (j['code'] as num?)?.toInt() ?? 0,
+      apkFileId: j['apkFileId']?.toString() ?? '',
+      sha256: (j['sha256']?.toString() ?? '').toLowerCase(),
+      size: (j['size'] as num?)?.toInt() ?? 0,
+      platform: p,
+    );
+  }
 }
 
 Future<UpdateInfo> checkForUpdate() async {
@@ -214,7 +273,7 @@ Future<int> downloadStreamToFile(
   return received;
 }
 
-/// Download the APK from Drive, verify size + SHA-256, return its path.
+/// Download this platform's file (APK/Setup) from Drive, verify size + SHA-256, return its path.
 /// [onProgress] fires from the first byte, [onPhase] marks the
 /// verifying step, and [onLog] records start/progress milestones/
 /// finish/failure with the reason for the Activity log.
@@ -236,7 +295,7 @@ Future<String> downloadUpdate(
   // cacheDir/updates path (the file_paths.xml cache-path root) instead.
   final dir = Directory(updateDirPath ?? '${Directory.systemTemp.path}/updates');
   await dir.create(recursive: true);
-  final file = File('${dir.path}/TipsTopNetwork-${info.version}.apk');
+  final file = File('${dir.path}/${info.downloadFileName}');
   onLog?.call('update download started: version=${info.version} '
       'code=${info.code} size=${info.size} source=GoogleDrive');
   onPhase?.call(UpdatePhase.downloading);
@@ -250,7 +309,7 @@ Future<String> downloadUpdate(
     final res = await req.close().timeout(const Duration(seconds: 60));
     if (res.statusCode != 200) {
       throw UpdateException(
-          UpdateErrorKind.http, 'Drive APK HTTP ${res.statusCode}');
+          UpdateErrorKind.http, 'Drive update HTTP ${res.statusCode}');
     }
     final received = await downloadStreamToFile(
       res,

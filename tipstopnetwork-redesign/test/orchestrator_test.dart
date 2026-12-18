@@ -9,7 +9,9 @@ class Fake extends EngineAdapter {
       this.proofs,
       this.group,
       this.deliverable,
-      this.tracker});
+      this.tracker,
+      this.ping = 42,
+      this.startDelay = const Duration(milliseconds: 30)});
   @override
   final String name;
   final String? country;
@@ -18,6 +20,8 @@ class Fake extends EngineAdapter {
   final String? group;
   final Set<String>? deliverable;
   final List<String>? tracker;
+  final int ping;
+  final Duration startDelay;
   bool tun = false;
   bool stopped = false;
 
@@ -35,12 +39,12 @@ class Fake extends EngineAdapter {
   @override
   Future<void> start(ScanResult scan) async {
     tracker?.add('start:$name');
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await Future<void>.delayed(startDelay);
     tracker?.add('started:$name');
   }
 
   @override
-  Future<int> probeTraffic() async => 42;
+  Future<int> probeTraffic() async => ping;
 
   @override
   Future<ExitProof> proveExit() async =>
@@ -165,6 +169,65 @@ void main() {
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP Direct');
     expect(tracker, ['start:TIP Direct', 'started:TIP Direct']);
+  });
+
+  test('Auto: slow Tor 5973ms does not beat PoW 1456ms in window',
+      () async {
+    // Device 2026-12-18, US lock: Tor proved ping=5973ms, PoW manual
+    // proved ping=1456ms (~17s total). Scaled-down timings, same pings.
+    final tor = Fake('Tor+WebTunnel', 'US',
+        ping: 5973, startDelay: const Duration(milliseconds: 10));
+    final pow = Fake('TIP PoW', 'US',
+        ping: 1456, startDelay: const Duration(milliseconds: 120));
+    final r = await Orchestrator([tor, pow],
+            raceWindow: const Duration(seconds: 2))
+        .connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    expect(r.pingMs, 1456);
+    expect(r.exitCountry, 'US');
+    expect(pow.tun, isTrue);
+    expect(tor.tun, isFalse, reason: 'loser must never raise TUN');
+    expect(tor.stopped, isTrue);
+  });
+
+  test('Auto: slow Tor wins when window closes with nothing faster',
+      () async {
+    final tor = Fake('Tor+WebTunnel', 'US',
+        ping: 5973, startDelay: const Duration(milliseconds: 10));
+    final pow = Fake('TIP PoW', 'US',
+        ping: 1456, startDelay: const Duration(seconds: 5));
+    final sw = Stopwatch()..start();
+    final r = await Orchestrator([tor, pow],
+            raceWindow: const Duration(milliseconds: 200))
+        .connect(lock: 'US');
+    expect(sw.elapsed, lessThan(const Duration(seconds: 2)),
+        reason: 'Auto must not wait forever');
+    expect(r.engine, 'Tor+WebTunnel');
+    expect(tor.tun, isTrue);
+    expect(pow.tun, isFalse);
+  });
+
+  test('Auto: fast proof wins immediately, no window wait', () async {
+    final pow = Fake('TIP PoW', 'US',
+        ping: 1456, startDelay: const Duration(milliseconds: 10));
+    final tor = Fake('Tor+WebTunnel', 'US',
+        ping: 5973, startDelay: const Duration(seconds: 5));
+    final sw = Stopwatch()..start();
+    final r = await Orchestrator([tor, pow]).connect(lock: 'US');
+    expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(r.engine, 'TIP PoW');
+  });
+
+  test('scan counts clamp: 96/48 can never display', () {
+    final scan = ScanResult.clamped(checked: 96, total: 48, accepted: 96);
+    expect(scan.checked, 48);
+    expect(scan.accepted, 48);
+    final bridge = NativeBridge(
+        invoker: (method, args) async =>
+            {'checked': 96, 'total': 48, 'accepted': 60, 'selected': 'x'});
+    expect(bridge.parseScan(
+        {'checked': 96, 'total': 48, 'accepted': 60}, 'tip_pow').checked, 48);
   });
 
   test('bridge dedupe keeps last fingerprint', () {

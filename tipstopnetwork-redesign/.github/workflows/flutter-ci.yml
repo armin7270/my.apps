@@ -39,6 +39,40 @@ jobs:
           packages: platform-tools
       - name: Install NDK 26.3, CMake 3.22.1 and build-tools
         run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1" "build-tools;36.0.0"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Build libgeph.so from official geph5 source (pinned)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: |
+          set -euo pipefail
+          # Official core, pinned tag+commit (MPL-2.0, see NOTICE.md).
+          git init /tmp/geph5
+          git -C /tmp/geph5 remote add origin https://github.com/geph-official/geph5.git
+          git -C /tmp/geph5 fetch --depth 1 origin cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35
+          git -C /tmp/geph5 checkout FETCH_HEAD
+          test "$(git -C /tmp/geph5 rev-parse HEAD)" = "cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35"
+          grep -q 'license = "MPL-2.0"' /tmp/geph5/binaries/geph5-client/Cargo.toml
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          cargo ndk --manifest-path /tmp/geph5/Cargo.toml \
+            -t arm64-v8a -t armeabi-v7a -t x86_64 -p 24 \
+            build --release --locked -p geph5-client
+          for pair in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi" "x86_64:x86_64-linux-android"; do
+            abi="${pair%%:*}"; triple="${pair##*:}"
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            cp "/tmp/geph5/target/$triple/release/geph5-client" \
+              "android/app/src/main/jniLibs/$abi/libgeph.so"
+            file "android/app/src/main/jniLibs/$abi/libgeph.so"
+            sha256sum "android/app/src/main/jniLibs/$abi/libgeph.so"
+          done
+          # Full MPL-2.0 text beside the binary in the APK.
+          mkdir -p android/app/src/main/assets/licenses
+          curl -fsSL https://www.mozilla.org/media/MPL/2.0/index.txt \
+            -o android/app/src/main/assets/licenses/geph-MPL-2.0.txt
+          grep -q "Mozilla Public License Version 2.0" android/app/src/main/assets/licenses/geph-MPL-2.0.txt
+          grep -q "Exhibit A" android/app/src/main/assets/licenses/geph-MPL-2.0.txt
       - name: Package Direct/hev native libraries and licences
         run: |
           set -euo pipefail
@@ -131,12 +165,13 @@ jobs:
             ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
             unzip -l "$apk" > /tmp/apk-list.txt
             for abi in $abis; do
-              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so; do
                 grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
               done
             done
             grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
+            grep -q "assets/licenses/geph-MPL-2.0.txt" /tmp/apk-list.txt || { echo "APK missing Geph MPL-2.0 licence"; exit 1; }
             grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
             for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.bin assets/tor/geoip6.bin assets/licenses/tor-BSD-3-Clause.txt; do
               grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
@@ -171,7 +206,9 @@ jobs:
                 'Lir/tipstopnetwork/app/TipsVpnService;' \
                 'Lcom/tipstopnetwork/app/engine/direct/DirectNative;' \
                 'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \
-                'Lir/tipstopnetwork/app/TorEngine;'; do
+                'Lir/tipstopnetwork/app/TorEngine;' \
+                'Lir/tipstopnetwork/app/GephEngine;' \
+                'Lir/tipstopnetwork/app/CrashLog;'; do
               grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
                 echo "Class definition missing from release dex: $cls"; exit 1; }
               echo "Class defined: $cls"
@@ -200,6 +237,22 @@ jobs:
           $exe = "..\winfork\core\direct\target\release\uac-direct.exe"
           if (-not (Test-Path $exe)) { throw "uac-direct.exe not produced" }
           & $exe --direct-contract
+      - name: Build geph5-client.exe from official geph5 source (pinned)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git init $env:TEMP\geph5
+          git -C $env:TEMP\geph5 remote add origin https://github.com/geph-official/geph5.git
+          git -C $env:TEMP\geph5 fetch --depth 1 origin cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35
+          git -C $env:TEMP\geph5 checkout FETCH_HEAD
+          $head = git -C $env:TEMP\geph5 rev-parse HEAD
+          if ($head -ne "cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35") { throw "geph5 commit mismatch: $head" }
+          cargo build --release --locked --manifest-path $env:TEMP\geph5\Cargo.toml -p geph5-client
+          if ($LASTEXITCODE -ne 0) { throw "cargo build geph5-client failed" }
+          $exe = "$env:TEMP\geph5\target\release\geph5-client.exe"
+          if (-not (Test-Path $exe)) { throw "geph5-client.exe not produced" }
+          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "TIP_GEPH_EXE=$exe" | Out-File -Append $env:GITHUB_ENV
       - uses: actions/setup-go@v5
         with:
           go-version-file: winfork/pow_helper/go.mod
@@ -283,6 +336,10 @@ jobs:
           foreach ($needed in @("tor.exe","lyrebird.exe","geoip","geoip6","tor-bridges-webtunnel.txt")) {
             if (-not (Test-Path "$out\$needed")) { throw "Windows package missing $needed" }
           }
+          Copy-Item $env:TIP_GEPH_EXE "$out\geph5-client.exe"
+          Invoke-WebRequest -Uri "https://www.mozilla.org/media/MPL/2.0/index.txt" -OutFile "$out\licenses\geph-MPL-2.0.txt"
+          if (-not (Select-String -Path "$out\licenses\geph-MPL-2.0.txt" -Pattern "Mozilla Public License Version 2.0" -Quiet)) { throw "MPL-2.0 licence text invalid" }
+          if (-not (Test-Path "$out\geph5-client.exe")) { throw "Windows package missing geph5-client.exe" }
           Copy-Item "$env:TIP_SING_BOX" "$out\sing-box.exe"
           & "$out\sing-box.exe" version
           & "$out\tipstopnetwork_tun_helper.exe" --check 1080
@@ -371,7 +428,7 @@ jobs:
           $dir = "$env:TEMP\TipsTopNetwork-install-test"
           $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "silent install failed with exit $($proc.ExitCode)" }
-          foreach ($needed in @("TipsTopNetwork.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","sing-box.exe","tipstopnetwork_tun_helper.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
+          foreach ($needed in @("TipsTopNetwork.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","geph5-client.exe","sing-box.exe","tipstopnetwork_tun_helper.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
             if (-not (Test-Path (Join-Path $dir $needed))) { throw "installed app missing $needed" }
           }
           $startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TipsTopNetwork\TipsTopNetwork.lnk"

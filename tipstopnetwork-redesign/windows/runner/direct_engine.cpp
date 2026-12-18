@@ -911,7 +911,7 @@ CleanScanResult ScanCleanPeers(int64_t timeout_ms,
       }
       for (size_t i = 0; i < wave; ++i) {
         const int64_t ms = futures[i].get();
-        if (sni_index == 0) ++result.checked;
+        if (sni_index == 0) result.checked = std::min(result.checked + 1, result.total);
         if (ms >= 0) {
           result.accepted.emplace_back(targets[base + i] + ":443", ms,
                                        sni);
@@ -943,7 +943,7 @@ CleanScanResult ScanCleanPeers(int64_t timeout_ms,
 flutter::EncodableMap ScanResultMap(const CleanScanResult& scan) {
   flutter::EncodableMap out;
   out[flutter::EncodableValue("checked")] =
-      flutter::EncodableValue(scan.checked);
+      flutter::EncodableValue(std::clamp(scan.checked, 0, scan.total));
   out[flutter::EncodableValue("total")] =
       flutter::EncodableValue(scan.total);
   out[flutter::EncodableValue("accepted")] =

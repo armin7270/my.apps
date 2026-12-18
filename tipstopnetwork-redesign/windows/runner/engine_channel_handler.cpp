@@ -23,6 +23,7 @@
 #include <chrono>
 #include <future>
 #include <thread>
+#include <shellapi.h>
 #include <utility>
 
 namespace tipstopnetwork {
@@ -288,6 +289,37 @@ void EngineChannelHandler::HandleMethodCall(
       return;
     }
     result->Success(EncodableValue(file.string()));
+    return;
+  }
+  if (method == "updateDir") {
+    // Windows update downloads land under %LOCALAPPDATA%\TipsTopNetwork\updates.
+    std::filesystem::path dir = ThemeModeFile().parent_path() / "updates";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    result->Success(EncodableValue(dir.string()));
+    return;
+  }
+  if (method == "installUpdate") {
+    // Launch the verified Windows Setup.exe (size+SHA checked in Dart
+    // before this call). Root cause of 3.0.18: Windows downloaded the
+    // Android APK and `installApk` did not exist here at all.
+    const std::string path = StringArg(a, "path");
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::is_regular_file(path, ec) ||
+        std::filesystem::path(path).extension() != ".exe") {
+      result->Error("INSTALL_FAILED",
+                    "update Setup.exe missing or not an exe: " + path);
+      return;
+    }
+    std::wstring wide_path = std::filesystem::path(path).wstring();
+    HINSTANCE launched = ::ShellExecuteW(nullptr, L"open", wide_path.c_str(),
+                                         nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(launched) <= 32) {
+      result->Error("INSTALL_FAILED",
+                    "could not launch update Setup.exe: " + path);
+      return;
+    }
+    result->Success(EncodableValue(true));
     return;
   }
   if (method == "connectionStatus") {

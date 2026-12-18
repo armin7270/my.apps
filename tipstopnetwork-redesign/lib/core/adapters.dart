@@ -53,6 +53,10 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   /// is sent to native as `timeoutMs`, so both sides agree.
   Duration? get startTimeout => null;
 
+  /// Per-engine scan deadline (Geph first-run account proof of work
+  /// lives in scan and needs minutes, not the 60s default).
+  Duration? get scanTimeout => null;
+
   @override
   Future<ScanResult> scan({String? lock}) async {
     validateConfig();
@@ -60,7 +64,8 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     _active = true;
     _stopping = null;
     _proveAttempts = 0;
-    final raw = await bridge.scanRaw(engineId, params: scanParams(lock));
+    final raw = await bridge.scanRaw(engineId,
+        params: scanParams(lock), timeout: scanTimeout);
     return refineScan(raw, bridge.parseScan(raw, engineId));
   }
 
@@ -253,9 +258,14 @@ class TorAdapter extends NativeEngineAdapter {
       };
 }
 
-/// Geph. Exit country is chosen by exit-server selection native-side, so
-/// no fixed deliverable list is claimed; the lock is passed through and
-/// the exit is still proven through Geph's own path before TUN.
+/// Geph (official geph5-client core). Scan is the real visible exit
+/// scan: free account auto-created on first use (proof of work,
+/// progress in live steps), net_status exits filtered to the account
+/// level, lightest allowed exit selected, locked country with no
+/// allowed exit rejected before start. Exit is then proven through
+/// Geph's own SOCKS before TUN. No fixed deliverable list is claimed
+/// in Dart because the allowed set is account-dependent and only
+/// net_status knows it.
 class GephAdapter extends NativeEngineAdapter {
   GephAdapter(super.bridge);
 
@@ -263,6 +273,15 @@ class GephAdapter extends NativeEngineAdapter {
   String get name => 'Geph';
   @override
   String get engineId => 'geph';
+
+  /// First-run free-account proof of work (~1min) + net_status.
+  @override
+  Duration? get scanTimeout => const Duration(seconds: 240);
+
+  /// Broker/bridge session establishment can be slow on filtered
+  /// networks; same generous budget class as Tor.
+  @override
+  Duration? get startTimeout => const Duration(seconds: 150);
 }
 
 /// Clean IP: visible scan for a clean Cloudflare IP, then connect through

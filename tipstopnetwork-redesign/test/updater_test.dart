@@ -11,9 +11,9 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.19+20', () {
-    expect(currentVersion, '3.0.19');
-    expect(currentVersionCode, 20);
+  test('current version is 3.0.20+21', () {
+    expect(currentVersion, '3.0.20');
+    expect(currentVersionCode, 21);
   });
 
   test('update APK lives under the FileProvider cache root', () {
@@ -38,6 +38,65 @@ void main() {
     expect(info(currentVersionCode + 1).isNewer, isTrue);
     expect(info(currentVersionCode).isNewer, isFalse);
     expect(info(currentVersionCode - 1).isNewer, isFalse);
+  });
+
+  test('manifest v2: each platform gets its own file', () {
+    final manifest = <String, dynamic>{
+      'version': '3.0.20',
+      'code': 21,
+      // Legacy top-level = Android universal APK (old clients).
+      'apkFileId': 'apk-id',
+      'sha256': 'a' * 64,
+      'size': 100,
+      'android': {
+        'fileId': 'apk-id',
+        'sha256': 'a' * 64,
+        'size': 100,
+        'fileName': 'TipsTopNetwork-Android-universal.apk',
+      },
+      'windows': {
+        'fileId': 'setup-id',
+        'sha256': 'b' * 64,
+        'size': 200,
+        'fileName': 'TipsTopNetwork-3.0.20-Setup.exe',
+      },
+    };
+    final win =
+        UpdateInfo.fromJson(manifest, platform: UpdatePlatform.windows);
+    expect(win.fileId, 'setup-id');
+    expect(win.downloadFileName, endsWith('-Setup.exe'));
+    expect(win.size, 200);
+    final and =
+        UpdateInfo.fromJson(manifest, platform: UpdatePlatform.android);
+    expect(and.fileId, 'apk-id');
+    expect(and.downloadFileName, endsWith('.apk'));
+  });
+
+  test('legacy manifest on Windows refuses the Android APK', () {
+    // Regression 3.0.18: Windows downloaded the APK, then failed.
+    final win = UpdateInfo.fromJson(
+      {
+        'version': '3.0.19',
+        'code': 20,
+        'apkFileId': 'apk-id',
+        'sha256': 'a' * 64,
+        'size': 100,
+      },
+      platform: UpdatePlatform.windows,
+    );
+    expect(win.fileId, isEmpty);
+    expect(win.size, 0);
+  });
+
+  test('windows runner installs Setup, android installs APK', () {
+    final win = File('windows/runner/engine_channel_handler.cpp')
+        .readAsStringSync();
+    expect(win, contains('"installUpdate"'));
+    expect(win, contains('"updateDir"'));
+    expect(win, contains('ShellExecuteW'));
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main, contains("'installUpdate'"));
+    expect(main, contains("'installApk'"));
   });
 
   test('auto-check runs on every open, no time throttle', () {

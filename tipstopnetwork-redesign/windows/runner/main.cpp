@@ -28,6 +28,7 @@
 #include "direct_engine.h"
 #include "pow_engine.h"
 #include "tor_engine.h"
+#include "geph_engine.h"
 #include "engine_channel_handler.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -77,6 +78,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Tor+WebTunnel: tor.exe + lyrebird.exe next to the runner (CI).
   tipstopnetwork::EngineRegistry::Instance().Register(
       std::make_unique<tipstopnetwork::TorEngine>());
+  // Geph: geph5-client.exe next to the runner (CI, pinned upstream).
+  tipstopnetwork::EngineRegistry::Instance().Register(
+      std::make_unique<tipstopnetwork::GephEngine>());
   // The handler must outlive the window; it is destroyed after the
   // message loop exits, and its destructor unregisters the channel.
   std::unique_ptr<tipstopnetwork::EngineChannelHandler> engine_handler;
