@@ -231,6 +231,8 @@ jobs:
                 'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \
                 'Lir/tipstopnetwork/app/TorEngine;' \
                 'Lir/tipstopnetwork/app/GephEngine;' \
+                'Lir/tipstopnetwork/app/CleanIpEngine;' \
+                'Lir/tipstopnetwork/app/GameDnsEngine;' \
                 'Lir/tipstopnetwork/app/CrashLog;'; do
               grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
                 echo "Class definition missing from release dex: $cls"; exit 1; }
