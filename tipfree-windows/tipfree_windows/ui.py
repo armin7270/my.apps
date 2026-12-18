@@ -343,6 +343,9 @@ class MainWindow(QMainWindow):
         kill, kill_lay = _card(self.t("kill_title"), self.t("kill_hint"), "kill")
         self.kill_toggle = Toggle(self, "kill_switch")
         kill_lay.addWidget(self.kill_toggle)
+        self.kill_status_label = QLabel(objectName="cardValue")
+        self.kill_status_label.setWordWrap(True)
+        kill_lay.addWidget(self.kill_status_label)
         grid.addWidget(kill, 2, 0)
         split, split_lay = _card(self.t("split_title"), self.t("split_hint"), "split")
         self.split_label = QLabel(objectName="cardValue")
@@ -1058,6 +1061,8 @@ class MainWindow(QMainWindow):
         engine = get_engine(s.engine)
         label = engine.label_fa if self.lang == "fa" else engine.label_en
         self.mode_chip.setText(f"{label} · {mode_label} · Windows")
+        if hasattr(self, "kill_status_label"):
+            self.kill_status_label.setText(self._kill_status_text())
         if hasattr(self, "gateway_label"):
             plan = gateway_mod.gateway_plan(s.gateway_lan)
             if not s.gateway_lan:
@@ -1080,6 +1085,33 @@ class MainWindow(QMainWindow):
                     f"ip={summary['ip_rules']} dns={summary['dns_final']}")
             except Exception as exc:
                 self.routing_summary_label.setText(str(exc))
+
+    def _kill_status_text(self) -> str:
+        """Honest Kill Switch status: active only when the WFP guard
+        itself confirmed the policy (branch 5); intent is not active."""
+        s = self.store.settings
+        status = ""
+        getter = getattr(self.adapter, "kill_switch_status", None)
+        if callable(getter):
+            try:
+                status = str(getter() or "")
+            except Exception:
+                status = "error"
+        if status == "blocking":
+            return self.t("kill_status_armed")
+        if status == "tunnel":
+            return self.t("kill_status_tunnel")
+        if status == "error":
+            detail = ""
+            err = getattr(self.adapter, "kill_switch_error", None)
+            if callable(err):
+                detail = str(err() or "")
+            return self.t("kill_status_error") + (f": {detail}" if detail else "")
+        if not s.kill_switch:
+            return self.t("kill_status_off")
+        if s.connection_mode != "tun":
+            return self.t("kill_status_needs_tun")
+        return self.t("kill_status_intent")
 
     def refresh_activity(self):
         if not hasattr(self, "log_view"):

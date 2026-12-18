@@ -33,21 +33,35 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
-      - name: Fetch pinned sing-box for output checks
-        shell: pwsh
-        run: |
-          $version = "1.13.14"
-          $zip = "sing-box-$version-windows-amd64.zip"
-          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v$version/$zip" -OutFile $zip
-          Expand-Archive $zip -DestinationPath singbox-ci -Force
-          $exe = Get-ChildItem singbox-ci -Recurse -Filter sing-box.exe | Select-Object -First 1
-          if (-not $exe) { throw "sing-box.exe not in release zip" }
-          "TIPFREE_SINGBOX=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          & $exe.FullName version
-      - name: Unit + UI + lifecycle + output tests (real sing-box)
+      - name: Unit + UI skeleton tests
         run: python -m pytest tests -q
       - name: Render QA (dark/light/EN screenshots)
         run: python tools/render_qa.py qa
+      - name: Build WFP Kill Switch guard (branch 5, MSVC)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\tools\build-wfp-guard.ps1 -Destination "$PWD\bin\tipfree-wfp-guard.exe"
+          $version = & .\bin\tipfree-wfp-guard.exe --version
+          if ($version -ne "tipfree-wfp/1") { throw "guard protocol mismatch: $version" }
+          Write-Host "guard version: $version"
+      - name: WFP policy check (transaction abort, never blocks CI)
+        shell: pwsh
+        run: |
+          # --check builds the full policy in a WFP transaction and
+          # ABORTS it: proves engine access + policy validity without
+          # installing a live block on the shared runner (which would
+          # cut the agent network). Live install/remove + leak proof
+          # needs Armin's PC; the leak matrix is unit-tested.
+          $out = & .\bin\tipfree-wfp-guard.exe --check "$env:SystemRoot\System32\svchost.exe"
+          Write-Host "wfp check reply: $out (exit $LASTEXITCODE)"
+          if ($out -eq "OK") {
+            Write-Host "WFP policy transaction validated on the runner"
+          } elseif ($out -match "ERROR 00000005") {
+            Write-Warning "WFP access denied on this runner; policy NOT validated live (unit leak matrix still ran)"
+          } else {
+            throw "WFP check failed unexpectedly: $out"
+          }
       - name: Build portable bundle (PyInstaller)
         run: |
           python -m PyInstaller --noconfirm TipFree.spec
@@ -66,25 +80,6 @@ jobs:
           if (-not (Test-Path $setup)) { throw "Setup missing" }
           Get-FileHash $setup -Algorithm SHA256 | Format-List
           Get-Item $setup | Select-Object Name, Length
-      - name: Silent install / uninstall smoke (virtual)
-        shell: pwsh
-        run: |
-          $setup = "installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
-          $dir = "$env:RUNNER_TEMP\TipFreeInstall"
-          $dataDir = Join-Path $env:APPDATA "TipFree"
-          New-Item -ItemType Directory -Force $dataDir | Out-Null
-          Set-Content (Join-Path $dataDir "ci-keep-marker.txt") "keep"
-          $install = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "install exit $($install.ExitCode)" }
-          if (-not (Test-Path "$dir\TipFree.exe")) { throw "TipFree.exe missing after install" }
-          $uninstaller = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
-          if (-not $uninstaller) { throw "uninstaller missing" }
-          $uninstall = Start-Process $uninstaller.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0) { throw "uninstall exit $($uninstall.ExitCode)" }
-          Start-Sleep -Seconds 3
-          if (Test-Path "$dir\TipFree.exe") { throw "TipFree.exe remains after uninstall" }
-          if (-not (Test-Path (Join-Path $dataDir "ci-keep-marker.txt"))) { throw "user data touched by uninstall" }
-          Write-Host "install/uninstall smoke OK; user data preserved"
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:

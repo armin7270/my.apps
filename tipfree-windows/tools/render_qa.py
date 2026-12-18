@@ -132,6 +132,13 @@ def main() -> int:
         shot("branch4-connect-gateway-fa.png")
         checks.append(("gateway label honest",
                        bool(win.gateway_label.text())))
+        # branch 5: Kill Switch tile shows honest intent, never fake active
+        win.show_page("connect")
+        checks.append(("kill status honest intent",
+                       bool(win.kill_status_label.text())
+                       and "WFP" not in win.kill_status_label.text()
+                       or "آماده" in win.kill_status_label.text()))
+        shot("branch5-killswitch-fa.png")
         results = win.shutdown_once()
         checks.append(("ordered shutdown ok",
                        all(outcome == "ok" for _, outcome in results)))

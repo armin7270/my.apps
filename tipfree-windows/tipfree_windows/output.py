@@ -38,8 +38,9 @@ STACKS = ("mixed", "gvisor", "system")
 # (stack, mtu) repair ladder from the UAC TUN guard, tried in order by
 # the coordinator when a TUN attempt fails health checks.
 TUN_ATTEMPTS = (("mixed", 1400), ("gvisor", 1280), ("system", 1280))
-HELPER_PROCESSES = ("sing-box.exe", "tor.exe", "geph4-client.exe",
-                    "pow-helper.exe", "tipfree-tun-helper.exe", "TipFree.exe")
+HELPER_PROCESSES = ("sing-box.exe", "uac-direct.exe", "uac-psiphon.exe",
+                    "tor.exe", "lyrebird.exe", "geph5-client.exe",
+                    "tipfree-wfp-guard.exe", "TipFree.exe")
 SING_BOX_VERSION = "1.13.14"
 
 

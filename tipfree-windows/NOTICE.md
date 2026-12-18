@@ -32,3 +32,7 @@ across all TipsTopNetwork projects.
 - Tor, Geph and Psiphon cores are wired in later branches; their
   licenses will be listed here and shipped beside the binaries before
   any release that contains them.
+- The WFP Kill Switch guard (`native/tipfree-wfp-guard.c`, built as
+  `bin/tipfree-wfp-guard.exe`) is adapted from UAC-SNI-Spoofer-Windows
+  1.1.4 `tools/pow-guard.c` by Floxu1, GPL-3.0 (see `LICENSE`); it is
+  generalized from PoW/Direct to all TipFree free engines.

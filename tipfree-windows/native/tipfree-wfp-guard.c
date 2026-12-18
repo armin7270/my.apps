@@ -1,0 +1,253 @@
+/*
+ * TipFree Kill Switch guard — Windows Filtering Platform (WFP) helper.
+ *
+ * Adapted from UAC-SNI-Spoofer-Windows 1.1.4 tools/pow-guard.c by
+ * Floxu1 (https://github.com/Floxu1/UAC-SNI-Spoofer-Windows),
+ * licensed under the GNU General Public License v3.0 (see LICENSE).
+ * Changes for TipFree: one guard for every free engine (Auto, TIP
+ * Direct, TIP PoW, Tor+WebTunnel, Geph, Clean IP, GameDNS) instead of
+ * PoW/Direct only, the allowed-helper list and the TUN interface alias
+ * come from the command line, and a PING liveness command was added.
+ * No Xray/Pattern/SNI code is included.
+ *
+ * Protocol (stdin/stdout, one reply line per command):
+ *   tipfree-wfp-guard.exe [--tun-alias <alias>] <helper.exe> [...]
+ *       Opens a DYNAMIC WFP session and installs, in one transaction,
+ *       at ALE_AUTH_CONNECT v4+v6 in its own sublayer:
+ *         permit loopback, permit DHCP (svchost, UDP 68->67 / 546->547),
+ *         permit each listed helper executable, block everything else.
+ *       Replies "OK" (or "ERROR <hex>"), then reads commands:
+ *         TUN   - also permit traffic whose next-hop interface is the
+ *                 TUN adapter (alias, default "TipFree")
+ *         BLOCK - remove the TUN permit (engine/output died: no leak)
+ *         PING  - liveness, replies OK
+ *       EOF on stdin (clean quit, crash of the parent via the
+ *       kill-on-close job, or this process dying) closes the dynamic
+ *       session, which deletes every filter and restores the internet.
+ *   tipfree-wfp-guard.exe --check [<helper.exe> ...]
+ *       Builds the same policy inside a transaction and ABORTS it:
+ *       proves WFP access + policy validity without ever blocking.
+ *   tipfree-wfp-guard.exe --version   ->  "tipfree-wfp/1"
+ *
+ * Requires administrator rights (FwpmEngineOpen0). Without them the
+ * helper replies ERROR and exits; the app must show that honestly and
+ * never claim the Kill Switch is active.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <windows.h>
+#include <initguid.h>
+#include <fwpmu.h>
+#include <iphlpapi.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+static const GUID *const layers[] = {
+    &FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+    &FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+};
+
+static DWORD add_filter(HANDLE engine, const GUID *sublayer, const GUID *layer,
+                        FWP_ACTION_TYPE action, FWPM_FILTER_CONDITION0 *conditions,
+                        UINT32 count, UINT64 *id)
+{
+    FWPM_FILTER0 filter = {0};
+    filter.displayData.name = L"TipFree Kill Switch egress guard";
+    filter.layerKey = *layer;
+    filter.subLayerKey = *sublayer;
+    filter.weight.type = FWP_UINT8;
+    /* Permits outrank the block inside our sublayer; the block is hard
+       (CLEAR_ACTION_RIGHT) so a lower sublayer cannot re-permit it. */
+    filter.weight.uint8 = action == FWP_ACTION_BLOCK ? 0 : 15;
+    filter.action.type = action;
+    if (action == FWP_ACTION_BLOCK)
+        filter.flags = FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
+    filter.filterCondition = conditions;
+    filter.numFilterConditions = count;
+    return FwpmFilterAdd0(engine, &filter, NULL, id);
+}
+
+static DWORD add_base_policy(HANDLE engine, const GUID *key, int argc,
+                             wchar_t **argv, int first_app)
+{
+    DWORD result = ERROR_SUCCESS;
+    for (size_t i = 0; i < ARRAYSIZE(layers) && result == ERROR_SUCCESS; ++i) {
+        FWPM_FILTER_CONDITION0 flags = {0};
+        flags.fieldKey = FWPM_CONDITION_FLAGS;
+        flags.matchType = FWP_MATCH_FLAGS_ALL_SET;
+        flags.conditionValue.type = FWP_UINT32;
+        flags.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
+        result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT, &flags, 1, NULL);
+        if (result != ERROR_SUCCESS)
+            break;
+
+        /* Keep DHCP address acquisition possible without permitting DNS. */
+        wchar_t service_path[MAX_PATH];
+        const UINT length = GetSystemDirectoryW(service_path, ARRAYSIZE(service_path));
+        if (length == 0 || length + ARRAYSIZE(L"\\svchost.exe") > ARRAYSIZE(service_path))
+            return ERROR_INSUFFICIENT_BUFFER;
+        if (wcscat_s(service_path, ARRAYSIZE(service_path), L"\\svchost.exe") != 0)
+            return ERROR_INSUFFICIENT_BUFFER;
+        FWP_BYTE_BLOB *service_app = NULL;
+        result = FwpmGetAppIdFromFileName0(service_path, &service_app);
+        if (result != ERROR_SUCCESS)
+            break;
+        FWPM_FILTER_CONDITION0 dhcp[4] = {0};
+        dhcp[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+        dhcp[0].conditionValue.type = FWP_UINT8;
+        dhcp[0].conditionValue.uint8 = IPPROTO_UDP;
+        dhcp[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
+        dhcp[1].conditionValue.type = FWP_UINT16;
+        dhcp[1].conditionValue.uint16 = i == 0 ? 68 : 546;
+        dhcp[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
+        dhcp[2].conditionValue.type = FWP_UINT16;
+        dhcp[2].conditionValue.uint16 = i == 0 ? 67 : 547;
+        dhcp[3].fieldKey = FWPM_CONDITION_ALE_APP_ID;
+        dhcp[3].conditionValue.type = FWP_BYTE_BLOB_TYPE;
+        dhcp[3].conditionValue.byteBlob = service_app;
+        result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT, dhcp, 4, NULL);
+        FwpmFreeMemory0((void **)&service_app);
+        if (result != ERROR_SUCCESS)
+            break;
+
+        /* Only the engine/output helpers may egress directly. */
+        for (int arg = first_app; arg < argc && result == ERROR_SUCCESS; ++arg) {
+            FWP_BYTE_BLOB *app_id = NULL;
+            result = FwpmGetAppIdFromFileName0(argv[arg], &app_id);
+            if (result == ERROR_SUCCESS) {
+                FWPM_FILTER_CONDITION0 app = {0};
+                app.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+                app.conditionValue.type = FWP_BYTE_BLOB_TYPE;
+                app.conditionValue.byteBlob = app_id;
+                result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT, &app, 1, NULL);
+                FwpmFreeMemory0((void **)&app_id);
+            }
+        }
+        if (result == ERROR_SUCCESS)
+            result = add_filter(engine, key, layers[i], FWP_ACTION_BLOCK, NULL, 0, NULL);
+    }
+    return result;
+}
+
+static DWORD set_tunnel(HANDLE engine, const GUID *key, NET_LUID luid, UINT64 ids[2])
+{
+    DWORD result = FwpmTransactionBegin0(engine, 0);
+    if (result != ERROR_SUCCESS)
+        return result;
+    UINT64 next[2] = {0};
+    for (size_t i = 0; i < ARRAYSIZE(layers); ++i) {
+        if (ids[i])
+            result = FwpmFilterDeleteById0(engine, ids[i]);
+        if (result != ERROR_SUCCESS)
+            break;
+        if (luid.Value) {
+            FWPM_FILTER_CONDITION0 route = {0};
+            route.fieldKey = FWPM_CONDITION_IP_NEXTHOP_INTERFACE;
+            route.conditionValue.type = FWP_UINT64;
+            route.conditionValue.uint64 = &luid.Value;
+            result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT, &route, 1, &next[i]);
+        }
+        if (result != ERROR_SUCCESS)
+            break;
+    }
+    if (result == ERROR_SUCCESS)
+        result = FwpmTransactionCommit0(engine);
+    if (result != ERROR_SUCCESS) {
+        FwpmTransactionAbort0(engine);
+        return result;
+    }
+    ids[0] = next[0];
+    ids[1] = next[1];
+    return ERROR_SUCCESS;
+}
+
+static void reply(DWORD error)
+{
+    if (error == ERROR_SUCCESS)
+        puts("OK");
+    else
+        printf("ERROR %08lX\n", error);
+    fflush(stdout);
+}
+
+int wmain(int argc, wchar_t **argv)
+{
+    if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
+        puts("tipfree-wfp/1");
+        return 0;
+    }
+    const wchar_t *tun_alias = L"TipFree";
+    int first = 1;
+    BOOL check = FALSE;
+    if (first < argc && wcscmp(argv[first], L"--check") == 0) {
+        check = TRUE;
+        first++;
+    }
+    if (first + 1 < argc && wcscmp(argv[first], L"--tun-alias") == 0) {
+        tun_alias = argv[first + 1];
+        first += 2;
+    }
+    if (!check && first >= argc) {
+        fprintf(stderr,
+                "usage: tipfree-wfp-guard.exe [--tun-alias <alias>] "
+                "<helper.exe> [...]\n"
+                "       tipfree-wfp-guard.exe --check [<helper.exe> ...]\n");
+        return 2;
+    }
+
+    HANDLE engine = NULL;
+    FWPM_SESSION0 session = {0};
+    /* Dynamic session: every filter dies with this process/session,
+       so a crash can never leave the machine permanently blocked. */
+    session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    session.txnWaitTimeoutInMSec = 5000;
+    session.displayData.name = L"TipFree Kill Switch (active session)";
+    DWORD error = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &session, &engine);
+    if (error != ERROR_SUCCESS) {
+        reply(error);
+        return 1;
+    }
+    FWPM_SUBLAYER0 sublayer = {0};
+    RPC_STATUS guid_error = UuidCreate(&sublayer.subLayerKey);
+    if (guid_error != RPC_S_OK && guid_error != RPC_S_UUID_LOCAL_ONLY) {
+        reply(guid_error);
+        FwpmEngineClose0(engine);
+        return 1;
+    }
+    sublayer.displayData.name = L"TipFree Kill Switch egress guard";
+    sublayer.weight = 0xF000;
+    error = FwpmTransactionBegin0(engine, 0);
+    if (error == ERROR_SUCCESS) {
+        error = FwpmSubLayerAdd0(engine, &sublayer, NULL);
+        if (error == ERROR_SUCCESS)
+            error = add_base_policy(engine, &sublayer.subLayerKey, argc, argv, first);
+        if (error == ERROR_SUCCESS && !check)
+            error = FwpmTransactionCommit0(engine);
+        if (error != ERROR_SUCCESS || check)
+            FwpmTransactionAbort0(engine);
+    }
+    reply(error);
+
+    if (error == ERROR_SUCCESS && !check) {
+        char input[32];
+        UINT64 ids[2] = {0};
+        while (fgets(input, sizeof(input), stdin)) {
+            NET_LUID luid = {0};
+            if (strcmp(input, "TUN\n") == 0) {
+                error = ConvertInterfaceAliasToLuid(tun_alias, &luid);
+                if (error == ERROR_SUCCESS)
+                    error = set_tunnel(engine, &sublayer.subLayerKey, luid, ids);
+            } else if (strcmp(input, "BLOCK\n") == 0) {
+                error = set_tunnel(engine, &sublayer.subLayerKey, luid, ids);
+            } else if (strcmp(input, "PING\n") == 0) {
+                error = ERROR_SUCCESS;
+            } else {
+                error = ERROR_INVALID_PARAMETER;
+            }
+            reply(error);
+        }
+    }
+    FwpmEngineClose0(engine);
+    return error == ERROR_SUCCESS ? 0 : 1;
+}

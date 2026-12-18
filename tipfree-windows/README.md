@@ -66,11 +66,30 @@ kill-on-close job, verifies the generated config with the real
 `sing-box check`, and fails honestly when the helper is not packaged
 yet (packaging is branch 6/7).
 
+## Kill Switch (branch 5)
+
+Real WFP egress guard for every free engine: a separate helper
+(`native/tipfree-wfp-guard.c`, adapted from UAC 1.1.4 `pow-guard.c`,
+Floxu1, GPL-3.0; built by `tools/build-wfp-guard.ps1` into
+`bin/tipfree-wfp-guard.exe`) owns a dynamic WFP session at
+ALE_AUTH_CONNECT v4+v6. Only loopback, DHCP (svchost), the listed
+engine/output helpers and — after the TUN is up — the TUN interface
+may egress; everything else is hard-blocked, so an engine/output death
+seals the machine instead of leaking. Clean quit (stdin EOF) and app
+crash (kill-on-close job) both end the dynamic session, deleting every
+filter and restoring the internet. The guard state lives in the unified
+owner record; pre-UI recovery stops only a proven-identity stale guard.
+Missing helper/admin/WFP errors are shown honestly — the UI claims
+"active" only after the helper confirms the policy. It arms in TUN
+mode; in proxy/local mode the tile says so instead of faking cover.
+CI builds the guard with MSVC and validates the policy in an aborted
+WFP transaction (`--check`); it deliberately does not install a live
+block on the shared runner. Live leak proof needs Armin's PC.
+
 Not wired yet (honest, never faked): engine coordinators and real
-connection (branch 6), WFP Kill Switch (branch 5), installer/update
-worker polish (branch 7). Pressing Connect
-walks the live steps and reports the missing wiring; "Connected"
-requires proven in-tunnel traffic and exit.
+connection (branch 6), installer/update worker polish (branch 7).
+Pressing Connect walks the live steps and reports the missing wiring;
+"Connected" requires proven in-tunnel traffic and exit.
 
 The healthy native cores of the current Windows build
 (`tipstopnetwork-redesign/windows/runner/*_engine.cpp`, TUN helper)

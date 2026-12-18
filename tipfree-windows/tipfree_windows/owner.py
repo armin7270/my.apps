@@ -162,6 +162,7 @@ def new_record(mode: str = "") -> dict:
         "helpers": [],              # [{pid, create_time, exe}]
         "tun": None,                # {interface, address, stack, mtu}
         "gateway": None,            # LAN gateway restore state (branch 4)
+        "kill_switch": None,        # WFP guard state (branch 5)
     }
 
 

@@ -30,8 +30,9 @@ from .proxy import default_backend, restore_from_record
 
 Log = Callable[[str], None]
 HELPER_EXE_NAMES = frozenset({
-    "sing-box.exe", "tipfree-tun-helper.exe", "tor.exe",
-    "geph4-client.exe", "pow-helper.exe", "tipfree.exe",
+    "sing-box.exe", "uac-direct.exe", "uac-psiphon.exe", "tor.exe",
+    "lyrebird.exe", "geph5-client.exe", "tipfree-wfp-guard.exe",
+    "tipfree.exe",
 })
 
 
@@ -246,14 +247,16 @@ class JobObject:
             return False
 
     def spawn(self, command: list[str], cwd: str | None = None,
-              stdout=None, stderr=None, env=None) -> subprocess.Popen:
+              stdout=None, stderr=None, env=None, stdin=None,
+              text: bool = False) -> subprocess.Popen:
         """Start a helper already inside the job (suspended until assigned
         on Windows, so there is no window where a crash orphans it)."""
         if sys.platform == "win32":
             CREATE_SUSPENDED = 0x00000004
             CREATE_NO_WINDOW = 0x08000000
             proc = subprocess.Popen(
-                command, cwd=cwd, stdout=stdout, stderr=stderr, env=env,
+                command, cwd=cwd, stdin=stdin, stdout=stdout, stderr=stderr,
+                env=env, text=text, bufsize=1 if text else -1,
                 creationflags=CREATE_SUSPENDED | CREATE_NO_WINDOW)
             try:
                 if not self.assign(proc):
@@ -263,8 +266,9 @@ class JobObject:
                 proc.kill()
                 raise
             return proc
-        proc = subprocess.Popen(command, cwd=cwd, stdout=stdout,
-                                stderr=stderr, env=env,
+        proc = subprocess.Popen(command, cwd=cwd, stdin=stdin, stdout=stdout,
+                                stderr=stderr, env=env, text=text,
+                                bufsize=1 if text else -1,
                                 start_new_session=True)
         self.assign(proc)
         return proc
@@ -422,6 +426,34 @@ def recover_stale_output(
         iface = (record["tun"] or {}).get("interface", "TipFree")
         report.actions.append(
             f"TUN interface {iface} released with its helper process")
+    # 1b) WFP Kill Switch guard (branch 5): the dynamic session should
+    # already be gone with the dead owner (kill-on-close job); if the
+    # guard somehow survives, stop only the proven-identity process so
+    # its filters are removed and the internet comes back.
+    ks = record.get("kill_switch")
+    if isinstance(ks, dict) and isinstance(ks.get("helper"), dict):
+        helper = ks["helper"]
+        pid, created = helper.get("pid"), helper.get("create_time")
+        exe = str(helper.get("exe") or "")
+        if not alive_check(pid, created):
+            report.actions.append("kill switch guard already gone; "
+                                  "WFP filters removed with its session")
+        elif exe.lower() != "tipfree-wfp-guard.exe" or \
+                exe_name(int(pid)).lower() != exe.lower():
+            report.ok = False
+            report.actions.append(
+                f"kill switch guard pid={pid} exe mismatch; left untouched")
+        elif kill(int(pid)):
+            report.actions.append(
+                f"stopped stale kill switch guard pid={pid}; "
+                "WFP filters removed, internet restored")
+        else:
+            report.ok = False
+            report.actions.append(
+                f"could not stop stale kill switch guard pid={pid}")
+    elif ks:
+        report.actions.append("kill switch record without helper identity; "
+                              "dynamic WFP session ends with its process")
     # 2) LAN gateway (ARP state) via the branch-4 recoverer
     if record.get("gateway"):
         if gateway_recoverer is not None and gateway_recoverer(record):
