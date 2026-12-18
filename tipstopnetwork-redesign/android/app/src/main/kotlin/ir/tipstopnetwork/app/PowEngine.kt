@@ -91,7 +91,10 @@ class PowEngine(
     @Volatile private var lastExitCountry: String? = null
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     @Volatile private var lastDiagnostic: String = ""
+    /** Authoritative connected protocol: only from ConnectedServer /
+     *  ActiveTunnel notices, never from ConnectingServer attempts. */
     @Volatile private var activeProtocol: String? = null
+    @Volatile private var attemptProtocol: String? = null
     @Volatile private var connectStartedAtMs: Long = 0
     @Volatile private var connectElapsedMs: Long = 0
 
@@ -236,43 +239,78 @@ class PowEngine(
         connectStartedAtMs = System.currentTimeMillis()
         connectElapsedMs = 0
         activeProtocol = null
+        attemptProtocol = null
 
         if (mode != Mode.POW) {
             // Prototype engines dial Psiphon directly: no WARP outer
             // leg, no UpstreamProxyURL. One honest strategy each.
+            // Device log 2026-12-19: the pinned core dialed (and
+            // connected) protocols OUTSIDE LimitTunnelProtocols
+            // (Front won QUIC-OSSH, Conduit won OSSH), so the limit
+            // alone is not proof. A connection is accepted only when
+            // the authoritative ConnectedServer/ActiveTunnel protocol
+            // is in the allowed family; wrong-protocol tunnels are
+            // torn down and retried within the budget, never reported
+            // as connected.
             val strategy = prototypeStrategy()
             EngineProgress.emit(
                 name,
                 "$label start: protocols=${strategy.protocols.joinToString(",")} " +
                     "egress=${lock ?: "auto"} budgetMs=${minOf(remaining(), strategy.timeoutMs)}",
             )
-            try {
-                startPsiphon(strategy, null, minOf(remaining(), strategy.timeoutMs), cancelled)
-                running = true
-                connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
-                EngineProgress.emit(
-                    name,
-                    "$label core connected: protocol=${activeProtocol ?: "unknown"} " +
-                        "region=${serverRegion ?: "unknown"} " +
-                        "connectMs=$connectElapsedMs socksPort=$socksPort",
-                )
-                return
-            } catch (e: EngineException) {
-                stopPsiphon()
-                if (e.code == "CANCELLED") throw e
-                val hint = if (mode == Mode.CONDUIT) {
-                    " (inproxy broker may not have matched a volunteer " +
-                        "for this config/network, or WebRTC/NAT failed)"
-                } else {
-                    " (fronted-meek CDN path may be blocked/throttled " +
-                        "on this network)"
+            var lastError = "Psiphon did not connect"
+            var attempt = 0
+            while (attempt < PROTOTYPE_ATTEMPTS && remaining() > 5_000) {
+                attempt++
+                if (cancelled()) throw EngineException("CANCELLED", "$label start cancelled")
+                activeProtocol = null
+                attemptProtocol = null
+                try {
+                    startPsiphon(
+                        strategy, null,
+                        minOf(remaining(), strategy.timeoutMs), cancelled,
+                    )
+                    val proto = activeProtocol
+                    if (proto == null || proto !in strategy.protocols) {
+                        throw EngineException(
+                            "WRONG_PROTOCOL",
+                            "core connected with protocol=${proto ?: "unknown"} " +
+                                "outside allowed ${strategy.protocols.joinToString(",")}",
+                        )
+                    }
+                    running = true
+                    connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
+                    EngineProgress.emit(
+                        name,
+                        "$label core connected: protocol=$proto " +
+                            "region=${serverRegion ?: "unknown"} " +
+                            "connectMs=$connectElapsedMs socksPort=$socksPort " +
+                            "attempt=$attempt",
+                    )
+                    return
+                } catch (e: EngineException) {
+                    stopPsiphon()
+                    if (e.code == "CANCELLED") throw e
+                    lastError = e.message ?: "failed"
+                    EngineProgress.emit(
+                        name,
+                        "$label attempt $attempt/$PROTOTYPE_ATTEMPTS rejected: $lastError",
+                    )
+                    if (e.code != "WRONG_PROTOCOL") break
                 }
-                throw EngineException(
-                    e.code,
-                    "$label failed: ${e.message ?: "failed"}$hint" +
-                        if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]",
-                )
             }
+            val hint = if (mode == Mode.CONDUIT) {
+                " (inproxy broker may not have matched a volunteer " +
+                    "for this config/network, or WebRTC/NAT failed)"
+            } else {
+                " (fronted-meek CDN path may be blocked/throttled " +
+                    "on this network)"
+            }
+            throw EngineException(
+                "START_FAILED",
+                "$label failed: $lastError$hint" +
+                    if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]",
+            )
         }
 
         // Outer leg: reuse the shared core if Direct already raised it
@@ -403,6 +441,20 @@ class PowEngine(
             }
             if (connectedLatch.count == 0L && socksListening(port)) {
                 socksPort = port
+                if (mode != Mode.POW) {
+                    // Wait briefly for the authoritative
+                    // ConnectedServer/ActiveTunnel notice so the
+                    // caller can enforce the protocol family.
+                    val protoDeadline = System.currentTimeMillis() + PROTOCOL_WAIT_MS
+                    while (activeProtocol == null &&
+                        System.currentTimeMillis() < protoDeadline
+                    ) {
+                        if (cancelled()) {
+                            throw EngineException("CANCELLED", "pow start cancelled")
+                        }
+                        Thread.sleep(50)
+                    }
+                }
                 return
             }
             Thread.sleep(100)
@@ -431,7 +483,15 @@ class PowEngine(
         put("EstablishTunnelTimeoutSeconds", (strategy.timeoutMs / 1000).toInt())
         put("DataDirectory", dataDirectory)
         put("ClientVersion", "1")
-        put("TunnelProtocol", "")
+        // Prototype modes pin the single strongest family member via
+        // TunnelProtocol as well: on device (2026-12-19) the pinned
+        // core dialed outside LimitTunnelProtocols, so every
+        // documented constraint is applied and the connected
+        // protocol is still enforced by the caller.
+        put(
+            "TunnelProtocol",
+            if (mode == Mode.POW) "" else strategy.protocols.first(),
+        )
         put("RemoteServerListURL", "")
         put("LocalSocksProxyPort", socksPort)
         put("RemoteServerListSignaturePublicKey", LIST_SIGNATURE_KEY)
@@ -452,10 +512,13 @@ class PowEngine(
         // Inproxy client only for TIP Conduit; off everywhere else.
         put("InproxyEnabled", mode == Mode.CONDUIT)
         put("InproxyAllowClient", mode == Mode.CONDUIT)
+        put("InproxyEnableProxy", false)
         put("EstablishTunnelServerAffinityGracePeriodMilliseconds", 1_500)
         put("LimitTunnelProtocols", JSONArray(strategy.protocols))
-        put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
-        put("InitialLimitTunnelProtocolsCandidateCount", strategy.candidateCount)
+        if (mode == Mode.POW) {
+            put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
+            put("InitialLimitTunnelProtocolsCandidateCount", strategy.candidateCount)
+        }
     }.toString()
 
     private fun socksListening(port: Int): Boolean =
@@ -545,8 +608,11 @@ class PowEngine(
             throw EngineException("TUN_FAILED", "$label core is not running; TUN has nowhere to forward")
         }
         if (cancelled()) throw EngineException("CANCELLED", "$label startTun cancelled")
-        val service = TipsVpnService.instance
-            ?: throw EngineException("TUN_FAILED", "TipsVpnService is not running; cannot establish TUN")
+        // PoW used to rely on the Direct outer leg having started
+        // TipsVpnService; the prototype engines have no outer leg
+        // and died with "TipsVpnService is not running" on device
+        // (2026-12-19). Start it the same way Geph/Tor/Clean do.
+        val service = ensureVpnService(timeoutMs, cancelled)
         if (mode == Mode.POW) {
             service.startTun(mtu, dns, socksPort)
             outer!!.markTunOwner(name)
@@ -572,6 +638,25 @@ class PowEngine(
             )
         }
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
+    }
+
+    private fun ensureVpnService(timeoutMs: Long, cancelled: () -> Boolean): TipsVpnService {
+        TipsVpnService.instance?.let { return it }
+        try {
+            context.startService(Intent(context, TipsVpnService::class.java))
+        } catch (e: Exception) {
+            throw EngineException(
+                "TUN_FAILED",
+                "could not start TipsVpnService for $label TUN: ${e.message}",
+            )
+        }
+        val deadline = System.currentTimeMillis() + minOf(timeoutMs, 10_000)
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "$label startTun cancelled")
+            TipsVpnService.instance?.let { return it }
+            Thread.sleep(50)
+        }
+        throw EngineException("TUN_FAILED", "TipsVpnService did not come up for $label TUN")
     }
 
     /** Idempotent cleanup; safe after any failure, safe twice. */
@@ -656,13 +741,38 @@ class PowEngine(
                 // prototype engines on device.
                 if (text.isNotBlank()) {
                     lastDiagnostic = text.substringBefore(':').take(60)
-                    PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { proto ->
-                        if (proto != activeProtocol) {
-                            activeProtocol = proto
-                            if (mode != Mode.POW) {
-                                EngineProgress.emit(
-                                    name, "$label protocol selected: $proto",
-                                )
+                    // Notices are JSON with noticeType + data.protocol.
+                    // ConnectingServer is only an attempt; the
+                    // authoritative connected protocol comes from
+                    // ConnectedServer / ActiveTunnel. The old
+                    // last-protocol-wins parse misattributed attempts
+                    // as the connected protocol (2026-12-19 log).
+                    val noticeType = NOTICE_TYPE_REGEX.find(text)
+                        ?.groupValues?.getOrNull(1)
+                    val proto = PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)
+                    if (proto != null) {
+                        when (noticeType) {
+                            "ConnectedServer", "ActiveTunnel" -> {
+                                if (proto != activeProtocol) {
+                                    activeProtocol = proto
+                                    if (mode != Mode.POW) {
+                                        EngineProgress.emit(
+                                            name,
+                                            "$label protocol connected: $proto",
+                                        )
+                                    }
+                                }
+                            }
+                            "ConnectingServer" -> {
+                                if (proto != attemptProtocol) {
+                                    attemptProtocol = proto
+                                    if (mode != Mode.POW) {
+                                        EngineProgress.emit(
+                                            name,
+                                            "$label protocol attempt: $proto",
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -741,7 +851,11 @@ class PowEngine(
             ),
         )
 
+        const val PROTOTYPE_ATTEMPTS = 6
+        const val PROTOCOL_WAIT_MS = 5_000L
+
         val PROTOCOL_REGEX = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]+)\"")
+        val NOTICE_TYPE_REGEX = Regex("\"noticeType\"\\s*:\\s*\"([A-Za-z]+)\"")
 
         val ALTERNATE_DNS = listOf(
             "208.67.222.222:5353",

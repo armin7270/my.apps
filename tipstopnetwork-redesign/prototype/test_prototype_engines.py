@@ -44,7 +44,7 @@ class PrototypeEngineContractTests(unittest.TestCase):
         # The put is guarded; prototype start passes outerPort=null.
         self.assertIn("if (outerPort != null) {", POW)
         self.assertIn('put("UpstreamProxyURL", "socks5://127.0.0.1:$outerPort")', POW)
-        self.assertIn("startPsiphon(strategy, null,", POW)
+        self.assertIn("startPsiphon(\n                        strategy, null,", POW)
 
     def test_inproxy_only_for_conduit(self):
         self.assertIn('put("InproxyEnabled", mode == Mode.CONDUIT)', POW)
@@ -68,6 +68,38 @@ class PrototypeEngineContractTests(unittest.TestCase):
         self.assertIn("'TIP Conduit'", MAIN_DART)
         self.assertIn("'tip_front': 'TIP Front'", MAIN_DART)
         self.assertIn("'tip_conduit': 'TIP Conduit'", MAIN_DART)
+
+    def test_wrong_protocol_connection_rejected_and_retried(self):
+        # 2026-12-19 device log: Front connected QUIC-OSSH and
+        # Conduit connected OSSH despite LimitTunnelProtocols.
+        self.assertIn('"WRONG_PROTOCOL"', POW)
+        self.assertIn("proto !in strategy.protocols", POW)
+        self.assertIn("PROTOTYPE_ATTEMPTS", POW)
+        self.assertIn('if (e.code != "WRONG_PROTOCOL") break', POW)
+
+    def test_authoritative_protocol_notice_only(self):
+        self.assertIn('"ConnectedServer", "ActiveTunnel"', POW)
+        self.assertIn('"ConnectingServer"', POW)
+        self.assertIn("attemptProtocol", POW)
+        self.assertNotIn("protocol selected", POW)
+
+    def test_tunnel_protocol_pinned_for_prototypes(self):
+        self.assertIn("if (mode == Mode.POW) \"\" else strategy.protocols.first()", POW)
+        self.assertIn('put("InproxyEnableProxy", false)', POW)
+        # InitialLimit phase only for PoW now.
+        self.assertIn("if (mode == Mode.POW) {\n            put(\"InitialLimitTunnelProtocols\"", POW)
+
+    def test_tun_starts_vpn_service_like_other_engines(self):
+        self.assertIn("private fun ensureVpnService", POW)
+        self.assertIn("val service = ensureVpnService(timeoutMs, cancelled)", POW)
+        self.assertNotIn(
+            'throw EngineException("TUN_FAILED", "TipsVpnService is not running',
+            POW,
+        )
+
+    def test_log_header_uses_last_attempt_engine(self):
+        self.assertIn("lastAttemptEngine = engine;", MAIN_DART)
+        self.assertEqual(MAIN_DART.count("engine: lastAttemptEngine ?? engine"), 2)
 
     def test_manual_only_in_dart(self):
         self.assertEqual(ADAPTERS.count("bool get autoEligible => false"), 2)

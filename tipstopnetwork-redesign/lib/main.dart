@@ -438,7 +438,7 @@ class _HomePageState extends State<HomePage>
         lines: logLines,
         generatedAt: DateTime.now(),
         platform: defaultTargetPlatform.name,
-        engine: engine,
+        engine: lastAttemptEngine ?? engine,
         lock: lock,
         status: status,
       );
@@ -466,7 +466,7 @@ class _HomePageState extends State<HomePage>
           lines: logLines,
           generatedAt: now,
           platform: defaultTargetPlatform.name,
-          engine: engine,
+          engine: lastAttemptEngine ?? engine,
           lock: lock,
           status: status,
         ),
@@ -507,6 +507,12 @@ class _HomePageState extends State<HomePage>
       SyncedConnectionMemory(InMemoryMemoryStore());
 
   String engine = 'Auto';
+
+  /// Engine of the most recent connect attempt. The log header uses
+  /// this, not the currently selected tile: tapping another engine
+  /// after a test must not rewrite the header (2026-12-19 log said
+  /// engine=Clean IP over Front/Conduit/GameDNS steps).
+  String? lastAttemptEngine;
   bool updateBusy = false;
   double? updateProgress;
   UpdatePhase? updatePhase;
@@ -939,6 +945,7 @@ class _HomePageState extends State<HomePage>
             connectElapsed = DateTime.now().difference(connectStartedAt!));
       }
     });
+    lastAttemptEngine = engine;
     _log('connect requested engine=$engine lock=${lock ?? 'none'}');
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
