@@ -29,13 +29,25 @@ class MainActivity : FlutterActivity() {
             // TIP PoW chains Psiphon over the same outer core instance
             // (ownership-counted so Auto race losers cannot kill it).
             EngineRegistry.register(PowEngine(applicationContext, direct))
+            EngineRegistry.register(TorEngine(applicationContext))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
-        MethodChannel(
+        val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ENGINE_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        )
+        // Native -> Dart live progress (Tor bootstrap % etc.), always
+        // posted on the main thread as MethodChannel requires.
+        EngineProgress.sink = { engine, detail ->
+            runOnUiThread {
+                channel.invokeMethod(
+                    "engineProgress",
+                    mapOf("engine" to engine, "detail" to detail),
+                )
+            }
+        }
+        channel.setMethodCallHandler { call, result ->
             if (call.method == "requestVpnConsent") {
                 requestVpnConsent(result)
             } else if (call.method == "updateDir") {

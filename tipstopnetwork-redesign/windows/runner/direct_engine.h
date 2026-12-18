@@ -150,6 +150,14 @@ TraceResult FetchTraceViaSocks(int socks_port, int64_t timeout_ms,
                                const char* fail_code,
                                const std::string& label);
 
+// WebTunnel bridge handshake probe (Tor scan): DNS + TCP + Schannel
+// TLS (SNI=host, manual cred validation like the clean scan) + HTTP
+// WebSocket upgrade to the exact bridge path. Returns measured ms
+// when the bridge answers HTTP 101, else -1.
+int64_t WebSocketUpgradeProbe(const std::string& host, int port,
+                              const std::string& path,
+                              int64_t timeout_ms);
+
 }  // namespace detail
 
 class DirectEngine : public NativeEngine {

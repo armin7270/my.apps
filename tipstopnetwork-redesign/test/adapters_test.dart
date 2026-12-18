@@ -1,15 +1,12 @@
 // NOTE: written but NOT executed — no Flutter/Dart SDK in the authoring
 // environment. Run with `flutter test test/adapters_test.dart` once the
 // SDK is available; treat any failure there as the source of truth.
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tipstopnetwork/core/adapters.dart';
 import 'package:tipstopnetwork/core/engine_contract.dart';
 import 'package:tipstopnetwork/core/native_bridge.dart';
 import 'package:tipstopnetwork/core/peer_scan.dart';
-import 'package:tipstopnetwork/core/subscriptions.dart';
 
 void main() {
   group('peer_scan (Windows 2.8.5 rebuild)', () {
@@ -69,63 +66,6 @@ void main() {
         '198.51.100.7:443:BBB:webtunnel',
         '192.0.2.82:443:CCC:webtunnel',
       ]);
-    });
-  });
-
-  group('subscriptions', () {
-    test('vless with transport params and name', () {
-      final c = parseProxyLink(
-          'vless://11111111-2222-3333-4444-555555555555@example.com:443'
-          '?security=tls&type=ws&sni=example.com#My%20Server');
-      expect(c.protocol, ProxyProtocol.vless);
-      expect(c.host, 'example.com');
-      expect(c.port, 443);
-      expect(c.credential, '11111111-2222-3333-4444-555555555555');
-      expect(c.params['type'], 'ws');
-      expect(c.name, 'My Server');
-    });
-
-    test('trojan password is url-decoded', () {
-      final c = parseProxyLink('trojan://p%40ss@example.com:8443#T1');
-      expect(c.protocol, ProxyProtocol.trojan);
-      expect(c.credential, 'p@ss');
-      expect(c.port, 8443);
-    });
-
-    test('shadowsocks SIP002 and legacy forms', () {
-      final userInfo = base64Encode(utf8.encode('aes-256-gcm:secret'));
-      final sip002 =
-          parseProxyLink('ss://$userInfo@example.com:8388#SS1');
-      expect(sip002.method, 'aes-256-gcm');
-      expect(sip002.credential, 'secret');
-      expect(sip002.host, 'example.com');
-      expect(sip002.port, 8388);
-
-      final legacyBody =
-          base64Encode(utf8.encode('chacha20-ietf-poly1305:pw@host.test:1080'));
-      final legacy = parseProxyLink('ss://$legacyBody#Old');
-      expect(legacy.method, 'chacha20-ietf-poly1305');
-      expect(legacy.credential, 'pw');
-      expect(legacy.host, 'host.test');
-      expect(legacy.port, 1080);
-    });
-
-    test('base64 subscription body; bad lines reported, good ones kept', () {
-      final body = base64Encode(utf8.encode(
-          'vless://uuid-1@a.example:443#A\n'
-          'not-a-link\n'
-          'trojan://pw@b.example:443#B\n'));
-      final result = parseSubscription(body);
-      expect(result.configs.length, 2);
-      expect(result.errors.length, 1);
-      expect(result.errors.single, contains('line 2'));
-    });
-
-    test('unsupported scheme and missing port throw with reason', () {
-      expect(() => parseProxyLink('vmess://whatever'),
-          throwsA(isA<FormatException>()));
-      expect(() => parseProxyLink('vless://uuid@example.com#NoPort'),
-          throwsA(isA<FormatException>()));
     });
   });
 
@@ -269,20 +209,6 @@ void main() {
       expect(log.where((e) => e.$1 == 'stop').length, 1);
     });
 
-    test('unconfigured panel/SSH fail honestly before native', () async {
-      final log = <(String, Map<String, dynamic>)>[];
-      await expectLater(
-        PanelAdapter(fakeBridge(log)).scan(),
-        throwsA(isA<EngineException>()
-            .having((e) => e.code, 'code', EngineErrorCode.invalidConfig)),
-      );
-      await expectLater(
-        SshAdapter(fakeBridge(log)).scan(),
-        throwsA(isA<EngineException>()
-            .having((e) => e.code, 'code', EngineErrorCode.invalidConfig)),
-      );
-      expect(log, isEmpty);
-    });
 
     test('PoW start gets 150s deadline, sent to native as timeoutMs',
         () async {
@@ -331,16 +257,18 @@ void main() {
       expect(PowAdapter(bridge).resourceGroup, 'warp-outer');
     });
 
+    test('Tor start timeout covers slow bootstrap + fragment retry', () {
+      expect(TorAdapter(fakeBridge([])).startTimeout,
+          const Duration(seconds: 240));
+    });
+
     test('buildAdapters returns the full real set', () {
       final names = buildAdapters().map((a) => a.name).toSet();
       expect(names, {
         'TIP PoW',
         'TIP Direct',
-        'Xray',
         'Geph',
         'Tor+WebTunnel',
-        'TIP Panel',
-        'TIP SSH',
         'Clean IP',
         'GameDNS',
       });

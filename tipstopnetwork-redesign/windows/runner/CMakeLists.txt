@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "engine_channel_handler.cpp"
   "direct_engine.cpp"
   "pow_engine.cpp"
+  "tor_engine.cpp"
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"

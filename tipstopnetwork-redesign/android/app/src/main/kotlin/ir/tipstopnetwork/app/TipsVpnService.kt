@@ -94,7 +94,13 @@ class TipsVpnService : VpnService() {
      * write failed, hev refused to start / not running).
      */
     @Synchronized
-    fun startTun(mtu: Int, @Suppress("unused") dns: List<String>, socksPort: Int) {
+    fun startTun(
+        mtu: Int,
+        @Suppress("unused") dns: List<String>,
+        socksPort: Int,
+        disallowOwnPackage: Boolean = false,
+        udpBlocked: Boolean = false,
+    ) {
         if (tunFd != null && hevRunning) return // already up; idempotent
         if (!HevSocks5Tunnel.isLoaded()) {
             throw EngineException(
@@ -123,12 +129,18 @@ class TipsVpnService : VpnService() {
             .addDnsServer(MAP_DNS)
             .allowFamily(OsConstants.AF_INET)
         // Engine/core sockets bypass the TUN via protect()/protectSocket;
-        // the app package is NOT disallowed (that would also exempt the
-        // SOCKS probe path and hide real failures).
+        // the app package is NOT disallowed for Direct/PoW (that would
+        // also exempt the SOCKS probe path and hide real failures).
+        // Tor is the exception: its daemon/PT child processes cannot
+        // protect() their sockets, so without disallowing our package
+        // bridge traffic would loop straight back into the TUN.
+        if (disallowOwnPackage) {
+            runCatching { builder.addDisallowedApplication(packageName) }
+        }
 
         val configFile = File(filesDir, "hev-direct.yaml")
         try {
-            configFile.writeText(hevYaml(relayMtu, socksPort))
+            configFile.writeText(hevYaml(relayMtu, socksPort, udpBlocked))
         } catch (e: Exception) {
             throw EngineException(
                 "TUN_FAILED",
@@ -186,7 +198,7 @@ class TipsVpnService : VpnService() {
      * UDP through WARP; only Tor needed the 1 s dead-session timeout)
      * and big TCP buffers for the main tunnel.
      */
-    private fun hevYaml(mtu: Int, socksPort: Int): String = """
+    private fun hevYaml(mtu: Int, socksPort: Int, udpBlocked: Boolean = false): String = """
         tunnel:
           name: tun0
           mtu: $mtu
@@ -206,7 +218,7 @@ class TipsVpnService : VpnService() {
           log-level: warn
           connect-timeout: 30000
           tcp-read-write-timeout: 300000
-          udp-read-write-timeout: 15000
+          udp-read-write-timeout: ${if (udpBlocked) 1000 else 15000}
           max-session-count: 0
           tcp-buffer-size: 262144
     """.trimIndent() + "\n"

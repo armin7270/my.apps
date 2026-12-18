@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
             mkdir -p "android/app/src/main/jniLibs/$abi"
-            for lib in libDirect.so libhev-socks5-tunnel.so; do
+            for lib in libDirect.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so; do
               src="../app/src/main/jniLibs/$abi/$lib"
               test -f "$src" || { echo "missing $src"; exit 1; }
               cp "$src" "android/app/src/main/jniLibs/$abi/$lib"
@@ -66,6 +66,17 @@ jobs:
           test -s android/app/libs/psiphontunnel-isolated.aar
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
+          # Tor+WebTunnel: bundled bridges + geoip from the repo's own
+          # assets, Tor BSD-3-Clause licence text beside the others.
+          mkdir -p android/app/src/main/assets/tor
+          cp ../app/src/main/assets/tor/bridges-webtunnel.txt android/app/src/main/assets/tor/bridges-webtunnel.txt
+          cp ../app/src/main/assets/tor/geoip.gz android/app/src/main/assets/tor/geoip.gz
+          cp ../app/src/main/assets/tor/geoip6.gz android/app/src/main/assets/tor/geoip6.gz
+          test -s android/app/src/main/assets/tor/bridges-webtunnel.txt
+          test -s android/app/src/main/assets/tor/geoip.gz
+          test -s android/app/src/main/assets/tor/geoip6.gz
+          grep -c '^webtunnel ' android/app/src/main/assets/tor/bridges-webtunnel.txt
+          cp docs/licenses/tor-BSD-3-Clause.txt android/app/src/main/assets/licenses/tor-BSD-3-Clause.txt
           find android/app/src/main/jniLibs -name '*.so' -exec sha256sum {} \;
       - name: Decode fixed signing keystore
         env:
@@ -118,13 +129,16 @@ jobs:
             ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
             unzip -l "$apk" > /tmp/apk-list.txt
             for abi in $abis; do
-              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so; do
                 grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
               done
             done
             grep -q "assets/licenses/AGPL-3.0-direct.txt" /tmp/apk-list.txt
             grep -q "assets/licenses/hev-socks5-tunnel-MIT.txt" /tmp/apk-list.txt
             grep -q "assets/server_entries.txt" /tmp/apk-list.txt || { echo "APK missing server_entries.txt"; exit 1; }
+            for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.gz assets/tor/geoip6.gz assets/licenses/tor-BSD-3-Clause.txt; do
+              grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
+            done
             # gomobile loads libgojni.so BY NAME (go.Seq.<clinit>);
             # every ABI must ship it and no renamed libgopsi may exist
             # (2026-12-18 device: UnsatisfiedLinkError libgojni.so).
@@ -154,7 +168,8 @@ jobs:
                 'Lir/tipstopnetwork/app/PowPsiphonService;' \
                 'Lir/tipstopnetwork/app/TipsVpnService;' \
                 'Lcom/tipstopnetwork/app/engine/direct/DirectNative;' \
-                'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;'; do
+                'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \
+                'Lir/tipstopnetwork/app/TorEngine;'; do
               grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
                 echo "Class definition missing from release dex: $cls"; exit 1; }
               echo "Class defined: $cls"
@@ -201,6 +216,27 @@ jobs:
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
       - run: flutter build windows --release
+      - name: Fetch pinned Tor Expert Bundle 16.0.4 (official dist)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "16.0.4"
+          $url = "https://dist.torproject.org/torbrowser/$version/tor-expert-bundle-windows-x86_64-$version.tar.gz"
+          $tar = "$env:TEMP\tor-expert-bundle-$version.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile $tar
+          (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
+          $stage = "$env:TEMP\tip-tor-bundle"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          tar.exe -xzf $tar -C $stage
+          if ($LASTEXITCODE -ne 0) { throw "Tor Expert Bundle extraction failed" }
+          $tor = Get-ChildItem $stage -Recurse -Filter tor.exe | Select-Object -First 1
+          $lyre = Get-ChildItem $stage -Recurse -Filter lyrebird.exe | Select-Object -First 1
+          if (-not $tor -or -not $lyre) { throw "tor.exe/lyrebird.exe missing from bundle" }
+          $env:TIP_TOR_HOME = $tor.Directory.FullName
+          $env:TIP_LYREBIRD = $lyre.FullName
+          "TIP_TOR_HOME=$($tor.Directory.FullName)" | Out-File -Append $env:GITHUB_ENV
+          "TIP_LYREBIRD=$($lyre.FullName)" | Out-File -Append $env:GITHUB_ENV
+          & $tor.FullName --version
       - name: Package uac-direct.exe and licences beside runner
         shell: pwsh
         run: |
@@ -214,6 +250,22 @@ jobs:
           Copy-Item "..\winfork\pow_helper\uac-psiphon.exe" "$out\uac-psiphon.exe"
           Copy-Item "..\app\src\main\assets\server_entries.txt" "$out\server_entries.txt"
           Copy-Item "..\THIRD_PARTY_NOTICES.md" "$out\licenses\THIRD_PARTY_NOTICES.md"
+          # Tor+WebTunnel beside the runner: daemon, PT, DLLs, geoip,
+          # bundled bridges, licence.
+          Copy-Item "$env:TIP_TOR_HOME\tor.exe" "$out\tor.exe"
+          Copy-Item $env:TIP_LYREBIRD "$out\lyrebird.exe"
+          Get-ChildItem $env:TIP_TOR_HOME -Filter *.dll | Copy-Item -Destination $out
+          $geoip = Get-ChildItem (Split-Path $env:TIP_TOR_HOME -Parent) -Recurse -Filter geoip | Select-Object -First 1
+          $geoip6 = Get-ChildItem (Split-Path $env:TIP_TOR_HOME -Parent) -Recurse -Filter geoip6 | Select-Object -First 1
+          if (-not $geoip -or -not $geoip6) { throw "geoip/geoip6 missing from Tor bundle" }
+          Copy-Item $geoip.FullName "$out\geoip"
+          Copy-Item $geoip6.FullName "$out\geoip6"
+          Copy-Item "..\app\src\main\assets\tor\bridges-webtunnel.txt" "$out\tor-bridges-webtunnel.txt"
+          Copy-Item "docs\licenses\tor-BSD-3-Clause.txt" "$out\licenses\tor-BSD-3-Clause.txt"
+          & "$out\tor.exe" --version
+          foreach ($needed in @("tor.exe","lyrebird.exe","geoip","geoip6","tor-bridges-webtunnel.txt")) {
+            if (-not (Test-Path "$out\$needed")) { throw "Windows package missing $needed" }
+          }
           & "$out\uac-direct.exe" --direct-contract
           & "$out\uac-psiphon.exe" -revision
           Get-ChildItem $out | Select-Object Name, Length

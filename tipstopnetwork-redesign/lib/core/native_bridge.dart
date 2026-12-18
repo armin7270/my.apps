@@ -176,13 +176,34 @@ class NativeBridge {
     MethodChannel channel = const MethodChannel(channelName),
     NativeInvoker? invoker,
     this.timeouts = const PhaseTimeouts(),
-  }) : _invoker = invoker ??
+  })  : _channel = channel,
+        _invoker = invoker ??
             ((method, args) => channel.invokeMethod<dynamic>(method, args));
 
   static const String channelName = 'tipstopnetwork/engine';
 
+  final MethodChannel _channel;
   final NativeInvoker _invoker;
   final PhaseTimeouts timeouts;
+
+  /// Live native progress (e.g. Tor bootstrap %): native calls
+  /// `engineProgress` {engine, detail} on the same channel while a
+  /// phase runs. Detail is a real measured fact, never fake progress.
+  void Function(String engine, String detail)? onProgress;
+
+  /// Start receiving [onProgress] events. Safe to call once at startup.
+  void attachProgressHandler() {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'engineProgress' && call.arguments is Map) {
+        final args = call.arguments as Map;
+        onProgress?.call(
+          args['engine']?.toString() ?? '',
+          args['detail']?.toString() ?? '',
+        );
+      }
+      return null;
+    });
+  }
 
   /// Map a PlatformException to an EngineException, preserving its code.
   /// Pure and static so it is unit-testable without a channel.

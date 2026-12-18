@@ -75,12 +75,12 @@ void main() {
   });
 
   test('Auto quietly skips unconfigured/unwired engines', () async {
-    final panel = _Unconfigured('TIP Panel');
+    final panel = _Unconfigured('Geph');
     final direct = Fake('TIP Direct', 'IR');
     final steps = <ConnectionStep>[];
     final r = await Orchestrator([panel, direct], onStep: steps.add).connect();
     expect(r.connected, isTrue);
-    final skip = steps.lastWhere((s) => s.engine == 'TIP Panel');
+    final skip = steps.lastWhere((s) => s.engine == 'Geph');
     expect(skip.state, StepState.skipped);
     expect(skip.detail, 'not configured');
   });
@@ -103,12 +103,12 @@ void main() {
   });
 
   test('manual unconfigured engine keeps honest rejection', () async {
-    final r = await Orchestrator([_Unconfigured('TIP Panel')])
-        .connect(manualEngine: 'TIP Panel');
+    final r = await Orchestrator([_Unconfigured('Geph')])
+        .connect(manualEngine: 'Geph');
     expect(r.connected, isFalse);
     // User-facing reason is short/readable, never raw EngineException;
     // the raw detail stays in the steps (Activity/log).
-    expect(r.reason, 'TIP Panel: This engine is not configured');
+    expect(r.reason, 'Geph: This engine is not configured');
     expect(r.reason, isNot(contains('EngineException')));
     expect(r.error, isA<EngineException>());
     expect(

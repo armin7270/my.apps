@@ -28,9 +28,10 @@
 //    inner hop over its SOCKS. In Auto both race; ownership counting
 //    on the outer core keeps the loser's stop() from killing the
 //    winner's core, and the second start reuses a running core.
-//  - Xray: "xray"; Panel/SSH ride Xray cores as "panel"/"ssh".
-//    Tor+WebTunnel: "tor" (bridges deduped by address, last
-//    fingerprint wins; new circuit between retries).
+//  - Tor+WebTunnel: "tor_webtunnel" (tor_engine.*; bridges deduped
+//    by endpoint, last fingerprint wins; new circuit between
+//    proveExit retries). Xray/TIP Panel/TIP SSH/subscriptions were
+//    removed 2026-12-18 — config/user-server engines, TipClient only.
 //  - Geph: "geph".
 // Engine processes and the TUN live in helper processes (see
 // tun_helper/) so a core crash cannot take the shell down and cleanup
@@ -91,6 +92,11 @@ class NativeEngine {
   // Idempotent cleanup; safe after any failure/cancel, safe twice.
   virtual void Stop() = 0;
 };
+
+// Live engine progress (Tor bootstrap %, bridge scan facts) pushed to
+// Dart as `engineProgress` on the engine channel. Real facts only.
+void EmitEngineProgress(const std::string& engine,
+                        const std::string& detail);
 
 class EngineRegistry {
  public:

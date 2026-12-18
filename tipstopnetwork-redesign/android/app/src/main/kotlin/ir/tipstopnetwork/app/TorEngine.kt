@@ -1,0 +1,1090 @@
+package ir.tipstopnetwork.app
+
+import android.content.Context
+import android.content.Intent
+import android.util.Base64
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URI
+import java.security.SecureRandom
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * Tor+WebTunnel engine (branch 3, 3.0.15).
+ *
+ * Adapted from the original app's Tor coordinator (AGPLv3, Floxu1 UAC
+ * lineage — see NOTICE.md); Tor itself is BSD-3-Clause and the
+ * WebTunnel pluggable transport ships as libwebtunnel.so beside
+ * libtor.so. Behaviour kept from the proven original:
+ *  - bundled WebTunnel bridges, deduped by endpoint (last fingerprint
+ *    wins), healthy-bridge memory first (warm start);
+ *  - visible handshake scan: TLS + WebSocket upgrade to the exact
+ *    bridge URL path, HTTP 101 = live (TCP to the dummy bridge IP is
+ *    meaningless — the real dial target is the url= host);
+ *  - batches of up to 8 bridges, fragment (ClientHello-split) SOCKS
+ *    proxy handed to the PT, automatic retry of the same batch
+ *    WITHOUT fragment when the PT refuses the outgoing proxy or
+ *    crash-loops, and that refusal is remembered;
+ *  - real bootstrap percent from Tor's notice log, stall budgets,
+ *    ExitNodes {lock} + StrictNodes when a country is locked;
+ *  - DomesticDirect/DomesticSocksSplit: Iranian hosts bypass Tor.
+ * Honesty contract: "connected" only after real traffic + exit proof
+ * through Tor's own SOCKS (SocksTrace); T1/unknown never satisfies a
+ * lock (orchestrator judges; proveExit retries signal NEWNYM first).
+ *
+ * The daemon runs as a child process (exec of libtor.so from the
+ * extracted native lib dir, legacy packaging) so a PT crash can never
+ * take the app down with it.
+ */
+class TorEngine(private val context: Context) : NativeEngine {
+
+    override val name: String = "tor_webtunnel"
+
+    private val prefs by lazy {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
+
+    @Volatile private var lock: String? = null
+    @Volatile private var ranked: List<Bridge> = emptyList()
+    @Volatile private var running = false
+    @Volatile private var tunOwner = false
+    @Volatile private var process: Process? = null
+    @Volatile private var daemonSocksPort = -1
+    @Volatile private var splitSocksPort = -1
+    @Volatile private var controlPort = -1
+    @Volatile private var controlPassword = ""
+    @Volatile private var fragmentProxy: FragmentProxy? = null
+    @Volatile private var splitProxy: DomesticSocksSplit? = null
+    @Volatile private var proveAttempts = 0
+    @Volatile private var lastExitIp: String? = null
+    @Volatile private var lastExitCountry: String? = null
+    @Volatile private var lastPingMs: Int? = null
+    @Volatile private var traceCache: Map<String, String>? = null
+    @Volatile private var usedBatch: List<Bridge> = emptyList()
+
+    // ------------------------------------------------------------------
+    // Scan: visible WebTunnel bridge handshake check.
+    // ------------------------------------------------------------------
+
+    override fun scan(
+        lock: String?,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+    ): Map<String, Any?> {
+        this.lock = lock?.uppercase()?.takeIf { it.isNotBlank() }
+        val bridges = loadBridges()
+        if (bridges.isEmpty()) {
+            throw EngineException(
+                "START_FAILED",
+                "no WebTunnel bridges bundled (assets/tor/bridges-webtunnel.txt)",
+            )
+        }
+        val warm = lastGoodBridge()
+        val ordered = orderBridges(bridges, warm)
+        val probeSet = ordered.take(MAX_PROBE)
+        val live = handshakeScan(probeSet, timeoutMs, cancelled)
+        // Ranked launch order: live bridges fastest-first, then the
+        // unprobed remainder (a probe miss on a filtered network does
+        // not prove the bridge dead — fragment may still get through).
+        val liveLines = live.map { it.first.line }.toSet()
+        ranked = live.sortedBy { it.second }.map { it.first } +
+            ordered.filter { it.line !in liveLines }
+        val detail = buildString {
+            append("bridges=${ordered.size} probed=${probeSet.size} live=${live.size}")
+            if (warm != null) append(" warm=last-good-first")
+            if (live.isEmpty()) append(" probe found none live; launching unprobed batch")
+        }
+        progress("bridges ${probeSet.size}/${ordered.size} checked, ${live.size} live")
+        return mapOf(
+            "checked" to probeSet.size,
+            "total" to ordered.size,
+            // accepted==0 would make the orchestrator drop Tor even
+            // though unprobed bridges may work; when the probe found
+            // none we honestly report the launch candidates and say
+            // so in detail instead of faking live bridges.
+            "accepted" to if (live.isNotEmpty()) live.size else minOf(ordered.size, BATCH),
+            "selected" to ranked.firstOrNull()?.label,
+            "detail" to detail,
+        )
+    }
+
+    private fun handshakeScan(
+        bridges: List<Bridge>,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+    ): List<Pair<Bridge, Long>> {
+        if (bridges.size < 4) return emptyList()
+        val budgetMs = minOf(SCAN_BUDGET_MS, timeoutMs.coerceAtLeast(1_000))
+        val pool = Executors.newFixedThreadPool(SCAN_WORKERS)
+        try {
+            val futures = bridges.map { bridge ->
+                pool.submit(Callable {
+                    if (cancelled()) null else probeBridge(bridge)?.let { bridge to it }
+                })
+            }
+            val deadline = System.currentTimeMillis() + budgetMs
+            val live = mutableListOf<Pair<Bridge, Long>>()
+            for (future in futures) {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0 || cancelled()) break
+                runCatching { future.get(left, TimeUnit.MILLISECONDS) }
+                    .getOrNull()?.let { live.add(it) }
+            }
+            return live
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** TLS + WebSocket upgrade to the bridge URL; HTTP 101 = live. */
+    private fun probeBridge(bridge: Bridge): Long? {
+        val started = System.currentTimeMillis()
+        return try {
+            val uri = URI(bridge.url)
+            val host = uri.host ?: return null
+            val port = if (uri.port > 0) uri.port else 443
+            val path = (uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/") +
+                (uri.rawQuery?.let { "?$it" } ?: "")
+            Socket().use { raw ->
+                raw.connect(InetSocketAddress(host, port), PROBE_TIMEOUT_MS)
+                raw.soTimeout = PROBE_TIMEOUT_MS
+                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                val tls = factory.createSocket(raw, host, port, true) as SSLSocket
+                tls.soTimeout = PROBE_TIMEOUT_MS
+                tls.sslParameters = SSLParameters().apply {
+                    serverNames = listOf(SNIHostName(host))
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+                tls.startHandshake()
+                val key = Base64.encodeToString(
+                    ByteArray(16).also { SecureRandom().nextBytes(it) },
+                    Base64.NO_WRAP,
+                )
+                val request = "GET $path HTTP/1.1\r\n" +
+                    "Host: $host\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\n" +
+                    "Sec-WebSocket-Key: $key\r\n" +
+                    "Sec-WebSocket-Version: 13\r\n\r\n"
+                tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+                tls.outputStream.flush()
+                val status = BufferedReader(
+                    InputStreamReader(tls.inputStream, Charsets.US_ASCII),
+                ).readLine() ?: return null
+                if (status.contains(" 101")) {
+                    System.currentTimeMillis() - started
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Bridges: parse, dedupe, order.
+    // ------------------------------------------------------------------
+
+    internal data class Bridge(
+        val line: String,
+        val endpoint: String,
+        val url: String,
+        val fingerprint: String?,
+    ) {
+        val label: String get() = runCatching { URI(url).host }.getOrNull() ?: endpoint
+    }
+
+    private fun loadBridges(): List<Bridge> {
+        val text = runCatching {
+            context.assets.open("tor/bridges-webtunnel.txt")
+                .bufferedReader().use { it.readText() }
+        }.getOrElse {
+            throw EngineException(
+                "START_FAILED",
+                "WebTunnel bridge asset missing from APK: ${it.message}",
+            )
+        }
+        return parseBridges(text)
+    }
+
+    private fun orderBridges(bridges: List<Bridge>, warm: String?): List<Bridge> {
+        if (warm == null) return bridges
+        val warmBridge = bridges.firstOrNull { it.line == warm } ?: return bridges
+        return listOf(warmBridge) + bridges.filter { it.line != warm }
+    }
+
+    private fun lastGoodBridge(): String? =
+        prefs.getString(KEY_LAST_GOOD, null)?.takeIf { it.isNotBlank() }
+
+    private fun rememberLastGood(line: String) {
+        prefs.edit().putString(KEY_LAST_GOOD, line).apply()
+    }
+
+    companion object {
+        private const val PREFS = "tor_engine"
+        private const val KEY_LAST_GOOD = "last_good_bridge"
+        private const val KEY_PT_PROXY_UNSUPPORTED = "pt_proxy_unsupported"
+        private const val MAX_PROBE = 48
+        private const val SCAN_WORKERS = 8
+        private const val SCAN_BUDGET_MS = 6_000L
+        private const val PROBE_TIMEOUT_MS = 3_000
+        private const val BATCH = 8
+        private const val MAX_BATCHES = 3
+        private const val BATCH_BOOTSTRAP_MS = 90_000L
+
+        private val FINGERPRINT = Regex("[0-9A-Fa-f]{40}")
+        private val BOOTSTRAP = Regex("""Bootstrapped (\d+)%""")
+
+        /**
+         * Parse `webtunnel <endpoint> <fingerprint> url=<url> ...`
+         * lines, deduped by endpoint with the LAST fingerprint winning
+         * (duplicate bridges made Tor refuse the transport in the
+         * original app). OnionHop's documentation IPv6 placeholder
+         * (2001:db8::/32) is rewritten to a TEST-NET-1 IPv4 placeholder:
+         * on IPv4-only phones Tor/PT otherwise fail before dialing the
+         * real url= host.
+         */
+        internal fun parseBridges(text: String): List<Bridge> {
+            val byEndpoint = LinkedHashMap<String, Bridge>()
+            for (rawLine in text.lineSequence()) {
+                val line = rawLine.trim()
+                if (!line.startsWith("webtunnel ")) continue
+                val tokens = line.split(Regex("\\s+"))
+                if (tokens.size < 3) continue
+                val url = tokens.firstOrNull { it.startsWith("url=") }
+                    ?.removePrefix("url=") ?: continue
+                val fingerprint = tokens.firstOrNull { FINGERPRINT.matches(it) }
+                var endpoint = tokens[1]
+                var rewritten = line
+                if (endpoint.startsWith("[2001:db8:")) {
+                    val placeholder = "192.0.2.${(byEndpoint.size % 250) + 1}:443"
+                    rewritten = line.replace(endpoint, placeholder)
+                    endpoint = placeholder
+                }
+                byEndpoint[endpoint] = Bridge(rewritten, endpoint, url, fingerprint)
+            }
+            return byEndpoint.values.toList()
+        }
+    }
+
+    private fun progress(detail: String) = EngineProgress.emit(name, detail)
+
+    // ------------------------------------------------------------------
+    // Start: batches + fragment fallback + real bootstrap.
+    // ------------------------------------------------------------------
+
+    @Synchronized
+    override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
+        if (running && process?.isAlive == true) return
+        stopInternal()
+        if (ranked.isEmpty()) {
+            // Manual start without a scan in this process (should not
+            // happen via the orchestrator): load + order, no probe.
+            ranked = orderBridges(loadBridges(), lastGoodBridge())
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val fragmentFirst = !prefs.getBoolean(KEY_PT_PROXY_UNSUPPORTED, false)
+        var lastError: EngineException? = null
+        val batches = ranked.chunked(BATCH).take(MAX_BATCHES)
+        for ((index, batch) in batches.withIndex()) {
+            if (cancelled()) throw EngineException("CANCELLED", "Tor start cancelled")
+            if (System.currentTimeMillis() >= deadline) break
+            progress("transport batch ${index + 1}/${batches.size} (${batch.size} bridges)")
+            try {
+                startBatch(batch, fragmentFirst, deadline, cancelled)
+                running = true
+                proveAttempts = 0
+                traceCache = null
+                usedBatch = batch
+                return
+            } catch (e: FragmentRefused) {
+                // PT refused the outgoing fragment proxy (or crashed
+                // with it): remember and retry the SAME batch without.
+                prefs.edit().putBoolean(KEY_PT_PROXY_UNSUPPORTED, true).apply()
+                progress("fragment refused by transport; retrying without fragment")
+                stopInternal()
+                try {
+                    startBatch(batch, fragment = false, deadline, cancelled)
+                    running = true
+                    proveAttempts = 0
+                    traceCache = null
+                    usedBatch = batch
+                    return
+                } catch (e2: EngineException) {
+                    lastError = e2
+                    stopInternal()
+                }
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") {
+                    stopInternal()
+                    throw e
+                }
+                lastError = e
+                stopInternal()
+            }
+        }
+        throw lastError ?: EngineException(
+            "START_FAILED",
+            "Tor bootstrap did not finish within ${timeoutMs}ms",
+        )
+    }
+
+    private class FragmentRefused(message: String) : Exception(message)
+
+    private fun startBatch(
+        batch: List<Bridge>,
+        fragment: Boolean,
+        deadline: Long,
+        cancelled: () -> Boolean,
+    ) {
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val torBin = File(nativeDir, "libtor.so")
+        val ptBin = File(nativeDir, "libwebtunnel.so")
+        if (!torBin.exists() || !ptBin.exists()) {
+            throw EngineException(
+                "START_FAILED",
+                "Tor binaries not packaged (libtor.so=${torBin.exists()} " +
+                    "libwebtunnel.so=${ptBin.exists()} in ${nativeDir.absolutePath})",
+            )
+        }
+        val torDir = File(context.filesDir, "tor").apply { mkdirs() }
+        val dataDir = File(torDir, "data").apply { mkdirs() }
+        val cacheDir = File(context.cacheDir, "tor").apply { mkdirs() }
+        val geoip = installGeoIp(torDir)
+
+        daemonSocksPort = freePort()
+        controlPort = freePort()
+        controlPassword = randomToken()
+        var fragmentPort = -1
+        if (fragment) {
+            val proxy = FragmentProxy()
+            fragmentPort = proxy.start()
+            fragmentProxy = proxy
+        }
+        val noticeLog = File(cacheDir, "notice.log")
+        noticeLog.delete()
+        val torrc = File(torDir, "torrc")
+        torrc.writeText(
+            buildTorrc(
+                dataDir, cacheDir, geoip.first, geoip.second, ptBin,
+                batch, fragmentPort, noticeLog,
+            ),
+        )
+        val builder = ProcessBuilder(
+            torBin.absolutePath, "-f", torrc.absolutePath,
+        ).redirectErrorStream(true)
+        builder.environment().apply {
+            put("LD_LIBRARY_PATH", nativeDir.absolutePath)
+            put("HOME", context.filesDir.absolutePath)
+            put("TMPDIR", context.cacheDir.absolutePath)
+            if (fragmentPort > 0) put("TOR_PT_PROXY", "socks5://127.0.0.1:$fragmentPort")
+        }
+        val proc = try {
+            builder.start()
+        } catch (e: Exception) {
+            // Some OEMs refuse exec from the native lib dir; the system
+            // linker runs the same PIE binary.
+            try {
+                val linker = if (File("/system/bin/linker64").exists()) {
+                    "/system/bin/linker64"
+                } else {
+                    "/system/bin/linker"
+                }
+                ProcessBuilder(linker, torBin.absolutePath, "-f", torrc.absolutePath)
+                    .redirectErrorStream(true)
+                    .apply { environment().putAll(builder.environment()) }
+                    .start()
+            } catch (e2: Exception) {
+                throw EngineException(
+                    "START_FAILED",
+                    "could not exec Tor daemon: ${e.message} / ${e2.message}",
+                )
+            }
+        }
+        process = proc
+        awaitBootstrap(proc, noticeLog, fragment, deadline, cancelled)
+        // Bootstrap 100%: daemon SOCKS must really listen, then the
+        // domestic split fronts it for the TUN.
+        if (!socksGreetingOk(daemonSocksPort)) {
+            throw EngineException(
+                "START_FAILED",
+                "Tor bootstrapped but SOCKS 127.0.0.1:$daemonSocksPort does not answer",
+            )
+        }
+        val split = DomesticSocksSplit(daemonSocksPort)
+        splitSocksPort = split.start()
+        splitProxy = split
+        progress("directory/circuits ready; tunnel up (domestic split on)")
+    }
+
+    private fun buildTorrc(
+        dataDir: File,
+        cacheDir: File,
+        geoip: File,
+        geoip6: File,
+        ptBin: File,
+        batch: List<Bridge>,
+        fragmentPort: Int,
+        noticeLog: File,
+    ): String = buildString {
+        appendLine("DataDirectory ${dataDir.absolutePath}")
+        appendLine("CacheDirectory ${cacheDir.absolutePath}")
+        appendLine("SocksPort 127.0.0.1:$daemonSocksPort")
+        appendLine("ControlPort 127.0.0.1:$controlPort")
+        appendLine("HashedControlPassword ${hashedControlPassword(controlPassword)}")
+        appendLine("GeoIPFile ${geoip.absolutePath}")
+        appendLine("GeoIPv6File ${geoip6.absolutePath}")
+        appendLine("UseBridges 1")
+        appendLine(
+            "ClientTransportPlugin webtunnel exec ${ptBin.absolutePath}" +
+                if (fragmentPort > 0) " Socks5Proxy=127.0.0.1:$fragmentPort" else "",
+        )
+        batch.forEach { appendLine("Bridge ${it.line}") }
+        if (batch.size >= 2) appendLine("NumEntryGuards 2")
+        lock?.let {
+            appendLine("ExitNodes {$it}")
+            appendLine("StrictNodes 1")
+        }
+        appendLine("ConfluxEnabled 1")
+        appendLine("FetchDirInfoEarly 1")
+        appendLine("SafeLogging 1")
+        appendLine("AvoidDiskWrites 0")
+        appendLine("Log notice file ${noticeLog.absolutePath}")
+    }
+
+    /**
+     * Poll the notice log for real bootstrap percent. Fragment refusal
+     * and PT crash-loops raise [FragmentRefused] so the caller retries
+     * the same batch without fragment; stalls and process death are
+     * honest START_FAILED with the last Tor problem line.
+     */
+    private fun awaitBootstrap(
+        proc: Process,
+        noticeLog: File,
+        fragment: Boolean,
+        deadline: Long,
+        cancelled: () -> Boolean,
+    ) {
+        val batchDeadline = minOf(deadline, System.currentTimeMillis() + BATCH_BOOTSTRAP_MS)
+        var percent = -1
+        var lastProgressAt = System.currentTimeMillis()
+        var ptCrashes = 0
+        var lastProblem = ""
+        var offset = 0L
+        // Drain stdout so the daemon never blocks on a full pipe.
+        Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().forEachLine { }
+            }
+        }.apply { isDaemon = true; start() }
+        while (true) {
+            if (cancelled()) throw EngineException("CANCELLED", "Tor start cancelled")
+            if (!proc.isAlive) {
+                throw EngineException(
+                    "START_FAILED",
+                    "Tor daemon exited during bootstrap" +
+                        if (lastProblem.isNotEmpty()) ": $lastProblem" else "",
+                )
+            }
+            if (noticeLog.isFile && noticeLog.length() > offset) {
+                val chunk = noticeLog.inputStream().use { input ->
+                    input.skip(offset)
+                    input.readBytes().toString(Charsets.UTF_8)
+                }
+                offset = noticeLog.length()
+                for (line in chunk.lineSequence()) {
+                    BOOTSTRAP.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { p ->
+                        if (p != percent) {
+                            percent = p
+                            lastProgressAt = System.currentTimeMillis()
+                            progress("bootstrap $p%")
+                        }
+                    }
+                    val lower = line.lowercase()
+                    if (fragment && (
+                            "proxy" in lower && ("not supported" in lower ||
+                                "could not configure" in lower ||
+                                "refused" in lower)
+                            )
+                    ) {
+                        throw FragmentRefused(line.trim().take(200))
+                    }
+                    if ("managed proxy" in lower && "terminated" in lower) {
+                        ptCrashes++
+                        if (fragment && ptCrashes >= 3) {
+                            throw FragmentRefused(
+                                "WebTunnel transport crash-looped with fragment proxy",
+                            )
+                        }
+                    }
+                    if ("[warn]" in lower || "[err]" in lower) {
+                        lastProblem = line.trim().take(240)
+                    }
+                }
+            }
+            if (percent >= 100) return
+            val now = System.currentTimeMillis()
+            // Stall budget: no bootstrap progress for 45s = dead batch.
+            if (now - lastProgressAt > 45_000 && percent >= 0) {
+                throw EngineException(
+                    "START_FAILED",
+                    "Tor bootstrap stalled at $percent%" +
+                        if (lastProblem.isNotEmpty()) ": $lastProblem" else "",
+                )
+            }
+            if (now >= batchDeadline) {
+                throw EngineException(
+                    "START_FAILED",
+                    "Tor bootstrap timed out at ${maxOf(percent, 0)}%" +
+                        if (lastProblem.isNotEmpty()) ": $lastProblem" else "",
+                )
+            }
+            Thread.sleep(250)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Probe / prove / TUN / stop.
+    // ------------------------------------------------------------------
+
+    override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val started = System.currentTimeMillis()
+        val trace = SocksTrace.fetch(
+            daemonSocksPort, timeoutMs, cancelled, "START_FAILED", "Tor",
+        )
+        traceCache = trace
+        lastExitIp = trace["ip"]
+        lastExitCountry = trace["country"]
+        val ping = (System.currentTimeMillis() - started).toInt()
+        lastPingMs = ping
+        return ping
+    }
+
+    override fun proveExit(
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+    ): Map<String, Any?> {
+        if (proveAttempts > 0) {
+            // Retry after an unverifiable/wrong-country exit: new
+            // circuit first, never re-measure the same exit.
+            progress("exit not proven; requesting new Tor circuit")
+            runCatching { controlCommand("SIGNAL NEWNYM") }
+            Thread.sleep(1_500)
+            traceCache = null
+        }
+        proveAttempts++
+        val trace = traceCache ?: SocksTrace.fetch(
+            daemonSocksPort, timeoutMs, cancelled, "START_FAILED", "Tor",
+        ).also { traceCache = it }
+        lastExitIp = trace["ip"]
+        lastExitCountry = trace["country"]
+        return mapOf("ip" to trace["ip"], "country" to trace["country"])
+    }
+
+    override fun startTun(
+        mtu: Int,
+        dns: List<String>,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+    ) {
+        if (!running || splitSocksPort <= 0) {
+            throw EngineException(
+                "TUN_FAILED",
+                "Tor core is not running; TUN has nowhere to forward",
+            )
+        }
+        if (cancelled()) throw EngineException("CANCELLED", "Tor startTun cancelled")
+        val service = ensureVpnService(timeoutMs, cancelled)
+        // Tor/PT child processes cannot protect() their sockets, so
+        // the app package is disallowed from the TUN (bridge traffic
+        // bypasses it) while hev forwards app traffic into the
+        // domestic-split SOCKS. UDP sessions die fast (Tor has no UDP
+        // ASSOCIATE) so QUIC falls back to TCP sooner.
+        service.startTun(
+            mtu, dns, splitSocksPort,
+            disallowOwnPackage = true, udpBlocked = true,
+        )
+        tunOwner = true
+        rememberHealthyBridge()
+        ConnectionState.markConnected(
+            context, name, lastExitIp, lastExitCountry, lastPingMs,
+        )
+    }
+
+    @Synchronized
+    override fun stop() {
+        val wasRunning = running || tunOwner
+        stopInternal()
+        if (wasRunning) ConnectionState.markDisconnected(context, name)
+    }
+
+    @Synchronized
+    private fun stopInternal() {
+        if (tunOwner) {
+            tunOwner = false
+            TipsVpnService.instance?.let { runCatching { it.stopTun() } }
+        }
+        runCatching { splitProxy?.stop() }
+        splitProxy = null
+        splitSocksPort = -1
+        runCatching { controlCommand("SIGNAL SHUTDOWN") }
+        process?.let { proc ->
+            val deadline = System.currentTimeMillis() + 2_000
+            while (proc.isAlive && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+            }
+            if (proc.isAlive) proc.destroy()
+            val killDeadline = System.currentTimeMillis() + 1_000
+            while (proc.isAlive && System.currentTimeMillis() < killDeadline) {
+                Thread.sleep(50)
+            }
+            if (proc.isAlive) proc.destroyForcibly()
+        }
+        process = null
+        runCatching { fragmentProxy?.stop() }
+        fragmentProxy = null
+        daemonSocksPort = -1
+        controlPort = -1
+        running = false
+        traceCache = null
+    }
+
+    /** Warm-start memory: the bridge Tor actually used, via control. */
+    private fun rememberHealthyBridge() {
+        val guard = runCatching {
+            controlCommand("GETINFO entry-guards")
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.contains("webtunnel", ignoreCase = true) }
+        }.getOrNull()
+        val fingerprint = guard?.let { FINGERPRINT.find(it)?.value }
+        val used = usedBatch.firstOrNull {
+            fingerprint != null && it.fingerprint.equals(fingerprint, ignoreCase = true)
+        } ?: usedBatch.firstOrNull()
+        used?.let { rememberLastGood(it.line) }
+    }
+
+    private fun ensureVpnService(
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+    ): TipsVpnService {
+        TipsVpnService.instance?.let { return it }
+        try {
+            context.startService(Intent(context, TipsVpnService::class.java))
+        } catch (e: Exception) {
+            throw EngineException(
+                "TUN_FAILED",
+                "could not start TipsVpnService for Tor TUN: ${e.message}",
+            )
+        }
+        val deadline = System.currentTimeMillis() + minOf(timeoutMs, 10_000)
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "Tor startTun cancelled")
+            TipsVpnService.instance?.let { return it }
+            Thread.sleep(50)
+        }
+        throw EngineException("TUN_FAILED", "TipsVpnService did not come up for Tor TUN")
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers.
+    // ------------------------------------------------------------------
+
+    private fun installGeoIp(torDir: File): Pair<File, File> {
+        fun install(name: String): File {
+            val dest = File(torDir, name)
+            if (dest.isFile && dest.length() > 1_000_000) return dest
+            val tmp = File(torDir, "$name.tmp")
+            try {
+                context.assets.open("tor/$name.gz").use { raw ->
+                    GZIPInputStream(raw).use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    }
+                }
+            } catch (e: Exception) {
+                throw EngineException(
+                    "START_FAILED",
+                    "Tor geoip asset tor/$name.gz missing/unreadable: ${e.message}",
+                )
+            }
+            if (dest.exists()) dest.delete()
+            check(tmp.renameTo(dest)) { "could not install ${dest.absolutePath}" }
+            return dest
+        }
+        return install("geoip") to install("geoip6")
+    }
+
+    private fun controlCommand(command: String): String {
+        if (controlPort <= 0) throw IllegalStateException("control port unknown")
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", controlPort), 3_000)
+            socket.soTimeout = 5_000
+            val out = socket.getOutputStream()
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            fun send(line: String): String {
+                out.write("$line\r\n".toByteArray(Charsets.US_ASCII))
+                out.flush()
+                val reply = StringBuilder()
+                while (true) {
+                    val l = reader.readLine() ?: break
+                    reply.appendLine(l)
+                    // Final reply line: "250 " (space), continuation "250-"/"250+".
+                    if (l.length >= 4 && l[3] == ' ') break
+                }
+                return reply.toString()
+            }
+            val auth = send("AUTHENTICATE \"${controlPassword}\"")
+            check(auth.startsWith("250")) { "Tor control auth failed" }
+            return send(command)
+        }
+    }
+
+    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    private fun randomToken(): String =
+        ByteArray(18).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * Tor HashedControlPassword: S2K (RFC2440 iterated+salted SHA-1),
+     * format 16:<salt hex><count byte hex><hash hex>.
+     */
+    private fun hashedControlPassword(password: String): String {
+        val salt = ByteArray(8).also { SecureRandom().nextBytes(it) }
+        val countByte = 96 // 65536 iterations
+        val count = (16 + (countByte and 15)) shl ((countByte shr 4) + 6)
+        val material = salt + password.toByteArray(Charsets.UTF_8)
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        var remaining = count
+        while (remaining > 0) {
+            val take = minOf(remaining, material.size)
+            digest.update(material, 0, take)
+            remaining -= take
+        }
+        fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02X".format(it) }
+        return "16:${hex(salt)}${"%02X".format(countByte)}${hex(digest.digest())}"
+    }
+
+    private fun socksGreetingOk(port: Int): Boolean = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 2_000
+            socket.getOutputStream().apply {
+                write(byteArrayOf(5, 1, 0)); flush()
+            }
+            val reply = ByteArray(2)
+            var read = 0
+            while (read < 2) {
+                val n = socket.getInputStream().read(reply, read, 2 - read)
+                if (n < 0) break
+                read += n
+            }
+            read == 2 && reply[0].toInt() == 5 && reply[1].toInt() == 0
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * Local SOCKS5 CONNECT proxy handed to the WebTunnel PT: splits only
+ * the first TLS ClientHello record into small TCP writes so DPI that
+ * keys on a whole ClientHello in one packet misses the SNI. Everything
+ * after the first record is a plain relay. (Original app behaviour.)
+ */
+internal class FragmentProxy {
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var running = false
+
+    fun start(): Int {
+        val socket = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
+        server = socket
+        running = true
+        Thread {
+            while (running) {
+                val client = try {
+                    socket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                Thread { handle(client) }.apply { isDaemon = true; start() }
+            }
+        }.apply { isDaemon = true; start() }
+        return socket.localPort
+    }
+
+    fun stop() {
+        running = false
+        runCatching { server?.close() }
+        server = null
+    }
+
+    private fun handle(client: Socket) {
+        try {
+            client.soTimeout = 30_000
+            val input = client.getInputStream()
+            val out = client.getOutputStream()
+            val greeting = readExactly(input, 2)
+            if (greeting[0].toInt() != 5) return
+            readExactly(input, greeting[1].toInt() and 0xFF)
+            out.write(byteArrayOf(5, 0)); out.flush()
+            val head = readExactly(input, 4)
+            if (head[1].toInt() != 1) { // CONNECT only
+                out.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); out.flush()
+                return
+            }
+            val host: String
+            when (head[3].toInt()) {
+                1 -> host = readExactly(input, 4)
+                    .joinToString(".") { (it.toInt() and 0xFF).toString() }
+                3 -> host = String(
+                    readExactly(input, readExactly(input, 1)[0].toInt() and 0xFF),
+                    Charsets.UTF_8,
+                )
+                4 -> host = InetAddress.getByAddress(readExactly(input, 16)).hostAddress
+                else -> return
+            }
+            val portBytes = readExactly(input, 2)
+            val port = ((portBytes[0].toInt() and 0xFF) shl 8) or
+                (portBytes[1].toInt() and 0xFF)
+            val upstream = Socket()
+            upstream.connect(InetSocketAddress(host, port), 15_000)
+            upstream.tcpNoDelay = true
+            out.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0)); out.flush()
+            val down = Thread {
+                relay(upstream.getInputStream(), out)
+            }.apply { isDaemon = true; start() }
+            // First record (ClientHello) in small fragments, then relay.
+            val first = ByteArray(16 * 1024)
+            val n = input.read(first)
+            if (n > 0) {
+                val up = upstream.getOutputStream()
+                var offset = 0
+                var chunk = 1
+                while (offset < n) {
+                    val take = minOf(chunk, n - offset)
+                    up.write(first, offset, take)
+                    up.flush()
+                    offset += take
+                    chunk = minOf(chunk * 2, 64)
+                    if (offset < n) Thread.sleep(2)
+                }
+                relay(input, up)
+            }
+            runCatching { upstream.close() }
+            down.join(2_000)
+        } catch (_: Exception) {
+            // PT retries / Tor reports the real failure in its log.
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    private fun relay(input: InputStream, out: OutputStream) {
+        try {
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                out.flush()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readExactly(input: InputStream, count: Int): ByteArray {
+        val bytes = ByteArray(count)
+        var read = 0
+        while (read < count) {
+            val n = input.read(bytes, read, count - read)
+            if (n < 0) throw java.io.EOFException("short SOCKS read")
+            read += n
+        }
+        return bytes
+    }
+}
+
+/**
+ * Iranian-host matcher for the domestic split: `.ir` plus the
+ * original app's fallback Iranian host list. (The full category-ir
+ * geosite list is not bundled in this build, so it is not claimed.)
+ */
+internal object DomesticDirect {
+    private val FALLBACK_SUFFIXES = listOf(
+        "digikala.com", "snapp.ir", "tapsi.ir", "divar.ir", "aparat.com",
+        "shaparak.ir", "bankmellat.ir", "bmi.ir", "blubank.ir",
+        "digipay.com", "tara360.ir", "irancell.ir", "mci.ir",
+        "rightel.ir", "shatel.ir", "tci.ir", "gov.ir", "ac.ir",
+    )
+
+    fun isDomestic(host: String): Boolean {
+        val h = host.lowercase().trimEnd('.')
+        if (h.endsWith(".ir") || h == "ir") return true
+        return FALLBACK_SUFFIXES.any { h == it || h.endsWith(".$it") }
+    }
+}
+
+/**
+ * Public SOCKS5 front for Tor: Iranian hosts connect directly,
+ * everything else is forwarded to the Tor daemon SOCKS. Domain
+ * CONNECTs stay domains (hev mapdns fake-IPs resolve back to names),
+ * so the domestic match sees the real host.
+ */
+internal class DomesticSocksSplit(private val daemonPort: Int) {
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var running = false
+
+    fun start(): Int {
+        val socket = ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"))
+        server = socket
+        running = true
+        Thread {
+            while (running) {
+                val client = try {
+                    socket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                Thread { handle(client) }.apply { isDaemon = true; start() }
+            }
+        }.apply { isDaemon = true; start() }
+        return socket.localPort
+    }
+
+    fun stop() {
+        running = false
+        runCatching { server?.close() }
+        server = null
+    }
+
+    private fun handle(client: Socket) {
+        try {
+            client.soTimeout = 60_000
+            val input = client.getInputStream()
+            val out = client.getOutputStream()
+            val greeting = readExactly(input, 2)
+            if (greeting[0].toInt() != 5) return
+            readExactly(input, greeting[1].toInt() and 0xFF)
+            out.write(byteArrayOf(5, 0)); out.flush()
+            val head = readExactly(input, 4)
+            if (head[1].toInt() != 1) {
+                out.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); out.flush()
+                return
+            }
+            val atyp = head[3].toInt()
+            val addressBytes: ByteArray
+            val host: String
+            when (atyp) {
+                1 -> {
+                    addressBytes = readExactly(input, 4)
+                    host = addressBytes.joinToString(".") {
+                        (it.toInt() and 0xFF).toString()
+                    }
+                }
+                3 -> {
+                    val len = readExactly(input, 1)[0].toInt() and 0xFF
+                    val name = readExactly(input, len)
+                    addressBytes = byteArrayOf(len.toByte()) + name
+                    host = String(name, Charsets.UTF_8)
+                }
+                4 -> {
+                    addressBytes = readExactly(input, 16)
+                    host = InetAddress.getByAddress(addressBytes).hostAddress
+                }
+                else -> return
+            }
+            val portBytes = readExactly(input, 2)
+            val port = ((portBytes[0].toInt() and 0xFF) shl 8) or
+                (portBytes[1].toInt() and 0xFF)
+            val upstream: Socket = if (DomesticDirect.isDomestic(host)) {
+                Socket().apply {
+                    connect(InetSocketAddress(host, port), 15_000)
+                }
+            } else {
+                Socket().apply {
+                    connect(InetSocketAddress("127.0.0.1", daemonPort), 10_000)
+                    soTimeout = 30_000
+                    val upOut = getOutputStream()
+                    val upIn = getInputStream()
+                    upOut.write(byteArrayOf(5, 1, 0)); upOut.flush()
+                    val greet = readExactly(upIn, 2)
+                    check(greet[0].toInt() == 5 && greet[1].toInt() == 0) {
+                        "Tor SOCKS greeting refused"
+                    }
+                    upOut.write(
+                        byteArrayOf(5, 1, 0, atyp.toByte()) + addressBytes + portBytes,
+                    )
+                    upOut.flush()
+                    val reply = readExactly(upIn, 4)
+                    check(reply[1].toInt() == 0) {
+                        "Tor SOCKS CONNECT failed, reply code ${reply[1].toInt()}"
+                    }
+                    when (reply[3].toInt()) {
+                        1 -> readExactly(upIn, 4)
+                        3 -> readExactly(
+                            upIn, readExactly(upIn, 1)[0].toInt() and 0xFF,
+                        )
+                        4 -> readExactly(upIn, 16)
+                    }
+                    readExactly(upIn, 2)
+                }
+            }
+            out.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0)); out.flush()
+            val down = Thread {
+                relay(upstream.getInputStream(), out)
+                runCatching { client.close() }
+            }.apply { isDaemon = true; start() }
+            relay(input, upstream.getOutputStream())
+            runCatching { upstream.close() }
+            down.join(2_000)
+        } catch (_: Exception) {
+            runCatching {
+                client.getOutputStream().apply {
+                    write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0)); flush()
+                }
+            }
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
+    private fun relay(input: InputStream, out: OutputStream) {
+        try {
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                out.flush()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readExactly(input: InputStream, count: Int): ByteArray {
+        val bytes = ByteArray(count)
+        var read = 0
+        while (read < count) {
+            val n = input.read(bytes, read, count - read)
+            if (n < 0) throw java.io.EOFException("short SOCKS read")
+            read += n
+        }
+        return bytes
+    }
+}

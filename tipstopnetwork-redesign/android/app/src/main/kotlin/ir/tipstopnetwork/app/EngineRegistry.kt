@@ -76,6 +76,18 @@ interface NativeEngine {
 /** Failure with a stable machine-readable [code] and the real reason. */
 class EngineException(val code: String, message: String) : Exception(message)
 
+/**
+ * Live engine progress (Tor bootstrap %, bridge scan facts) pushed to
+ * Dart as `engineProgress` on the engine channel. Set by MainActivity;
+ * engines emit real measured facts only, never fake progress.
+ */
+object EngineProgress {
+    @Volatile var sink: ((String, String) -> Unit)? = null
+    fun emit(engine: String, detail: String) {
+        runCatching { sink?.invoke(engine, detail) }
+    }
+}
+
 object EngineRegistry {
     private val engines = mutableMapOf<String, NativeEngine>()
 
@@ -83,8 +95,7 @@ object EngineRegistry {
      * Registration point for real cores, called from MainActivity init.
      * Direct is registered there today; the rest join as they are wired:
      *   EngineRegistry.register(DirectEngine(context))   // MASQUE/WARP (done)
-     *   EngineRegistry.register(XrayEngine(context))
-     *   EngineRegistry.register(PowEngine(context))      // Psiphon
+         *   EngineRegistry.register(PowEngine(context))      // Psiphon
      *   EngineRegistry.register(TorEngine(context))      // Tor+WebTunnel
      */
     fun register(engine: NativeEngine) {

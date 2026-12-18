@@ -164,24 +164,6 @@ class DirectAdapter extends NativeEngineAdapter {
   }
 }
 
-/// Xray over subscription/panel configs. Scan = visible clean-config scan
-/// native-side; the selected config is handed back on start.
-class XrayAdapter extends NativeEngineAdapter {
-  XrayAdapter(super.bridge, {this.configLinks = const []});
-
-  /// Raw vless/trojan/ss links (see subscriptions.dart for parsing).
-  final List<String> configLinks;
-
-  @override
-  String get name => 'Xray';
-  @override
-  String get engineId => 'xray';
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'configs': configLinks};
-}
-
 /// TIP PoW (Psiphon). [deliverableCountries] is the configured region list:
 /// it is also passed to native as `allowedCountries`, so the engine can
 /// only ever exit in a listed country — deliverable by construction, and
@@ -231,6 +213,15 @@ class TorAdapter extends NativeEngineAdapter {
 
   List<String> get dedupedBridges => dedupeBridges(bridges);
 
+  /// Bootstrap over WebTunnel bridges is slow (~43s observed in the
+  /// original app, plus a fragment-fallback retry of the same batch):
+  /// give start 240s (Dart and native, via timeoutMs) instead of the
+  /// default 45s, which would reject healthy-but-slow bootstraps.
+  static const torStartTimeout = Duration(seconds: 240);
+
+  @override
+  Duration? get startTimeout => torStartTimeout;
+
   @override
   String get name => 'Tor+WebTunnel';
   @override
@@ -272,66 +263,6 @@ class GephAdapter extends NativeEngineAdapter {
   String get name => 'Geph';
   @override
   String get engineId => 'geph';
-}
-
-/// TIP Panel: the user enters their own free panel Worker/Pages address
-/// and configs load from it. Unconfigured = honest invalidConfig step.
-class PanelAdapter extends NativeEngineAdapter {
-  PanelAdapter(super.bridge, {this.panelUrl});
-
-  final String? panelUrl;
-
-  @override
-  String get name => 'TIP Panel';
-  @override
-  String get engineId => 'tip_panel';
-
-  @override
-  void validateConfig() {
-    final url = panelUrl?.trim() ?? '';
-    if (url.isEmpty || Uri.tryParse(url)?.hasScheme != true) {
-      throw const EngineException(EngineErrorCode.invalidConfig,
-          'panel URL not configured (enter your own panel address)');
-    }
-  }
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'panelUrl': panelUrl};
-}
-
-/// TIP SSH. Only a credential *reference* crosses to native — raw
-/// passwords/keys never live in Dart or in step details.
-class SshAdapter extends NativeEngineAdapter {
-  SshAdapter(super.bridge,
-      {this.host, this.port = 22, this.username, this.credentialRef});
-
-  final String? host;
-  final int port;
-  final String? username;
-  final String? credentialRef;
-
-  @override
-  String get name => 'TIP SSH';
-  @override
-  String get engineId => 'tip_ssh';
-
-  @override
-  void validateConfig() {
-    if ((host?.trim() ?? '').isEmpty || (username?.trim() ?? '').isEmpty) {
-      throw const EngineException(EngineErrorCode.invalidConfig,
-          'SSH host/username not configured');
-    }
-  }
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) => {
-        'lock': lock,
-        'host': host,
-        'port': port,
-        'username': username,
-        'credentialRef': credentialRef,
-      };
 }
 
 /// Clean IP: visible scan for a clean Cloudflare IP, then connect through
@@ -377,29 +308,18 @@ class GameDnsAdapter extends NativeEngineAdapter {
       {'lock': lock, 'dnsServers': dnsServers};
 }
 
-/// The full real adapter set wired into main.dart. Panel/SSH start
-/// unconfigured and report that honestly until the user fills them in.
-List<EngineAdapter> buildAdapters({
-  NativeBridge? bridge,
-  String? verifiedDirectPeer,
-  List<String> cachedDirectPeers = const [],
-  List<String> torBridges = const [],
-  String? panelUrl,
-  String? sshHost,
-  String? sshUsername,
-  String? sshCredentialRef,
-}) {
+/// The full real adapter set wired into main.dart. Only this app's
+/// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
+/// TIP SSH and subscriptions are config/user-server engines and
+/// belong to TipClient only — do not bring them back without an
+/// explicit order.
+List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
   final b = bridge ?? NativeBridge();
   return [
     PowAdapter(b),
-    DirectAdapter(b,
-        verifiedPeer: verifiedDirectPeer, cachedPeers: cachedDirectPeers),
-    XrayAdapter(b),
+    DirectAdapter(b),
     GephAdapter(b),
-    TorAdapter(b, bridges: torBridges),
-    PanelAdapter(b, panelUrl: panelUrl),
-    SshAdapter(b,
-        host: sshHost, username: sshUsername, credentialRef: sshCredentialRef),
+    TorAdapter(b),
     CleanIpAdapter(b),
     GameDnsAdapter(b),
   ];

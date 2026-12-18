@@ -108,10 +108,32 @@ std::vector<std::string> EngineRegistry::RegisteredNames() {
 
 // ----------------------------------------------------------------- handler
 
+namespace {
+// Set by the handler ctor; engines emit from worker threads and the
+// desktop BinaryMessenger posts to the platform thread.
+std::mutex g_progress_mutex;
+flutter::MethodChannel<EncodableValue>* g_progress_channel = nullptr;
+}  // namespace
+
+void EmitEngineProgress(const std::string& engine,
+                        const std::string& detail) {
+  std::lock_guard<std::mutex> lock(g_progress_mutex);
+  if (g_progress_channel == nullptr) return;
+  EncodableMap args;
+  args[EncodableValue("engine")] = EncodableValue(engine);
+  args[EncodableValue("detail")] = EncodableValue(detail);
+  g_progress_channel->InvokeMethod(
+      "engineProgress", std::make_unique<EncodableValue>(args));
+}
+
 EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "tipstopnetwork/engine",
           &flutter::StandardMethodCodec::GetInstance())) {
+  {
+    std::lock_guard<std::mutex> lock(g_progress_mutex);
+    g_progress_channel = channel_.get();
+  }
   channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
@@ -120,6 +142,10 @@ EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
 }
 
 EngineChannelHandler::~EngineChannelHandler() {
+  {
+    std::lock_guard<std::mutex> lock(g_progress_mutex);
+    if (g_progress_channel == channel_.get()) g_progress_channel = nullptr;
+  }
   channel_->SetMethodCallHandler(nullptr);
 }
 

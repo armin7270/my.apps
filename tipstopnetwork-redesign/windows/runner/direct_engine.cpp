@@ -671,6 +671,191 @@ int64_t TlsProbePeer(const std::string& ip, const std::string& sni,
   }
 }
 
+int64_t WebSocketUpgradeProbe(const std::string& host, int port,
+                              const std::string& path,
+                              int64_t timeout_ms) {
+  EnsureWinsock();
+  auto t0 = Clock::now();
+  addrinfo hints{};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo* resolved = nullptr;
+  if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints,
+                    &resolved) != 0 || resolved == nullptr) {
+    return -1;
+  }
+  SOCKET sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (sock == INVALID_SOCKET) {
+    ::freeaddrinfo(resolved);
+    return -1;
+  }
+  struct Guard {
+    SOCKET s;
+    addrinfo* a;
+    ~Guard() { ::closesocket(s); ::freeaddrinfo(a); }
+  } guard{sock, resolved};
+  sockaddr_in addr{};
+  std::memcpy(&addr, resolved->ai_addr, sizeof(addr));
+  if (!ConnectWithTimeout(sock, addr, timeout_ms)) return -1;
+  DWORD timeout = static_cast<DWORD>(timeout_ms > 0 ? timeout_ms : 3000);
+  ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO,
+               reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+  ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO,
+               reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+  auto send_all = [&](const char* data, size_t len) {
+    while (len > 0) {
+      int n = ::send(sock, data, static_cast<int>(len), 0);
+      if (n <= 0) return false;
+      data += n;
+      len -= static_cast<size_t>(n);
+    }
+    return true;
+  };
+  CredHandle cred{};
+  CtxtHandle ctx{};
+  bool have_ctx = false;
+  struct SspiGuard {
+    CredHandle* cred;
+    CtxtHandle* ctx;
+    bool* have_ctx;
+    ~SspiGuard() {
+      if (*have_ctx) ::DeleteSecurityContext(ctx);
+      ::FreeCredentialsHandle(cred);
+    }
+  } sspi_guard{&cred, &ctx, &have_ctx};
+  {
+    SCHANNEL_CRED schannel{};
+    schannel.dwVersion = SCHANNEL_CRED_VERSION;
+    schannel.dwFlags = SCH_CRED_MANUAL_CRED_VALIDATION |
+                       SCH_CRED_NO_DEFAULT_CREDS;
+    TimeStamp expiry{};
+    if (::AcquireCredentialsHandleW(
+            nullptr, const_cast<SEC_WCHAR*>(UNISP_NAME_W),
+            SECPKG_CRED_OUTBOUND, nullptr, &schannel, nullptr, nullptr,
+            &cred, &expiry) != SEC_E_OK) {
+      return -1;
+    }
+  }
+  const DWORD flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT |
+                      ISC_REQ_CONFIDENTIALITY | ISC_REQ_ALLOCATE_MEMORY |
+                      ISC_REQ_STREAM;
+  std::wstring wide_host = Utf8ToWide(host);
+  std::string cipher;
+  bool first = true;
+  for (;;) {
+    SecBuffer in_bufs[2]{};
+    SecBufferDesc in_desc{SECBUFFER_VERSION, 2, in_bufs};
+    if (!first) {
+      in_bufs[0].BufferType = SECBUFFER_TOKEN;
+      in_bufs[0].pvBuffer = cipher.data();
+      in_bufs[0].cbBuffer = static_cast<unsigned long>(cipher.size());
+      in_bufs[1].BufferType = SECBUFFER_EMPTY;
+    }
+    SecBuffer out_buf{0, SECBUFFER_TOKEN, nullptr};
+    SecBufferDesc out_desc{SECBUFFER_VERSION, 1, &out_buf};
+    DWORD attrs = 0;
+    SECURITY_STATUS ss = ::InitializeSecurityContextW(
+        &cred, first ? nullptr : &ctx,
+        const_cast<SEC_WCHAR*>(wide_host.c_str()), flags, 0,
+        SECURITY_NATIVE_DREP, first ? nullptr : &in_desc, 0, &ctx,
+        &out_desc, &attrs, nullptr);
+    first = false;
+    have_ctx = true;
+    bool sent = true;
+    if (out_buf.pvBuffer != nullptr && out_buf.cbBuffer > 0) {
+      sent = send_all(static_cast<const char*>(out_buf.pvBuffer),
+                      out_buf.cbBuffer);
+    }
+    if (out_buf.pvBuffer != nullptr) ::FreeContextBuffer(out_buf.pvBuffer);
+    if (!sent) return -1;
+    std::string extra;
+    if (in_bufs[1].BufferType == SECBUFFER_EXTRA &&
+        in_bufs[1].cbBuffer > 0 && in_bufs[1].cbBuffer <= cipher.size()) {
+      extra = cipher.substr(cipher.size() - in_bufs[1].cbBuffer);
+    }
+    cipher = extra;
+    if (ss == SEC_E_OK) break;
+    if (ss == SEC_I_CONTINUE_NEEDED || ss == SEC_E_INCOMPLETE_MESSAGE) {
+      char chunk[8192];
+      int n = ::recv(sock, chunk, sizeof(chunk), 0);
+      if (n <= 0) return -1;
+      cipher.append(chunk, static_cast<size_t>(n));
+      continue;
+    }
+    return -1;
+  }
+  SecPkgContext_StreamSizes sizes{};
+  if (::QueryContextAttributesW(&ctx, SECPKG_ATTR_STREAM_SIZES, &sizes) !=
+      SEC_E_OK) {
+    return -1;
+  }
+  const std::string request =
+      "GET " + path + " HTTP/1.1\r\nHost: " + host +
+      "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+      "Sec-WebSocket-Version: 13\r\n\r\n";
+  {
+    std::string packet(sizes.cbHeader + request.size() + sizes.cbTrailer,
+                       '\0');
+    std::memcpy(packet.data() + sizes.cbHeader, request.data(),
+                request.size());
+    SecBuffer bufs[4]{
+        {sizes.cbHeader, SECBUFFER_STREAM_HEADER, packet.data()},
+        {static_cast<unsigned long>(request.size()), SECBUFFER_DATA,
+         packet.data() + sizes.cbHeader},
+        {sizes.cbTrailer, SECBUFFER_STREAM_TRAILER,
+         packet.data() + sizes.cbHeader + request.size()},
+        {0, SECBUFFER_EMPTY, nullptr}};
+    SecBufferDesc desc{SECBUFFER_VERSION, 4, bufs};
+    if (::EncryptMessage(&ctx, 0, &desc, 0) != SEC_E_OK) return -1;
+    if (!send_all(packet.data(),
+                  bufs[0].cbBuffer + bufs[1].cbBuffer + bufs[2].cbBuffer)) {
+      return -1;
+    }
+  }
+  std::string response;
+  for (;;) {
+    if (cipher.empty()) {
+      char chunk[8192];
+      int n = ::recv(sock, chunk, sizeof(chunk), 0);
+      if (n <= 0) return -1;
+      cipher.append(chunk, static_cast<size_t>(n));
+    }
+    SecBuffer bufs[4]{
+        {static_cast<unsigned long>(cipher.size()), SECBUFFER_DATA,
+         cipher.data()},
+        {0, SECBUFFER_EMPTY, nullptr},
+        {0, SECBUFFER_EMPTY, nullptr},
+        {0, SECBUFFER_EMPTY, nullptr}};
+    SecBufferDesc desc{SECBUFFER_VERSION, 4, bufs};
+    SECURITY_STATUS ss = ::DecryptMessage(&ctx, &desc, 0, nullptr);
+    if (ss == SEC_E_INCOMPLETE_MESSAGE) {
+      char chunk[8192];
+      int n = ::recv(sock, chunk, sizeof(chunk), 0);
+      if (n <= 0) return -1;
+      cipher.append(chunk, static_cast<size_t>(n));
+      continue;
+    }
+    std::string extra;
+    for (auto& b : bufs) {
+      if (b.BufferType == SECBUFFER_DATA && b.cbBuffer > 0) {
+        response.append(static_cast<const char*>(b.pvBuffer), b.cbBuffer);
+      } else if (b.BufferType == SECBUFFER_EXTRA && b.cbBuffer > 0 &&
+                 b.cbBuffer <= cipher.size()) {
+        extra = cipher.substr(cipher.size() - b.cbBuffer);
+      }
+    }
+    cipher = extra;
+    if (response.find("\r\n") != std::string::npos) break;
+    if (ss != SEC_E_OK) return -1;
+    if (response.size() > 65536) return -1;
+  }
+  if (response.find(" 101") > response.find("\r\n")) return -1;
+  return static_cast<int64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0)
+          .count());
+}
+
 CleanScanResult ScanCleanPeers(int64_t timeout_ms,
                                const std::atomic<bool>& cancelled,
                                const std::string& label) {

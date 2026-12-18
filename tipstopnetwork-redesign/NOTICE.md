@@ -82,8 +82,6 @@
 جمع نشده؛ تا تکمیل، ادعای انطباق کامل لایسنس نمی‌شود:
 
 - **Geph** — لایسنس و انتساب هسته/کلاینت Geph و وابستگی‌هایش.
-- **Tor + WebTunnel** — لایسنس Tor و pluggable transportها و متن‌های
-  انتساب لازم.
 - **PySide6** — لایسنس Qt/PySide6 در نسخه ویندوز فعلی (LGPL و الزام
   جایگزین‌پذیری/لینک)؛ با مهاجرت به Flutter ممکن است حذف شود، ولی تا
   وقتی در باینری هست NOTICE لازم دارد.
@@ -106,3 +104,19 @@
   `winfork/pow_helper` در CI ساخته می‌شود. فهرست سرورها
   (`server_entries.txt`) از دارایی خود ریپو می‌آید. متن NOTICE
   شخص ثالث ریپو (`THIRD_PARTY_NOTICES.md`) همراه بسته می‌آید.
+
+## Tor + WebTunnel (3.0.15)
+
+- **Tor daemon: BSD-3-Clause**, اثر The Tor Project
+  (https://www.torproject.org). در اندروید `libtor.so` + `libwebtunnel.so`
+  از jniLibs خود ریپو و پل‌ها/geoip از assets خود ریپو بسته‌بندی می‌شوند؛
+  در ویندوز Tor Expert Bundle نسخه پین‌شده 16.0.4 از dist رسمی Tor
+  (`dist.torproject.org`) در CI گرفته می‌شود و `tor.exe`/`lyrebird.exe`/
+  DLLها/geoip کنار رانر قرار می‌گیرند. متن کامل لایسنس:
+  `docs/licenses/tor-BSD-3-Clause.txt` و داخل هر دو بسته.
+- منطق هماهنگ‌کننده Tor (اسکن پل، fragment fallback، حافظه پل سالم،
+  DomesticDirect/SocksSplit) از برنامه اصلی TipsTopNetwork/UAC
+  (AGPLv3، Floxu1) اقتباس شده است.
+- Xray، TIP Panel، TIP SSH و اشتراک‌ها در ۱۸ دسامبر ۲۰۲۶ از این برنامه
+  حذف شدند و فقط در TipClient می‌مانند (موتور کانفیگ/سرور کاربر، بدون
+  سرور رایگان)؛ بدون دستور صریح آرمین برنمی‌گردند.

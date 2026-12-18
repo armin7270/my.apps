@@ -1,7 +1,7 @@
 /// Unified engine contract for TipsTopNetwork.
 ///
-/// Every engine — TIP PoW, TIP Direct, Xray, Geph, Tor+WebTunnel, TIP Panel,
-/// TIP SSH — implements exactly this contract. No engine may bypass a phase:
+/// Every engine — TIP PoW, TIP Direct, Geph, Tor+WebTunnel, Clean IP,
+/// GameDNS — implements exactly this contract. No engine may bypass a phase:
 /// scan -> start -> real traffic -> exit-country proof -> TUN -> connected,
 /// or rejected with the real reason. "Connected" is only reachable after a
 /// real request passed through the tunnel and, under a country lock, after

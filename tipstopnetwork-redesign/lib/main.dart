@@ -201,8 +201,8 @@ const _countries = <(String, String, String)>[
 const _suggestedCountries = ['US', 'DE', 'NL', 'GB', 'FR', 'CH', 'SE', 'CA'];
 
 const engines = [
-  'Auto', 'TIP PoW', 'TIP Direct', 'Xray', 'Geph', 'Tor+WebTunnel',
-  'TIP Panel', 'TIP SSH', 'Clean IP', 'GameDNS',
+  'Auto', 'TIP PoW', 'TIP Direct', 'Geph', 'Tor+WebTunnel',
+  'Clean IP', 'GameDNS',
 ];
 
 /// Short rail labels + icons + cheerful two-colour pairs per engine
@@ -211,11 +211,8 @@ const _railMeta = <String, (String, IconData, Color, Color)>{
   'Auto': ('Auto', Icons.radar, Color(0xFF0EA5E9), Color(0xFFF59E0B)),
   'TIP PoW': ('PoW', Icons.shield_outlined, Color(0xFF8B5CF6), Color(0xFFF59E0B)),
   'TIP Direct': ('Direct', Icons.bolt, Color(0xFFF59E0B), Color(0xFFEF4444)),
-  'Xray': ('Xray', Icons.hexagon_outlined, Color(0xFF06B6D4), Color(0xFF8B5CF6)),
   'Geph': ('Geph', Icons.public, Color(0xFF22C55E), Color(0xFF0EA5E9)),
   'Tor+WebTunnel': ('Tor', Icons.blur_circular, Color(0xFFA855F7), Color(0xFFEC4899)),
-  'TIP Panel': ('Panel', Icons.dashboard_outlined, Color(0xFF3B82F6), Color(0xFF22C55E)),
-  'TIP SSH': ('SSH', Icons.terminal, Color(0xFF10B981), Color(0xFFF59E0B)),
   'Clean IP': ('Clean', Icons.radar_outlined, Color(0xFF14B8A6), Color(0xFF0EA5E9)),
   'GameDNS': ('DNS', Icons.sports_esports_outlined, Color(0xFFEC4899), Color(0xFF8B5CF6)),
 };
@@ -331,26 +328,12 @@ class _HomePageState extends State<HomePage>
   // Real adapters over the 'tipstopnetwork/engine' platform channel.
   // Until the native side is present on a build, every engine reports
   // EngineException(nativeUnavailable) in its step — honestly, with no
-  // fake steps. Panel/SSH likewise report "not configured" until filled.
+  // fake steps.
   final NativeBridge bridge = NativeBridge();
   List<EngineAdapter> adapters = buildAdapters();
-  final panelController = TextEditingController();
-  final sshHostController = TextEditingController();
-  final sshUserController = TextEditingController();
 
   void rebuildAdapters() {
-    adapters = buildAdapters(
-      bridge: bridge,
-      panelUrl: panelController.text.trim().isEmpty
-          ? null
-          : panelController.text.trim(),
-      sshHost: sshHostController.text.trim().isEmpty
-          ? null
-          : sshHostController.text.trim(),
-      sshUsername: sshUserController.text.trim().isEmpty
-          ? null
-          : sshUserController.text.trim(),
-    );
+    adapters = buildAdapters(bridge: bridge);
   }
 
   final SyncedConnectionMemory memory =
@@ -625,6 +608,18 @@ class _HomePageState extends State<HomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Live native progress (Tor bootstrap % etc.) into the small
+    // top live-steps card + Activity log; real facts only.
+    bridge.onProgress = (engineId, detail) {
+      if (!mounted || detail.isEmpty) return;
+      final name = _engineDisplay[engineId] ?? engineId;
+      final step = ConnectionStep(
+          name, StepPhase.start, StepState.testing,
+          detail: detail);
+      logLines.add(stepLogLine(step, DateTime.now()));
+      setState(() => steps.add(step));
+    };
+    bridge.attachProgressHandler();
     // Restore real state from the native VPN service: the widget tree /
     // Activity may be recreated while the tunnel stays up.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -641,11 +636,8 @@ class _HomePageState extends State<HomePage>
   static const _engineDisplay = {
     'tip_direct': 'TIP Direct',
     'tip_pow': 'TIP PoW',
-    'xray': 'Xray',
     'geph': 'Geph',
     'tor_webtunnel': 'Tor+WebTunnel',
-    'tip_panel': 'TIP Panel',
-    'tip_ssh': 'TIP SSH',
     'clean_ip': 'Clean IP',
     'game_dns': 'GameDNS',
   };
@@ -693,9 +685,6 @@ class _HomePageState extends State<HomePage>
     _breathe.dispose();
     _ticker?.cancel();
     _connectTicker?.cancel();
-    panelController.dispose();
-    sshHostController.dispose();
-    sshUserController.dispose();
     super.dispose();
   }
 
@@ -2535,47 +2524,6 @@ class _HomePageState extends State<HomePage>
           ],
         ),
       ),
-      const SizedBox(height: 12),
-      Container(
-        padding: const EdgeInsets.all(16),
-        decoration: _cardDeco(tk.cyan),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _groupTitle(Icons.dns_outlined,
-                t('حالت خودکار و شبکه', 'Auto mode & network')),
-            Text('TIP Panel',
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, color: tk.text)),
-            const SizedBox(height: 8),
-            _field(panelController,
-                t('آدرس پنل خودت (TIP Panel)', 'Your panel address (TIP Panel)'),
-                hint: 'https://…workers.dev'),
-            const SizedBox(height: 16),
-            Text('TIP SSH',
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, color: tk.text)),
-            const SizedBox(height: 8),
-            LayoutBuilder(builder: (context, c) {
-              final host = _field(sshHostController, t('هاست SSH', 'SSH host'));
-              final user =
-                  _field(sshUserController, t('کاربر SSH', 'SSH username'));
-              if (c.maxWidth < 420) {
-                return Column(children: [
-                  host,
-                  const SizedBox(height: 8),
-                  user,
-                ]);
-              }
-              return Row(children: [
-                Expanded(child: host),
-                const SizedBox(width: 8),
-                Expanded(child: user),
-              ]);
-            }),
-          ],
-        ),
-      ),
     ]);
   }
 
@@ -2601,38 +2549,10 @@ class _HomePageState extends State<HomePage>
     });
   }
 
-  Widget _field(TextEditingController controller, String label,
-      {String? hint}) {
-    return TextField(
-      controller: controller,
-      style: TextStyle(color: tk.text),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: tk.muted),
-        hintText: hint,
-        hintStyle: TextStyle(color: tk.muted),
-        filled: true,
-        fillColor: tk.surface,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: tk.border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: tk.border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: tk.accent),
-        ),
-      ),
-    );
-  }
-
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -2647,7 +2567,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',

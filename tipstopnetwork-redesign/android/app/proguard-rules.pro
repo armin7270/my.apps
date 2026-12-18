@@ -43,3 +43,7 @@
 -keep class psi.** { *; }
 -dontwarn go.**
 -dontwarn psi.**
+
+# Tor engine: no JNI (child process), kept so CI can verify the real
+# class definition in the release dex.
+-keep class ir.tipstopnetwork.app.TorEngine { *; }
