@@ -27,7 +27,14 @@ jobs:
           cp artifacts/tipstopnetwork-redesign-android/TipsTopNetwork-Android-arm64-v8a.apk out/
           cp artifacts/tipstopnetwork-redesign-android/TipsTopNetwork-Android-armeabi-v7a.apk out/
           cp out/TipsTopNetwork-Android-universal.apk out/TipsTopNetwork-Redesign-Test-Android.apk
-          cd artifacts/tipstopnetwork-redesign-windows && zip -r ../../out/TipsTopNetwork-Redesign-Test-Windows.zip . >/dev/null && cd ../..
+          # Windows: real Setup installer first (Armin, 2026-12-18),
+          # ZIP of the same bundle only as a secondary asset.
+          setup=$(find artifacts/tipstopnetwork-redesign-windows -name 'TipsTopNetwork-*-Setup.exe' | head -1)
+          test -n "$setup" || { echo "Windows Setup installer missing from artifact"; exit 1; }
+          cp "$setup" out/
+          release_dir=$(find artifacts/tipstopnetwork-redesign-windows -type d -name Release | head -1)
+          test -n "$release_dir" || { echo "Windows Release bundle missing from artifact"; exit 1; }
+          (cd "$release_dir" && zip -r "$OLDPWD/out/TipsTopNetwork-Redesign-Test-Windows.zip" . >/dev/null)
           sha256sum out/*
           ls -l out
       - name: Upload to test release

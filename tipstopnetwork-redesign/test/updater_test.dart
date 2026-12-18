@@ -11,9 +11,9 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.17+18', () {
-    expect(currentVersion, '3.0.17');
-    expect(currentVersionCode, 18);
+  test('current version is 3.0.18+19', () {
+    expect(currentVersion, '3.0.18');
+    expect(currentVersionCode, 19);
   });
 
   test('update APK lives under the FileProvider cache root', () {

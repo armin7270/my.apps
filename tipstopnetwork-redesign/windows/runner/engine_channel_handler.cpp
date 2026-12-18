@@ -11,6 +11,11 @@
 
 #include "engine_channel_handler.h"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -109,21 +114,78 @@ std::vector<std::string> EngineRegistry::RegisteredNames() {
 // ----------------------------------------------------------------- handler
 
 namespace {
-// Set by the handler ctor; engines emit from worker threads and the
-// desktop BinaryMessenger posts to the platform thread.
+// Set by the handler ctor; engines emit from worker threads.
 std::mutex g_progress_mutex;
 flutter::MethodChannel<EncodableValue>* g_progress_channel = nullptr;
+
+// Platform-thread poster. MethodResult completion and InvokeMethod
+// must run on the platform (UI) thread; completing them from engine
+// worker threads is undefined behaviour in the Windows embedder and
+// can take the whole process down with no error shown. A message-only
+// window created on the platform thread (handler ctor) receives the
+// work items; every worker-thread completion goes through here.
+constexpr UINT kPostToPlatformMessage = WM_APP + 0x54;
+HWND g_post_window = nullptr;
+DWORD g_platform_thread_id = 0;
+
+LRESULT CALLBACK PostWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                LPARAM lparam) {
+  if (message == kPostToPlatformMessage) {
+    auto* work = reinterpret_cast<std::function<void()>*>(lparam);
+    if (work != nullptr) {
+      try {
+        (*work)();
+      } catch (...) {
+        // A completion must never kill the message loop.
+      }
+      delete work;
+    }
+    return 0;
+  }
+  return ::DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+void EnsurePostWindow() {
+  g_platform_thread_id = ::GetCurrentThreadId();
+  if (g_post_window != nullptr) return;
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = PostWindowProc;
+  wc.hInstance = ::GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"TipsTopNetworkPlatformPoster";
+  ::RegisterClassW(&wc);
+  g_post_window = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
+                                    HWND_MESSAGE, nullptr, wc.hInstance,
+                                    nullptr);
+}
+
+void PostToPlatform(std::function<void()> work) {
+  if (g_post_window == nullptr ||
+      ::GetCurrentThreadId() == g_platform_thread_id) {
+    work();
+    return;
+  }
+  auto* heap_work = new std::function<void()>(std::move(work));
+  if (!::PostMessageW(g_post_window, kPostToPlatformMessage, 0,
+                      reinterpret_cast<LPARAM>(heap_work))) {
+    // Posting failed (window gone): run inline rather than lose the
+    // result and leave Dart waiting forever.
+    (*heap_work)();
+    delete heap_work;
+  }
+}
 }  // namespace
 
 void EmitEngineProgress(const std::string& engine,
                         const std::string& detail) {
-  std::lock_guard<std::mutex> lock(g_progress_mutex);
-  if (g_progress_channel == nullptr) return;
-  EncodableMap args;
-  args[EncodableValue("engine")] = EncodableValue(engine);
-  args[EncodableValue("detail")] = EncodableValue(detail);
-  g_progress_channel->InvokeMethod(
-      "engineProgress", std::make_unique<EncodableValue>(args));
+  PostToPlatform([engine, detail]() {
+    std::lock_guard<std::mutex> lock(g_progress_mutex);
+    if (g_progress_channel == nullptr) return;
+    EncodableMap args;
+    args[EncodableValue("engine")] = EncodableValue(engine);
+    args[EncodableValue("detail")] = EncodableValue(detail);
+    g_progress_channel->InvokeMethod(
+        "engineProgress", std::make_unique<EncodableValue>(args));
+  });
 }
 
 
@@ -150,6 +212,7 @@ EngineChannelHandler::EngineChannelHandler(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "tipstopnetwork/engine",
           &flutter::StandardMethodCodec::GetInstance())) {
+  EnsurePostWindow();
   {
     std::lock_guard<std::mutex> lock(g_progress_mutex);
     g_progress_channel = channel_.get();
@@ -306,18 +369,28 @@ void EngineChannelHandler::HandleMethodCall(
     auto shared_result =
         std::shared_ptr<flutter::MethodResult<EncodableValue>>(std::move(result));
     std::thread([engine, engine_name, was_running, shared_result]() {
+      auto succeed = [shared_result, was_running]() {
+        PostToPlatform([shared_result, was_running]() {
+          shared_result->Success(EncodableValue(EncodableMap{
+              {EncodableValue("stopped"), EncodableValue(true)},
+              {EncodableValue("wasRunning"), EncodableValue(was_running)},
+          }));
+        });
+      };
+      auto fail = [shared_result, engine_name](const std::string& message) {
+        PostToPlatform([shared_result, message]() {
+          shared_result->Error("CLEANUP_FAILED", message);
+        });
+      };
       try {
         engine->Stop();
-        shared_result->Success(EncodableValue(EncodableMap{
-            {EncodableValue("stopped"), EncodableValue(true)},
-            {EncodableValue("wasRunning"), EncodableValue(was_running)},
-        }));
+        succeed();
       } catch (const EngineError& e) {
-        shared_result->Error("CLEANUP_FAILED",
-                             "stop '" + engine_name + "': " + e.message);
+        fail("stop '" + engine_name + "': " + e.message);
       } catch (const std::exception& e) {
-        shared_result->Error("CLEANUP_FAILED",
-                             "stop '" + engine_name + "': " + e.what());
+        fail("stop '" + engine_name + "': " + e.what());
+      } catch (...) {
+        fail("stop '" + engine_name + "': unknown native error");
       }
     }).detach();
     return;
@@ -417,13 +490,24 @@ void EngineChannelHandler::HandleMethodCall(
           {EncodableValue("tunStarted"), EncodableValue(true)}});
     });
 
+    auto succeed = [shared_result](EncodableValue value) {
+      PostToPlatform([shared_result, value]() mutable {
+        shared_result->Success(value);
+      });
+    };
+    auto fail = [shared_result](const std::string& code,
+                                const std::string& message) {
+      PostToPlatform([shared_result, code, message]() {
+        shared_result->Error(code, message);
+      });
+    };
     if (future.wait_for(std::chrono::milliseconds(timeout_ms)) ==
         std::future_status::timeout) {
       cancelled->store(true);
       cleanup();
-      shared_result->Error("TIMEOUT", "phase '" + method + "' for '" +
-                                          engine_name + "' exceeded " +
-                                          std::to_string(timeout_ms) + "ms");
+      fail("TIMEOUT", "phase '" + method + "' for '" + engine_name +
+                          "' exceeded " + std::to_string(timeout_ms) +
+                          "ms");
       finish();
       return;
     }
@@ -431,19 +515,24 @@ void EngineChannelHandler::HandleMethodCall(
       EncodableValue value = future.get();
       if (cancelled->load()) {
         cleanup();
-        shared_result->Error("CANCELLED", "phase '" + method + "' cancelled");
+        fail("CANCELLED", "phase '" + method + "' cancelled");
       } else {
-        shared_result->Success(value);
+        succeed(value);
       }
     } catch (const EngineError& e) {
       if (cancelled->load()) {
         cleanup();
-        shared_result->Error("CANCELLED", "phase '" + method + "' cancelled");
+        fail("CANCELLED", "phase '" + method + "' cancelled");
       } else {
-        shared_result->Error(e.code, e.message);
+        fail(e.code, e.message);
       }
     } catch (const std::exception& e) {
-      shared_result->Error("INTERNAL", e.what());
+      fail("INTERNAL", e.what());
+    } catch (...) {
+      // Never let an unknown native throw escape the worker thread:
+      // that is std::terminate and the app vanishes with no error.
+      fail("INTERNAL", "unknown native error in phase '" + method +
+                           "' for '" + engine_name + "'");
     }
     finish();
   }).detach();

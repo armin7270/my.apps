@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "crash_selftest.h"
 #include "direct_engine.h"
 #include "pow_engine.h"
 #include "tor_engine.h"
@@ -33,6 +34,12 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t* command_line, _In_ int show_command) {
+  tipstopnetwork::InstallCrashLogger();
+  if (command_line != nullptr &&
+      std::wstring(command_line).find(L"--engine-self-test") !=
+          std::wstring::npos) {
+    return tipstopnetwork::RunEngineSelfTest();
+  }
   // Attach to console when present (e.g. 'flutter run') or create a new
   // one when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
