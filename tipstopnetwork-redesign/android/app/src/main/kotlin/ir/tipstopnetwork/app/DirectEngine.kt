@@ -523,7 +523,11 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // startTun / stop
     // ------------------------------------------------------------------
 
-    override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
+    override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) =
+        startTunAs(name, mtu, dns, timeoutMs, cancelled)
+
+    /** TUN for a named owner (tip_direct / clean_ip share this core). */
+    fun startTunAs(owner: String, mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
         if (!running || socksPort <= 0) {
             throw EngineException("TUN_FAILED", "Direct core is not running; TUN has nowhere to forward")
         }
@@ -536,10 +540,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // Establishes the TUN and forwards it via hev-socks5-tunnel into
         // Direct's SOCKS; honest TUN_FAILED/PERMISSION_DENIED inside.
         service.startTun(mtu, dns, socksPort)
-        tunOwner = name
+        tunOwner = owner
         rememberHealthyRoute()
         ConnectionState.markConnected(
-            context, name, lastExitIp, lastExitCountry, lastPingMs,
+            context, owner, lastExitIp, lastExitCountry, lastPingMs,
         )
     }
 
