@@ -569,7 +569,7 @@ class TorEngine(private val context: Context) : NativeEngine {
         )
         traceCache = trace
         lastExitIp = trace["ip"]
-        lastExitCountry = trace["country"]
+        lastExitCountry = trace["loc"]?.ifBlank { null }
         val ping = (System.currentTimeMillis() - started).toInt()
         lastPingMs = ping
         return ping
@@ -584,16 +584,29 @@ class TorEngine(private val context: Context) : NativeEngine {
             // circuit first, never re-measure the same exit.
             progress("exit not proven; requesting new Tor circuit")
             runCatching { controlCommand("SIGNAL NEWNYM") }
-            Thread.sleep(1_500)
+            Thread.sleep(6_000) // NEWNYM circuits need time to build
             traceCache = null
         }
         proveAttempts++
-        val trace = traceCache ?: SocksTrace.fetch(
+        var trace = traceCache ?: SocksTrace.fetch(
             daemonSocksPort, timeoutMs, cancelled, "START_FAILED", "Tor",
         ).also { traceCache = it }
+        val loc = trace["loc"]
+        if (loc.isNullOrBlank() || loc == "T1") {
+            progress("exit proof cloudflare loc=${loc ?: "missing"}; trying ipwho.is")
+            runCatching {
+                SocksTrace.fetchIpWho(daemonSocksPort, timeoutMs, cancelled)
+            }.onSuccess { alt ->
+                progress("exit proof source=ipwho.is loc=${alt["loc"] ?: "missing"}")
+                if (!alt["loc"].isNullOrBlank() && alt["loc"] != "T1") {
+                    trace = alt; traceCache = alt
+                }
+            }.onFailure { progress("exit proof ipwho.is failed: ${it.message}") }
+        }
         lastExitIp = trace["ip"]
-        lastExitCountry = trace["country"]
-        return mapOf("ip" to trace["ip"], "country" to trace["country"])
+        lastExitCountry = trace["loc"]?.ifBlank { null }
+        progress("exit proof source=cloudflare-trace loc=${trace["loc"] ?: "missing"}")
+        return mapOf("ip" to trace["ip"], "country" to trace["loc"])
     }
 
     override fun startTun(
