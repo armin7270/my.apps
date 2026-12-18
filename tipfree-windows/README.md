@@ -197,3 +197,45 @@ changes).
   with settings preserved and stale bundle files removed, update
   worker dry-run with correct/wrong SHA, and silent uninstall with
   no exe/shortcut/Run value left and user data preserved.
+
+## Desktop completeness (branch 8)
+
+Every tile of the approved preview was audited against the
+implementation; the gaps found were completed, nothing is faked:
+
+- Quick-start assistant is five real steps (engine, connection
+  mode, language/theme, safety/start toggles, finish with a live
+  diagnostics count and optional connect-now), shown on first run
+  and reopenable from Support.
+- Diagnostics produce a copyable safe report: version, install
+  type, pending update, helper presence, stale-output state,
+  start-with-Windows registry truth, log size and a redacted log
+  tail. Tokens/passwords/Bearer values/UUIDs/personal paths are
+  redacted; log copy is redacted too.
+- Auto-connect on open (after first run) and start-with-Windows
+  are real: the Run value is re-applied at startup after an
+  upgrade/move, and a failed registry write reverts the toggle
+  instead of claiming on.
+- DNS choice, TUN IPv6/WebRTC/QUIC filters, MTU/stack, proxy port
+  and the data-folder button were already wired to the unified
+  output layer (branch 4) and remain so.
+- Session summary shows engine, proven exit, ping, real traffic
+  totals, connect time, live duration, attempts and last error;
+  the finished session persists to `last-session.json`. Traffic
+  totals are read from sing-box's loopback clash_api
+  (`127.0.0.1`, per-session secret, never in settings/logs);
+  unknown totals show a dash, never a fabricated rate.
+- File log rotates at 1 MiB keeping one `.1` generation.
+- Routing page gained the running-apps picker (Toolhelp snapshot
+  on Windows; helpers excluded) and the explicit
+  helpers-always-direct tile. Installed-app enumeration is not
+  claimed: manual process-name entry plus the running list cover
+  split tunneling honestly.
+- Settings page gained per-engine settings backed by each
+  engine's own store, editing only fields the coordinators
+  actually read (Auto fast-ping/race window, Direct scan mode —
+  now really passed to the core — Tor batching, Geph exit), with
+  the engine's last status shown.
+- Phone gateway remains the explicit LAN proxy; the automatic
+  ARP gateway still needs Npcap + administrator + real-LAN
+  testing and is explicitly not faked in the UI.

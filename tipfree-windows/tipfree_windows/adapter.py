@@ -60,6 +60,12 @@ class EngineAdapter:
             return ""
         return self.coordinator.kill_switch_error()
 
+    def traffic_totals(self):
+        if self.coordinator is None:
+            return None
+        getter = getattr(self.coordinator, "traffic_totals", None)
+        return getter() if callable(getter) else None
+
     def engine_status(self, key: str) -> dict:
         if self.coordinator is None:
             return {}

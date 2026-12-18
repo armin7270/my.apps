@@ -243,6 +243,53 @@ def main() -> int:
         win6.disconnect_now("qa-done")
         checks.append(("disconnect releases kill label",
                        "WFP" not in win6.kill_status_label.text()))
+        # branch 7: support page shows install type + update tile
+        win6.show_page("support")
+        app.processEvents()
+        shot6("branch7-support-update-fa.png")
+        checks.append(("install type shown honestly",
+                       bool(win6.install_type_label.text())))
+        report = win6.run_diagnostics()
+        checks.append(("safe diagnostics report",
+                       "install_type:" in report
+                       and "pending_update:" in report))
+        # branch 8: routing running-apps picker + helpers-direct tile
+        win6.show_page("routing")
+        names = win6.refresh_running_apps()
+        app.processEvents()
+        shot6("branch8-routing-running-fa.png")
+        checks.append(("running apps listed", isinstance(names, list)))
+        # branch 8: per-engine settings card
+        win6.show_page("settings")
+        app.processEvents()
+        bar = win6.page_widgets["settings"].verticalScrollBar()
+        bar.setValue(bar.maximum())
+        app.processEvents()
+        shot6("branch8-settings-engine-fa.png")
+        checks.append(("engine settings card present",
+                       win6.engine_settings_combo.count() == 7))
+        # branch 8: activity session summary + last session
+        win6.show_page("activity")
+        app.processEvents()
+        shot6("branch8-activity-fa.png")
+        checks.append(("session duration row present",
+                       "sum_duration" in win6.summary_labels))
+        # branch 8: five-step wizard renders (non-modal grab)
+        from PySide6.QtCore import QTimer as _QT
+        def _grab_wizard():
+            for widget in app.topLevelWidgets():
+                if widget.windowTitle() == win6.t("wizard_title"):
+                    widget.resize(560, 520)
+                    app.processEvents()
+                    pix = widget.grab()
+                    path = out / "branch8-wizard-fa.png"
+                    ok = pix.save(str(path)) and path.stat().st_size > 1000
+                    checks.append(("screenshot branch8-wizard-fa.png", ok))
+                    print(f"{'OK ' if ok else 'FAIL'} {path}")
+                    widget.close()
+        _QT.singleShot(300, _grab_wizard)
+        win6.open_wizard()
+        app.processEvents()
         win6._quitting = True
         win6.close()
         results = win.shutdown_once()

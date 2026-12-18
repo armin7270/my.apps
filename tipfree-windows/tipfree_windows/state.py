@@ -9,8 +9,9 @@ start, traffic, exit and output, or the attempt ends in ``error``.
 
 from __future__ import annotations
 
+import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -41,6 +42,14 @@ class SessionSummary:
     connect_seconds: float | None = None
     attempts: int = 0
     last_error: str = ""
+    ended_at: float = 0.0
+
+    @property
+    def duration_s(self) -> float | None:
+        if not self.started_at:
+            return None
+        end = self.ended_at or time.time()
+        return max(0.0, round(end - self.started_at, 1))
 
 
 @dataclass
@@ -86,33 +95,101 @@ class ConnectionState:
         self.phase = Phase.ERROR
         self.step = ""
         self.summary.last_error = message
+        self.summary.ended_at = time.time()
 
     def disconnect(self) -> None:
         self.phase = Phase.OFF
         self.step = ""
         self.done_steps = []
+        if self.summary.started_at and not self.summary.ended_at:
+            self.summary.ended_at = time.time()
+
+
+LOG_MAX_BYTES = 1024 * 1024      # rotate at 1 MiB, keep one .1 file
 
 
 class LogBuffer:
-    """In-memory ring + append-only file log in the data folder."""
+    """In-memory ring + rotating file log in the data folder.
 
-    def __init__(self, file: Path | None = None, capacity: int = 600):
+    The file log rotates at ``max_bytes`` to ``<name>.1`` (one
+    generation kept), so a long-lived install never grows an
+    unbounded log. Rotation failure never breaks logging.
+    """
+
+    def __init__(self, file: Path | None = None, capacity: int = 600,
+                 max_bytes: int = LOG_MAX_BYTES):
         self.file = file or paths.log_file()
         self.capacity = capacity
+        self.max_bytes = max_bytes
         self.lines: list[str] = []
+        try:
+            self._size = self.file.stat().st_size
+        except OSError:
+            self._size = 0
+
+    @property
+    def rotated_file(self) -> Path:
+        return self.file.with_name(self.file.name + ".1")
+
+    def _rotate_if_needed(self, incoming: int) -> None:
+        if self._size + incoming <= self.max_bytes:
+            return
+        try:
+            self.rotated_file.unlink(missing_ok=True)
+            if self.file.exists():
+                self.file.replace(self.rotated_file)
+            self._size = 0
+        except OSError:
+            pass
 
     def add(self, message: str, level: str = "INFO") -> str:
         stamp = time.strftime("%H:%M:%S")
         line = f"[{stamp}] [{level}] {message}"
         self.lines.append(line)
         del self.lines[: -self.capacity]
+        encoded = (line + "\n").encode("utf-8")
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
-            with self.file.open("a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+            self._rotate_if_needed(len(encoded))
+            with self.file.open("ab") as fh:
+                fh.write(encoded)
+            self._size += len(encoded)
         except OSError:
             pass
         return line
 
     def text(self) -> str:
         return "\n".join(self.lines)
+
+    def tail(self, count: int = 40) -> str:
+        return "\n".join(self.lines[-count:])
+
+
+def last_session_file() -> Path:
+    return paths.data_dir() / "last-session.json"
+
+
+def save_last_session(summary: SessionSummary,
+                      file: Path | None = None) -> Path | None:
+    """Persist the finished session summary for the activity page."""
+    dest = file or last_session_file()
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload = asdict(summary)
+        payload["duration_s"] = summary.duration_s
+        tmp = dest.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        tmp.replace(dest)
+        return dest
+    except OSError:
+        return None
+
+
+def load_last_session(file: Path | None = None) -> dict | None:
+    src = file or last_session_file()
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) else None

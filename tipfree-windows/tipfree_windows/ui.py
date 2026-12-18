@@ -31,7 +31,9 @@ from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
 from .settings import COUNTRIES, SettingsStore
-from .state import ConnectionState, LogBuffer, Phase, STEPS
+from .state import (ConnectionState, LogBuffer, Phase, STEPS,
+                    load_last_session, save_last_session)
+from .stores import EngineStore
 from .version import VERSION, VERSION_CODE
 
 PAGES = ("connect", "routing", "activity", "settings", "support")
@@ -163,13 +165,24 @@ class MainWindow(QMainWindow):
                 btn_text=self.t("update_install_now"))
             self.log.add(f"pending windows update ready "
                          f"v{self._pending_ready.version}")
-        if self.store.settings.check_updates_on_start:
+        if self.store.settings.check_updates_on_start and \
+                install.detect_install_type() != "dev":
             QTimer.singleShot(2500, lambda: self.check_update(auto=True))
             self._update_timer = QTimer(self)
             self._update_timer.timeout.connect(
                 lambda: self.check_update(auto=True))
             self._update_timer.start(12 * 60 * 60 * 1000)
-        if self.store.settings.auto_connect:
+        if self.store.settings.start_with_windows:
+            # Re-apply after upgrade/move so the Run value points at
+            # the current exe (cleanup during install removes it).
+            ok, detail = system.set_start_with_windows(True)
+            self.log.add(f"start_with_windows reconcile: {detail}",
+                         "INFO" if ok else "WARN")
+        self._traffic_timer = QTimer(self)
+        self._traffic_timer.timeout.connect(self._poll_traffic)
+        self._traffic_timer.start(2000)
+        if self.store.settings.auto_connect and \
+                self.store.settings.first_run_done:
             QTimer.singleShot(600, self.attempt_connect)
         if not self.store.settings.first_run_done:
             QTimer.singleShot(400, self.open_wizard)
@@ -486,6 +499,27 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._rule_list("ips_title", "direct_ips",
                                       self.t("ip_placeholder"),
                                       routing.normalize_ip_or_cidr))
+        running, running_lay = _card(self.t("running_apps_title"),
+                                     self.t("running_apps_hint"), "split")
+        self.running_list = QListWidget()
+        self.running_list.setMaximumHeight(150)
+        self.running_list.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        running_lay.addWidget(self.running_list)
+        row = QHBoxLayout()
+        refresh_btn = QPushButton(self.t("running_refresh"))
+        refresh_btn.clicked.connect(self.refresh_running_apps)
+        add_running_btn = QPushButton(self.t("running_add"),
+                                      objectName="primary")
+        add_running_btn.clicked.connect(self.add_running_app)
+        row.addWidget(refresh_btn)
+        row.addWidget(add_running_btn)
+        row.addStretch(1)
+        running_lay.addLayout(row)
+        lay.addWidget(running)
+        helpers_card, _hl = _card(self.t("helpers_direct_title"),
+                                  self.t("helpers_direct_hint"), "kill")
+        lay.addWidget(helpers_card)
         summary, summary_lay = _card(self.t("routing_summary"),
                                      self.t("output_summary"), "route")
         self.routing_summary_label = QLabel(objectName="cardValue")
@@ -497,6 +531,29 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         return page
 
+    def refresh_running_apps(self):
+        helpers = {h.lower() for h in output_mod.HELPER_PROCESSES}
+        names = [n for n in system.running_process_names()
+                 if n.lower() not in helpers]
+        self.running_list.clear()
+        self.running_list.addItems(names)
+        self.log.add(f"running apps listed: {len(names)}")
+        return names
+
+    def add_running_app(self):
+        item = self.running_list.currentItem()
+        if item is None:
+            return
+        try:
+            value = routing.normalize_process(item.text())
+        except ValueError:
+            return
+        routing.add_unique(self.store.settings.bypass_apps, value)
+        self.save_settings(f"bypass_apps += {value} (running)")
+        self._build_ui()
+        self.refresh_all()
+        self.show_page("routing")
+
     # ---------- activity page ----------
     def _page_activity(self) -> QWidget:
         page, lay = self._scroll_page("activity_title")
@@ -504,14 +561,17 @@ class MainWindow(QMainWindow):
         self.summary_labels: dict[str, QLabel] = {}
         grid = QGridLayout()
         for i, key in enumerate(("sum_engine", "sum_exit", "sum_ping",
-                                 "sum_traffic", "sum_time", "sum_attempts",
-                                 "sum_error")):
+                                 "sum_traffic", "sum_time", "sum_duration",
+                                 "sum_attempts", "sum_error")):
             grid.addWidget(QLabel(self.t(key), objectName="muted"), i, 0)
             value = QLabel("—", objectName="cardTitle")
             value.setWordWrap(True)
             self.summary_labels[key] = value
             grid.addWidget(value, i, 1)
         summary_lay.addLayout(grid)
+        self.last_session_label = QLabel(objectName="cardHint")
+        self.last_session_label.setWordWrap(True)
+        summary_lay.addWidget(self.last_session_label)
         lay.addWidget(summary)
         log_card, log_lay = _card(self.t("log_title"))
         self.log_view = QPlainTextEdit()
@@ -524,7 +584,8 @@ class MainWindow(QMainWindow):
         clear_btn.clicked.connect(lambda: self.log_view.clear())
         copy_btn = QPushButton(self.t("log_copy"))
         copy_btn.clicked.connect(
-            lambda: QApplication.clipboard().setText(self.log.text()))
+            lambda: QApplication.clipboard().setText(
+                system.redact(self.log.text())))
         file_btn = QPushButton(self.t("log_open_file"))
         file_btn.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.log_file()))))
@@ -612,6 +673,27 @@ class MainWindow(QMainWindow):
         self._setting_row(filters_lay, "tun_stack", self.stack_combo)
         lay.addWidget(filters)
 
+        engine_card, engine_lay = _card(
+            self.t("engine_settings_title"),
+            self.t("engine_settings_hint"), "settings")
+        self.engine_settings_combo = QComboBox()
+        for engine in ENGINES:
+            self.engine_settings_combo.addItem(
+                engine.label_fa if self.lang == "fa" else engine.label_en,
+                engine.key)
+        self.engine_settings_combo.setCurrentIndex(max(
+            self.engine_settings_combo.findData(s.engine), 0))
+        self.engine_settings_combo.currentIndexChanged.connect(
+            self._refresh_engine_settings)
+        engine_lay.addWidget(self.engine_settings_combo)
+        self.engine_status_label = QLabel(objectName="cardHint")
+        self.engine_status_label.setWordWrap(True)
+        engine_lay.addWidget(self.engine_status_label)
+        self.engine_fields_lay = QVBoxLayout()
+        engine_lay.addLayout(self.engine_fields_lay)
+        lay.addWidget(engine_card)
+        self._refresh_engine_settings()
+
         backup, backup_lay = _card(self.t("backup_title"), "", "backup")
         row = QHBoxLayout()
         export_btn = QPushButton(self.t("backup_export"), objectName="primary")
@@ -642,6 +724,97 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         return page
 
+    def _refresh_engine_settings(self):
+        """Editable per-engine fields backed by the engine's own store.
+
+        Only fields the coordinators actually read are editable:
+        auto fast-ping/race window, direct scan mode, tor batching,
+        geph exit. The rest show their stored status honestly.
+        """
+        if not hasattr(self, "engine_fields_lay"):
+            return
+        while self.engine_fields_lay.count():
+            item = self.engine_fields_lay.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+            elif item.layout() is not None:
+                while item.layout().count():
+                    sub = item.layout().takeAt(0)
+                    if sub.widget() is not None:
+                        sub.widget().deleteLater()
+        key = self.engine_settings_combo.currentData()
+        store = EngineStore(key)
+        status = store.status
+        self.engine_status_label.setText(
+            f"{self.t('engine_status_label')}: {status.phase}"
+            + (f" · {status.detail}" if status.detail else "")
+            + (f" · {status.exit_country} {status.exit_ip}"
+               if status.exit_ip else "")
+            + (f" · {status.last_error}" if status.last_error else ""))
+
+        def spin_row(label, value, lo, hi, field):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label, objectName="cardTitle"))
+            row.addStretch(1)
+            spin = QSpinBox()
+            spin.setRange(lo, hi)
+            spin.setValue(int(value))
+            spin.valueChanged.connect(
+                lambda v, f=field: self._save_engine_setting(key, f, int(v)))
+            row.addWidget(spin)
+            self.engine_fields_lay.addLayout(row)
+            return spin
+
+        def combo_row(label, options, value, field):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label, objectName="cardTitle"))
+            row.addStretch(1)
+            combo = QComboBox()
+            for opt_value, opt_label in options:
+                combo.addItem(opt_label, opt_value)
+            combo.setCurrentIndex(max(combo.findData(value), 0))
+            combo.currentIndexChanged.connect(
+                lambda _i, c=combo, f=field:
+                self._save_engine_setting(key, f, c.currentData()))
+            row.addWidget(combo)
+            self.engine_fields_lay.addLayout(row)
+            return combo
+
+        cfg = store.settings
+        if key == "auto":
+            spin_row("fast_ping_ms", cfg.get("fast_ping_ms", 1800),
+                     200, 10000, "fast_ping_ms")
+            spin_row("race_window_s", cfg.get("race_window_s", 25),
+                     5, 120, "race_window_s")
+        elif key == "direct":
+            combo_row("scan_mode",
+                      [(v, v) for v in ("fast", "balanced", "deep")],
+                      cfg.get("scan_mode", "balanced"), "scan_mode")
+        elif key == "tor":
+            spin_row("batch_size", cfg.get("batch_size", 8), 1, 32,
+                     "batch_size")
+            spin_row("max_batches", cfg.get("max_batches", 3), 1, 10,
+                     "max_batches")
+        elif key == "geph":
+            combo_row("exit",
+                      [(code, fa if self.lang == "fa" else en)
+                       for code, fa, en in COUNTRIES],
+                      cfg.get("exit") or "auto", "exit")
+        else:
+            label = QLabel(str(cfg), objectName="cardHint")
+            label.setWordWrap(True)
+            label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.engine_fields_lay.addWidget(label)
+
+    def _save_engine_setting(self, key: str, field: str, value):
+        store = EngineStore(key)
+        if field == "exit" and value == "auto":
+            value = ""
+        store.settings[field] = value
+        store.save()
+        self.log.add(f"engine setting {key}.{field}={value}")
+        self.refresh_activity()
+
     # ---------- support page ----------
     def _page_support(self) -> QWidget:
         page, lay = self._scroll_page("support_title")
@@ -666,7 +839,9 @@ class MainWindow(QMainWindow):
         run_btn.clicked.connect(self.run_diagnostics)
         copy_btn = QPushButton(self.t("diag_copy"))
         copy_btn.clicked.connect(
-            lambda: QApplication.clipboard().setText(system.diagnostics_report()))
+            lambda: QApplication.clipboard().setText(system.safe_report(
+                log_tail=self.log.tail(40),
+                session=load_last_session())))
         row.addWidget(run_btn)
         row.addWidget(copy_btn)
         row.addStretch(1)
@@ -726,6 +901,15 @@ class MainWindow(QMainWindow):
         ok, detail = system.set_start_with_windows(value)
         self.log.add(f"start_with_windows={value} result={detail}",
                      "INFO" if ok else "WARN")
+        if not ok and detail != "not-windows":
+            # Registry write failed: the setting must not claim on.
+            self.store.settings.start_with_windows = not value
+            self.store.save()
+            if hasattr(self, "start_toggle"):
+                self.start_toggle.blockSignals(True)
+                self.start_toggle.setChecked(not value)
+                self.start_toggle._refresh()
+                self.start_toggle.blockSignals(False)
         self.refresh_activity()
 
     def toggle_theme(self):
@@ -778,11 +962,27 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, self.t("backup_failed"), str(exc))
 
     def run_diagnostics(self):
-        report = system.diagnostics_report()
+        report = system.safe_report(log_tail=self.log.tail(20),
+                                    session=load_last_session())
         self.diag_view.setPlainText(report)
         self.log.add("diagnostics run")
         self.refresh_activity()
         return report
+
+    def _poll_traffic(self):
+        """Live byte totals from sing-box while connected (branch 8)."""
+        if self.state.phase is not Phase.CONNECTED:
+            return
+        getter = getattr(self.adapter, "traffic_totals", None)
+        totals = getter() if callable(getter) else None
+        if totals is not None:
+            self.state.summary.download_bytes = int(totals[0])
+            self.state.summary.upload_bytes = int(totals[1])
+        self.refresh_all()
+
+    def _persist_session(self):
+        if self.state.summary.started_at:
+            save_last_session(self.state.summary)
 
     # connection attempt: real coordinators, honest proof before connected
     def disconnect_now(self, reason: str = "user"):
@@ -795,6 +995,7 @@ class MainWindow(QMainWindow):
                 lifecycle.restore_own_output(
                     log=lambda m: self.log.add(m))
         self.state.disconnect()
+        self._persist_session()
         self.log.add(f"disconnected ({reason}); output restored")
         self.refresh_all()
 
@@ -854,6 +1055,7 @@ class MainWindow(QMainWindow):
                 self.log.add(f"connect failed honestly: {error}", "WARN")
             else:
                 self.state.mark_error(error)
+                self._persist_session()
                 self.log.add(f"connect error: {error}", "ERROR")
         elif result is not None:
             self.state.engine = result.engine
@@ -1021,12 +1223,14 @@ class MainWindow(QMainWindow):
         self._quitting = True
         QApplication.quit()
 
-    # wizard (quick-start assistant)
+    # wizard (quick-start assistant, branch 8 complete)
     def open_wizard(self):
+        """Five steps: engine, mode, language/theme, safety/start,
+        finish+diagnostics. Every choice is a real setting."""
         s = self.store.settings
         dlg = QDialog(self)
         dlg.setWindowTitle(self.t("wizard_title"))
-        dlg.setMinimumWidth(420)
+        dlg.setMinimumWidth(460)
         lay = QVBoxLayout(dlg)
         stack = QStackedWidget()
         engine_combo = QComboBox()
@@ -1048,13 +1252,39 @@ class MainWindow(QMainWindow):
         theme_combo.addItem(self.t("theme_dark"), "dark")
         theme_combo.addItem(self.t("theme_light"), "light")
         theme_combo.setCurrentIndex(max(theme_combo.findData(s.theme), 0))
-        for title_key, widgets in (
-                ("wizard_step_engine", [engine_combo]),
-                ("wizard_step_mode", [mode_combo]),
-                ("wizard_step_lang", [lang_combo, theme_combo])):
+
+        def check_row(label_key, checked):
+            btn = QPushButton(self.t(label_key))
+            btn.setCheckable(True)
+            btn.setChecked(bool(checked))
+            return btn
+
+        kill_check = check_row("kill_title", s.kill_switch)
+        iran_check = check_row("iran_title", s.iran_direct)
+        auto_check = check_row("auto_connect", s.auto_connect)
+        start_check = check_row("start_windows", s.start_with_windows)
+        connect_now_check = check_row("wizard_connect_now", False)
+        finish_label = QLabel(self.t("wizard_finish_hint"),
+                              objectName="cardHint")
+        finish_label.setWordWrap(True)
+        diag_label = QLabel(objectName="cardHint")
+        diag_label.setWordWrap(True)
+        diag_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+
+        pages = (
+            ("wizard_step_engine", [engine_combo]),
+            ("wizard_step_mode", [mode_combo]),
+            ("wizard_step_lang", [lang_combo, theme_combo]),
+            ("wizard_step_safety",
+             [kill_check, iran_check, auto_check, start_check]),
+            ("wizard_step_finish",
+             [finish_label, diag_label, connect_now_check]),
+        )
+        for title_key, widgets in pages:
             page = QWidget()
             page_lay = QVBoxLayout(page)
-            page_lay.addWidget(QLabel(self.t(title_key), objectName="cardTitle"))
+            page_lay.addWidget(QLabel(self.t(title_key),
+                                      objectName="cardTitle"))
             for w in widgets:
                 page_lay.addWidget(w)
             page_lay.addStretch(1)
@@ -1073,6 +1303,12 @@ class MainWindow(QMainWindow):
             next_btn.setText(self.t("finish")
                              if stack.currentIndex() == stack.count() - 1
                              else self.t("next"))
+            if stack.currentIndex() == stack.count() - 1:
+                rows = system.run_diagnostics()
+                bad = [name for name, ok, _d in rows if not ok]
+                diag_label.setText(
+                    f"diagnostics: {len(rows) - len(bad)}/{len(rows)} OK"
+                    + (f" · check: {', '.join(bad)}" if bad else ""))
 
         def go_back():
             stack.setCurrentIndex(max(0, stack.currentIndex() - 1))
@@ -1087,16 +1323,25 @@ class MainWindow(QMainWindow):
             s.connection_mode = mode_combo.currentData()
             s.language = lang_combo.currentData()
             s.theme = theme_combo.currentData()
+            s.kill_switch = kill_check.isChecked()
+            s.iran_direct = iran_check.isChecked()
+            s.auto_connect = auto_check.isChecked()
+            s.start_with_windows = start_check.isChecked()
             s.first_run_done = True
             self.save_settings("quick-start wizard")
+            if s.start_with_windows:
+                system.set_start_with_windows(True)
             dlg.accept()
             self._build_ui()
             self.refresh_all()
+            if connect_now_check.isChecked():
+                QTimer.singleShot(300, self.attempt_connect)
 
         back_btn.clicked.connect(go_back)
         next_btn.clicked.connect(go_next)
         sync()
         dlg.exec()
+        return dlg
 
     # tray + close lifecycle (branch 3: native Windows behavior)
     def _setup_tray(self):
@@ -1302,7 +1547,20 @@ class MainWindow(QMainWindow):
             f"{summary.upload_bytes / 1e6:.1f} MB")
         self.summary_labels["sum_time"].setText(
             f"{summary.connect_seconds}s" if summary.connect_seconds else "—")
+        duration = summary.duration_s
+        self.summary_labels["sum_duration"].setText(
+            f"{duration:.0f}s" if duration is not None else "—")
         self.summary_labels["sum_attempts"].setText(str(summary.attempts))
+        last = load_last_session()
+        if hasattr(self, "last_session_label"):
+            if last and last.get("engine"):
+                self.last_session_label.setText(
+                    f"{self.t('last_session')}: {last.get('engine')} · "
+                    f"{last.get('exit_country') or '—'} · "
+                    f"{last.get('exit_ip') or '—'} · "
+                    f"{last.get('duration_s') or '—'}s")
+            else:
+                self.last_session_label.setText("")
         self.summary_labels["sum_error"].setText(summary.last_error or "—")
 
     def refresh_all(self):

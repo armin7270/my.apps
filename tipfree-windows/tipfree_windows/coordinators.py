@@ -218,7 +218,8 @@ class OuterCore:
                 self.log(f"[direct-core] {helpers.sanitize_line(message)}")
 
     def acquire(self, owner: str, sni: str, cancel: threading.Event,
-                timeout: float = 90.0) -> int:
+                timeout: float = 90.0,
+                scan_mode: str = "balanced") -> int:
         with self._start_lock:
             if cancel.is_set():
                 raise EngineError("direct start cancelled", code="CANCELLED")
@@ -244,7 +245,8 @@ class OuterCore:
                     "masque_transport": "h2",
                     ("pow_h2_sni" if owner == "pow" else "direct_h2_sni"):
                         sni or "chatgpt.com",
-                    "scan_mode": "balanced",
+                    "scan_mode": scan_mode if scan_mode in
+                    ("fast", "balanced", "deep") else "balanced",
                     "endpoint_cache_path": str(data / "endpoint-cache.json"),
                     "obfuscation_profile": "balanced",
                     "retry_obfuscation_profiles": True,
@@ -368,8 +370,10 @@ class DirectCoordinator(BaseCoordinator):
     def start(self, outcome, lock, cancel):
         self.set_phase("start", "starting TIP Direct core")
         sni = self._scan.selected_sni if self._scan else "chatgpt.com"
-        port = self.outer.acquire(self.key, sni, cancel,
-                                  timeout=self.start_timeout)
+        port = self.outer.acquire(
+            self.key, sni, cancel, timeout=self.start_timeout,
+            scan_mode=str(self.store.settings.get("scan_mode",
+                                                  "balanced")))
         self.session = Session(self.key, socks_port=port,
                                detail=f"direct socks={port}")
         self.store.remember(selected_peer=outcome.selected,
@@ -1794,6 +1798,11 @@ class EngineCoordinator:
 
     def kill_switch_error(self) -> str:
         return self._kill_error or self.kill.last_error
+
+    def traffic_totals(self):
+        """Live sing-box byte totals while connected, else None."""
+        getter = getattr(self.output, "traffic_totals", None)
+        return getter() if callable(getter) else None
 
     def engine_status(self, key: str) -> dict:
         coord = self.coordinators.get(key)

@@ -33,7 +33,7 @@ def stylesheet(theme: str, lang: str) -> str:
         else "Rubik, Segoe UI, sans-serif"
     return f"""
 * {{ font-family: {font}; color: {t['text']}; }}
-QMainWindow, QWidget#root {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+QMainWindow, QWidget#root, QDialog {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
     stop:0 {t['bg']}, stop:1 {t['bg2']}); }}
 QWidget#sidebar {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
     stop:0 {t['surface']}, stop:1 {t['bg2']});
