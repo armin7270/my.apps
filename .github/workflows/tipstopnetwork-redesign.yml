@@ -61,9 +61,25 @@ jobs:
             build --release --locked -p geph5-client)
           # Vendored OpenSSL x86_64 asm (SM3/SM4) does not assemble
           # with the NDK clang; x86_64 builds without asm instead.
+          # x86_64: build OpenSSL 3.6.3 (the openssl-src version in
+          # geph5's lockfile) ourselves with no-asm from the official
+          # release tarball, checksum-verified, then point
+          # openssl-sys at it (OPENSSL_NO_VENDOR overrides vendored).
+          curl -fsSL -o /tmp/openssl.tar.gz \
+            https://github.com/openssl/openssl/releases/download/openssl-3.6.3/openssl-3.6.3.tar.gz
+          curl -fsSL -o /tmp/openssl.tar.gz.sha256 \
+            https://github.com/openssl/openssl/releases/download/openssl-3.6.3/openssl-3.6.3.tar.gz.sha256
+          (cd /tmp && sed 's|openssl-3.6.3.tar.gz|openssl.tar.gz|' openssl.tar.gz.sha256 | sha256sum -c -)
+          mkdir -p /tmp/openssl-src && tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl-src --strip-components=1
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          (cd /tmp/openssl-src && CC=x86_64-linux-android24-clang \
+            ./Configure android-x86_64 no-asm no-shared no-tests \
+              -D__ANDROID_API__=24 --prefix=/tmp/openssl-x64 \
+            && make -j"$(nproc)" build_libs \
+            && make install_sw)
           (cd /tmp/geph5 && cargo clean --target x86_64-linux-android -p openssl-sys || true)
-          (cd /tmp/geph5 && OPENSSL_NO_ASM=1 \
-            CFLAGS_x86_64_linux_android="-mvaes -mavx2" \
+          (cd /tmp/geph5 && OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=1 \
+            OPENSSL_DIR=/tmp/openssl-x64 \
             cargo ndk -t x86_64 --platform 24 \
             build --release --locked -p geph5-client)
           for pair in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi" "x86_64:x86_64-linux-android"; do
