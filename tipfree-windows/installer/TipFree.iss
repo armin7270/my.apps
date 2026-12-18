@@ -8,10 +8,10 @@
 ; system proxy, TUN, WFP Kill Switch or helper is left behind.
 ; Shortcuts: Start menu always, desktop via task (checked once).
 ;
-; Build (CI): ISCC.exe /DDistDir="dist\TipFree" /DAppVersion=3.1.0 installer\TipFree.iss
+; Build (CI): ISCC.exe /DDistDir="dist\TipFree" /DAppVersion=3.1.1 installer\TipFree.iss
 
 #ifndef AppVersion
-  #define AppVersion "3.1.0"
+  #define AppVersion "3.1.1"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\TipFree"
