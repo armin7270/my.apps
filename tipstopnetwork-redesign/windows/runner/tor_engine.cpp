@@ -690,7 +690,14 @@ void TorEngine::StartBatch(const std::vector<Bridge>& batch, bool fragment,
     }
   }
   std::wstring dir = detail::LocalAppDataSubdir(L"tor", "Tor");
-  std::wstring data_dir = dir + L"\\data";
+  // Unique data dir per batch: a stale Tor/lyrebird from an earlier
+  // attempt holding the shared dir made every batch wait 5s and exit
+  // ("another Tor process is running with the same data directory"),
+  // replaying the old notice log. UAC keeps one coordinator-owned
+  // session; here isolation per batch is the equivalent guarantee.
+  std::wstring stamp = std::to_wstring(::GetCurrentProcessId()) + L"-" +
+                       std::to_wstring(::GetTickCount64());
+  std::wstring data_dir = dir + L"\\data-" + stamp;
   ::CreateDirectoryW(data_dir.c_str(), nullptr);
   int daemon_port = detail::FreeLoopbackPort();
   int control_port = detail::FreeLoopbackPort();
@@ -707,8 +714,7 @@ void TorEngine::StartBatch(const std::vector<Bridge>& batch, bool fragment,
       fragment_port = -1;
     }
   }
-  std::wstring notice_log = dir + L"\\notice.log";
-  ::DeleteFileW(notice_log.c_str());
+  std::wstring notice_log = dir + L"\\notice-" + stamp + L".log";
   std::string torrc;
   torrc += "DataDirectory " + detail::WideToUtf8(data_dir) + "\n";
   torrc += "SocksPort 127.0.0.1:" + std::to_string(daemon_port) + "\n";
@@ -730,7 +736,7 @@ void TorEngine::StartBatch(const std::vector<Bridge>& batch, bool fragment,
   }
   torrc += "ConfluxEnabled 1\nFetchDirInfoEarly 1\nSafeLogging 1\n";
   torrc += "Log notice file " + detail::WideToUtf8(notice_log) + "\n";
-  std::wstring torrc_path = dir + L"\\torrc";
+  std::wstring torrc_path = dir + L"\\torrc-" + stamp;
   detail::WriteFileAtomically(torrc_path, torrc, "Tor");
 
   std::wstring command = detail::QuoteArg(tor_exe) + L" -f " +
@@ -822,7 +828,7 @@ void TorEngine::StartBatch(const std::vector<Bridge>& batch, bool fragment,
     }
     if (percent >= 100) break;
     int64_t now = NowMs();
-    if (percent >= 0 && now - last_progress > 45000) {
+    if (percent >= 0 && now - last_progress > 25000) {
       throw EngineError{"START_FAILED",
                         "Tor bootstrap stalled at " +
                             std::to_string(percent) + "%" +
@@ -915,24 +921,20 @@ EncodableMap TorEngine::ProveExit(int64_t timeout_ms,
   return map;
 }
 
-void TorEngine::StartTun(int64_t /*mtu*/,
-                         const std::vector<std::string>& /*dns*/,
-                         int64_t /*timeout_ms*/,
-                         const std::atomic<bool>& /*cancelled*/) {
-  // Honest: Windows TUN forwarding needs Wintun vendored + elevation;
-  // until then no fake adapter/routes (same as Direct/PoW). The Tor
-  // SOCKS + domestic split are up and proven by probe/prove.
+void TorEngine::StartTun(int64_t mtu, const std::vector<std::string>&,
+                         int64_t timeout_ms,
+                         const std::atomic<bool>& cancelled) {
   RememberHealthyBridge();
-  throw EngineError{
-      "NOT_IMPLEMENTED",
-      "Windows TUN forwarding is not wired yet (Wintun not vendored); "
-      "Tor SOCKS is up on 127.0.0.1:" +
-          std::to_string(split_port_) + " but system traffic is not routed"};
+  int port;
+  { std::lock_guard<std::mutex> guard(mutex_); port = split_port_; }
+  if (port <= 0) throw EngineError{"TUN_FAILED", "Tor SOCKS is not connected; refusing TUN"};
+  tun_.Start(port, mtu, timeout_ms, cancelled);
 }
 
 void TorEngine::Stop() { StopInternal(); }
 
 void TorEngine::StopInternal() {
+  tun_.Stop();
   HANDLE process = nullptr;
   HANDLE stdin_write = nullptr;
   HANDLE stdout_read = nullptr;
