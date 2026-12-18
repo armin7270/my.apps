@@ -2,6 +2,7 @@
 
 #include "tor_engine.h"
 
+#include <ws2tcpip.h>
 #include <wincrypt.h>
 
 #include <algorithm>
