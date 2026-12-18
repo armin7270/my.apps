@@ -53,3 +53,5 @@
 -keep class ir.tipstopnetwork.app.GephEngine { *; }
 -keep class ir.tipstopnetwork.app.CrashLog { *; }
 -keep class ir.tipstopnetwork.app.SplitKill { *; }
+-keep class ir.tipstopnetwork.app.CleanIpEngine { *; }
+-keep class ir.tipstopnetwork.app.GameDnsEngine { *; }
