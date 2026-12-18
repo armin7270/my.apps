@@ -25,6 +25,10 @@ across all TipsTopNetwork projects.
 
 - PySide6 / Qt — LGPL-3.0 (dynamically linked via PyInstaller bundle).
 - Vazirmatn / Rubik fonts, when bundled — SIL Open Font License 1.1.
-- Tor, Geph, Psiphon and sing-box cores are wired in later branches;
-  their licenses will be listed here and shipped beside the binaries
-  before any release that contains them.
+- sing-box (SagerNet, GPL-3.0) is the unified TUN/proxy output core,
+  pinned at 1.13.14; its license ships beside the binary before any
+  release that contains it. CI downloads the pinned upstream release
+  only to validate generated configs and run output integration tests.
+- Tor, Geph and Psiphon cores are wired in later branches; their
+  licenses will be listed here and shipped beside the binaries before
+  any release that contains them.

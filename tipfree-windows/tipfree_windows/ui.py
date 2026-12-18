@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import icons, lifecycle, paths, routing, system, theme as theme_mod, updater
+from . import gateway as gateway_mod, icons, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -359,6 +359,9 @@ class MainWindow(QMainWindow):
                                      self.t("gateway_hint"), "gateway")
         self.gateway_toggle = Toggle(self, "gateway_lan")
         gateway_lay.addWidget(self.gateway_toggle)
+        self.gateway_label = QLabel(objectName="cardValue")
+        self.gateway_label.setWordWrap(True)
+        gateway_lay.addWidget(self.gateway_label)
         grid.addWidget(gateway, 3, 0)
         # update tile
         update_card, update_lay = self._update_card()
@@ -453,6 +456,14 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._rule_list("ips_title", "direct_ips",
                                       self.t("ip_placeholder"),
                                       routing.normalize_ip_or_cidr))
+        summary, summary_lay = _card(self.t("routing_summary"),
+                                     self.t("output_summary"), "route")
+        self.routing_summary_label = QLabel(objectName="cardValue")
+        self.routing_summary_label.setWordWrap(True)
+        self.routing_summary_label.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        summary_lay.addWidget(self.routing_summary_label)
+        lay.addWidget(summary)
         lay.addStretch(1)
         return page
 
@@ -550,6 +561,22 @@ class MainWindow(QMainWindow):
         self._setting_row(filters_lay, "filter_webrtc", self.webrtc_toggle)
         self.quic_toggle = Toggle(self, "tun_filter_quic")
         self._setting_row(filters_lay, "filter_quic", self.quic_toggle)
+        self.mtu_spin = QSpinBox()
+        self.mtu_spin.setRange(1200, 1500)
+        self.mtu_spin.setSingleStep(20)
+        self.mtu_spin.setValue(s.tun_mtu)
+        self.mtu_spin.valueChanged.connect(
+            lambda v: self._set_setting("tun_mtu", int(v)))
+        self._setting_row(filters_lay, "tun_mtu", self.mtu_spin)
+        self.stack_combo = QComboBox()
+        for value in ("mixed", "gvisor", "system"):
+            self.stack_combo.addItem(value, value)
+        self.stack_combo.setCurrentIndex(
+            max(self.stack_combo.findData(s.tun_stack), 0))
+        self.stack_combo.currentIndexChanged.connect(
+            lambda: self._set_setting("tun_stack",
+                                      self.stack_combo.currentData()))
+        self._setting_row(filters_lay, "tun_stack", self.stack_combo)
         lay.addWidget(filters)
 
         backup, backup_lay = _card(self.t("backup_title"), "", "backup")
@@ -1031,6 +1058,28 @@ class MainWindow(QMainWindow):
         engine = get_engine(s.engine)
         label = engine.label_fa if self.lang == "fa" else engine.label_en
         self.mode_chip.setText(f"{label} · {mode_label} · Windows")
+        if hasattr(self, "gateway_label"):
+            plan = gateway_mod.gateway_plan(s.gateway_lan)
+            if not s.gateway_lan:
+                self.gateway_label.setText(self.t("gateway_off"))
+            elif plan["ready"]:
+                self.gateway_label.setText(
+                    self.t("gateway_ready").format(addr=plan["phone_proxy"]))
+            else:
+                self.gateway_label.setText(self.t("gateway_no_lan"))
+        if hasattr(self, "routing_summary_label"):
+            try:
+                req = output_mod.OutputRequest.from_settings(
+                    s, upstream_socks_port=19090)
+                summary = output_mod.config_summary(req)
+                self.routing_summary_label.setText(
+                    f"mode={summary['mode']} routing={summary['routing_mode']} "
+                    f"final={summary['final']} rules={summary['rules']} "
+                    f"process={summary['process_rules']} "
+                    f"domain={summary['domain_rules']} "
+                    f"ip={summary['ip_rules']} dns={summary['dns_final']}")
+            except Exception as exc:
+                self.routing_summary_label.setText(str(exc))
 
     def refresh_activity(self):
         if not hasattr(self, "log_view"):

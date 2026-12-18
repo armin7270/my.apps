@@ -98,6 +98,25 @@ def run_diagnostics() -> list[tuple[str, bool, str]]:
                      f"owner={'alive' if alive else 'dead; recovery pending'}"))
     else:
         rows.append(("stale_output", True, "no stale TUN/proxy owner marker"))
+    try:
+        from . import output as output_mod
+        from .settings import SettingsStore
+        settings = SettingsStore().settings
+        req = output_mod.OutputRequest.from_settings(
+            settings, upstream_socks_port=19090)
+        summary = output_mod.config_summary(req)
+        rows.append(("output_config", True,
+                     f"{summary['mode']}/{summary['routing_mode']} "
+                     f"final={summary['final']} rules={summary['rules']} "
+                     f"inbounds={','.join(summary['inbounds'])}"))
+        binary = output_mod.find_singbox()
+        rows.append(("singbox", binary is not None,
+                     f"sing-box {output_mod.SING_BOX_VERSION} present"
+                     if binary else
+                     "sing-box helper not packaged yet (branch 6/7); "
+                     "output start fails honestly"))
+    except Exception as exc:
+        rows.append(("output_config", False, f"config build failed: {exc}"))
     app = paths.app_dir()
     for helper in EXPECTED_HELPERS:
         present = (app / helper).exists()

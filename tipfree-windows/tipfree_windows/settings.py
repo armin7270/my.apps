@@ -50,7 +50,7 @@ class Settings:
     connection_mode: str = "tun"          # tun | proxy | local
     kill_switch: bool = True
     iran_direct: bool = True
-    gateway_lan: bool = False             # phone gateway (branch 8)
+    gateway_lan: bool = False             # phone gateway (branch 4)
     country: str = "auto"
     country_lock: bool = False
     # routing page
@@ -66,6 +66,8 @@ class Settings:
     tun_filter_ipv6: bool = True
     tun_filter_webrtc: bool = True
     tun_filter_quic: bool = False
+    tun_mtu: int = 1400                   # 1200-1500 (repair ladder 1280)
+    tun_stack: str = "mixed"              # mixed | gvisor | system
     proxy_port: int = 10808
     theme: str = "dark"
     language: str = "fa"
@@ -94,6 +96,14 @@ class Settings:
             self.proxy_port = 10808
         if not (1024 <= self.proxy_port <= 65535):
             self.proxy_port = 10808
+        try:
+            self.tun_mtu = int(self.tun_mtu)
+        except (TypeError, ValueError):
+            self.tun_mtu = 1400
+        if not (1200 <= self.tun_mtu <= 1500):
+            self.tun_mtu = 1400
+        if self.tun_stack not in ("mixed", "gvisor", "system"):
+            self.tun_stack = "mixed"
         for name in ("bypass_apps", "direct_domains", "direct_ips"):
             value = getattr(self, name)
             if not isinstance(value, list):

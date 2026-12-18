@@ -47,10 +47,28 @@ a shutdown log. A crash therefore leaves no proxy or TUN helper behind:
 the job kills helpers, the watchdog restores the proxy, and the next
 start recovers anything left.
 
+## Unified output (branch 4)
+
+One sing-box (pinned 1.13.14) process serves TUN (whole device,
+auto/strict route, DNS hijack into the tunnel, MTU 1200-1500 and
+mixed/gvisor/system stack with the 1400/1280 repair ladder), Windows
+system proxy (WinINET pointed at the local mixed inbound, snapshot
+restore + watchdog) and local SOCKS/HTTP. Split tunneling is real
+`process_name` rules (all/bypass/only), Iran-direct is `.ir` suffix
+plus packaged geoip/geosite rule-sets when present (never fake data),
+direct domain/IP/CIDR rules, DNS inside the tunnel with local
+resolution for direct/Iran names, and IPv6/WebRTC(STUN)/QUIC leak
+filters. Phone gateway is an explicit LAN proxy inbound scoped to the
+home network; the automatic ARP gateway needs Npcap + administrator +
+real-LAN verification and is explicitly not faked. The output manager
+writes the owner record before mutating anything, runs sing-box in the
+kill-on-close job, verifies the generated config with the real
+`sing-box check`, and fails honestly when the helper is not packaged
+yet (packaging is branch 6/7).
+
 Not wired yet (honest, never faked): engine coordinators and real
-connection (branch 6), TUN/proxy output layer (branch 4), WFP Kill
-Switch (branch 5), installer/update worker polish (branch 7), LAN
-gateway (branch 8). Pressing Connect
+connection (branch 6), WFP Kill Switch (branch 5), installer/update
+worker polish (branch 7). Pressing Connect
 walks the live steps and reports the missing wiring; "Connected"
 requires proven in-tunnel traffic and exit.
 

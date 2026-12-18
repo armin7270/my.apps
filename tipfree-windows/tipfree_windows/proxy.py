@@ -114,12 +114,13 @@ def default_backend():
 
 # ---------- value helpers ----------
 def applied_values(http_port: int, socks_port: int,
-                   bypass: str = DEFAULT_BYPASS) -> dict:
+                   bypass: str = DEFAULT_BYPASS, enabled: bool = True) -> dict:
     server = (f"http=127.0.0.1:{int(http_port)};"
               f"https=127.0.0.1:{int(http_port)};"
               f"socks=127.0.0.1:{int(socks_port)}")
     return {
-        "ProxyEnable": {"exists": True, "value": 1, "type": REG_DWORD},
+        "ProxyEnable": {"exists": True, "value": 1 if enabled else 0,
+                        "type": REG_DWORD},
         "ProxyServer": {"exists": True, "value": server, "type": REG_SZ},
         "ProxyOverride": {"exists": True, "value": bypass, "type": REG_SZ},
     }
@@ -208,6 +209,16 @@ class WindowsProxy:
     def enable(self, http_port: int, socks_port: int,
                bypass: str = DEFAULT_BYPASS, mode: str = "proxy") -> str:
         """Snapshot -> owner record -> apply -> verify. Returns the token."""
+        return self._apply(http_port, socks_port, bypass, mode, True)
+
+    def suspend_for_tun(self, http_port: int, socks_port: int,
+                        bypass: str = DEFAULT_BYPASS) -> str:
+        """TUN mode: snapshot the user's proxy and disable WinINET proxy
+        so TUN is the single output; restore brings the snapshot back."""
+        return self._apply(http_port, socks_port, bypass, "tun", False)
+
+    def _apply(self, http_port: int, socks_port: int, bypass: str,
+               mode: str, enabled: bool) -> str:
         existing = self.store.read_or_none()
         if existing is not None:
             if identity_alive(existing.get("pid"),
@@ -226,7 +237,7 @@ class WindowsProxy:
         else:
             record = new_record(mode)
         snapshot = snapshot_values(self.backend)
-        applied = applied_values(http_port, socks_port, bypass)
+        applied = applied_values(http_port, socks_port, bypass, enabled)
         record["mode"] = mode
         record["proxy"] = {
             "snapshot": snapshot,
@@ -255,8 +266,8 @@ class WindowsProxy:
             else:
                 self.store.write(record)
             raise
-        self.log(f"Windows system proxy enabled http={http_port} "
-                 f"socks={socks_port}")
+        self.log(f"Windows system proxy {'enabled' if enabled else 'suspended for TUN'} "
+                 f"http={http_port} socks={socks_port}")
         return record["token"]
 
     def disable(self) -> str:

@@ -105,6 +105,33 @@ def main() -> int:
                        == "dialog-connected"))
         checks.append(("close decision off goes to tray",
                        lifecycle.close_decision("tray", "off", True) == "tray"))
+        # branch 4: routing summary + gateway tile + MTU/stack settings
+        if not win.store.settings.gateway_lan:
+            win.gateway_toggle.click()
+        win.store.settings.bypass_apps = ["chrome.exe"]
+        win.store.settings.direct_domains = ["example.ir"]
+        win.refresh_connect_tiles()
+        win.show_page("routing")
+        app.processEvents()
+        routing_page = win.page_widgets["routing"]
+        bar = routing_page.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        app.processEvents()
+        shot("branch4-routing-fa.png")
+        checks.append(("routing summary generated",
+                       "rules=" in win.routing_summary_label.text()
+                       and "final=proxy" in win.routing_summary_label.text()))
+        win.show_page("settings")
+        app.processEvents()
+        shot("branch4-settings-fa.png")
+        checks.append(("mtu/stack settings present",
+                       win.mtu_spin.value() == 1400
+                       and win.stack_combo.currentData() == "mixed"))
+        win.show_page("connect")
+        app.processEvents()
+        shot("branch4-connect-gateway-fa.png")
+        checks.append(("gateway label honest",
+                       bool(win.gateway_label.text())))
         results = win.shutdown_once()
         checks.append(("ordered shutdown ok",
                        all(outcome == "ok" for _, outcome in results)))

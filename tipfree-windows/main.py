@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from tipfree_windows import lifecycle, paths
+from tipfree_windows import gateway, lifecycle, output, paths
 from tipfree_windows.state import LogBuffer
 from tipfree_windows.ui import MainWindow
 from tipfree_windows.version import VERSION
@@ -58,13 +58,16 @@ def main(argv: list[str] | None = None) -> int:
     # and only when its owner process is really dead.
     try:
         report = lifecycle.recover_stale_output(
-            log=lambda m: log.add(m))
+            log=lambda m: log.add(m),
+            gateway_recoverer=gateway.recover_gateway)
         if not report.skipped:
             log.add(report.summary())
     except Exception as exc:  # recovery must never block startup
         log.add(f"pre-UI recovery error: {exc}", "ERROR")
 
-    window = MainWindow(log_buffer=log)
+    window = MainWindow(log_buffer=log,
+                        output_manager=output.OutputManager(
+                            log=lambda m: log.add(m)))
     window_holder["window"] = window
     app.aboutToQuit.connect(window.shutdown_once)
     window.show()
