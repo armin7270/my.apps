@@ -1,0 +1,103 @@
+"""Windows system integration + diagnostics (real, local checks).
+
+Start-with-Windows writes the per-user Run key on Windows and reports
+honestly elsewhere. Diagnostics checks the data folder, settings file,
+helper presence and stale output-owner markers; it never includes
+tokens, configs or personal paths beyond the app data folder name.
+Branch 3 deepens pre-UI recovery of proxy/TUN/helper leftovers.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import sys
+import time
+from pathlib import Path
+
+from . import paths
+from .version import VERSION, VERSION_CODE
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE = "TipFree"
+
+
+def set_start_with_windows(enabled: bool) -> tuple[bool, str]:
+    if sys.platform != "win32":
+        return False, "not-windows"
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
+                            winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                exe = sys.executable if getattr(sys, "frozen", False) else \
+                    f'"{sys.executable}" "{Path(sys.argv[0]).resolve()}"'
+                winreg.SetValueEx(key, RUN_VALUE, 0, winreg.REG_SZ,
+                                  f'"{exe}"' if getattr(sys, "frozen", False) else exe)
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_VALUE)
+                except FileNotFoundError:
+                    pass
+        return True, "ok"
+    except OSError as exc:
+        return False, str(exc)
+
+
+# Helper binaries the current Windows build ships beside the exe; the
+# coordinators (branch 6) will drive them. Presence is reported, never
+# faked: a missing helper is a diagnostic line, not a silent pass.
+EXPECTED_HELPERS = (
+    "sing-box.exe", "tipfree-tun-helper.exe", "tor.exe",
+    "geph4-client.exe", "pow-helper.exe",
+)
+
+
+def run_diagnostics() -> list[tuple[str, bool, str]]:
+    rows: list[tuple[str, bool, str]] = []
+    rows.append(("version", True, f"TipFree Windows {VERSION} code {VERSION_CODE}"))
+    rows.append(("os", True, f"{platform.system()} {platform.release()} "
+                             f"{platform.machine()}"))
+    data = paths.data_dir()
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        probe = data / ".write-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        rows.append(("data_dir", True, f"%APPDATA%\\TipFree writable ({data.name})"))
+    except OSError as exc:
+        rows.append(("data_dir", False, f"data folder not writable: {exc}"))
+    settings = paths.settings_file()
+    if settings.exists():
+        try:
+            json.loads(settings.read_text(encoding="utf-8"))
+            rows.append(("settings", True, "settings.json valid"))
+        except (OSError, ValueError) as exc:
+            rows.append(("settings", False, f"settings.json invalid: {exc}"))
+    else:
+        rows.append(("settings", True, "settings.json not created yet (defaults)"))
+    owner = paths.owner_file()
+    if owner.exists():
+        age_h = (time.time() - owner.stat().st_mtime) / 3600
+        rows.append(("stale_output", False,
+                     f"output-owner marker present ({age_h:.1f}h old); "
+                     "branch 3 recovery will clear proxy/TUN leftovers"))
+    else:
+        rows.append(("stale_output", True, "no stale TUN/proxy owner marker"))
+    app = paths.app_dir()
+    for helper in EXPECTED_HELPERS:
+        present = (app / helper).exists()
+        rows.append((f"helper:{helper}", present,
+                     "present beside exe" if present
+                     else "missing (wired in branch 4/6 packaging)"))
+    rows.append(("appdata_env", bool(os.environ.get("APPDATA")) or sys.platform != "win32",
+                 "APPDATA set" if os.environ.get("APPDATA") else "APPDATA unset (dev)"))
+    return rows
+
+
+def diagnostics_report() -> str:
+    lines = [f"TipFree Windows {VERSION} (code {VERSION_CODE}) diagnostics"]
+    for name, ok, detail in run_diagnostics():
+        lines.append(f"{'OK ' if ok else '!! '} {name}: {detail}")
+    return "\n".join(lines)

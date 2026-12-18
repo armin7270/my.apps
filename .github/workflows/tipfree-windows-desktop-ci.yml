@@ -1,0 +1,35 @@
+name: TipFree Windows Desktop CI
+
+# Windows-only CI for the native desktop rebuild (tipfree-windows/).
+# Branch 1: identity/version/data core tests. No release publishing,
+# no Drive/manifest changes, Android untouched.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tipfree-windows/**"
+      - ".github/workflows/tipfree-windows-desktop-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tipfree-windows
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Branch 1 core tests (identity/version/data/updater/routing)
+        run: python -m pytest tests/test_core.py tests/test_state_updater_routing.py -q

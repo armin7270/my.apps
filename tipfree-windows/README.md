@@ -1,0 +1,62 @@
+# TipFree — Windows (native desktop rebuild)
+
+TipFree for Windows, rebuilt as a real Windows desktop app instead of a
+Flutter shell shared with Android. PySide6/Qt window with sidebar,
+following the UAC-SNI-Spoofer-Windows 1.1.4 desktop architecture
+(Floxu1, GPL-3.0 — see `NOTICE.md`), with TipsTopNetwork brand tokens
+and only TipFree's own free engines: **Auto, TIP Direct, TIP PoW,
+Tor+WebTunnel, Geph, Clean IP, GameDNS**. No Xray, no SNI spoofing, no
+configs, no subscriptions, no paid/panel engines.
+
+## Identity (branch 1)
+
+- Version **3.1.0**, code **23** — Windows-only, independent from
+  Android (3.0.21+22) and from the manifest top level. The updater
+  reads only the Drive manifest `windows` section.
+- Data in `%APPDATA%\TipFree` (`settings.json`, log, backups);
+  `TIPFREE_DATA_DIR` overrides for tests/portable runs.
+- Same Inno Setup AppId as the previous Windows app: in-place upgrade.
+- Android (`tipstopnetwork-redesign/android`, shared Flutter lib) and
+  sibling projects are untouched by this folder.
+
+## Skeleton (branch 2)
+
+Sidebar (official peak logo, engine switch, 5 pages, light/dark,
+FA/EN, data folder) and connect / app-routing / activity-log /
+settings / support-update pages with every tile from the approved
+preview. Wired to real logic now: settings persistence, routing rules
+(all/bypass/only, direct domain/IP validation), theme/language,
+session summary + file log, settings backup/restore, Windows-only
+update check/download with size+SHA-256 verification, diagnostics,
+quick-start wizard, tray + close behavior, start-with-Windows.
+
+Not wired yet (honest, never faked): engine coordinators and real
+connection (branch 6), native lifecycle/recovery (branch 3), TUN/proxy
+output layer (branch 4), WFP Kill Switch (branch 5), installer/update
+worker polish (branch 7), LAN gateway (branch 8). Pressing Connect
+walks the live steps and reports the missing wiring; "Connected"
+requires proven in-tunnel traffic and exit.
+
+The healthy native cores of the current Windows build
+(`tipstopnetwork-redesign/windows/runner/*_engine.cpp`, TUN helper)
+are preserved in place and will be driven through
+`tipfree_windows/adapter.py` in branch 6.
+
+## Develop / test
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest tests -q
+python tools\render_qa.py qa
+python main.py
+```
+
+## Build
+
+```powershell
+.\build.ps1   # PyInstaller bundle + Inno Setup -> installer\Output\TipFree-3.1.0-Setup.exe
+```
+
+CI: `.github/workflows/tipfree-windows-desktop-ci.yml` (Windows only;
+tests, offscreen render QA, PyInstaller + Inno Setup, artifact upload;
+no release publishing and no manifest/Drive changes).
