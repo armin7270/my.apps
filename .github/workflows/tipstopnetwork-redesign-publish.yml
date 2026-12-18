@@ -1,0 +1,72 @@
+name: TipsTopNetwork Redesign Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful redesign CI run ID
+        required: true
+        type: string
+      version:
+        description: Version to publish
+        required: true
+        default: 3.0.19
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: redesign-test-2026-12-16
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Download Android artifact from CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: tipstopnetwork-redesign-android
+          path: artifacts/android
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download Windows artifact from CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: tipstopnetwork-redesign-windows
+          path: artifacts/windows
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Publish verified assets and remove stale ones
+        shell: bash
+        run: |
+          set -euo pipefail
+          setup="$(find artifacts/windows -name "TipsTopNetwork-${VERSION}-Setup.exe" -print -quit)"
+          test -n "$setup"
+          test -f artifacts/android/TipsTopNetwork-Android-universal.apk
+          test -f artifacts/android/TipsTopNetwork-Android-arm64-v8a.apk
+          test -f artifacts/android/TipsTopNetwork-Android-armeabi-v7a.apk
+          sha256sum "$setup" artifacts/android/*.apk
+          gh release upload "$TAG" \
+            "$setup" \
+            artifacts/android/TipsTopNetwork-Android-universal.apk \
+            artifacts/android/TipsTopNetwork-Android-arm64-v8a.apk \
+            artifacts/android/TipsTopNetwork-Android-armeabi-v7a.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+          keep="TipsTopNetwork-${VERSION}-Setup.exe TipsTopNetwork-Android-universal.apk TipsTopNetwork-Android-arm64-v8a.apk TipsTopNetwork-Android-armeabi-v7a.apk"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq '.assets[] | [.id, .name] | @tsv' |
+          while IFS=$'\t' read -r id name; do
+            case " $keep " in
+              *" $name "*) ;;
+              *) gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" ;;
+            esac
+          done
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | [.name, .size, .url] | @tsv'
