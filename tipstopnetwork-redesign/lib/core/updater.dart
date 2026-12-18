@@ -168,8 +168,13 @@ class UpdateInfo {
   /// Manifest v2 (backward compatible): top-level apkFileId/sha256/size
   /// stay the Android universal APK so old Android clients keep
   /// working; `android`/`windows` objects carry each platform's own
-  /// {fileId, sha256, size, fileName}. A platform with no entry gets
-  /// an empty fileId -> manifestIncomplete, never the other
+  /// {version, code, fileId, sha256, size, fileName}. Version/code
+  /// MUST come from the platform's own section: the top level tracks
+  /// Android, so reading it on Windows made a 3.0.20 install see the
+  /// Android-only 3.0.21, reinstall its own 3.0.20 Setup, and loop
+  /// forever (2026-12-18). Sections without version/code (old
+  /// manifests) fall back to the top level. A platform with no entry
+  /// gets an empty fileId -> manifestIncomplete, never the other
   /// platform's file.
   factory UpdateInfo.fromJson(Map<String, dynamic> j,
       {UpdatePlatform? platform}) {
@@ -178,8 +183,10 @@ class UpdateInfo {
     if (section is Map) {
       final m = section.map((k, v) => MapEntry(k.toString(), v));
       return UpdateInfo(
-        version: j['version']?.toString() ?? '',
-        code: (j['code'] as num?)?.toInt() ?? 0,
+        version: m['version']?.toString() ?? j['version']?.toString() ?? '',
+        code: (m['code'] as num?)?.toInt() ??
+            (j['code'] as num?)?.toInt() ??
+            0,
         apkFileId: (m['fileId'] ?? m['apkFileId'])?.toString() ?? '',
         sha256: (m['sha256']?.toString() ?? '').toLowerCase(),
         size: (m['size'] as num?)?.toInt() ?? 0,

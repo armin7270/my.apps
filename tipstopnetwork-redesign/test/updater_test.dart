@@ -72,6 +72,73 @@ void main() {
     expect(and.downloadFileName, endsWith('.apk'));
   });
 
+  test('per-platform version/code: Android-only release is no Windows update',
+      () {
+    // Regression 2026-12-18: Android 3.0.21+22 shipped, top level
+    // moved to 3.0.21/22, windows section stayed on the 3.0.20 Setup.
+    // Windows read version/code from the top level, saw an update,
+    // reinstalled its own 3.0.20 and looped. Each platform must read
+    // version/code from its own section.
+    Map<String, dynamic> manifest(int winCode, String winVersion) => {
+          'version': '3.0.21',
+          'code': 22,
+          'apkFileId': 'apk-id',
+          'sha256': 'a' * 64,
+          'size': 100,
+          'android': {
+            'version': '3.0.21',
+            'code': 22,
+            'fileId': 'apk-id',
+            'sha256': 'a' * 64,
+            'size': 100,
+            'fileName': 'TipFree-Android-universal.apk',
+          },
+          'windows': {
+            'version': winVersion,
+            'code': winCode,
+            'fileId': 'setup-id',
+            'sha256': 'b' * 64,
+            'size': 200,
+            'fileName': 'TipFree-$winVersion-Setup.exe',
+          },
+        };
+    // Windows still on 3.0.20/21 while Android/top level is 3.0.21/22:
+    // an installed Windows 3.0.20+21 (code 21) must NOT see an update.
+    final stale = UpdateInfo.fromJson(manifest(21, '3.0.20'),
+        platform: UpdatePlatform.windows);
+    expect(stale.version, '3.0.20');
+    expect(stale.code, 21);
+    expect(stale.code > 21, isFalse,
+        reason: 'Android-only 3.0.21 must not look like a Windows update');
+    // A genuinely newer Windows section IS an update.
+    final fresh = UpdateInfo.fromJson(manifest(23, '3.0.22'),
+        platform: UpdatePlatform.windows);
+    expect(fresh.version, '3.0.22');
+    expect(fresh.code, 23);
+    expect(fresh.isNewer, isTrue);
+    // Android reads its own section too.
+    final and = UpdateInfo.fromJson(manifest(21, '3.0.20'),
+        platform: UpdatePlatform.android);
+    expect(and.version, '3.0.21');
+    expect(and.code, 22);
+    // Old manifest: section without version/code falls back to top.
+    final legacy = UpdateInfo.fromJson(
+      {
+        'version': '3.0.20',
+        'code': 21,
+        'windows': {
+          'fileId': 'setup-id',
+          'sha256': 'b' * 64,
+          'size': 200,
+          'fileName': 'TipFree-3.0.20-Setup.exe',
+        },
+      },
+      platform: UpdatePlatform.windows,
+    );
+    expect(legacy.version, '3.0.20');
+    expect(legacy.code, 21);
+  });
+
   test('legacy manifest on Windows refuses the Android APK', () {
     // Regression 3.0.18: Windows downloaded the APK, then failed.
     final win = UpdateInfo.fromJson(
