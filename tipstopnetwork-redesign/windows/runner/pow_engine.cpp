@@ -301,21 +301,19 @@ EncodableMap PowEngine::ProveExit(int64_t timeout_ms,
   };
 }
 
-void PowEngine::StartTun(int64_t /*mtu*/,
-                         const std::vector<std::string>& /*dns*/,
-                         int64_t /*timeout_ms*/,
-                         const std::atomic<bool>& /*cancelled*/) {
-  // Same honest blocker as Direct: Wintun forwarding is not vendored
-  // yet (windows/tun_helper/README.md). No fake adapter/routes.
-  throw EngineError{
-      "NOT_IMPLEMENTED",
-      "Windows TUN forwarding is not implemented yet (Wintun not "
-      "vendored); TIP PoW tunnel is up but no adapter was created"};
+void PowEngine::StartTun(int64_t mtu, const std::vector<std::string>&,
+                         int64_t timeout_ms,
+                         const std::atomic<bool>& cancelled) {
+  int port = SocksPort();
+  if (!PsiphonRunning() || port <= 0)
+    throw EngineError{"TUN_FAILED", "TIP PoW SOCKS is not connected; refusing TUN"};
+  tun_.Start(port, mtu, timeout_ms, cancelled);
 }
 
 void PowEngine::Stop() { StopInternal(); }
 
 void PowEngine::StopInternal() {
+  tun_.Stop();
   StopPsiphonInternal();
   bool claimed = false;
   {
