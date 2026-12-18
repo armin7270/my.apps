@@ -165,8 +165,15 @@ void ShutdownEngines() {
   // Kill Switch TUN first (it owns no engine), then every engine:
   // each Stop tears down its TUN helper (system proxy restored by the
   // helper) and child processes. Idempotent; safe when disconnected.
-  try { WindowsTun::KillSwitchTun().Stop(); } catch (...) {}
-  EngineRegistry::Instance().StopAll();
+  // Bounded: a wedged engine/helper must never trap the window close
+  // (CI: close hung >30s). 12s is ample for TUN helper stop+proxy
+  // restore; after that we proceed and the helper's parent guard
+  // cleans up routes/proxy when this process exits.
+  auto work = std::async(std::launch::async, []() {
+    try { WindowsTun::KillSwitchTun().Stop(); } catch (...) {}
+    EngineRegistry::Instance().StopAll();
+  });
+  work.wait_for(std::chrono::seconds(12));
   std::lock_guard<std::mutex> lock(g_state_mutex);
   g_running.clear();
   g_tun_up = false;
