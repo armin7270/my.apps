@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from tipfree_windows import gateway, install, lifecycle, output, paths, system, updater
+from tipfree_windows import elevation, gateway, install, lifecycle, output, paths, system, updater
 from tipfree_windows.console import emit_line
 from tipfree_windows.adapter import EngineAdapter
 from tipfree_windows.coordinators import EngineCoordinator
@@ -129,8 +129,11 @@ def main(argv: list[str] | None = None) -> int:
         if window is not None:
             lifecycle.raise_window(window)
 
+    handoff, connect_after = elevation.parse_handoff(argv)
     single = lifecycle.SingleInstance(on_show=show_existing)
-    if not single.acquire():
+    # Elevated handoff: wait for the normal copy to release the
+    # single-instance lock instead of notifying it and exiting.
+    if not single.acquire(wait_seconds=20.0 if handoff else 0.0):
         return 0  # existing window was raised; second launch exits
 
     paths.ensure_data_dir()
@@ -163,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
         log=lambda m: log.add(m), output_manager=output_manager,
         detail=detail, on_death=on_death)
     window = MainWindow(log_buffer=log, adapter=EngineAdapter(coordinator),
-                        output_manager=output_manager)
+                        output_manager=output_manager,
+                        connect_after_start=connect_after)
     window_holder["window"] = window
     app.aboutToQuit.connect(window.shutdown_once)
     window.show()
