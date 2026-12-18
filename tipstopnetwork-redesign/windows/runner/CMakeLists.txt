@@ -46,6 +46,6 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
 # TUN helper: separate elevated sing-box/Wintun process (UAC Windows strategy).
-add_executable(tipstopnetwork_tun_helper "../tun_helper/main.cpp")
+add_executable(tipstopnetwork_tun_helper WIN32 "../tun_helper/main.cpp")
 apply_standard_settings(tipstopnetwork_tun_helper)
 add_dependencies(${BINARY_NAME} tipstopnetwork_tun_helper)
