@@ -711,7 +711,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             if (dest.isFile && dest.length() > 1_000_000) return dest
             val tmp = File(torDir, "$name.tmp")
             try {
-                context.assets.open("tor/$name.gz").use { raw ->
+                context.assets.open("tor/$name.bin").use { raw ->
                     GZIPInputStream(raw).use { input ->
                         tmp.outputStream().use { input.copyTo(it) }
                     }
@@ -719,7 +719,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             } catch (e: Exception) {
                 throw EngineException(
                     "START_FAILED",
-                    "Tor geoip asset tor/$name.gz missing/unreadable: ${e.message}",
+                    "Tor geoip asset tor/$name.bin missing/unreadable: ${e.message}",
                 )
             }
             if (dest.exists()) dest.delete()
