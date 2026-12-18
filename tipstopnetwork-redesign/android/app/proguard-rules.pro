@@ -47,3 +47,9 @@
 # Tor engine: no JNI (child process), kept so CI can verify the real
 # class definition in the release dex.
 -keep class ir.tipstopnetwork.app.TorEngine { *; }
+
+# Geph engine + crash/lifecycle helpers: kept so CI can verify the real
+# class definitions in the release dex (same pattern as TorEngine).
+-keep class ir.tipstopnetwork.app.GephEngine { *; }
+-keep class ir.tipstopnetwork.app.CrashLog { *; }
+-keep class ir.tipstopnetwork.app.SplitKill { *; }
