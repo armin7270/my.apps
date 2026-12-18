@@ -35,11 +35,11 @@ void WriteCrashLog(const std::string& what) {
 
 void ShowCrashMessage() {
   ::MessageBoxW(nullptr,
-                (L"TipsTopNetwork hit an unexpected error and has to "
+                (L"TipFree hit an unexpected error and has to "
                  L"close.\nDetails were written to:\n" +
                  CrashLogPath())
                     .c_str(),
-                L"TipsTopNetwork", MB_OK | MB_ICONERROR);
+                L"TipFree", MB_OK | MB_ICONERROR);
 }
 
 LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {

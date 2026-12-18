@@ -21,7 +21,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
-        android:label="TipsTopNetwork"
+        android:label="TipFree"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
@@ -61,7 +61,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="VPN tunnel for TipsTopNetwork engine traffic" />
+                android:value="VPN tunnel for TipFree engine traffic" />
         </service>
 
         <!-- TIP PoW Psiphon inner hop in its own process (libgopsi.so),

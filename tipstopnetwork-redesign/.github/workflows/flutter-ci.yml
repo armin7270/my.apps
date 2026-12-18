@@ -56,9 +56,9 @@ jobs:
           grep -q 'license = "MPL-2.0"' /tmp/geph5/binaries/geph5-client/Cargo.toml
           cargo install cargo-ndk --locked
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk --manifest-path /tmp/geph5/Cargo.toml \
+          (cd /tmp/geph5 && cargo ndk \
             -t arm64-v8a -t armeabi-v7a -t x86_64 -p 24 \
-            build --release --locked -p geph5-client
+            build --release --locked -p geph5-client)
           for pair in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi" "x86_64:x86_64-linux-android"; do
             abi="${pair%%:*}"; triple="${pair##*:}"
             mkdir -p "android/app/src/main/jniLibs/$abi"
@@ -143,14 +143,14 @@ jobs:
           flutter build apk --release --split-per-abi \
             --target-platform android-arm64,android-arm
           out=build/app/outputs/flutter-apk
-          cp "$out/app-release.apk" "$out/TipsTopNetwork-Android-universal.apk"
-          cp "$out/app-arm64-v8a-release.apk" "$out/TipsTopNetwork-Android-arm64-v8a.apk"
-          cp "$out/app-armeabi-v7a-release.apk" "$out/TipsTopNetwork-Android-armeabi-v7a.apk"
-          ls -la "$out"/TipsTopNetwork-Android-*.apk
+          cp "$out/app-release.apk" "$out/TipFree-Android-universal.apk"
+          cp "$out/app-arm64-v8a-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
+          cp "$out/app-armeabi-v7a-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
+          ls -la "$out"/TipFree-Android-*.apk
       - name: Verify APKs are installable (signature, alignment, manifest, ABI libs)
         run: |
           set -euo pipefail
-          for apk in build/app/outputs/flutter-apk/TipsTopNetwork-Android-*.apk; do
+          for apk in build/app/outputs/flutter-apk/TipFree-Android-*.apk; do
             echo "== $apk"
             case "$apk" in
               *universal*) abis="arm64-v8a armeabi-v7a x86_64" ;;
@@ -218,7 +218,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: tipstopnetwork-redesign-android
-          path: tipstopnetwork-redesign/build/app/outputs/flutter-apk/TipsTopNetwork-Android-*.apk
+          path: tipstopnetwork-redesign/build/app/outputs/flutter-apk/TipFree-Android-*.apk
           retention-days: 1
   windows:
     needs: test
@@ -378,7 +378,7 @@ jobs:
           # silently (STL exceptions disabled -> abort on the first
           # EngineError through std::async). Also proves every helper
           # resolves beside the exe, not from the working directory.
-          $exe = (Resolve-Path "build\windows\x64\runner\Release\TipsTopNetwork.exe").Path
+          $exe = (Resolve-Path "build\windows\x64\runner\Release\TipFree.exe").Path
           $proc = Start-Process -FilePath $exe -ArgumentList "--engine-self-test" -WorkingDirectory $env:TEMP -Wait -PassThru
           $report = "$env:LOCALAPPDATA\TipsTopNetwork\self-test.txt"
           if (Test-Path $report) { Get-Content $report }
@@ -390,7 +390,7 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
-          & ..\winfork\tools\sign-binaries.ps1 -Targets @("build\windows\x64\runner\Release\TipsTopNetwork.exe")
+          & ..\winfork\tools\sign-binaries.ps1 -Targets @("build\windows\x64\runner\Release\TipFree.exe")
       - name: Install Inno Setup 6
         shell: pwsh
         run: |
@@ -409,7 +409,7 @@ jobs:
           $dist = (Resolve-Path "build\windows\x64\runner\Release").Path
           & $iscc "/DDistDir=$dist" "/DAppVersion=$version" "windows\installer\TipsTopNetwork.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-          $setup = "windows\installer\Output\TipsTopNetwork-$version-Setup.exe"
+          $setup = "windows\installer\Output\TipFree-$version-Setup.exe"
           if (-not (Test-Path $setup)) { throw "Installer not produced: $setup" }
           Get-FileHash $setup -Algorithm SHA256
       - name: Sign installer (fixed cert)
@@ -419,27 +419,27 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
-          & ..\winfork\tools\sign-binaries.ps1 -Targets @("windows\installer\Output\TipsTopNetwork-$env:APP_VERSION-Setup.exe")
+          & ..\winfork\tools\sign-binaries.ps1 -Targets @("windows\installer\Output\TipFree-$env:APP_VERSION-Setup.exe")
       - name: Silent install, self-test installed app, silent uninstall
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $setup = (Resolve-Path "windows\installer\Output\TipsTopNetwork-$env:APP_VERSION-Setup.exe").Path
+          $setup = (Resolve-Path "windows\installer\Output\TipFree-$env:APP_VERSION-Setup.exe").Path
           $dir = "$env:TEMP\TipsTopNetwork-install-test"
           $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "silent install failed with exit $($proc.ExitCode)" }
-          foreach ($needed in @("TipsTopNetwork.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","geph5-client.exe","sing-box.exe","tipstopnetwork_tun_helper.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
+          foreach ($needed in @("TipFree.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","geph5-client.exe","sing-box.exe","tipstopnetwork_tun_helper.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
             if (-not (Test-Path (Join-Path $dir $needed))) { throw "installed app missing $needed" }
           }
-          $startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TipsTopNetwork\TipsTopNetwork.lnk"
+          $startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TipFree\TipFree.lnk"
           if (-not (Test-Path $startMenu)) { throw "Start menu shortcut missing: $startMenu" }
-          $test = Start-Process -FilePath (Join-Path $dir "TipsTopNetwork.exe") -ArgumentList "--engine-self-test" -WorkingDirectory $env:TEMP -Wait -PassThru
+          $test = Start-Process -FilePath (Join-Path $dir "TipFree.exe") -ArgumentList "--engine-self-test" -WorkingDirectory $env:TEMP -Wait -PassThru
           Get-Content "$env:LOCALAPPDATA\TipsTopNetwork\self-test.txt"
           if ($test.ExitCode -ne 0) { throw "installed engine self-test failed with exit $($test.ExitCode)" }
           $unins = Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($unins.ExitCode -ne 0) { throw "silent uninstall failed with exit $($unins.ExitCode)" }
           Start-Sleep -Seconds 3
-          if (Test-Path (Join-Path $dir "TipsTopNetwork.exe")) { throw "uninstall left TipsTopNetwork.exe behind" }
+          if (Test-Path (Join-Path $dir "TipFree.exe")) { throw "uninstall left TipFree.exe behind" }
           Write-Host "Installer install/self-test/uninstall OK"
       - uses: actions/upload-artifact@v4
         with:

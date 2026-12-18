@@ -17,8 +17,8 @@
   #define DistDir "..\build\windows\x64\runner\Release"
 #endif
 
-#define AppName "TipsTopNetwork"
-#define AppExe "TipsTopNetwork.exe"
+#define AppName "TipFree"
+#define AppExe "TipFree.exe"
 #define AppPublisher "TipsTopNetwork"
 #define AppURL "https://github.com/armin7270/my.apps"
 
@@ -34,7 +34,7 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
 AppUpdatesURL={#AppURL}/releases
-DefaultDirName={localappdata}\Programs\TipsTopNetwork
+DefaultDirName={localappdata}\Programs\TipFree
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ; Per-user install: no admin needed to install.
@@ -43,7 +43,7 @@ MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=Output
-OutputBaseFilename=TipsTopNetwork-{#AppVersion}-Setup
+OutputBaseFilename=TipFree-{#AppVersion}-Setup
 SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
@@ -74,14 +74,19 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\TipsTopNetwork-Update.exe"
 Type: files; Name: "{app}\tipstopnetwork.exe"
+; 3.0.20 rename to TipFree: old exe and old shortcuts go away, AppId
+; and package identity stay so this upgrades in place.
+Type: files; Name: "{app}\TipsTopNetwork.exe"
+Type: files; Name: "{group}\TipsTopNetwork.lnk"
+Type: files; Name: "{autodesktop}\TipsTopNetwork.lnk"
 
 [Files]
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "TipsTopNetwork"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "TipFree"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "TipsTopNetwork"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "TipFree"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent shellexec

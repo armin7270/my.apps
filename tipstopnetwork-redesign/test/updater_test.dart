@@ -52,13 +52,13 @@ void main() {
         'fileId': 'apk-id',
         'sha256': 'a' * 64,
         'size': 100,
-        'fileName': 'TipsTopNetwork-Android-universal.apk',
+        'fileName': 'TipFree-Android-universal.apk',
       },
       'windows': {
         'fileId': 'setup-id',
         'sha256': 'b' * 64,
         'size': 200,
-        'fileName': 'TipsTopNetwork-3.0.20-Setup.exe',
+        'fileName': 'TipFree-3.0.20-Setup.exe',
       },
     };
     final win =

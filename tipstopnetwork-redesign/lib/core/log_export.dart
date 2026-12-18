@@ -38,9 +38,9 @@ String logTimestamp(DateTime t) =>
     '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
 
 /// File name carrying date/time and version, e.g.
-/// tipstopnetwork-log-3.0.0-20261216-203045.txt
+/// tipfree-log-3.0.0-20261216-203045.txt
 String logFileName(DateTime t) =>
-    'tipstopnetwork-log-${appVersion.split('+').first}-'
+    'tipfree-log-${appVersion.split('+').first}-'
     '${t.year}${_two(t.month)}${_two(t.day)}-'
     '${_two(t.hour)}${_two(t.minute)}${_two(t.second)}.txt';
 
@@ -64,7 +64,7 @@ String buildLogText({
   required String status,
 }) {
   final b = StringBuffer()
-    ..writeln('TipsTopNetwork log')
+    ..writeln('TipFree log')
     ..writeln('version: $appVersion')
     ..writeln('generated: ${logTimestamp(generatedAt)}')
     ..writeln('platform: $platform')

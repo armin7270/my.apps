@@ -10,7 +10,7 @@ on:
       version:
         description: Version to publish
         required: true
-        default: 3.0.19
+        default: 3.0.20
         type: string
 
 permissions:
@@ -45,20 +45,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          setup="$(find artifacts/windows -name "TipsTopNetwork-${VERSION}-Setup.exe" -print -quit)"
+          setup="$(find artifacts/windows -name "TipFree-${VERSION}-Setup.exe" -print -quit)"
           test -n "$setup"
-          test -f artifacts/android/TipsTopNetwork-Android-universal.apk
-          test -f artifacts/android/TipsTopNetwork-Android-arm64-v8a.apk
-          test -f artifacts/android/TipsTopNetwork-Android-armeabi-v7a.apk
+          test -f artifacts/android/TipFree-Android-universal.apk
+          test -f artifacts/android/TipFree-Android-arm64-v8a.apk
+          test -f artifacts/android/TipFree-Android-armeabi-v7a.apk
           sha256sum "$setup" artifacts/android/*.apk
           gh release upload "$TAG" \
             "$setup" \
-            artifacts/android/TipsTopNetwork-Android-universal.apk \
-            artifacts/android/TipsTopNetwork-Android-arm64-v8a.apk \
-            artifacts/android/TipsTopNetwork-Android-armeabi-v7a.apk \
+            artifacts/android/TipFree-Android-universal.apk \
+            artifacts/android/TipFree-Android-arm64-v8a.apk \
+            artifacts/android/TipFree-Android-armeabi-v7a.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
 
-          keep="TipsTopNetwork-${VERSION}-Setup.exe TipsTopNetwork-Android-universal.apk TipsTopNetwork-Android-arm64-v8a.apk TipsTopNetwork-Android-armeabi-v7a.apk"
+          keep="TipFree-${VERSION}-Setup.exe TipFree-Android-universal.apk TipFree-Android-arm64-v8a.apk TipFree-Android-armeabi-v7a.apk"
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
             --jq '.assets[] | [.id, .name] | @tsv' |
           while IFS=$'\t' read -r id name; do

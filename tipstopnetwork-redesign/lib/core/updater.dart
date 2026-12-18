@@ -160,8 +160,8 @@ class UpdateInfo {
   String get downloadFileName => fileName.isNotEmpty
       ? fileName
       : platform == UpdatePlatform.windows
-          ? 'TipsTopNetwork-$version-Setup.exe'
-          : 'TipsTopNetwork-$version.apk';
+          ? 'TipFree-$version-Setup.exe'
+          : 'TipFree-$version.apk';
 
   bool get isNewer => code > currentVersionCode;
 
