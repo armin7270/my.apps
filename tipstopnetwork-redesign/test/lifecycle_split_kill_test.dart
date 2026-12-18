@@ -101,4 +101,38 @@ void main() {
     expect(main, contains('generate_204'));
     expect(main, contains("engine = 'Auto'"));
   });
+
+  test('Tor relay threads cannot die on closed-socket getInputStream', () {
+    final tor = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/TorEngine.kt');
+    // Device 3.0.20+21: Thread-60 SocketException at
+    // Socket.getInputStream, Tor TUN up, process killed. The stream
+    // must be obtained inside handle()'s try, never evaluated inside
+    // the relay thread lambda outside relay()'s try.
+    expect(tor, isNot(contains('relay(upstream.getInputStream()')));
+    expect('val upstreamIn = upstream.getInputStream()'.allMatches(tor).length,
+        greaterThanOrEqualTo(2));
+    expect(tor, contains('runCatching { relay(upstreamIn, out) }'));
+    // Session bounds stay.
+    expect(tor, contains('Semaphore(64)'));
+    expect(tor, contains('Semaphore(256)'));
+  });
+
+  test('Clean IP and GameDNS are real registered engines', () {
+    final src = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/CleanGameEngines.kt');
+    expect(src, contains('class CleanIpEngine'));
+    expect(src, contains('class GameDnsEngine'));
+    expect(src, contains('direct.acquire(name'));
+    expect(src, contains('queryDns'));
+    expect(src, contains('resolveVia'));
+    expect(src, isNot(contains('relay(upstream.getInputStream()')));
+    final main = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt');
+    expect(main, contains('CleanIpEngine(applicationContext, direct)'));
+    expect(main, contains('GameDnsEngine(applicationContext)'));
+    final ui = read('lib/main.dart');
+    expect(ui, contains('Geph رایگان خروجی'));
+    expect(ui, contains('GameDNS فقط DNS را عوض می‌کند'));
+  });
 }
