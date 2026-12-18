@@ -61,6 +61,7 @@
 #include <vector>
 
 #include "engine_channel_handler.h"
+#include "windows_tun.h"
 
 namespace tipstopnetwork {
 
@@ -238,6 +239,7 @@ class DirectEngine : public NativeEngine {
   std::atomic<bool> tun_exited_{false};
   std::string tun_response_;  // response line for the pending request
   std::atomic<bool> tun_response_ready_{false};
+  WindowsTun tun_;
 };
 
 }  // namespace tipstopnetwork
