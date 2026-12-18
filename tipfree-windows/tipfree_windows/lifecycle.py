@@ -58,8 +58,21 @@ class SingleInstance:
         self._mutex_handle = None
         self.is_primary = False
 
-    def acquire(self) -> bool:
-        """True for the first instance; False after notifying it."""
+    def acquire(self, wait_seconds: float = 0.0) -> bool:
+        """True for the first instance; False after notifying it.
+
+        ``wait_seconds`` is the elevated-handoff path (3.1.1): the
+        admin copy starts while the normal copy is still shutting
+        down, so it must wait for the lock instead of notifying the
+        dying instance and exiting (which lost the connect).
+        """
+        if wait_seconds > 0:
+            deadline = time.monotonic() + wait_seconds
+            while time.monotonic() < deadline:
+                if self._try_acquire_quiet():
+                    return True
+                time.sleep(0.25)
+            return self._try_acquire_quiet()
         if self._notify_existing():
             return False
         if sys.platform == "win32" and not self._acquire_mutex():
@@ -70,12 +83,47 @@ class SingleInstance:
                 if self._notify_existing():
                     return False
             return False
+        return self._listen()
+
+    def _listen(self) -> bool:
         from PySide6.QtNetwork import QLocalServer
         QLocalServer.removeServer(self.name)  # stale socket from a crash
         server = QLocalServer()
         if not server.listen(self.name):
             # Lost a race: treat the winner as primary and notify it.
             self._notify_existing()
+            return False
+        server.newConnection.connect(self._on_connection)
+        self._server = server
+        self.is_primary = True
+        return True
+
+    def _try_acquire_quiet(self) -> bool:
+        """Acquire without notifying the previous (dying) instance."""
+        if sys.platform == "win32" and not self._acquire_mutex():
+            return False
+        # Probe without writing: a live previous instance (even a
+        # dying one) means "not yet"; a stale socket file from a
+        # crash is not connectable and may be removed.
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
+        probe = QLocalSocket()
+        probe.connectToServer(self.name)
+        if probe.waitForConnected(200):
+            probe.disconnectFromServer()
+            if self._mutex_handle:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(
+                    ctypes.c_void_p(self._mutex_handle))
+                self._mutex_handle = None
+            return False
+        QLocalServer.removeServer(self.name)
+        server = QLocalServer()
+        if not server.listen(self.name):
+            if self._mutex_handle:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(
+                    ctypes.c_void_p(self._mutex_handle))
+                self._mutex_handle = None
             return False
         server.newConnection.connect(self._on_connection)
         self._server = server
