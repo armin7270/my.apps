@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "engine_channel_handler.h"
+#include "windows_tun.h"
 
 namespace tipstopnetwork {
 
@@ -107,6 +108,7 @@ class TorEngine : public NativeEngine {
   struct ProxyState;
   ProxyState* fragment_ = nullptr;
   ProxyState* split_ = nullptr;
+  WindowsTun tun_;
 };
 
 }  // namespace tipstopnetwork
