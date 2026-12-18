@@ -4,7 +4,7 @@ Start-with-Windows writes the per-user Run key on Windows and reports
 honestly elsewhere. Diagnostics checks the data folder, settings file,
 helper presence and stale output-owner markers; it never includes
 tokens, configs or personal paths beyond the app data folder name.
-Branch 3 deepens pre-UI recovery of proxy/TUN/helper leftovers.
+Pre-UI recovery (branch 3) runs at startup; diagnostics only reports.
 """
 
 from __future__ import annotations
@@ -77,12 +77,25 @@ def run_diagnostics() -> list[tuple[str, bool, str]]:
             rows.append(("settings", False, f"settings.json invalid: {exc}"))
     else:
         rows.append(("settings", True, "settings.json not created yet (defaults)"))
-    owner = paths.owner_file()
-    if owner.exists():
-        age_h = (time.time() - owner.stat().st_mtime) / 3600
+    from .owner import CorruptOwnerRecord, OwnerStore, identity_alive
+    try:
+        record = OwnerStore().read()
+    except CorruptOwnerRecord:
+        record = "corrupt"  # type: ignore[assignment]
+    if record == "corrupt":
         rows.append(("stale_output", False,
-                     f"output-owner marker present ({age_h:.1f}h old); "
-                     "branch 3 recovery will clear proxy/TUN leftovers"))
+                     "owner record corrupt; quarantined at startup, "
+                     "system state left untouched"))
+    elif record:
+        alive = identity_alive(record.get("pid"), record.get("create_time"))
+        parts = [name for name in ("proxy", "tun", "gateway")
+                 if record.get(name)]
+        if record.get("helpers"):
+            parts.append(f"{len(record['helpers'])} helper(s)")
+        rows.append(("stale_output", alive,
+                     f"owner record mode={record.get('mode') or '-'} "
+                     f"state={'+'.join(parts) or 'none'} "
+                     f"owner={'alive' if alive else 'dead; recovery pending'}"))
     else:
         rows.append(("stale_output", True, "no stale TUN/proxy owner marker"))
     app = paths.app_dir()
@@ -90,7 +103,7 @@ def run_diagnostics() -> list[tuple[str, bool, str]]:
         present = (app / helper).exists()
         rows.append((f"helper:{helper}", present,
                      "present beside exe" if present
-                     else "missing (wired in branch 4/6 packaging)"))
+                     else "missing (output layer reports honestly; packaging branch 6/7)"))
     rows.append(("appdata_env", bool(os.environ.get("APPDATA")) or sys.platform != "win32",
                  "APPDATA set" if os.environ.get("APPDATA") else "APPDATA unset (dev)"))
     return rows

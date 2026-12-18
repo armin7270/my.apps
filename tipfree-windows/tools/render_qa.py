@@ -80,6 +80,28 @@ def main() -> int:
         saved = SettingsStore(Path(tmp) / "settings.json").settings
         checks.append(("settings persisted",
                        saved.theme == "light" and saved.language == "en"))
+        # branch 3: connected close dialog + tray menu render
+        win.toggle_language()  # back to FA for the lifecycle shots
+        app.processEvents()
+        win.show_page("connect")
+        box, _tray_btn, _quit_btn = win._make_close_dialog(connected=True)
+        box.show()
+        app.processEvents()
+        pix = box.grab()
+        path = out / "branch3-close-connected-fa.png"
+        ok = pix.save(str(path)) and path.stat().st_size > 3000
+        checks.append(("screenshot branch3-close-connected-fa.png", ok))
+        print(f"{'OK ' if ok else 'FAIL'} {path} {pix.width()}x{pix.height()}")
+        box.close()
+        from tipfree_windows import lifecycle
+        checks.append(("close decision connected asks",
+                       lifecycle.close_decision("tray", "connected", True)
+                       == "dialog-connected"))
+        checks.append(("close decision off goes to tray",
+                       lifecycle.close_decision("tray", "off", True) == "tray"))
+        results = win.shutdown_once()
+        checks.append(("ordered shutdown ok",
+                       all(outcome == "ok" for _, outcome in results)))
         win._quitting = True
         win.close()
     failed = [name for name, ok in checks if not ok]

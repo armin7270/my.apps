@@ -1,10 +1,11 @@
-"""Native desktop skeleton (branch 2) — approved preview, real Qt window.
+"""Native desktop window (branches 2-3) — approved preview, real Qt window.
 
 Sidebar (brand, engine switch, 5 pages, theme/language/data folder) +
 connect / routing / activity / settings / support pages with every tile
 from the approved preview. Settings, routing rules, theme/language,
-backup, update check, diagnostics, tray and close behavior are wired to
-real logic. Engine connection itself is branch 6: the disc walks the
+backup, update check, diagnostics, native tray/close lifecycle and
+ordered shutdown are wired to real logic (branch 3). Engine connection
+itself is branch 6: the disc walks the
 live steps and fails honestly through the adapter contract — it never
 shows a fake "connected".
 """
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import icons, paths, routing, system, theme as theme_mod, updater
+from . import icons, lifecycle, paths, routing, system, theme as theme_mod, updater
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -119,14 +120,18 @@ class MainWindow(QMainWindow):
     update_result = Signal(object, str)   # WindowsUpdate|None, error
 
     def __init__(self, store: SettingsStore | None = None,
-                 adapter: EngineAdapter | None = None):
+                 adapter: EngineAdapter | None = None,
+                 log_buffer: LogBuffer | None = None,
+                 output_manager=None):
         super().__init__()
         self.store = store or SettingsStore()
         self.adapter = adapter or EngineAdapter()
+        self.output = output_manager  # branch 4 unified output layer
         self.state = ConnectionState(engine=self.store.settings.engine)
-        self.log = LogBuffer()
+        self.log = log_buffer or LogBuffer()
         self.page = "connect"
         self._quitting = False
+        self._shutdown_coordinator = None
         self._pending_update: updater.WindowsUpdate | None = None
         self.setWindowTitle(tr(self.lang, "window_title"))
         self.resize(1400, 900)
@@ -711,12 +716,21 @@ class MainWindow(QMainWindow):
         return report
 
     # connection attempt: honest skeleton behavior (branch 6 wires cores)
+    def disconnect_now(self, reason: str = "user"):
+        """Disconnect engine + restore output (tray, disc, close, quit)."""
+        self.adapter.disconnect()
+        if self.output is not None:
+            self.output.stop()
+        else:
+            lifecycle.restore_own_output(
+                log=lambda m: self.log.add(m))
+        self.state.disconnect()
+        self.log.add(f"disconnected ({reason}); output restored")
+        self.refresh_all()
+
     def on_disc(self):
         if self.state.phase in (Phase.CONNECTED, Phase.CONNECTING):
-            self.adapter.disconnect()
-            self.state.disconnect()
-            self.log.add("disconnected by user; output restored")
-            self.refresh_all()
+            self.disconnect_now("disc")
         else:
             self.attempt_connect()
 
@@ -891,73 +905,119 @@ class MainWindow(QMainWindow):
         sync()
         dlg.exec()
 
-    # tray + close behavior (branch 3 deepens lifecycle)
+    # tray + close lifecycle (branch 3: native Windows behavior)
     def _setup_tray(self):
         self.tray = None
+        self.tray_disconnect_action = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(icons.icon("shield", 24), self)
         menu = QMenu(self)
         show_action = QAction(self.t("tray_show"), self)
         show_action.triggered.connect(self._show_from_tray)
+        self.tray_disconnect_action = QAction(self.t("tray_disconnect"), self)
+        self.tray_disconnect_action.setEnabled(False)
+        self.tray_disconnect_action.triggered.connect(
+            lambda: self.disconnect_now("tray"))
         quit_action = QAction(self.t("tray_quit"), self)
         quit_action.triggered.connect(self.quit_app)
         menu.addAction(show_action)
+        menu.addAction(self.tray_disconnect_action)
+        menu.addSeparator()
         menu.addAction(quit_action)
+        self.tray_menu = menu
         tray.setContextMenu(menu)
-        tray.setToolTip(f"TipFree {VERSION}")
+        tray.setToolTip(f"TipFree {VERSION} · {self.t('state_off')}")
         tray.activated.connect(
             lambda reason: self._show_from_tray()
-            if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+            if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                          QSystemTrayIcon.ActivationReason.DoubleClick)
+            else None)
         self.tray = tray
+        # The tray icon lives while the app runs (close = hide to tray);
+        # showing it only after close made quit-from-tray undiscoverable.
+        tray.show()
 
     def _show_from_tray(self):
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        lifecycle.raise_window(self)
+
+    def _hide_to_tray(self):
+        self.hide()
         if self.tray is not None:
-            self.tray.hide()
+            self.tray.show()
+        self.log.add("window closed to tray; connection state kept")
+        self.refresh_activity()
+
+    def shutdown_once(self):
+        """Ordered shutdown with time caps; safe to call twice."""
+        if self._shutdown_coordinator is None:
+            def restore_output():
+                if self.output is not None:
+                    self.output.stop()
+                else:
+                    lifecycle.restore_own_output(
+                        log=lambda m: self.log.add(m))
+
+            self._shutdown_coordinator = lifecycle.ShutdownCoordinator([
+                ("engine-disconnect", self.adapter.disconnect, 5.0),
+                ("output-restore", restore_output, 8.0),
+                ("state-off", self.state.disconnect, 1.0),
+                ("settings-save", self.store.save, 2.0),
+                ("tray-hide",
+                 lambda: self.tray.hide() if self.tray else None, 1.0),
+            ], log=lambda m: self.log.add(m))
+        return self._shutdown_coordinator.run()
 
     def quit_app(self):
+        if self._quitting:
+            return
         self._quitting = True
-        self.adapter.disconnect()
-        self.state.disconnect()
-        self.log.add("quit: shutdown clean")
-        if self.tray is not None:
-            self.tray.hide()
+        self.shutdown_once()
         QApplication.quit()
 
-    def closeEvent(self, event):
-        if self._quitting:
-            event.accept()
-            return
-        behavior = self.store.settings.close_behavior
-        if behavior == "ask":
-            box = QMessageBox(self)
+    def _make_close_dialog(self, connected: bool):
+        box = QMessageBox(self)
+        if connected:
+            box.setWindowTitle(self.t("close_conn_title"))
+            box.setText(self.t("close_conn_body"))
+            tray_btn = box.addButton(self.t("close_conn_tray"),
+                                     QMessageBox.ButtonRole.AcceptRole)
+            quit_btn = box.addButton(self.t("close_conn_quit"),
+                                     QMessageBox.ButtonRole.DestructiveRole)
+        else:
             box.setWindowTitle(self.t("close_dlg_title"))
             box.setText(self.t("close_dlg_body"))
             tray_btn = box.addButton(self.t("close_dlg_tray"),
                                      QMessageBox.ButtonRole.AcceptRole)
             quit_btn = box.addButton(self.t("close_dlg_quit"),
                                      QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
+        return box, tray_btn, quit_btn
+
+    def closeEvent(self, event):
+        if self._quitting:
+            event.accept()
+            return
+        decision = lifecycle.close_decision(
+            self.store.settings.close_behavior, self.state.phase.value,
+            self.tray is not None)
+        if decision in ("dialog-connected", "dialog-ask"):
+            box, tray_btn, quit_btn = self._make_close_dialog(
+                decision == "dialog-connected")
             box.exec()
             if box.clickedButton() is tray_btn:
-                behavior = "tray"
+                decision = "tray" if self.tray is not None else "quit"
             elif box.clickedButton() is quit_btn:
-                behavior = "quit"
+                decision = "quit"
             else:
-                event.ignore()
+                event.ignore()  # cancel: nothing changes
                 return
-        if behavior == "tray" and self.tray is not None:
+        if decision == "tray":
             event.ignore()
-            self.hide()
-            self.tray.show()
-            self.log.add("window closed to tray")
+            self._hide_to_tray()
             return
         self._quitting = True
-        self.adapter.disconnect()
-        self.log.add("window closed: quit")
+        self.shutdown_once()
         event.accept()
 
     # ---------- refresh ----------
@@ -1037,5 +1097,11 @@ class MainWindow(QMainWindow):
         self.traffic_label.setText(
             f"{self.state.summary.download_bytes / 1e6:.1f} / "
             f"{self.state.summary.upload_bytes / 1e6:.1f} MB")
+        if getattr(self, "tray_disconnect_action", None) is not None:
+            self.tray_disconnect_action.setEnabled(
+                phase in (Phase.CONNECTED, Phase.CONNECTING))
+        if getattr(self, "tray", None) is not None:
+            self.tray.setToolTip(
+                f"TipFree {VERSION} · {self.t(labels[phase])}")
         self.refresh_connect_tiles()
         self.refresh_activity()

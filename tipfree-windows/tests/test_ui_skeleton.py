@@ -86,3 +86,35 @@ def test_diagnostics_report(window):
     report = window.run_diagnostics()
     assert "TipFree Windows 3.1.0" in report
     assert "data_dir" in report
+
+
+def test_tray_menu_and_close_dialog_lifecycle(window):
+    # Tray may be unavailable offscreen; the dialog + decision logic is
+    # what must hold everywhere (real tray verified on Windows CI/manual).
+    box, tray_btn, quit_btn = window._make_close_dialog(connected=True)
+    assert tray_btn.text() and quit_btn.text()
+    assert "سینی" in tray_btn.text()
+    box.close()
+    from tipfree_windows import lifecycle
+    assert lifecycle.close_decision(
+        window.store.settings.close_behavior, "connected",
+        window.tray is not None) == "dialog-connected"
+
+
+def test_shutdown_once_ordered_and_idempotent(window):
+    results = window.shutdown_once()
+    names = [name for name, _ in results]
+    assert names == ["engine-disconnect", "output-restore", "state-off",
+                     "settings-save", "tray-hide"]
+    assert all(outcome == "ok" for _, outcome in results)
+    assert window.shutdown_once() is results
+    assert "shutdown complete" in window.log.text()
+
+
+def test_disconnect_now_restores_state(window):
+    window.state.begin_connect("pow")
+    window.state.mark_connected(exit_country="DE", exit_ip="185.220.1.1")
+    window.refresh_all()
+    window.disconnect_now("test")
+    assert window.state.phase is Phase.OFF
+    assert "disconnected (test)" in window.log.text()

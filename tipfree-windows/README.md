@@ -30,10 +30,27 @@ session summary + file log, settings backup/restore, Windows-only
 update check/download with size+SHA-256 verification, diagnostics,
 quick-start wizard, tray + close behavior, start-with-Windows.
 
+## Lifecycle (branch 3)
+
+Native Windows lifecycle on a unified owner record
+(`%APPDATA%\TipFree\output-owner.json`: pid + create-time + token,
+proxy snapshot/applied values, helpers, TUN, gateway): single instance
+(named mutex + local-socket handoff that raises the existing window),
+pre-UI recovery that restores only state the record proves is ours
+(live owner untouched, pid-reuse/exe mismatch left alone, a proxy the
+user changed after us wins), transactional WinINET system proxy with
+snapshot-before-mutation and verify/rollback, detached proxy watchdog
+for hard kills, kill-on-close Job Object helpers (suspended until
+assigned), close dialog while connected, close-to-tray, tray
+show/disconnect/quit, and ordered shutdown with per-step time caps and
+a shutdown log. A crash therefore leaves no proxy or TUN helper behind:
+the job kills helpers, the watchdog restores the proxy, and the next
+start recovers anything left.
+
 Not wired yet (honest, never faked): engine coordinators and real
-connection (branch 6), native lifecycle/recovery (branch 3), TUN/proxy
-output layer (branch 4), WFP Kill Switch (branch 5), installer/update
-worker polish (branch 7), LAN gateway (branch 8). Pressing Connect
+connection (branch 6), TUN/proxy output layer (branch 4), WFP Kill
+Switch (branch 5), installer/update worker polish (branch 7), LAN
+gateway (branch 8). Pressing Connect
 walks the live steps and reports the missing wiring; "Connected"
 requires proven in-tunnel traffic and exit.
 

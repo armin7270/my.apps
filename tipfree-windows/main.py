@@ -1,9 +1,11 @@
 """TipFree for Windows — native desktop entry point.
 
-Skeleton on the UAC-SNI-Spoofer-Windows 1.1.4 desktop architecture
-(PySide6/Qt, sidebar window, tray lifecycle), rebuilt for TipFree's own
-free engines only. Single-instance via QLocalServer; stale-output
-recovery before UI deepens in branch 3.
+Branch 3 lifecycle: single instance with raise-existing-window handoff,
+pre-UI recovery of proxy/TUN/gateway/helper leftovers proven by the
+owner record, detached proxy watchdog mode, and a guaranteed ordered
+shutdown on every exit path. Skeleton on the UAC-SNI-Spoofer-Windows
+1.1.4 desktop architecture (PySide6/Qt), rebuilt for TipFree's own
+free engines only.
 """
 
 from __future__ import annotations
@@ -13,32 +15,64 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from PySide6.QtCore import QSharedMemory
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from tipfree_windows import paths
+from tipfree_windows import lifecycle, paths
+from tipfree_windows.state import LogBuffer
 from tipfree_windows.ui import MainWindow
 from tipfree_windows.version import VERSION
 
 
 def main(argv: list[str] | None = None) -> int:
-    app = QApplication(argv or sys.argv)
+    argv = list(argv if argv is not None else sys.argv)
+    # Proxy watchdog: detached, no UI, no single-instance claim. It waits
+    # for the owning TipFree process to die, then restores exactly the
+    # system state its token proves is ours.
+    if len(argv) >= 3 and argv[1] == "--proxy-watchdog":
+        return lifecycle.watchdog_main(argv[2])
+
+    app = QApplication(argv)
     app.setApplicationName("TipFree")
     app.setApplicationVersion(VERSION)
     app.setOrganizationName("TipsTopNetwork")
+    app.setQuitOnLastWindowClosed(False)  # close = tray; quit is explicit
     icon_path = paths.bundle_root() / "assets" / "icon.png"
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
-    # Single instance: a second launch exits instead of stacking windows
-    # (full raise-existing-window handoff is branch 3 lifecycle work).
-    guard = QSharedMemory("TipFree-Windows-single-instance")
-    if not guard.create(1):
-        return 0
+
+    window_holder: dict[str, MainWindow] = {}
+
+    def show_existing() -> None:
+        window = window_holder.get("window")
+        if window is not None:
+            lifecycle.raise_window(window)
+
+    single = lifecycle.SingleInstance(on_show=show_existing)
+    if not single.acquire():
+        return 0  # existing window was raised; second launch exits
+
     paths.ensure_data_dir()
-    window = MainWindow()
+    log = LogBuffer()
+    # Recovery before UI: only state the owner record proves is ours,
+    # and only when its owner process is really dead.
+    try:
+        report = lifecycle.recover_stale_output(
+            log=lambda m: log.add(m))
+        if not report.skipped:
+            log.add(report.summary())
+    except Exception as exc:  # recovery must never block startup
+        log.add(f"pre-UI recovery error: {exc}", "ERROR")
+
+    window = MainWindow(log_buffer=log)
+    window_holder["window"] = window
+    app.aboutToQuit.connect(window.shutdown_once)
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        window.shutdown_once()
+        single.release()
 
 
 if __name__ == "__main__":
