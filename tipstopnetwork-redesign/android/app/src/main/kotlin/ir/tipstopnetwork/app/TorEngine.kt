@@ -904,8 +904,15 @@ internal class FragmentProxy {
             upstream.connect(InetSocketAddress(host, port), 15_000)
             upstream.tcpNoDelay = true
             out.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0)); out.flush()
+            // Obtain streams BEFORE spawning: evaluating
+            // upstream.getInputStream() inside the thread lambda is
+            // outside relay()'s try, so a socket closed by the peer /
+            // stop() before the thread ran threw SocketException
+            // uncaught and killed the process (device 3.0.20+21,
+            // Thread-60, Tor TUN up). Here it is inside handle()'s try.
+            val upstreamIn = upstream.getInputStream()
             val down = Thread {
-                relay(upstream.getInputStream(), out)
+                runCatching { relay(upstreamIn, out) }
             }.apply { isDaemon = true; start() }
             // First record (ClientHello) in small fragments, then relay.
             val first = ByteArray(16 * 1024)
@@ -1093,8 +1100,12 @@ internal class DomesticSocksSplit(private val daemonPort: Int) {
                 }
             }
             out.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0)); out.flush()
+            // See FragmentProxy: streams are obtained inside
+            // handle()'s try, never inside the relay thread lambda
+            // (uncaught SocketException killed the process on device).
+            val upstreamIn = upstream.getInputStream()
             val down = Thread {
-                relay(upstream.getInputStream(), out)
+                runCatching { relay(upstreamIn, out) }
                 runCatching { client.close() }
             }.apply { isDaemon = true; start() }
             relay(input, upstream.getOutputStream())
