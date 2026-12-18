@@ -130,15 +130,19 @@ class GephEngine(private val context: Context) : NativeEngine {
                 // Honest up-front rejection: locked country is not in
                 // the allowed exits for this account.
                 progress(
-                    "Geph has no allowed exit in ${wanted ?: "any country"} " +
-                        "for this account; rejected before start",
+                    "Geph ${if (plus) "Plus" else "Free"} has no exit in " +
+                        "${wanted ?: "any country"}; available=" +
+                        countries.joinToString(",") +
+                        "; rejected before start",
                 )
                 return mapOf(
                     "checked" to exits.size,
                     "total" to exits.size,
                     "accepted" to 0,
                     "selected" to null,
-                    "detail" to "no allowed Geph exit in ${wanted ?: "any country"}",
+                    "detail" to "geph-no-exit lock=${wanted ?: "none"} " +
+                        "level=${if (plus) "Plus" else "Free"} " +
+                        "available=${countries.joinToString(",")}",
                 )
             }
             // Lightest allowed exit; core category preferred over
