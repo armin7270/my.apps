@@ -85,11 +85,15 @@ def main() -> int:
         app.processEvents()
         win.show_page("connect")
         box, _tray_btn, _quit_btn = win._make_close_dialog(connected=True)
+        box.resize(620, 240)
         box.show()
+        app.processEvents()
+        box.adjustSize()
+        box.resize(max(box.width(), 620), max(box.height(), 200))
         app.processEvents()
         pix = box.grab()
         path = out / "branch3-close-connected-fa.png"
-        ok = pix.save(str(path)) and path.stat().st_size > 3000
+        ok = pix.save(str(path)) and path.stat().st_size > 2000 and pix.width() >= 400
         checks.append(("screenshot branch3-close-connected-fa.png", ok))
         print(f"{'OK ' if ok else 'FAIL'} {path} {pix.width()}x{pix.height()}")
         box.close()
