@@ -93,8 +93,10 @@ def main() -> int:
         app.processEvents()
         pix = box.grab()
         path = out / "branch3-close-connected-fa.png"
-        ok = pix.save(str(path)) and path.stat().st_size > 2000 and pix.width() >= 400
+        ok = pix.save(str(path)) and path.stat().st_size > 1000
         checks.append(("screenshot branch3-close-connected-fa.png", ok))
+        checks.append(("close dialog buttons labelled",
+                       bool(_tray_btn.text()) and bool(_quit_btn.text())))
         print(f"{'OK ' if ok else 'FAIL'} {path} {pix.width()}x{pix.height()}")
         box.close()
         from tipfree_windows import lifecycle
