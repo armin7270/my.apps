@@ -57,7 +57,12 @@ jobs:
           cargo install cargo-ndk --locked
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
           (cd /tmp/geph5 && cargo ndk \
-            -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 24 \
+            -t arm64-v8a -t armeabi-v7a --platform 24 \
+            build --release --locked -p geph5-client)
+          # Vendored OpenSSL x86_64 asm (SM3/SM4) does not assemble
+          # with the NDK clang; x86_64 builds without asm instead.
+          (cd /tmp/geph5 && OPENSSL_NO_ASM=1 cargo ndk \
+            -t x86_64 --platform 24 \
             build --release --locked -p geph5-client)
           for pair in "arm64-v8a:aarch64-linux-android" "armeabi-v7a:armv7-linux-androideabi" "x86_64:x86_64-linux-android"; do
             abi="${pair%%:*}"; triple="${pair##*:}"
