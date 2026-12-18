@@ -169,8 +169,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           }
         }
         RemoveTrayIcon(hwnd);
-        ::DestroyWindow(hwnd);
-        return 0;
+        // Engines/TUN/helper are already stopped above. The Flutter
+        // embedder's controller teardown can hang the process after
+        // WM_DESTROY (CI 2026-12-18: shutdown finished, process
+        // still alive 30s later), so exit explicitly like UAC's
+        // shutdown()+accept, instead of trapping the user.
+        CloseLog("exiting process after shutdown");
+        ::ExitProcess(0);
       }
       break;
     case WM_FONTCHANGE:
