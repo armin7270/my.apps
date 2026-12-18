@@ -38,6 +38,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import paths
+from .console import emit_line
 from .version import VERSION, VERSION_CODE
 
 # Stable Drive file id of tipstopnetwork-version.json (same manifest the
@@ -368,6 +369,7 @@ def _worker_log(message: str) -> None:
 
 def run_update_worker(pending_path: Path, wait_pid: int = 0,
                       relaunch: str = "", dry_run: bool = False,
+                      out_file: str = "",
                       runner=None, waiter=None, spawner=None,
                       wait_timeout_s: float = 120.0) -> int:
     """Worker body. Exit codes: 0 ok, 2 no/invalid pending,
@@ -386,7 +388,7 @@ def run_update_worker(pending_path: Path, wait_pid: int = 0,
             "setup": setup.name, "size": pending.size,
             "args": list(SETUP_SILENT_ARGS), "relaunch": bool(relaunch)}
     if dry_run:
-        print(json.dumps(plan, ensure_ascii=False))
+        emit_line(json.dumps(plan, ensure_ascii=False), out_file)
         return 0
     _worker_log(f"update worker: installing v{pending.version} "
                 f"code {pending.code} ({pending.size} bytes)")

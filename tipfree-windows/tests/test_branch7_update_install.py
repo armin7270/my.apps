@@ -152,14 +152,14 @@ def test_worker_refuses_bad_sha_and_keeps_pending_on_setup_fail(tmp_path):
     assert ran == []
 
 
-def test_worker_dry_run_plan(tmp_path, capsys):
+def test_worker_dry_run_plan(tmp_path, capfd):
     blob = b"setup" * 20
     update = fake_update(blob)
     setup = tmp_path / update.download_name
     setup.write_bytes(blob)
     pending_path = updater.save_pending(update, setup, data_dir=tmp_path)
     assert updater.run_update_worker(pending_path, dry_run=True) == 0
-    plan = json.loads(capsys.readouterr().out)
+    plan = json.loads(capfd.readouterr().out)
     assert plan["version"] == "3.1.1" and plan["size"] == len(blob)
     assert "/VERYSILENT" in plan["args"]
 

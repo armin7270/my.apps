@@ -18,6 +18,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from tipfree_windows import gateway, install, lifecycle, output, paths, system, updater
+from tipfree_windows.console import emit_line
 from tipfree_windows.adapter import EngineAdapter
 from tipfree_windows.coordinators import EngineCoordinator
 from tipfree_windows.state import LogBuffer
@@ -25,23 +26,8 @@ from tipfree_windows.ui import MainWindow
 from tipfree_windows.version import VERSION, VERSION_CODE
 
 
-def _attach_parent_console() -> None:
-    """Windowed (console=False) exe: headless modes still need stdout
-    for CI/support. Attach to the parent console when there is one;
-    silently keep the null stdout otherwise (update worker)."""
-    if sys.platform != "win32":
-        return
-    try:
-        import ctypes
-        if ctypes.windll.kernel32.AttachConsole(-1):
-            sys.stdout = open("CONOUT$", "w", encoding="utf-8",
-                              errors="replace")
-            sys.stderr = sys.stdout
-    except Exception:
-        pass
-
-
-def cleanup_uninstall(keep_pending: bool = False) -> int:
+def cleanup_uninstall(keep_pending: bool = False,
+                      out_file: str = "") -> int:
     """--cleanup-uninstall: leave no proxy/TUN/Kill Switch/helper.
 
     Run by the Inno uninstaller (and before an in-place upgrade)
@@ -81,25 +67,31 @@ def cleanup_uninstall(keep_pending: bool = False) -> int:
             (paths.data_dir() / name).unlink(missing_ok=True)
         except OSError:
             pass
-    print(_json.dumps({"cleanup": "ok" if ok else "partial",
-                       "actions": actions}, ensure_ascii=False))
+    emit_line(_json.dumps({"cleanup": "ok" if ok else "partial",
+                       "actions": actions}, ensure_ascii=False), out_file)
     return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv)
     # Headless modes first: no QApplication, no single-instance claim.
-    if len(argv) >= 2 and argv[1].startswith("--"):
-        _attach_parent_console()
+    out_file = ""
+    if "--out" in argv:
+        idx = argv.index("--out")
+        if idx + 1 < len(argv):
+            out_file = argv[idx + 1]
     if len(argv) >= 2 and argv[1] == "--version":
-        print(f"TipFree Windows {VERSION} code {VERSION_CODE}")
+        emit_line(f"TipFree Windows {VERSION} code {VERSION_CODE}",
+                  out_file)
         return 0
     if len(argv) >= 2 and argv[1] == "--install-info":
         import json as _json
-        print(_json.dumps(install.install_info(), ensure_ascii=False))
+        emit_line(_json.dumps(install.install_info(),
+                              ensure_ascii=False), out_file)
         return 0
     if len(argv) >= 2 and argv[1] == "--cleanup-uninstall":
-        return cleanup_uninstall(keep_pending="--keep-pending" in argv)
+        return cleanup_uninstall(
+            keep_pending="--keep-pending" in argv, out_file=out_file)
     if len(argv) >= 3 and argv[1] == "--update-worker":
         wait_pid = 0
         relaunch = ""
@@ -114,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                 relaunch = argv[i + 1]
         return updater.run_update_worker(
             Path(argv[2]), wait_pid=wait_pid, relaunch=relaunch,
-            dry_run=dry_run)
+            dry_run=dry_run, out_file=out_file)
     # Proxy watchdog: detached, no UI, no single-instance claim. It waits
     # for the owning TipFree process to die, then restores exactly the
     # system state its token proves is ours.

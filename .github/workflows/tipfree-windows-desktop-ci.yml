@@ -148,7 +148,10 @@ jobs:
           if (-not (Test-Path $uninsKey)) { throw "uninstall registry entry missing" }
           Write-Host "shortcuts + uninstall entry OK"
           # --- install-type detection from the installed exe ---
-          $info = & "$dir\TipFree.exe" --install-info | ConvertFrom-Json
+          $infoPath = Join-Path $env:TEMP "tipfree-install-info.json"
+          if (Test-Path $infoPath) { Remove-Item $infoPath -Force }
+          & "$dir\TipFree.exe" --install-info --out $infoPath | Out-Null
+          $info = Get-Content $infoPath -Raw | ConvertFrom-Json
           if ($info.install_type -ne "setup") { throw "install type not setup: $($info.install_type)" }
           if ($info.version -ne $env:TIPFREE_VERSION) { throw "installed version mismatch" }
           Write-Host "install-info OK: $($info.install_type) v$($info.version) code $($info.version_code)"
@@ -174,8 +177,11 @@ jobs:
             ConvertTo-Json
           $pendingPath = Join-Path $env:TEMP "tipfree-pending-test.json"
           $pending | Set-Content $pendingPath
-          $plan = & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run |
-            ConvertFrom-Json
+          $planPath = Join-Path $env:TEMP "tipfree-worker-plan.json"
+          if (Test-Path $planPath) { Remove-Item $planPath -Force }
+          & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run `
+            --out $planPath | Out-Null
+          $plan = Get-Content $planPath -Raw | ConvertFrom-Json
           if ($plan.version -ne "3.1.1" -or $plan.size -ne $size) {
             throw "worker dry-run plan mismatch"
           }
