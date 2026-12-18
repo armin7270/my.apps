@@ -106,16 +106,17 @@ jobs:
           if (-not (Test-Path $setup)) { throw "Setup missing" }
           Get-FileHash $setup -Algorithm SHA256 | Format-List
           Get-Item $setup | Select-Object Name, Length
-      - name: Silent install / helper contracts / uninstall (virtual)
+      - name: Silent install / upgrade in place / uninstall (branch 7)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $setup = "$PWD\installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
           $dir = Join-Path $env:TEMP "TipFreeTestInstall"
           if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          # --- first silent install, desktop shortcut task on ---
           $install = Start-Process -FilePath $setup -ArgumentList `
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" `
-            -Wait -PassThru
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", `
+            "/TASKS=desktopicon" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "silent install failed: $($install.ExitCode)" }
           if (-not (Test-Path "$dir\TipFree.exe")) { throw "installed TipFree.exe missing" }
           $bin = "$dir\_internal\bin"
@@ -138,6 +139,59 @@ jobs:
           Write-Host "installed psiphon revision: $revision"
           & "$bin\tor.exe" --version
           & "$bin\sing-box.exe" version
+          # --- shortcuts + uninstall registry entry (fixed AppId) ---
+          $desktop = [Environment]::GetFolderPath("Desktop")
+          $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\TipFree"
+          if (-not (Test-Path "$desktop\TipFree.lnk")) { throw "desktop shortcut missing" }
+          if (-not (Test-Path "$startMenu\TipFree.lnk")) { throw "start menu shortcut missing" }
+          $uninsKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C4D9A21-5E6B-4F03-9D8A-2B1C5E7A9046}_is1"
+          if (-not (Test-Path $uninsKey)) { throw "uninstall registry entry missing" }
+          Write-Host "shortcuts + uninstall entry OK"
+          # --- install-type detection from the installed exe ---
+          $info = & "$dir\TipFree.exe" --install-info | ConvertFrom-Json
+          if ($info.install_type -ne "setup") { throw "install type not setup: $($info.install_type)" }
+          if ($info.version -ne $env:TIPFREE_VERSION) { throw "installed version mismatch" }
+          Write-Host "install-info OK: $($info.install_type) v$($info.version) code $($info.version_code)"
+          # --- user data + stale bundle file, then upgrade in place ---
+          $dataDir = Join-Path $env:APPDATA "TipFree"
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          '{"engine":"tor","ci_marker":"branch7"}' | Set-Content "$dataDir\settings.json"
+          "stale" | Set-Content "$bin\stale-helper.exe"
+          $upgrade = Start-Process -FilePath $setup -ArgumentList `
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" `
+            -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) { throw "silent upgrade failed: $($upgrade.ExitCode)" }
+          if (-not (Test-Path "$dir\TipFree.exe")) { throw "TipFree.exe missing after upgrade" }
+          if (Test-Path "$bin\stale-helper.exe") { throw "stale bundle file survived upgrade" }
+          $marker = Get-Content "$dataDir\settings.json" -Raw
+          if ($marker -notmatch "branch7") { throw "user settings not preserved on upgrade" }
+          Write-Host "in-place upgrade OK: settings preserved, bundle replaced"
+          # --- update worker dry-run with a test pending record ---
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item $setup).Length
+          $pending = @{ version = "3.1.1"; code = 24; setup_path = $setup;
+                        sha256 = $hash; size = $size; created_at = 0 } |
+            ConvertTo-Json
+          $pendingPath = Join-Path $env:TEMP "tipfree-pending-test.json"
+          $pending | Set-Content $pendingPath
+          $plan = & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run |
+            ConvertFrom-Json
+          if ($plan.version -ne "3.1.1" -or $plan.size -ne $size) {
+            throw "worker dry-run plan mismatch"
+          }
+          Write-Host "update worker dry-run OK: v$($plan.version) $($plan.size) bytes"
+          # wrong SHA must be refused by the worker (exit 3)
+          $bad = @{ version = "3.1.1"; code = 24; setup_path = $setup;
+                    sha256 = ("0" * 64); size = $size; created_at = 0 } |
+            ConvertTo-Json
+          $bad | Set-Content $pendingPath
+          & "$dir\TipFree.exe" --update-worker $pendingPath --dry-run
+          if ($LASTEXITCODE -ne 3) { throw "worker accepted wrong SHA: $LASTEXITCODE" }
+          Write-Host "update worker wrong-SHA refusal OK"
+          # --- uninstall: no exe/shortcut/Run key left, data kept ---
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          New-ItemProperty -Path $runKey -Name "TipFree" `
+            -Value "`"$dir\TipFree.exe`"" -Force | Out-Null
           $unins = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
           if (-not $unins) { throw "uninstaller missing" }
           $uninstall = Start-Process -FilePath $unins.FullName -ArgumentList `
@@ -145,7 +199,14 @@ jobs:
           if ($uninstall.ExitCode -ne 0) { throw "silent uninstall failed: $($uninstall.ExitCode)" }
           Start-Sleep -Seconds 2
           if (Test-Path "$dir\TipFree.exe") { throw "TipFree.exe still present after uninstall" }
-          Write-Host "silent install/uninstall verified; Setup is CI-test-only, not a release"
+          if (Test-Path "$desktop\TipFree.lnk") { throw "desktop shortcut left after uninstall" }
+          $runValue = Get-ItemProperty -Path $runKey -Name "TipFree" `
+            -ErrorAction SilentlyContinue
+          if ($runValue) { throw "start-with-Windows Run value left after uninstall" }
+          if (-not (Test-Path "$dataDir\settings.json")) {
+            throw "user data must be preserved after uninstall"
+          }
+          Write-Host "silent install/upgrade/uninstall verified (branch 7)"
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:

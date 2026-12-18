@@ -149,3 +149,51 @@ check, PyInstaller bundle + helper verification, Inno Setup test
 build, silent install/helper-contract/uninstall verification,
 artifact upload; no release publishing and no manifest/Drive
 changes).
+
+## Update & install (branch 7)
+
+- Update check reads only the Drive manifest `windows` section
+  (version/code separate from Android), on start (setting, default
+  on) and every 12 hours. Downloads land in
+  `%APPDATA%\TipFree\updates\` as `.part`, are verified by size +
+  SHA-256, and only then become a pending update record. A wrong
+  SHA is refused and deleted; a pending record for the current or
+  an older version is cleared so the app never reinstalls itself
+  in a loop.
+- Install type is detected from evidence: Setup (Inno uninstaller
+  beside the exe or the AppId uninstall registry entry), Portable
+  (marker file / `TIPFREE_PORTABLE` / frozen bundle with no
+  installer evidence), Dev (source run). Only Setup installs update
+  in place; Portable downloads are verified and handed over for
+  manual install, Dev only reports.
+- Installing a pending update uses a separate worker process: the
+  bundle is staged to `%TEMP%\TipFreeUpdateWorker-<pid>` so the
+  worker never locks the install folder, the UI spawns it only
+  after the ordered shutdown reported every step ok, the worker
+  waits for the main process to exit, re-verifies size + SHA-256,
+  runs Setup silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  /CLOSEAPPLICATIONS`, same AppId = in-place upgrade, settings and
+  data preserved), clears the pending record and relaunches
+  TipFree. Worker outcomes are logged to `update-worker.log`
+  (version/size/outcome only, no secrets).
+- Installer: Start-menu shortcut always, desktop shortcut via task,
+  fixed AppId, previous install dir/tasks reused, the PyInstaller
+  `_internal` bundle replaced as a unit (no stale helpers), and
+  before an in-place upgrade / at uninstall the installed app's
+  `--cleanup-uninstall` restores only owner-record-proven state
+  (system proxy, TUN/helpers, WFP Kill Switch guard, gateway,
+  start-with-Windows Run value). User data in `%APPDATA%\TipFree`
+  is preserved on upgrade and uninstall.
+- Settings backup export carries known validated fields only plus
+  a SHA-256 checksum; import verifies the checksum, drops unknown
+  or secret-like keys and re-validates every value (a forbidden
+  engine or out-of-range port can never be restored).
+- Headless modes: `--version`, `--install-info`,
+  `--cleanup-uninstall [--keep-pending]`,
+  `--update-worker <pending.json> [--wait-pid N] [--relaunch exe]
+  [--dry-run]`.
+- CI (Windows runner) proves silent install, shortcuts, uninstall
+  registry entry, install-type detection, silent in-place upgrade
+  with settings preserved and stale bundle files removed, update
+  worker dry-run with correct/wrong SHA, and silent uninstall with
+  no exe/shortcut/Run value left and user data preserved.

@@ -9,6 +9,7 @@ a forbidden engine or an out-of-range port.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -61,6 +62,7 @@ class Settings:
     # settings page
     auto_connect: bool = False
     start_with_windows: bool = False
+    check_updates_on_start: bool = True
     close_behavior: str = "tray"          # tray | quit | ask
     dns: str = "tunnel"
     tun_filter_ipv6: bool = True
@@ -114,7 +116,8 @@ class Settings:
                     cleaned.append(item.strip())
             setattr(self, name, cleaned[:500])
         for name in ("kill_switch", "iran_direct", "gateway_lan", "country_lock",
-                     "auto_connect", "start_with_windows", "tun_filter_ipv6",
+                     "auto_connect", "start_with_windows",
+                     "check_updates_on_start", "tun_filter_ipv6",
                      "tun_filter_webrtc", "tun_filter_quic", "first_run_done"):
             setattr(self, name, bool(getattr(self, name)))
         self.app_version = VERSION
@@ -130,6 +133,26 @@ class Settings:
             return cls()
         known = {f for f in cls.__dataclass_fields__}  # type: ignore[attr-defined]
         return cls(**{k: v for k, v in data.items() if k in known}).validate()
+
+
+SECRET_KEY_HINTS = ("token", "password", "secret", "credential",
+                    "api_key", "apikey", "private", "cookie", "auth")
+
+
+def backup_checksum(settings: dict) -> str:
+    canonical = json.dumps(settings, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def contains_secret_keys(data: object) -> bool:
+    """True if any key in a nested structure looks secret-bearing."""
+    if isinstance(data, dict):
+        return any(any(hint in str(k).lower() for hint in SECRET_KEY_HINTS)
+                   or contains_secret_keys(v) for k, v in data.items())
+    if isinstance(data, list):
+        return any(contains_secret_keys(v) for v in data)
+    return False
 
 
 class SettingsStore:
@@ -164,25 +187,41 @@ class SettingsStore:
         return self.file
 
     def export_backup(self, dest: Path) -> Path:
+        """Export settings only — never secrets.
+
+        ``Settings.to_dict`` carries known, validated fields only, so
+        no token/password/config can ride along. A SHA-256 checksum
+        over the canonical settings JSON lets import detect a
+        tampered or truncated backup.
+        """
         dest.parent.mkdir(parents=True, exist_ok=True)
+        settings = self.settings.to_dict()
         payload = {
             "app": "TipFree",
             "platform": "windows",
             "version": VERSION,
             "version_code": VERSION_CODE,
             "exported_at": int(time.time()),
-            "settings": self.settings.to_dict(),
+            "settings": settings,
+            "settings_sha256": backup_checksum(settings),
         }
         dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                         encoding="utf-8")
         return dest
 
     def import_backup(self, src: Path) -> Settings:
+        if src.stat().st_size > 1024 * 1024:
+            raise ValueError("backup file too large")
         data = json.loads(src.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("settings"), dict):
             if data.get("platform") not in (None, "windows"):
                 raise ValueError("backup is not for TipFree Windows")
+            checksum = data.get("settings_sha256")
+            if checksum and checksum != backup_checksum(data["settings"]):
+                raise ValueError("backup checksum mismatch; not restored")
             data = data["settings"]
+        # from_dict drops unknown keys (incl. any secret-like field a
+        # hand-edited backup might carry) and validates every value.
         self.settings = Settings.from_dict(data)
         self.save()
         return self.settings

@@ -12,6 +12,7 @@ shows a fake "connected".
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import gateway as gateway_mod, icons, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
+from . import gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -118,6 +119,7 @@ class Segment(QFrame):
 
 class MainWindow(QMainWindow):
     update_result = Signal(object, str)   # WindowsUpdate|None, error
+    update_downloaded = Signal(object, str)  # PendingUpdate|None, error
     connect_step = Signal(str)
     connect_detail = Signal(str, str)     # engine key, live detail
     connect_done = Signal(object, str)    # ConnectResult|None, error
@@ -141,6 +143,9 @@ class MainWindow(QMainWindow):
         self.resize(1400, 900)
         self.setMinimumSize(1080, 700)
         self.update_result.connect(self._on_update_result)
+        self.update_downloaded.connect(self._on_update_downloaded)
+        self._pending_ready = updater.reconcile_pending()
+        self._update_auto_prompted = False
         self.connect_step.connect(self._on_connect_step)
         self.connect_detail.connect(self._on_connect_detail)
         self.connect_done.connect(self._on_connect_done)
@@ -151,6 +156,19 @@ class MainWindow(QMainWindow):
         self.log.add(f"TipFree Windows {VERSION} code {VERSION_CODE} started; "
                      f"data={paths.data_dir().name} engine={self.store.settings.engine}")
         self.refresh_all()
+        if self._pending_ready is not None:
+            self._set_update_ui(
+                f"{self.t('update_ready')}: v{self._pending_ready.version}"
+                f" · code {self._pending_ready.code}",
+                btn_text=self.t("update_install_now"))
+            self.log.add(f"pending windows update ready "
+                         f"v{self._pending_ready.version}")
+        if self.store.settings.check_updates_on_start:
+            QTimer.singleShot(2500, lambda: self.check_update(auto=True))
+            self._update_timer = QTimer(self)
+            self._update_timer.timeout.connect(
+                lambda: self.check_update(auto=True))
+            self._update_timer.start(12 * 60 * 60 * 1000)
         if self.store.settings.auto_connect:
             QTimer.singleShot(600, self.attempt_connect)
         if not self.store.settings.first_run_done:
@@ -536,6 +554,9 @@ class MainWindow(QMainWindow):
         self.start_toggle = Toggle(self, "start_with_windows")
         self.start_toggle.toggled.connect(self._on_start_toggle)
         self._setting_row(general_lay, "start_windows", self.start_toggle)
+        self.check_updates_toggle = Toggle(self, "check_updates_on_start")
+        self._setting_row(general_lay, "check_updates",
+                          self.check_updates_toggle)
         self.close_combo = QComboBox()
         for value, key in (("tray", "close_tray"), ("quit", "close_quit"),
                            ("ask", "close_ask")):
@@ -658,6 +679,11 @@ class MainWindow(QMainWindow):
         about_lay.addWidget(QLabel(
             f"{self.t('version_label')}: {VERSION} · code {VERSION_CODE}",
             objectName="cardTitle"))
+        self.install_type_label = QLabel(
+            f"{self.t('update_install_type')}: "
+            f"{self.t('install_' + install.detect_install_type())}",
+            objectName="cardTitle")
+        about_lay.addWidget(self.install_type_label)
         lay.addWidget(about)
         lay.addStretch(1)
         return page
@@ -857,7 +883,19 @@ class MainWindow(QMainWindow):
             if enabled is not None:
                 btn.setEnabled(enabled)
 
-    def check_update(self):
+    def check_update(self, auto: bool = False):
+        if self._pending_ready is not None:
+            # Automatic checks surface the ready update in the tile;
+            # only a user click (or the fresh download) opens install.
+            if auto:
+                self._set_update_ui(
+                    f"{self.t('update_ready')}: "
+                    f"v{self._pending_ready.version}"
+                    f" · code {self._pending_ready.code}",
+                    btn_text=self.t("update_install_now"))
+                return
+            self.install_pending_update()
+            return
         if self._pending_update and self._pending_update.is_newer:
             self._download_pending()
             return
@@ -902,14 +940,86 @@ class MainWindow(QMainWindow):
         def work():
             try:
                 dest = updater.download_update(
-                    update, paths.ensure_data_dir() / "updates")
-                self.log.add(f"update downloaded+verified: {dest.name}")
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(dest)))
-                self.update_result.emit(update, "")
+                    update, updater.updates_dir(paths.ensure_data_dir()))
+                pending_path = updater.save_pending(update, dest)
+                pending = updater.load_pending(file=pending_path)
+                self.log.add(f"update downloaded+verified: {dest.name} "
+                             f"({dest.stat().st_size} bytes)")
+                self.update_downloaded.emit(pending, "")
             except Exception as exc:
-                self.update_result.emit(None, str(exc))
+                self.update_downloaded.emit(None, str(exc))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_downloaded(self, pending, error: str):
+        self._set_update_ui(enabled=True)
+        if error or pending is None:
+            self._set_update_ui(f"{self.t('update_failed')}: {error}")
+            self.log.add(f"update download failed: {error}", "WARN")
+            self.refresh_activity()
+            return
+        self._pending_ready = pending
+        kind = install.detect_install_type()
+        if kind == "setup":
+            self._set_update_ui(
+                f"{self.t('update_ready')}: v{pending.version}"
+                f" · code {pending.code}",
+                btn_text=self.t("update_install_now"))
+            self.install_pending_update()
+        elif kind == "portable":
+            self._set_update_ui(self.t("update_portable"))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(
+                str(updater.updates_dir())))
+        else:
+            self._set_update_ui(self.t("update_dev"))
+        self.refresh_activity()
+
+    def install_pending_update(self):
+        """Install only after a fully clean shutdown (branch 7).
+
+        The separate worker waits for this process to exit, re-verifies
+        size+SHA-256, installs silently in place and relaunches. If
+        any shutdown step fails or times out, nothing is spawned and
+        the pending update is kept for the next try.
+        """
+        pending = self._pending_ready or updater.reconcile_pending()
+        if pending is None:
+            return
+        if install.detect_install_type() != "setup":
+            self._on_update_downloaded(pending, "")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("update_confirm_title"))
+        box.setText(f"v{VERSION} → v{pending.version}\n"
+                    f"{self.t('update_confirm_body')}")
+        install_btn = box.addButton(self.t("update_install_now"),
+                                    QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(self.t("cancel"),
+                      QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not install_btn:
+            return
+        results = self.shutdown_once()
+        if not all(outcome == "ok" for _name, outcome in results):
+            self._shutdown_coordinator = None  # allow a later retry
+            self._set_update_ui(self.t("update_shutdown_failed"))
+            self.log.add(f"update postponed: shutdown not clean {results}",
+                         "WARN")
+            self.refresh_activity()
+            return
+        relaunch = sys.executable if getattr(sys, "frozen", False) else ""
+        try:
+            updater.spawn_update_worker(updater.pending_file(),
+                                        relaunch=relaunch)
+        except Exception as exc:
+            self._set_update_ui(f"{self.t('update_failed')}: {exc}")
+            self.log.add(f"update worker spawn failed: {exc}", "ERROR")
+            self.refresh_activity()
+            return
+        self.log.add(f"update worker spawned for v{pending.version}; "
+                     "quitting for in-place install")
+        self._quitting = True
+        QApplication.quit()
 
     # wizard (quick-start assistant)
     def open_wizard(self):
