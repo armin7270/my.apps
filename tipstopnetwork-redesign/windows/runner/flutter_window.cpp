@@ -2,12 +2,24 @@
 
 #include <optional>
 
+#include <chrono>
+#include <fstream>
+#include <future>
 #include <shellapi.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 
 namespace {
+void CloseLog(const char* line) {
+  wchar_t buf[MAX_PATH * 2];
+  DWORD n = ::GetEnvironmentVariableW(L"LOCALAPPDATA", buf, ARRAYSIZE(buf));
+  if (n == 0 || n >= ARRAYSIZE(buf)) return;
+  std::wstring dir = std::wstring(buf, n) + L"\\TipsTopNetwork";
+  ::CreateDirectoryW(dir.c_str(), nullptr);
+  std::ofstream out(dir + L"\\close.log", std::ios::app);
+  out << line << "\n";
+}
 constexpr UINT kTrayMessage = WM_APP + 0x55;
 constexpr UINT kTrayShow = 1;
 constexpr UINT kTrayQuit = 2;
@@ -139,9 +151,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       if (!close_handled_) {
         close_handled_ = true;
+        CloseLog("WM_CLOSE quit path");
         if (on_close_) {
-          try { on_close_(); } catch (...) {}
+          // Bounded shutdown: engines/TUN/helper stop first (UAC
+          // lifecycle), but a wedged Stop must never trap the user
+          // in a window that will not close (CI 2026-12-18: process
+          // alive 30s after CloseMainWindow while disconnected).
+          auto done = std::async(std::launch::async, [this]() {
+            try { on_close_(); } catch (...) {}
+          });
+          if (done.wait_for(std::chrono::seconds(10)) ==
+              std::future_status::timeout) {
+            CloseLog("shutdown timed out after 10s; closing anyway");
+            done.wait_for(std::chrono::seconds(5));
+          } else {
+            CloseLog("shutdown finished");
+          }
         }
+        RemoveTrayIcon(hwnd);
+        ::DestroyWindow(hwnd);
+        return 0;
       }
       break;
     case WM_FONTCHANGE:

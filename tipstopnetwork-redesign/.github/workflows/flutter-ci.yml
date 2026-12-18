@@ -462,7 +462,10 @@ jobs:
           Start-Sleep -Seconds 10
           if ($gui.HasExited) { throw "TipFree GUI exited early with $($gui.ExitCode)" }
           [void]$gui.CloseMainWindow()
-          if (-not $gui.WaitForExit(30000)) { $gui.Kill(); throw "TipFree did not exit within 30s after window close" }
+          $exited = $gui.WaitForExit(30000)
+          $closeLog = "$env:LOCALAPPDATA\TipsTopNetwork\close.log"
+          if (Test-Path $closeLog) { Get-Content $closeLog }
+          if (-not $exited) { $gui.Kill(); throw "TipFree did not exit within 30s after window close" }
           if ($gui.ExitCode -ne 0) { throw "TipFree close exit code $($gui.ExitCode)" }
           $crashAfter = if (Test-Path $crashLog) { (Get-Item $crashLog).Length } else { 0 }
           if ($crashAfter -ne $crashBefore) { throw "crash.log grew on clean close" }
