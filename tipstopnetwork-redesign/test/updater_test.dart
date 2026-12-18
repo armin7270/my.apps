@@ -13,7 +13,7 @@ void main() {
 
   test('current version is 3.0.19+20', () {
     expect(currentVersion, '3.0.19');
-    expect(currentVersionCode, 19);
+    expect(currentVersionCode, 20);
   });
 
   test('update APK lives under the FileProvider cache root', () {
