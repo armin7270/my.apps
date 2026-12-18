@@ -6,12 +6,12 @@
 ; of a ZIP on 2026-12-18.
 ;
 ; Build (CI):
-;   ISCC.exe /DDistDir="C:\path\to\Release" /DAppVersion=3.0.18 ^
+;   ISCC.exe /DDistDir="C:\path\to\Release" /DAppVersion=3.0.19 ^
 ;     windows\installer\TipsTopNetwork.iss
 ; Output: windows\installer\Output\TipsTopNetwork-<version>-Setup.exe
 
 #ifndef AppVersion
-  #define AppVersion "3.0.18"
+  #define AppVersion "3.0.19"
 #endif
 #ifndef DistDir
   #define DistDir "..\build\windows\x64\runner\Release"
