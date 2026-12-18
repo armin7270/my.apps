@@ -43,7 +43,8 @@ void WindowsTun::Start(int socks_port, int64_t mtu, int64_t timeout_ms,
       std::to_wstring(socks_port) + L" " +
       std::to_wstring(mtu > 0 ? mtu : 1400) + L" " +
       detail::QuoteArg(status_file_) + L" " +
-      detail::QuoteArg(stop_file_) + L" " + detail::QuoteArg(split_file);
+      detail::QuoteArg(stop_file_) + L" " + detail::QuoteArg(split_file) +
+      L" " + std::to_wstring(::GetCurrentProcessId());
   SHELLEXECUTEINFOW sei{};
   sei.cbSize = sizeof(sei);
   sei.fMask = SEE_MASK_NOCLOSEPROCESS;

@@ -119,12 +119,59 @@ void EngineRegistry::StopAll() {
   }
 }
 
+namespace {
+// Live connection truth, shared by connectionStatus and the tray.
+// Root cause of a real 3.0.19/3.0.20 bug: connectionStatus always
+// answered connected=false on Windows, so Dart's resume sync tore
+// down a healthy UI connection and engaged the Kill Switch.
+std::mutex g_state_mutex;
+std::map<std::string, bool> g_running;
+bool g_tun_up = false;
+std::string g_tun_engine;
+int64_t g_connected_at_ms = 0;
+void MarkRunning(const std::string& engine, bool running) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  g_running[engine] = running;
+  if (!running && g_tun_engine == engine) {
+    g_tun_up = false;
+    g_tun_engine.clear();
+    g_connected_at_ms = 0;
+  }
+}
+void MarkTunUp(const std::string& engine) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  g_tun_up = true;
+  g_tun_engine = engine;
+  g_connected_at_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch())
+          .count();
+}
+}  // namespace
+
+bool AnyEngineRunning() {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  for (const auto& kv : g_running) {
+    if (kv.second) return true;
+  }
+  return false;
+}
+bool TunIsUp() {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  return g_tun_up;
+}
+
 void ShutdownEngines() {
   // Kill Switch TUN first (it owns no engine), then every engine:
   // each Stop tears down its TUN helper (system proxy restored by the
   // helper) and child processes. Idempotent; safe when disconnected.
   try { WindowsTun::KillSwitchTun().Stop(); } catch (...) {}
   EngineRegistry::Instance().StopAll();
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  g_running.clear();
+  g_tun_up = false;
+  g_tun_engine.clear();
+  g_connected_at_ms = 0;
 }
 
 std::vector<std::string> EngineRegistry::RegisteredNames() {
@@ -363,11 +410,18 @@ void EngineChannelHandler::HandleMethodCall(
     return;
   }
   if (method == "connectionStatus") {
-    // Windows TUN forwarding is not wired yet, so no live tunnel can be
-    // claimed here; report honestly disconnected.
+    // Real native truth: connected only when an engine start AND the
+    // TUN both succeeded and neither has been stopped since.
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    const bool engine_up =
+        !g_tun_engine.empty() && g_running[g_tun_engine];
     result->Success(EncodableValue(EncodableMap{
-        {EncodableValue("connected"), EncodableValue(false)},
-        {EncodableValue("tunUp"), EncodableValue(false)},
+        {EncodableValue("connected"),
+         EncodableValue(g_tun_up && engine_up)},
+        {EncodableValue("tunUp"), EncodableValue(g_tun_up)},
+        {EncodableValue("engine"), EncodableValue(g_tun_engine)},
+        {EncodableValue("connectedAtMs"),
+         EncodableValue(g_connected_at_ms)},
     }));
     return;
   }
@@ -590,10 +644,10 @@ void EngineChannelHandler::HandleMethodCall(
     }
     bool was_running = false;
     {
-      std::lock_guard<std::mutex> lock(mutex_);
-      was_running = running_[engine_name];
-      running_[engine_name] = false;
+      std::lock_guard<std::mutex> lock(g_state_mutex);
+      was_running = g_running[engine_name];
     }
+    MarkRunning(engine_name, false);
     NativeEngine* engine = EngineRegistry::Instance().Get(engine_name);
     if (engine == nullptr) {
       result->Success(EncodableValue(EncodableMap{
@@ -682,10 +736,7 @@ void EngineChannelHandler::HandleMethodCall(
       in_flight_.erase(request_id);
     };
     auto cleanup = [this, engine, engine_name]() {
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        running_[engine_name] = false;
-      }
+      MarkRunning(engine_name, false);
       try {
         engine->Stop();
       } catch (...) {
@@ -707,8 +758,7 @@ void EngineChannelHandler::HandleMethodCall(
           // the engine running on a late success.
           throw EngineError{"CANCELLED", "phase 'start' cancelled"};
         }
-        std::lock_guard<std::mutex> guard(mutex_);
-        running_[engine_name] = true;
+        MarkRunning(engine_name, true);
         return EncodableValue(EncodableMap{
             {EncodableValue("started"), EncodableValue(true)}});
       }
@@ -722,6 +772,10 @@ void EngineChannelHandler::HandleMethodCall(
       }
       // startTun
       engine->StartTun(mtu, dns, timeout_ms, *cancelled);
+      if (cancelled->load()) {
+        throw EngineError{"CANCELLED", "phase 'startTun' cancelled"};
+      }
+      MarkTunUp(engine_name);
       return EncodableValue(EncodableMap{
           {EncodableValue("tunStarted"), EncodableValue(true)}});
     });

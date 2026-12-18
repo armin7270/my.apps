@@ -480,5 +480,5 @@ jobs:
           name: tipstopnetwork-redesign-windows
           path: |
             tipstopnetwork-redesign/build/windows/x64/runner/Release/
-            tipstopnetwork-redesign/windows/installer/Output/TipsTopNetwork-*-Setup.exe
+            tipstopnetwork-redesign/windows/installer/Output/TipFree-*-Setup.exe
           retention-days: 1

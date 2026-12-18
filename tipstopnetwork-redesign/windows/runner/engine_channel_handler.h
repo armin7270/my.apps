@@ -98,6 +98,11 @@ class NativeEngine {
 void ShutdownEngines();
 void EmitEngineProgress(const std::string& engine,
                         const std::string& detail);
+// Truthful live state for connectionStatus and the tray close path:
+// an engine counts only after its start phase succeeded, and the TUN
+// only after startTun succeeded. Never invent a connection.
+bool AnyEngineRunning();
+bool TunIsUp();
 
 class EngineRegistry {
  public:
@@ -136,8 +141,6 @@ class EngineChannelHandler {
   std::mutex mutex_;
   // requestId -> cancel flag for in-flight phase calls.
   std::map<std::string, std::shared_ptr<std::atomic<bool>>> in_flight_;
-  // Engines currently started (truthful wasRunning on stop).
-  std::map<std::string, bool> running_;
 };
 
 }  // namespace tipstopnetwork

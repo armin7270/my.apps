@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "clean_ip_engine.h"
 #include "crash_selftest.h"
 #include "direct_engine.h"
 #include "pow_engine.h"
@@ -81,6 +82,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Geph: geph5-client.exe next to the runner (CI, pinned upstream).
   tipstopnetwork::EngineRegistry::Instance().Register(
       std::make_unique<tipstopnetwork::GephEngine>());
+  // Clean IP: clean-peer scan + shared Direct core, own ownership.
+  tipstopnetwork::EngineRegistry::Instance().Register(
+      std::make_unique<tipstopnetwork::CleanIpEngine>(direct_engine));
   // The handler must outlive the window; it is destroyed after the
   // message loop exits, and its destructor unregisters the channel.
   std::unique_ptr<tipstopnetwork::EngineChannelHandler> engine_handler;
@@ -90,6 +94,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   window.SetOnClose([]() { tipstopnetwork::ShutdownEngines(); });
+  window.SetShouldHideToTray([]() {
+    return tipstopnetwork::TunIsUp() ||
+           tipstopnetwork::AnyEngineRunning();
+  });
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

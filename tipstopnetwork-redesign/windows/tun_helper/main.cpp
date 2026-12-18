@@ -157,6 +157,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   int socks_port=_wtoi(argv[2]); int mtu=_wtoi(argv[3]);
   std::wstring status=argv[4], stop=argv[5];
   std::wstring split_file = argc>=7 ? argv[6] : L"";
+  // Parent (TipFree.exe) pid: if the app dies without a stop file
+  // (crash/kill), the helper must not leave TUN routes behind.
+  DWORD parent_pid = argc>=8 ? (DWORD)_wtoi(argv[7]) : 0;
+  HANDLE parent = parent_pid
+      ? ::OpenProcess(SYNCHRONIZE, FALSE, parent_pid) : nullptr;
   if (!::IsUserAnAdmin()) { WriteText(status,"error Windows TUN requires administrator access"); return 3; }
   std::wstring dir=ExeDir();
   std::wstring singbox=dir+L"\\sing-box.exe";
@@ -169,6 +174,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (code!=0) { WriteText(status,"error sing-box TUN config check failed"); return 6; }
   ProxyBackup backup=SuspendSystemProxy();
   HANDLE proc=Spawn(singbox, L"\""+singbox+L"\" run -c \""+cfg+L"\"", dir);
+  // UAC tun_guard KillOnCloseJob: sing-box dies with this helper, so
+  // routes/adapter are removed even on a helper crash.
+  HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+  if (job && proc) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+    lim.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    ::SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                              &lim, sizeof(lim));
+    ::AssignProcessToJobObject(job, proc);
+  }
   if (!proc) { RestoreSystemProxy(backup); WriteText(status,"error could not start sing-box TUN"); return 7; }
   // Ready only if sing-box (adapter+routes) stays alive.
   if (::WaitForSingleObject(proc,3000)!=WAIT_TIMEOUT) {
@@ -179,8 +195,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   WriteText(status,"ready");
   for (;;) {
     if (Exists(stop)) break;
+    if (parent && ::WaitForSingleObject(parent,0)!=WAIT_TIMEOUT) break;
     if (::WaitForSingleObject(proc,500)!=WAIT_TIMEOUT) break;
   }
+  if (parent) ::CloseHandle(parent);
   if (::WaitForSingleObject(proc,0)==WAIT_TIMEOUT) {
     ::TerminateProcess(proc,1);
     ::WaitForSingleObject(proc,5000);

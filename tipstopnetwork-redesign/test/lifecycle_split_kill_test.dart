@@ -78,6 +78,21 @@ void main() {
     expect(ci, contains('crash.log grew on clean close'));
   });
 
+  test('Windows connectionStatus is real native truth, tray + job guard', () {
+    final handler = read('windows/runner/engine_channel_handler.cpp');
+    expect(handler, contains('MarkTunUp'));
+    expect(handler, contains('g_tun_up && engine_up'));
+    expect(handler, isNot(contains('report honestly disconnected')));
+    final fw = read('windows/runner/flutter_window.cpp');
+    expect(fw, contains('Shell_NotifyIconW'));
+    expect(fw, contains('should_hide_to_tray_'));
+    final helper = read('windows/tun_helper/main.cpp');
+    expect(helper, contains('JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE'));
+    expect(helper, contains('parent_pid'));
+    final ci = read('.github/workflows/flutter-ci.yml');
+    expect(ci, contains('Output/TipFree-*-Setup.exe'));
+  });
+
   test('quick-start wizard probes for real, no invented numbers', () {
     final main = File('lib/main.dart').readAsStringSync();
     expect(main, contains('wizard-open'));
