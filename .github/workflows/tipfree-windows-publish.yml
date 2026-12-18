@@ -1,0 +1,52 @@
+name: TipFree Windows Publish
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful redesign CI run ID
+        required: true
+        type: string
+      version:
+        description: Windows version to publish
+        required: true
+        default: 3.0.21
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: redesign-test-2026-12-16
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Download Windows artifact from CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: tipstopnetwork-redesign-windows
+          path: artifacts/windows
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Publish Windows Setup only (Android untouched)
+        shell: bash
+        run: |
+          set -euo pipefail
+          setup="$(find artifacts/windows -name "TipFree-${VERSION}-Setup.exe" -print -quit)"
+          test -n "$setup"
+          sha256sum "$setup"
+          ls -l "$setup"
+          gh release upload "$TAG" "$setup" --repo "$GITHUB_REPOSITORY" --clobber
+          # Remove stale Windows Setup assets only; Android assets stay.
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq '.assets[] | [.id, .name] | @tsv' |
+          while IFS=$'\t' read -r id name; do
+            case "$name" in
+              "TipFree-${VERSION}-Setup.exe") ;;
+              TipFree-*-Setup.exe)
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" ;;
+            esac
+          done
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | [.name, .size] | @tsv'
