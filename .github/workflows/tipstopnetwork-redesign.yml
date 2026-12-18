@@ -115,7 +115,7 @@ jobs:
           unzip -o -q /tmp/psiphon-cdn-core.aar 'jni/arm64-v8a/libgojni.so' -d /tmp/aar-check
           for s in FRONTED-MEEK-CDN-OSSH FRONTED-MEEK-CDN-HTTP-OSSH \
               FRONTED-MEEK-CDN-QUIC-OSSH FrontedMeekCDNScanUseBuiltInSpec \
-              INPROXY-WEBRTC-OSSH; do
+              InproxyEnabled; do
             grep -a -q "$s" /tmp/aar-check/jni/arm64-v8a/libgojni.so || {
               echo "custom core AAR missing $s"; exit 1; }
             echo "custom core carries $s"
