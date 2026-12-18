@@ -26,8 +26,9 @@ using Clock = std::chrono::steady_clock;
 constexpr const char* kHelperExe = "uac-direct.exe";
 constexpr const char* kTunHelperExe = "tipstopnetwork_tun_helper.exe";
 // Same defaults as the current Windows app (direct/store.py):
-// scan_mode "turbo" (visible scan already ran; avoid duplicate internal range scan), DEFAULT_H2_SNI, api_camo "auto".
-constexpr const char* kDefaultScanMode = "turbo";
+// UAC Windows: scan_mode "balanced", core scans itself; no direct_preferred_peer
+// (Windows core rejects it), forced_peer only for a remembered verified route.
+constexpr const char* kDefaultScanMode = "balanced";
 constexpr int64_t kContractTimeoutMs = 4000;
 constexpr DWORD kStopWaitMs = 2000;
 
@@ -1498,8 +1499,13 @@ int DirectEngine::AcquireOuter(const std::string& owner,
   std::wstring dir = LocalAppDataSubdir(L"direct", "Direct");
   std::wstring config_path = dir + L"\\config.json";
 
-  // Same config shape as Android / carrier.py. direct_preferred_peer
-  // is a preference from the visible scan; forced_peer never returns.
+  // Windows core config (UAC SNI Spoofer Windows carrier.py /
+  // pow/config.py): only fields the Windows core accepts. The
+  // Android-only direct_preferred_peer made PoW fail instantly on
+  // Windows (unknown field). Normal attempt sends no peer at all and
+  // the core scans itself (balanced); scan winner only picks SNI.
+  // PoW outer uses pow_h2_sni, Direct uses direct_h2_sni.
+  (void)preferred;
   std::string config = "{\n";
   config += "  \"config_path\": \"" +
             JsonEscape(WideToUtf8(dir + L"\\carrier.toml")) + "\",\n";
@@ -1507,12 +1513,14 @@ int DirectEngine::AcquireOuter(const std::string& owner,
             JsonEscape(WideToUtf8(dir + L"\\wireguard.toml")) + "\",\n";
   config += "  \"protocol\": \"masque\",\n";
   config += "  \"masque_transport\": \"h2\",\n";
-  config += "  \"direct_h2_sni\": \"" + JsonEscape(h2_sni) + "\",\n";
+  config += std::string("  \"") +
+            (owner == "tip_pow" ? "pow_h2_sni" : "direct_h2_sni") +
+            "\": \"" + JsonEscape(h2_sni) + "\",\n";
   config += "  \"scan_mode\": \"" + std::string(kDefaultScanMode) + "\",\n";
-  if (!preferred.empty()) {
-    config += "  \"direct_preferred_peer\": \"" + JsonEscape(preferred) +
-              "\",\n";
-  }
+  config += "  \"endpoint_cache_path\": \"" +
+            JsonEscape(WideToUtf8(dir + L"\\endpoint-cache.json")) + "\",\n";
+  config += "  \"obfuscation_profile\": \"balanced\",\n";
+  config += "  \"retry_obfuscation_profiles\": true,\n";
   config += "  \"listen\": \"127.0.0.1:" + std::to_string(port) + "\",\n";
   config += "  \"h2_fragmentation\": false,\n";
   config += "  \"api_camo\": \"auto\",\n";
@@ -1693,154 +1701,22 @@ void DirectEngine::TunReaderLoop(HANDLE stdout_read) {
   tun_running_.store(false);
 }
 
-void DirectEngine::StartTun(int64_t mtu,
-                            const std::vector<std::string>& dns,
+void DirectEngine::StartTun(int64_t mtu, const std::vector<std::string>&,
                             int64_t timeout_ms,
                             const std::atomic<bool>& cancelled) {
-  if (tun_running_.load()) return;
   int port = 0;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    port = socks_port_;
-  }
+  { std::lock_guard<std::mutex> lock(mutex_); port = socks_port_; }
   if (port == 0 || !HelperRunning() || !connected_.load()) {
     throw EngineError{"TUN_FAILED",
-                      "Direct SOCKS is not connected; refusing to "
-                      "attach TUN before scan+start+probe+prove"};
+                      "Direct SOCKS is not connected; refusing to attach TUN"};
   }
-  std::wstring helper = ExeDir() + L"\\" + Utf8ToWide(kTunHelperExe);
-  if (!FileExists(helper)) {
-    throw EngineError{
-        "NOT_IMPLEMENTED",
-        std::string("Windows TUN forwarding is not implemented: no "
-                    "Wintun adapter/forwarder is vendored or built in "
-                    "this repo and the TUN helper binary was not found "
-                    "at ") +
-            WideToUtf8(helper) +
-            ". No adapter, routes or DNS were created (no black "
-            "hole). Remaining: vendor Wintun (signed driver + "
-            "wintun.dll, with its license/NOTICE), implement "
-            "adapter/address/MTU/DNS/routes plus packet forwarding "
-            "to the Direct SOCKS in windows/tun_helper, elevation, "
-            "and cleanup restore (routes -> DNS -> adapter)."};
-  }
-
-  SpawnedProcess child = SpawnWithPipes(helper, QuoteArg(helper),
-                                        "TUN_FAILED",
-                                        "could not start TUN helper");
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    tun_process_ = child.process;
-    tun_stdin_write_ = child.stdin_write;
-    tun_stdout_read_ = child.stdout_read;
-  }
-  tun_exited_.store(false);
-  tun_response_ready_.store(false);
-  {
-    std::lock_guard<std::mutex> lock(log_mutex_);
-    tun_response_.clear();
-  }
-  tun_reader_ = std::thread(&DirectEngine::TunReaderLoop, this,
-                            child.stdout_read);
-
-  std::string dns_json;
-  for (size_t i = 0; i < dns.size(); ++i) {
-    if (i != 0) dns_json += ",";
-    dns_json += "\"" + JsonEscape(dns[i]) + "\"";
-  }
-  std::string request =
-      "{\"id\":1,\"method\":\"start\",\"params\":{\"engine\":"
-      "\"tip_direct\",\"mtu\":" +
-      std::to_string(mtu > 0 ? mtu : 1500) + ",\"dns\":[" + dns_json +
-      "],\"address\":\"10.10.10.2/32\",\"routes\":[\"0.0.0.0/0\","
-      "\"::/0\"],\"socks\":\"127.0.0.1:" +
-      std::to_string(port) + "\"}}\n";
-  DWORD written = 0;
-  if (!::WriteFile(child.stdin_write, request.data(),
-                   static_cast<DWORD>(request.size()), &written,
-                   nullptr) ||
-      written != request.size()) {
-    StopTunInternal();
-    throw EngineError{"TUN_FAILED",
-                      "could not send start request to TUN helper"};
-  }
-
-  auto deadline = Clock::now() + std::chrono::milliseconds(
-                                     timeout_ms > 0 ? timeout_ms : 15000);
-  for (;;) {
-    if (cancelled.load()) {
-      StopTunInternal();
-      throw EngineError{"CANCELLED", "direct startTun cancelled"};
-    }
-    if (tun_response_ready_.load()) {
-      std::string response;
-      {
-        std::lock_guard<std::mutex> lock(log_mutex_);
-        response = tun_response_;
-      }
-      if (response.find("\"ok\":true") != std::string::npos ||
-          response.find("\"ok\": true") != std::string::npos) {
-        tun_running_.store(true);
-        return;
-      }
-      std::string code = "TUN_FAILED";
-      std::string message = "TUN helper refused start: " + response;
-      JsonStringField(response, "code", &code);
-      JsonStringField(response, "message", &message);
-      StopTunInternal();
-      // Preserve the helper's honest code (e.g. NOT_IMPLEMENTED from
-      // the skeleton helper) instead of masking it as TUN_FAILED.
-      throw EngineError{code, message};
-    }
-    if (tun_exited_.load()) {
-      StopTunInternal();
-      throw EngineError{"TUN_FAILED",
-                        "TUN helper exited before answering start"};
-    }
-    if (Clock::now() >= deadline) {
-      StopTunInternal();
-      throw EngineError{"TIMEOUT", "TUN helper did not answer start "
-                                   "within " +
-                                       std::to_string(timeout_ms) + "ms"};
-    }
-    ::Sleep(50);
-  }
+  tun_.Start(port, mtu, timeout_ms, cancelled);
+  tun_running_.store(true);
 }
 
 // ------------------------------------------------------------------ stop
 
-void DirectEngine::StopTunInternal() {
-  HANDLE process = nullptr, stdin_write = nullptr, stdout_read = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    process = tun_process_;
-    stdin_write = tun_stdin_write_;
-    stdout_read = tun_stdout_read_;
-    tun_process_ = nullptr;
-    tun_stdin_write_ = nullptr;
-    tun_stdout_read_ = nullptr;
-  }
-  tun_running_.store(false);
-  if (process == nullptr) return;
-  if (stdin_write != nullptr) {
-    const char* stop_line = "{\"id\":3,\"method\":\"stop\"}\n";
-    DWORD written = 0;
-    ::WriteFile(stdin_write, stop_line,
-                static_cast<DWORD>(std::strlen(stop_line)), &written,
-                nullptr);
-    ::CloseHandle(stdin_write);  // stdin close = cleanup + exit
-  }
-  if (::WaitForSingleObject(process, kStopWaitMs) != WAIT_OBJECT_0) {
-    ::TerminateProcess(process, 1);
-    ::WaitForSingleObject(process, kStopWaitMs);
-  }
-  if (stdout_read != nullptr) ::CloseHandle(stdout_read);
-  if (tun_reader_.joinable()) {
-    ::CancelSynchronousIo(tun_reader_.native_handle());
-    tun_reader_.join();
-  }
-  ::CloseHandle(process);
-}
+void DirectEngine::StopTunInternal() { tun_.Stop(); tun_running_.store(false); }
 
 void DirectEngine::StopInternal() {
   std::lock_guard<std::mutex> stop_lock(stop_mutex_);
