@@ -622,7 +622,7 @@ class TorEngine(private val context: Context) : NativeEngine {
         tunOwner = true
         rememberHealthyBridge()
         ConnectionState.markConnected(
-            context, name, lastExitIp, lastExitCountry, lastPingMs,
+            context, name, lastExitIp, lastExitCountry, lastPingMs ?: 0,
         )
     }
 
