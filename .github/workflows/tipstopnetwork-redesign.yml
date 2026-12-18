@@ -459,9 +459,18 @@ jobs:
           $crashLog = "$env:LOCALAPPDATA\TipsTopNetwork\crash.log"
           $crashBefore = if (Test-Path $crashLog) { (Get-Item $crashLog).Length } else { 0 }
           $gui = Start-Process -FilePath (Join-Path $dir "TipFree.exe") -WorkingDirectory $env:TEMP -PassThru
-          Start-Sleep -Seconds 10
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline -and -not $gui.HasExited) {
+            $gui.Refresh()
+            if ($gui.MainWindowHandle -ne 0) { break }
+            Start-Sleep -Milliseconds 500
+          }
           if ($gui.HasExited) { throw "TipFree GUI exited early with $($gui.ExitCode)" }
-          [void]$gui.CloseMainWindow()
+          $gui.Refresh()
+          Write-Host "GUI main window handle: $($gui.MainWindowHandle)"
+          if ($gui.MainWindowHandle -eq 0) { throw "TipFree main window never appeared" }
+          Start-Sleep -Seconds 3
+          if (-not $gui.CloseMainWindow()) { throw "CloseMainWindow returned false" }
           $exited = $gui.WaitForExit(30000)
           $closeLog = "$env:LOCALAPPDATA\TipsTopNetwork\close.log"
           if (Test-Path $closeLog) { Get-Content $closeLog }
