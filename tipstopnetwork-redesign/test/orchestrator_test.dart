@@ -10,6 +10,7 @@ class Fake extends EngineAdapter {
       this.group,
       this.deliverable,
       this.tracker,
+      this.autoEligible = true,
       this.ping = 42,
       this.startDelay = const Duration(milliseconds: 30)});
   @override
@@ -20,6 +21,8 @@ class Fake extends EngineAdapter {
   final String? group;
   final Set<String>? deliverable;
   final List<String>? tracker;
+  @override
+  final bool autoEligible;
   final int ping;
   final Duration startDelay;
   bool tun = false;
@@ -65,6 +68,23 @@ void main() {
     expect(r.connected, isTrue);
     expect(r.engine, 'tor_webtunnel');
     expect(r.exitCountry, 'US');
+  });
+
+  test('prototype (autoEligible=false) never races in Auto, manual works',
+      () async {
+    final proto = Fake('TIP Front', 'US', autoEligible: false, ping: 1);
+    final tor = Fake('tor_webtunnel', 'US', ping: 900);
+    final auto = await Orchestrator([proto, tor]).connect(lock: 'US');
+    expect(auto.connected, isTrue);
+    expect(auto.engine, 'tor_webtunnel');
+    expect(proto.tun, isFalse);
+
+    final proto2 = Fake('TIP Conduit', 'US', autoEligible: false);
+    final manual = await Orchestrator([proto2])
+        .connect(lock: 'US', manualEngine: 'TIP Conduit');
+    expect(manual.connected, isTrue);
+    expect(manual.engine, 'TIP Conduit');
+    expect(proto2.tun, isTrue);
   });
 
   test('T1 unknown never satisfies a lock', () async {

@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * TIP PoW — Psiphon chained over the WARP/MASQUE outer leg, exactly
+ * Psiphon engines, three modes on one IPC/core:
+ *  - TIP PoW: Psiphon chained over the WARP/MASQUE outer leg, exactly
  * the current app's architecture (PowConnectionCoordinator +
  * PowPsiphonProtocols): the outer leg is the shared Direct core
  * (ownership-counted, see DirectEngine.acquire), Psiphon dials
@@ -47,12 +48,39 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    SOCKS only (SocksTrace), never another engine's.
  *  - startTun: hev-socks5-tunnel forwards the TUN into Psiphon's
  *    SOCKS; the outer core's sockets stay protect()ed out of the TUN.
+ *
+ * Prototype modes (Armin, 2026-12-19; manual-only, never in Auto
+ * until device speed/stability is proven):
+ *  - TIP Front: Psiphon DIRECT (no WARP upstream), official
+ *    FRONTED-MEEK-OSSH / FRONTED-MEEK-HTTP-OSSH only. This is the
+ *    stock core's domain fronting, NOT the custom Akamai/Fastly
+ *    FRONTED-MEEK-CDN-OSSH + edge-IP scanner model.
+ *  - TIP Conduit: inproxy CLIENT (Conduit itself is the volunteer
+ *    proxy side): InproxyEnabled/InproxyAllowClient on, only
+ *    INPROXY-WEBRTC-* protocols, no WARP. Broker matching depends
+ *    on tactics/compartment IDs the core obtains; if no volunteer
+ *    is matched the start times out honestly, never fake-connected.
+ * Both disallow our own package from the TUN (the PoW DNS-loop
+ * lesson) and log protocol/region/connect time for device judging.
  */
 class PowEngine(
     private val context: Context,
-    private val outer: DirectEngine,
+    private val outer: DirectEngine?,
+    private val mode: Mode = Mode.POW,
 ) : NativeEngine {
-    override val name: String = "tip_pow"
+    enum class Mode { POW, FRONT, CONDUIT }
+
+    override val name: String = when (mode) {
+        Mode.POW -> "tip_pow"
+        Mode.FRONT -> "tip_front"
+        Mode.CONDUIT -> "tip_conduit"
+    }
+
+    private val label: String = when (mode) {
+        Mode.POW -> "TIP PoW"
+        Mode.FRONT -> "TIP Front (prototype)"
+        Mode.CONDUIT -> "TIP Conduit (prototype)"
+    }
 
     @Volatile private var lock: String? = null
     @Volatile private var running: Boolean = false
@@ -63,6 +91,9 @@ class PowEngine(
     @Volatile private var lastExitCountry: String? = null
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     @Volatile private var lastDiagnostic: String = ""
+    @Volatile private var activeProtocol: String? = null
+    @Volatile private var connectStartedAtMs: Long = 0
+    @Volatile private var connectElapsedMs: Long = 0
 
     // IPC client state. A FRESH ServiceConnection is created per
     // strategy attempt and discarded after stop, exactly like the
@@ -129,12 +160,69 @@ class PowEngine(
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
-        this.lock = lock
-        val result = outer.scan(lock, timeoutMs, cancelled)
+        this.lock = lock?.uppercase()?.takeIf { it.isNotBlank() }
+        if (mode != Mode.POW) return prototypeScan(cancelled)
+        val result = outer!!.scan(lock, timeoutMs, cancelled)
         return result + mapOf(
             "engine" to name,
             "detail" to "outer WARP clean scan; Psiphon egress ${lock ?: "auto"}",
         )
+    }
+
+    /**
+     * Honest inventory scan for the prototype engines: the bundled
+     * server-entry asset is the candidate pool (the core picks and
+     * proves a server in start/probeTraffic). No fake per-server
+     * probing is claimed here.
+     */
+    private fun prototypeScan(cancelled: () -> Boolean): Map<String, Any?> {
+        if (cancelled()) throw EngineException("CANCELLED", "$label scan cancelled")
+        val entries = runCatching {
+            context.assets.open(PowPsiphonIpc.ASSET_SERVER_ENTRIES)
+                .bufferedReader().useLines { lines ->
+                    lines.count { it.isNotBlank() }
+                }
+        }.getOrDefault(0)
+        val protocols = prototypeStrategy().protocols.joinToString(",")
+        val detail = if (entries > 0) {
+            "prototype inventory: $entries bundled Psiphon server entries; " +
+                "protocols=$protocols; egress=${lock ?: "auto"}; " +
+                "connection proof happens in start/probe"
+        } else {
+            "prototype inventory: server_entries.txt asset missing/empty"
+        }
+        EngineProgress.emit(name, "$label scan: $detail")
+        return mapOf(
+            "checked" to entries,
+            "total" to entries,
+            "accepted" to entries,
+            "selected" to protocols,
+            "engine" to name,
+            "detail" to detail,
+        )
+    }
+
+    private fun prototypeStrategy(): Strategy = when (mode) {
+        Mode.FRONT -> Strategy(
+            label = "fronted-meek direct (prototype)",
+            timeoutMs = 90_000,
+            protocols = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"),
+            workerPool = 12,
+            candidateCount = 24,
+        )
+        Mode.CONDUIT -> Strategy(
+            label = "inproxy-webrtc client (prototype)",
+            timeoutMs = 120_000,
+            protocols = listOf(
+                "INPROXY-WEBRTC-OSSH",
+                "INPROXY-WEBRTC-SSH",
+                "INPROXY-WEBRTC-TLS-OSSH",
+                "INPROXY-WEBRTC-QUIC-OSSH",
+            ),
+            workerPool = 8,
+            candidateCount = 16,
+        )
+        Mode.POW -> STRATEGIES.first()
     }
 
     // ------------------------------------------------------------------
@@ -145,12 +233,53 @@ class PowEngine(
         if (running && socksListening(socksPort)) return
         val deadline = System.currentTimeMillis() + timeoutMs
         fun remaining(): Long = deadline - System.currentTimeMillis()
+        connectStartedAtMs = System.currentTimeMillis()
+        connectElapsedMs = 0
+        activeProtocol = null
+
+        if (mode != Mode.POW) {
+            // Prototype engines dial Psiphon directly: no WARP outer
+            // leg, no UpstreamProxyURL. One honest strategy each.
+            val strategy = prototypeStrategy()
+            EngineProgress.emit(
+                name,
+                "$label start: protocols=${strategy.protocols.joinToString(",")} " +
+                    "egress=${lock ?: "auto"} budgetMs=${minOf(remaining(), strategy.timeoutMs)}",
+            )
+            try {
+                startPsiphon(strategy, null, minOf(remaining(), strategy.timeoutMs), cancelled)
+                running = true
+                connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
+                EngineProgress.emit(
+                    name,
+                    "$label core connected: protocol=${activeProtocol ?: "unknown"} " +
+                        "region=${serverRegion ?: "unknown"} " +
+                        "connectMs=$connectElapsedMs socksPort=$socksPort",
+                )
+                return
+            } catch (e: EngineException) {
+                stopPsiphon()
+                if (e.code == "CANCELLED") throw e
+                val hint = if (mode == Mode.CONDUIT) {
+                    " (inproxy broker may not have matched a volunteer " +
+                        "for this config/network, or WebRTC/NAT failed)"
+                } else {
+                    " (fronted-meek CDN path may be blocked/throttled " +
+                        "on this network)"
+                }
+                throw EngineException(
+                    e.code,
+                    "$label failed: ${e.message ?: "failed"}$hint" +
+                        if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]",
+                )
+            }
+        }
 
         // Outer leg: reuse the shared core if Direct already raised it
         // in the Auto race; otherwise start it with the scan winner.
-        outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
+        outer!!.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
         try {
-            val outerPort = outer.socksPortValue()
+            val outerPort = outer!!.socksPortValue()
             if (outerPort <= 0) {
                 throw EngineException("START_FAILED", "TIP PoW outer WARP leg has no SOCKS")
             }
@@ -162,6 +291,7 @@ class PowEngine(
                 try {
                     startPsiphon(strategy, outerPort, budget, cancelled)
                     running = true
+                    connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
                     return
                 } catch (e: EngineException) {
                     if (e.code == "CANCELLED") throw e
@@ -176,7 +306,7 @@ class PowEngine(
                     if (lastDiagnostic.isBlank()) "" else " (last: $lastDiagnostic)",
             )
         } catch (e: EngineException) {
-            if (!running) outer.release(name)
+            if (!running) outer!!.release(name)
             throw e
         }
     }
@@ -191,13 +321,20 @@ class PowEngine(
 
     private fun startPsiphon(
         strategy: Strategy,
-        outerPort: Int,
+        outerPort: Int?,
         budgetMs: Long,
         cancelled: () -> Boolean,
     ) {
         val loopback = InetAddress.getByName("127.0.0.1")
         val port = ServerSocket(0, 1, loopback).use { it.localPort }
-        val dataDir = File(context.filesDir, "pow-psiphon").apply { mkdirs() }
+        val dataDir = File(
+            context.filesDir,
+            when (mode) {
+                Mode.POW -> "pow-psiphon"
+                Mode.FRONT -> "front-psiphon"
+                Mode.CONDUIT -> "conduit-psiphon"
+            },
+        ).apply { mkdirs() }
         val config = buildConfig(strategy, outerPort, port, dataDir.absolutePath)
 
         connectedLatch = CountDownLatch(1)
@@ -284,7 +421,7 @@ class PowEngine(
      */
     private fun buildConfig(
         strategy: Strategy,
-        outerPort: Int,
+        outerPort: Int?,
         socksPort: Int,
         dataDirectory: String,
     ): String = JSONObject().apply {
@@ -307,9 +444,14 @@ class PowEngine(
         put("DNSResolverPreferredAlternateServers", JSONArray(ALTERNATE_DNS))
         put("DNSResolverPreferAlternateServerProbability", 1.0)
         put("DNSResolverAttemptsPerPreferredServer", 2)
-        put("UpstreamProxyURL", "socks5://127.0.0.1:$outerPort")
-        put("InproxyEnabled", false)
-        put("InproxyAllowClient", false)
+        // PoW chains through the WARP outer SOCKS; the prototype
+        // engines dial directly and must carry NO upstream proxy.
+        if (outerPort != null) {
+            put("UpstreamProxyURL", "socks5://127.0.0.1:$outerPort")
+        }
+        // Inproxy client only for TIP Conduit; off everywhere else.
+        put("InproxyEnabled", mode == Mode.CONDUIT)
+        put("InproxyAllowClient", mode == Mode.CONDUIT)
         put("EstablishTunnelServerAffinityGracePeriodMilliseconds", 1_500)
         put("LimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
@@ -327,15 +469,26 @@ class PowEngine(
 
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.nanoTime()
-        val trace = fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED")
+        // Prototype engines always measure fresh: a cached trace
+        // would report a fake ~1ms ping (Clean IP lesson).
+        val trace = fetchTrace(
+            timeoutMs, cancelled, "TRAFFIC_FAILED", fresh = mode != Mode.POW,
+        )
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException(
                 "TRAFFIC_FAILED",
-                "trace response through TIP PoW SOCKS carried no ip= line",
+                "trace response through $label SOCKS carried no ip= line",
             )
         }
         lastPingMs = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
         ConnectionState.updateProof(context, trace["ip"], trace["loc"], lastPingMs)
+        if (mode != Mode.POW) {
+            EngineProgress.emit(
+                name,
+                "$label probe: pingMs=$lastPingMs exit=${trace["loc"] ?: "unknown"} " +
+                    "protocol=${activeProtocol ?: "unknown"} connectMs=$connectElapsedMs",
+            )
+        }
         return lastPingMs
     }
 
@@ -351,6 +504,9 @@ class PowEngine(
             "country" to lastExitCountry,
             "engine" to name,
             "serverRegion" to serverRegion,
+            "protocol" to activeProtocol,
+            "connectMs" to connectElapsedMs,
+            "pingMs" to lastPingMs,
         )
     }
 
@@ -358,19 +514,22 @@ class PowEngine(
         timeoutMs: Long,
         cancelled: () -> Boolean,
         notRunningCode: String,
+        fresh: Boolean = false,
     ): Map<String, String> {
-        traceCache?.let { (at, trace) ->
-            if (System.currentTimeMillis() - at < 30_000 && running) return trace
+        if (!fresh) {
+            traceCache?.let { (at, trace) ->
+                if (System.currentTimeMillis() - at < 30_000 && running) return trace
+            }
         }
-        if (!running) throw EngineException(notRunningCode, "TIP PoW core is not running")
+        if (!running) throw EngineException(notRunningCode, "$label core is not running")
         val parsed = try {
-            SocksTrace.fetch(socksPort, timeoutMs, cancelled, notRunningCode, "TIP PoW")
+            SocksTrace.fetch(socksPort, timeoutMs, cancelled, notRunningCode, label)
         } catch (e: EngineException) {
             throw e
         } catch (e: Exception) {
             throw EngineException(
                 notRunningCode,
-                "real traffic through TIP PoW SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
+                "real traffic through $label SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
             )
         }
         traceCache = System.currentTimeMillis() to parsed
@@ -383,13 +542,35 @@ class PowEngine(
 
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
         if (!running || socksPort <= 0) {
-            throw EngineException("TUN_FAILED", "TIP PoW core is not running; TUN has nowhere to forward")
+            throw EngineException("TUN_FAILED", "$label core is not running; TUN has nowhere to forward")
         }
-        if (cancelled()) throw EngineException("CANCELLED", "pow startTun cancelled")
+        if (cancelled()) throw EngineException("CANCELLED", "$label startTun cancelled")
         val service = TipsVpnService.instance
             ?: throw EngineException("TUN_FAILED", "TipsVpnService is not running; cannot establish TUN")
-        service.startTun(mtu, dns, socksPort)
-        outer.markTunOwner(name)
+        if (mode == Mode.POW) {
+            service.startTun(mtu, dns, socksPort)
+            outer!!.markTunOwner(name)
+        } else {
+            // Prototype engines: our own package stays OUT of the TUN
+            // so Psiphon core sockets (incl. its DNS resolver) can
+            // never loop back into its own SOCKS — the suspected
+            // Auto/PoW "probe passes, apps don't open" cause.
+            // Front is TCP meek polling: block UDP so apps fall back
+            // to TCP fast instead of stalling on SOCKS UDP. Conduit
+            // relays UDP over WebRTC, so UDP stays allowed there.
+            service.startTun(
+                mtu, dns, socksPort,
+                disallowOwnPackage = true,
+                udpBlocked = mode == Mode.FRONT,
+            )
+            EngineProgress.emit(
+                name,
+                "$label TUN up: socksPort=$socksPort disallowOwnPackage=true " +
+                    "udpBlocked=${mode == Mode.FRONT} protocol=${activeProtocol ?: "unknown"} " +
+                    "exit=${lastExitCountry ?: "unknown"} pingMs=$lastPingMs " +
+                    "connectMs=$connectElapsedMs",
+            )
+        }
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
     }
 
@@ -401,7 +582,7 @@ class PowEngine(
         stopPsiphon()
         // Release the shared outer core last; if Direct won the race
         // and owns the TUN/core, its claim keeps everything up.
-        outer.release(name)
+        outer?.release(name)
         if (wasRunning) ConnectionState.markDisconnected(context, name)
         socksPort = -1
     }
@@ -470,8 +651,22 @@ class PowEngine(
             PowPsiphonIpc.MSG_DIAGNOSTIC -> {
                 val text = message.data.getString(PowPsiphonIpc.KEY_MESSAGE).orEmpty()
                 // Keep only the notice kind for error reporting; raw
-                // diagnostics can carry server details.
-                if (text.isNotBlank()) lastDiagnostic = text.substringBefore(':').take(60)
+                // diagnostics can carry server details. The selected
+                // tunnel protocol is safe and needed to judge the
+                // prototype engines on device.
+                if (text.isNotBlank()) {
+                    lastDiagnostic = text.substringBefore(':').take(60)
+                    PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { proto ->
+                        if (proto != activeProtocol) {
+                            activeProtocol = proto
+                            if (mode != Mode.POW) {
+                                EngineProgress.emit(
+                                    name, "$label protocol selected: $proto",
+                                )
+                            }
+                        }
+                    }
+                }
             }
             PowPsiphonIpc.MSG_STOPPED -> stoppedLatch.countDown()
             PowPsiphonIpc.MSG_START_FAILED ->
@@ -545,6 +740,8 @@ class PowEngine(
                 candidateCount = 24,
             ),
         )
+
+        val PROTOCOL_REGEX = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]+)\"")
 
         val ALTERNATE_DNS = listOf(
             "208.67.222.222:5353",

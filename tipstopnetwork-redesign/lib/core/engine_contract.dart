@@ -126,6 +126,11 @@ abstract class EngineAdapter {
   /// still race in parallel.
   String? get resourceGroup => null;
 
+  /// False for prototype engines that must stay manual-only until
+  /// device speed/stability is proven (TIP Front / TIP Conduit,
+  /// 2026-12-19). Auto never races them; manual selection still works.
+  bool get autoEligible => true;
+
   /// Visible clean IP/config scan. Mandatory for every engine, every
   /// network, every operator — no exceptions.
   Future<ScanResult> scan({String? lock});

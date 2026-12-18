@@ -332,6 +332,8 @@ const engines = [
   'Tor+WebTunnel',
   'Clean IP',
   'GameDNS',
+  'TIP Front',
+  'TIP Conduit',
 ];
 
 /// Short rail labels + icons + cheerful two-colour pairs per engine
@@ -363,6 +365,19 @@ const _railMeta = <String, (String, IconData, Color, Color)>{
     Icons.sports_esports_outlined,
     Color(0xFFEC4899),
     Color(0xFF8B5CF6)
+  ),
+  // Prototype engines (manual-only): fronted-meek direct + inproxy.
+  'TIP Front': (
+    'Front',
+    Icons.cloud_outlined,
+    Color(0xFF06B6D4),
+    Color(0xFF8B5CF6)
+  ),
+  'TIP Conduit': (
+    'Conduit',
+    Icons.hub_outlined,
+    Color(0xFFF97316),
+    Color(0xFF22C55E)
   ),
 };
 
@@ -801,6 +816,8 @@ class _HomePageState extends State<HomePage>
     'tor_webtunnel': 'Tor+WebTunnel',
     'clean_ip': 'Clean IP',
     'game_dns': 'GameDNS',
+    'tip_front': 'TIP Front',
+    'tip_conduit': 'TIP Conduit',
   };
 
   /// A crash from the previous run is shown, never silent: status on

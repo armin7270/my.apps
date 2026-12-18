@@ -271,7 +271,9 @@ class Orchestrator {
   Future<EngineResult> connect(
       {String? lock, String networkFp = 'default', String? manualEngine}) async {
     final pool = adapters
-        .where((a) => manualEngine == null || a.name == manualEngine)
+        .where((a) => manualEngine == null
+            ? a.autoEligible
+            : a.name == manualEngine)
         .toList();
     final remembered = memory.lookup(networkFp, lock)?['engine'];
     int rank(EngineAdapter a) {

@@ -330,6 +330,56 @@ class GameDnsAdapter extends NativeEngineAdapter {
       {'lock': lock, 'dnsServers': dnsServers};
 }
 
+/// TIP Front (PROTOTYPE, manual-only): Psiphon direct, no WARP,
+/// official FRONTED-MEEK-OSSH / FRONTED-MEEK-HTTP-OSSH only. Not the
+/// custom Akamai/Fastly CDN model. Same egress regions as PoW.
+class FrontAdapter extends NativeEngineAdapter {
+  FrontAdapter(super.bridge,
+      {this.countries = const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'}});
+
+  final Set<String> countries;
+
+  @override
+  Duration? get startTimeout => const Duration(seconds: 120);
+
+  @override
+  String get name => 'TIP Front';
+  @override
+  String get engineId => 'tip_front';
+  @override
+  bool get autoEligible => false;
+  @override
+  Set<String>? get deliverableCountries => countries;
+  @override
+  String? get resourceGroup => 'psiphon-prototype';
+}
+
+/// TIP Conduit (PROTOTYPE, manual-only): inproxy CLIENT side of
+/// Psiphon Conduit (Conduit itself is the volunteer proxy). Only
+/// INPROXY-WEBRTC-* protocols, no WARP. Broker matching is not
+/// guaranteed with this config; failure is honest, never fake.
+class ConduitAdapter extends NativeEngineAdapter {
+  ConduitAdapter(super.bridge,
+      {this.countries = const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'}});
+
+  final Set<String> countries;
+
+  /// Broker matching + WebRTC negotiation can be slow.
+  @override
+  Duration? get startTimeout => const Duration(seconds: 150);
+
+  @override
+  String get name => 'TIP Conduit';
+  @override
+  String get engineId => 'tip_conduit';
+  @override
+  bool get autoEligible => false;
+  @override
+  Set<String>? get deliverableCountries => countries;
+  @override
+  String? get resourceGroup => 'psiphon-prototype';
+}
+
 /// The full real adapter set wired into main.dart. Only this app's
 /// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
 /// TIP SSH and subscriptions are config/user-server engines and
@@ -344,5 +394,8 @@ List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
     TorAdapter(b),
     CleanIpAdapter(b),
     GameDnsAdapter(b),
+    // Prototypes last; autoEligible=false keeps them out of Auto.
+    FrontAdapter(b),
+    ConduitAdapter(b),
   ];
 }

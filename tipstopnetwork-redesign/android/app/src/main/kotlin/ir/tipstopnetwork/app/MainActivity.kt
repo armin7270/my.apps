@@ -44,6 +44,15 @@ class MainActivity : FlutterActivity() {
             EngineRegistry.register(GephEngine(applicationContext))
             EngineRegistry.register(CleanIpEngine(applicationContext, direct))
             EngineRegistry.register(GameDnsEngine(applicationContext))
+            // Prototype engines (2026-12-19, manual-only, not in Auto):
+            // TIP Front = direct Psiphon fronted-meek, TIP Conduit =
+            // inproxy client. Same Psiphon core/IPC as PoW, no WARP.
+            EngineRegistry.register(
+                PowEngine(applicationContext, null, PowEngine.Mode.FRONT),
+            )
+            EngineRegistry.register(
+                PowEngine(applicationContext, null, PowEngine.Mode.CONDUIT),
+            )
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler

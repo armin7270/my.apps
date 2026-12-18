@@ -271,7 +271,28 @@ void main() {
         'Tor+WebTunnel',
         'Clean IP',
         'GameDNS',
+        'TIP Front',
+        'TIP Conduit',
       });
+    });
+
+    test('prototype engines are manual-only (never in Auto)', () {
+      final bridge = fakeBridge([]);
+      final front = FrontAdapter(bridge);
+      final conduit = ConduitAdapter(bridge);
+      expect(front.autoEligible, isFalse);
+      expect(conduit.autoEligible, isFalse);
+      expect(front.engineId, 'tip_front');
+      expect(conduit.engineId, 'tip_conduit');
+      // Same egress region promise as PoW; lock outside is rejected
+      // up front by the orchestrator prefilter.
+      expect(front.deliverableCountries, contains('US'));
+      expect(conduit.deliverableCountries, contains('US'));
+      // Every pre-existing engine stays Auto-eligible.
+      for (final a in buildAdapters(bridge: bridge)) {
+        if (a.name == 'TIP Front' || a.name == 'TIP Conduit') continue;
+        expect(a.autoEligible, isTrue, reason: a.name);
+      }
     });
   });
 }
