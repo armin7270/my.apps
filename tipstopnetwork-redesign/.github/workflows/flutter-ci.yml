@@ -25,6 +25,7 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: python3 -m unittest discover -s prototype -p 'test_*.py'
+      - run: python3 scripts/check_windows_core_config.py
   android:
     needs: test
     runs-on: ubuntu-latest
@@ -238,6 +239,21 @@ jobs:
           "TIP_TOR_HOME=$($tor.Directory.FullName)" | Out-File -Append $env:GITHUB_ENV
           "TIP_LYREBIRD=$($lyre.FullName)" | Out-File -Append $env:GITHUB_ENV
           & $tor.FullName --version
+      - name: Fetch pinned sing-box 1.13.14 for Windows TUN (UAC strategy)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.13.14"
+          $url = "https://github.com/SagerNet/sing-box/releases/download/v$version/sing-box-$version-windows-amd64.zip"
+          $zip = "$env:TEMP\sing-box-$version.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          $stage = "$env:TEMP\tip-sing-box"
+          Expand-Archive -Path $zip -DestinationPath $stage -Force
+          $exe = Get-ChildItem $stage -Recurse -Filter sing-box.exe | Select-Object -First 1
+          if (-not $exe) { throw "sing-box.exe missing from release zip" }
+          "TIP_SING_BOX=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
+          & $exe.FullName version
       - name: Package uac-direct.exe and licences beside runner
         shell: pwsh
         run: |
@@ -267,6 +283,10 @@ jobs:
           foreach ($needed in @("tor.exe","lyrebird.exe","geoip","geoip6","tor-bridges-webtunnel.txt")) {
             if (-not (Test-Path "$out\$needed")) { throw "Windows package missing $needed" }
           }
+          Copy-Item "$env:TIP_SING_BOX" "$out\sing-box.exe"
+          & "$out\sing-box.exe" version
+          & "$out\tipstopnetwork_tun_helper.exe" --check 1080
+          if ($LASTEXITCODE -ne 0) { throw "TUN sing-box config check failed" }
           & "$out\uac-direct.exe" --direct-contract
           & "$out\uac-psiphon.exe" -revision
           Get-ChildItem $out | Select-Object Name, Length
@@ -351,7 +371,7 @@ jobs:
           $dir = "$env:TEMP\TipsTopNetwork-install-test"
           $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "silent install failed with exit $($proc.ExitCode)" }
-          foreach ($needed in @("TipsTopNetwork.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
+          foreach ($needed in @("TipsTopNetwork.exe","flutter_windows.dll","data\app.so","uac-direct.exe","uac-psiphon.exe","tor.exe","lyrebird.exe","sing-box.exe","tipstopnetwork_tun_helper.exe","msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","unins000.exe")) {
             if (-not (Test-Path (Join-Path $dir $needed))) { throw "installed app missing $needed" }
           }
           $startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TipsTopNetwork\TipsTopNetwork.lnk"
