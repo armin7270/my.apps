@@ -173,7 +173,7 @@ void main() {
     final r = await Orchestrator([_Unconfigured('EngineB')])
         .connect(manualEngine: 'EngineB');
     expect(r.connected, isFalse);
-    expect(r.reason, 'Clean IP: not configured');
+    expect(r.reason, 'EngineB: not configured');
     expect(r.reason, isNot(contains('EngineException')));
     expect(r.steps.last.state, StepState.skipped);
     expect(r.steps.last.detail, 'not configured');
@@ -226,7 +226,7 @@ void main() {
     final r = await Orchestrator([pow, direct]).connect();
     expect(r.connected, isTrue);
     expect(r.engine, 'EngineA');
-    expect(tracker, ['start:TIP Direct', 'started:TIP Direct', 'tunProof:TIP Direct']);
+    expect(tracker, ['start:EngineA', 'started:EngineA', 'tunProof:EngineA']);
   });
 
   test('Auto: slow Tor 5973ms does not beat PoW 1456ms in window',
