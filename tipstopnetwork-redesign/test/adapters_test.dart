@@ -301,5 +301,40 @@ void main() {
         expect(a.autoEligible, isTrue, reason: a.name);
       }
     });
+
+    // Device 2026-12-19 hang: cancelling while a prototype engine is
+    // connecting must complete the phase at once and fire native
+    // stop (which sets the handler cancel flag, ending the retry
+    // loop) instead of waiting out the 90/120/180s budget.
+    test('prototype start cancel fires native stop immediately',
+        () async {
+      for (final make in <NativeEngineAdapter Function(NativeBridge)>[
+        FrontAdapter.new,
+        ConduitAdapter.new,
+        FrontCdnAdapter.new,
+      ]) {
+        final calls = <String>[];
+        final bridge = NativeBridge(invoker: (method, args) async {
+          calls.add(method);
+          if (method == 'start') {
+            await Future<void>.delayed(const Duration(seconds: 30));
+          }
+          return null;
+        });
+        final adapter = make(bridge);
+        final token = CancelToken();
+        adapter.cancelToken = token;
+        final future = adapter.start(
+            const ScanResult(checked: 1, total: 1, accepted: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        token.cancel();
+        await expectLater(
+          future.timeout(const Duration(seconds: 2)),
+          throwsA(isA<EngineException>()
+              .having((e) => e.code, 'code', EngineErrorCode.cancelled)),
+        );
+        expect(calls, contains('stop'), reason: adapter.name);
+      }
+    });
   });
 }
