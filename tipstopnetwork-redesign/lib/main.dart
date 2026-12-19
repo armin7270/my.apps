@@ -1691,7 +1691,10 @@ class _HomePageState extends State<HomePage>
       height: 64,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: tk.surface,
+        gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [tk.surface, tk.surface]),
         border: Border.all(color: tk.border),
         boxShadow: [
           BoxShadow(
@@ -2039,7 +2042,10 @@ class _HomePageState extends State<HomePage>
 
   BoxDecoration _cardDeco(Color glow, {double radius = 22}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        color: tk.surface,
+        gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [tk.surface, tk.surface]),
         border: Border.all(color: tk.border),
         boxShadow: tk.cardShadow(glow),
       );
@@ -3460,7 +3466,10 @@ class _HomePageState extends State<HomePage>
         height: 66,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(33),
-          color: tk.surface,
+          gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [tk.surface, tk.surface]),
           border: Border.all(color: tk.border),
           boxShadow: [
             BoxShadow(
