@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'adapters.dart';
 import 'engine_contract.dart';
 import 'native_bridge.dart';
 
@@ -121,10 +122,18 @@ class Orchestrator {
             reason: detail,
             steps: steps);
       }
+      if (isCancelled?.call() == true) {
+        throw const EngineException(
+            EngineErrorCode.cancelled, 'cancelled by caller');
+      }
       phase = StepPhase.start;
       phaseWatch.reset();
       st(StepPhase.start, StepState.testing);
       await a.start(scan);
+      if (isCancelled?.call() == true) {
+        throw const EngineException(
+            EngineErrorCode.cancelled, 'cancelled by caller');
+      }
       st(StepPhase.start, StepState.done,
           detail: 'elapsedMs=${phaseWatch.elapsedMilliseconds}');
       phase = StepPhase.traffic;
@@ -169,8 +178,7 @@ class Orchestrator {
       }
       st(StepPhase.exit, StepState.done, detail: '${proof.ip} ${proof.country}');
       if (isCancelled?.call() == true) {
-        st(StepPhase.tun, StepState.skipped,
-            detail: 'cancelled (another engine won)');
+        st(StepPhase.tun, StepState.skipped, detail: 'cancelled');
         await a.stop();
         return EngineResult(
             engine: a.name,
@@ -213,8 +221,7 @@ class Orchestrator {
           steps: steps);
     } catch (e) {
       if (isCancelled?.call() == true) {
-        st(phase, StepState.skipped,
-            detail: 'cancelled (another engine won)');
+        st(phase, StepState.skipped, detail: 'cancelled');
         try {
           await a.stop();
         } catch (_) {}
@@ -268,13 +275,26 @@ class Orchestrator {
   /// Group order: remembered first; under a foreign lock the lock-capable
   /// member first (the other is pre-rejected anyway); otherwise the
   /// direct/fast member first. Different groups still race in parallel.
+  /// [cancelToken] is the user's Cancel tap while connecting
+  /// (device 2026-12-19: TIP Front/Conduit budgets trapped the UI —
+  /// no disconnect, no engine switch). Cancelling returns a
+  /// 'cancelled' result immediately, stops every pool engine, and
+  /// never waits out a 90/120/180s budget or the retry loop. The
+  /// token is also bound into native adapters so the in-flight
+  /// phase future completes at once and native stop fires.
   Future<EngineResult> connect(
-      {String? lock, String networkFp = 'default', String? manualEngine}) async {
+      {String? lock,
+      String networkFp = 'default',
+      String? manualEngine,
+      CancelToken? cancelToken}) async {
     final pool = adapters
         .where((a) => manualEngine == null
             ? a.autoEligible
             : a.name == manualEngine)
         .toList();
+    for (final a in pool) {
+      if (a is NativeEngineAdapter) a.cancelToken = cancelToken;
+    }
     final remembered = memory.lookup(networkFp, lock)?['engine'];
     int rank(EngineAdapter a) {
       if (a.name == remembered) return 0;
@@ -325,7 +345,7 @@ class Orchestrator {
     }
     final auto = manualEngine == null;
     var raceOver = false;
-    bool cancelled() => raceOver;
+    bool cancelled() => raceOver || (cancelToken?.isCancelled ?? false);
     Future<EngineResult> runGroup(List<EngineAdapter> members) async {
       final results = <EngineResult>[];
       for (final a in members) {
@@ -357,10 +377,16 @@ class Orchestrator {
     };
     DateTime? windowEndsAt;
     while (pending.isNotEmpty) {
-      final tagged = pending.entries.map(
-          (e) async =>
-              (name: e.key, result: await e.value)
-                  as ({String name, EngineResult result})?);
+      final tagged = <Future<({String name, EngineResult result})?>>[
+        for (final e in pending.entries)
+          e.value.then<({String name, EngineResult result})?>(
+              (r) => (name: e.key, result: r)),
+        // User cancel wins the race instantly; a null tag with a
+        // cancelled token is the cancel verdict, not a window close.
+        if (cancelToken != null)
+          cancelToken.whenCancelled
+              .then<({String name, EngineResult result})?>((_) => null),
+      ];
       ({String name, EngineResult result})? first;
       if (windowEndsAt == null) {
         first = await Future.any(tagged);
@@ -368,9 +394,25 @@ class Orchestrator {
         final left = windowEndsAt.difference(DateTime.now());
         if (left <= Duration.zero) break;
         first = await Future.any(tagged).timeout(left, onTimeout: () => null);
-        if (first == null) break; // window closed; verdict below
+        if (first == null && !cancelled()) break; // window closed
       }
-      if (first == null) break;
+      if (first == null) {
+        if (cancelToken?.isCancelled ?? false) {
+          raceOver = true;
+          for (final a in pool) {
+            onStep?.call(ConnectionStep(
+                a.name, StepPhase.start, StepState.skipped,
+                detail: 'cancelled by user'));
+            unawaited(a.stop());
+          }
+          return EngineResult(
+              engine: manualEngine ?? 'auto',
+              connected: false,
+              reason: 'cancelled',
+              steps: [for (final f in failures) ...f.steps]);
+        }
+        break;
+      }
       pending.remove(first.name);
       if (!first.result.connected) {
         failures.add(first.result);
@@ -423,6 +465,17 @@ class Orchestrator {
 
       st(StepState.testing,
           detail: 'race winner ping=${candidate.pingMs}ms');
+      if (cancelToken?.isCancelled ?? false) {
+        st(StepState.skipped, detail: 'cancelled by user');
+        for (final a in pool) {
+          unawaited(a.stop());
+        }
+        return EngineResult(
+            engine: candidate.engine,
+            connected: false,
+            reason: 'cancelled',
+            steps: steps);
+      }
       try {
         await adapter.startTun();
       } catch (e) {
