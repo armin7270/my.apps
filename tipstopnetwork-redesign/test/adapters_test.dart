@@ -280,7 +280,7 @@ void main() {
       expect(adapters.map((a) => a.name), isNot(contains('TIP Front')));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Conduit')));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Front CDN')));
-      expect(adapters.map((a) => a.engineId),
+      expect(adapters.whereType<NativeEngineAdapter>().map((a) => a.engineId),
           isNot(contains(anyOf('tip_front', 'tip_conduit', 'tip_front_cdn'))));
       for (final a in adapters) {
         expect(a.autoEligible, isTrue, reason: a.name);

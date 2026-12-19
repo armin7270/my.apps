@@ -305,7 +305,7 @@ void main() {
     final slow = Fake('ManualOnly', 'US',
         autoEligible: false, startDelay: const Duration(seconds: 30));
     final token = CancelToken();
-    final future = Orchestrator([front]).connect(
+    final future = Orchestrator([slow]).connect(
         manualEngine: 'ManualOnly', cancelToken: token);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     token.cancel();
@@ -321,7 +321,7 @@ void main() {
     final slow = Fake('ManualOnly', 'US',
         autoEligible: false, startDelay: const Duration(seconds: 30));
     final other = Fake('ManualOnly2', 'US', autoEligible: false);
-    final orch = Orchestrator([front, conduit]);
+    final orch = Orchestrator([slow, other]);
     final token = CancelToken();
     final first = orch.connect(manualEngine: 'ManualOnly', cancelToken: token);
     await Future<void>.delayed(const Duration(milliseconds: 50));
