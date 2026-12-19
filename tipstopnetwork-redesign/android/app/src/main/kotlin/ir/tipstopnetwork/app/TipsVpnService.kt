@@ -48,6 +48,9 @@ class TipsVpnService : VpnService() {
 
     private var tunFd: ParcelFileDescriptor? = null
     @Volatile private var hevRunning: Boolean = false
+    @Volatile private var tunSocksPort = -1
+    @Volatile private var tunDisallowOwnPackage = false
+    @Volatile private var tunUdpBlocked = false
 
     override fun onCreate() {
         super.onCreate()
@@ -162,7 +165,16 @@ class TipsVpnService : VpnService() {
         disallowOwnPackage: Boolean = false,
         udpBlocked: Boolean = false,
     ) {
-        if (tunFd != null && hevRunning) return // already up; idempotent
+        if (tunFd != null && hevRunning) {
+            // Idempotent ONLY for the same route: a stale TUN from a
+            // previous engine must never silently keep forwarding
+            // to the old SOCKS port (Auto fallback rebuilds here).
+            if (tunSocksPort == socksPort &&
+                tunDisallowOwnPackage == disallowOwnPackage &&
+                tunUdpBlocked == udpBlocked
+            ) return
+            stopTun()
+        }
         if (killSwitchBlocking) {
             // Reconnect: block TUN is replaced by the real tunnel.
             killSwitchBlocking = false
@@ -243,6 +255,9 @@ class TipsVpnService : VpnService() {
         }
         tunFd = fd
         hevRunning = true
+        tunSocksPort = socksPort
+        tunDisallowOwnPackage = disallowOwnPackage
+        tunUdpBlocked = udpBlocked
         startForegroundCompat()
     }
 
