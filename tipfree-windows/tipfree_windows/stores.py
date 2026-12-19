@@ -13,8 +13,11 @@ its own file, handled by the Geph coordinator).
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import os
 import socket
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -62,6 +65,22 @@ def engine_file(key: str) -> Path:
     return paths.data_dir() / "engines" / f"{key}.json"
 
 
+# One writer lock per store file, shared across instances: progress
+# callbacks fire from scan thread pools (GameDNS resolver race) and
+# several EngineStore objects can point at the same file. Without
+# this, concurrent saves shared one ``.json.tmp`` and Windows raised
+# WinError 32 on the rename, killing the whole connect (3.2.0 log).
+_FILE_LOCKS: dict[str, threading.Lock] = {}
+_FILE_LOCKS_GUARD = threading.Lock()
+_TMP_COUNTER = itertools.count()
+
+
+def _file_lock(file: Path) -> threading.Lock:
+    key = os.path.normcase(str(file.resolve()))
+    with _FILE_LOCKS_GUARD:
+        return _FILE_LOCKS.setdefault(key, threading.Lock())
+
+
 class EngineStore:
     def __init__(self, key: str, file: Path | None = None):
         if key not in ENGINE_KEYS:
@@ -105,14 +124,41 @@ class EngineStore:
             self.memory = memory
 
     def save(self) -> Path:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"engine": self.key, "settings": self.settings,
-                   "status": asdict(self.status.touch()),
-                   "memory": self.memory}
-        tmp = self.file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
-        tmp.replace(self.file)
+        """Atomic, single-writer, best-effort persistence.
+
+        Status/memory persistence must never kill a connect: a file
+        error (WinError 32 sharing violation, antivirus holding the
+        file, read-only data dir) is swallowed after bounded retries
+        instead of surfacing as a raw connect error.
+        """
+        with _file_lock(self.file):
+            payload = {"engine": self.key, "settings": self.settings,
+                       "status": asdict(self.status.touch()),
+                       "memory": self.memory}
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+            tmp = self.file.with_name(
+                f".{self.file.name}.{os.getpid()}."
+                f"{threading.get_ident()}.{next(_TMP_COUNTER)}.tmp")
+            try:
+                self.file.parent.mkdir(parents=True, exist_ok=True)
+                tmp.write_text(text, encoding="utf-8")
+                for attempt in range(6):
+                    try:
+                        tmp.replace(self.file)
+                        break
+                    except PermissionError:
+                        # WinError 32/5: another process (antivirus,
+                        # indexer, a second TipFree) holds the file.
+                        if attempt == 5:
+                            raise
+                        time.sleep(0.05 * (attempt + 1))
+            except OSError:
+                pass
+            finally:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return self.file
 
     def update_status(self, **fields) -> EngineStatus:

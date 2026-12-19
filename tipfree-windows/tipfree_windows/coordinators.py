@@ -1823,9 +1823,14 @@ class EngineCoordinator:
         """Blocking connect (UI runs it on a worker thread).
 
         Steps reported live: scan -> engine -> traffic -> exit ->
-        output. Raises EngineError with the honest reason; on failure
-        everything started is collected, except an armed Kill Switch
-        stays blocking (no leak) until disconnect/quit releases it.
+        output. Raises EngineError with the honest reason; on ANY
+        failure or cancel everything started is collected AND the
+        Kill Switch is released, so a failed attempt never leaves
+        the machine without internet (3.2.0/3.2.1 device bug: the
+        guard stayed armed after every connect error and DNS died).
+        The only sealed-without-tunnel state is a CONNECTED engine
+        dying under the monitor; that stays sealed until the user
+        disconnects or retries.
         """
         with self._lock:
             return self._connect_locked(settings, on_step)
@@ -1842,10 +1847,19 @@ class EngineCoordinator:
             settings.country_lock and settings.country != "auto") else None
         mode = settings.connection_mode
         if engine_key == "gamedns" and mode != "tun":
+            self._release_kill_switch()
             raise EngineError(
                 "GameDNS is DNS-only and needs TUN mode; in proxy/local "
                 "mode it cannot honestly take over system DNS",
                 code="MODE_UNSUPPORTED")
+        # Deliverability preflight BEFORE arming the Kill Switch or
+        # touching the network in any way (3.2.0 device log: PoW+TR
+        # was rejected only after the guard armed, and the guard
+        # then stayed up and killed the whole connection).
+        preflight_error = self._lock_preflight(engine_key, lock)
+        if preflight_error is not None:
+            self._release_kill_switch()
+            raise preflight_error
         # Kill Switch first, in CONNECTING phase: everything except
         # TipFree.exe itself (in-process scans/PoW/DNS bootstrap) and
         # the helpers is hard-blocked from the first instant, so no
@@ -1853,8 +1867,8 @@ class EngineCoordinator:
         # itself is not sealed shut (3.2.0 device bug: scans all
         # accepted=0, Tor stuck at bootstrap 2%). Seal happens only
         # after real-traffic + exit proof and TUN output start.
-        self._arm_kill_switch(settings)
         try:
+            self._arm_kill_switch(settings)
             if engine_key == "auto":
                 proven = self._auto_race(settings, lock, cancel, on_step)
             else:
@@ -1863,13 +1877,52 @@ class EngineCoordinator:
                                           auto=False)
             return self._finish_connect(settings, proven, lock, on_step)
         except BaseException:
-            # Collect engine/output; armed Kill Switch stays blocking.
+            # Collect engine/output AND release the Kill Switch: a
+            # failed/cancelled attempt must hand the internet back,
+            # never leave WFP filters blocking everything.
             self._stop_active_locked()
             try:
                 self.output.stop()
             except Exception:
                 pass
+            self._release_kill_switch()
             raise
+
+    def _lock_preflight(self, engine_key, lock) -> EngineError | None:
+        """Impossible country lock -> Persian error, zero side effects."""
+        if not lock:
+            return None
+        if engine_key != "auto":
+            coord = self.coordinators[engine_key]
+            if coord.deliverable is not None \
+                    and lock not in coord.deliverable:
+                detail = (f"«{coord.label}» نمی‌تواند خروجی {lock} "
+                          "بدهد؛ قفل کشور را عوض کن یا موتور دیگری "
+                          "انتخاب کن")
+                coord.set_phase("error", detail)
+                self.detail_cb(coord.key, detail)
+                self.log(f"[{coord.key}] {detail}")
+                return EngineError(detail, code="LOCK_UNDELIVERABLE")
+            return None
+        candidates = [self.coordinators[key] for key in
+                      ("direct", "pow", "tor", "geph", "clean_ip")]
+        if any(coord.deliverable is None or lock in coord.deliverable
+               for coord in candidates):
+            return None
+        detail = (f"هیچ موتور رایگانی نمی‌تواند خروجی {lock} بدهد؛ "
+                  "قفل کشور را عوض کن")
+        self.detail_cb("auto", detail)
+        self.log(f"[auto] {detail}")
+        return EngineError(detail, code="LOCK_UNDELIVERABLE")
+
+    def _release_kill_switch(self) -> None:
+        """Drop WFP filters and restore the internet, best effort."""
+        if self._kill_armed or self.kill.running:
+            try:
+                self.kill.stop()
+            except Exception as exc:
+                self.log(f"kill switch release failed: {exc}")
+        self._kill_armed = False
 
     def _arm_kill_switch(self, settings) -> None:
         self._kill_armed = False
@@ -1889,7 +1942,7 @@ class EngineCoordinator:
             self.detail_cb("kill", "Kill Switch needs TUN mode")
             return
         if self.kill.running:
-            # Reuse the guard left sealed by a failed attempt/death;
+            # Reuse the guard left sealed by a connected engine's death;
             # explicitly re-enter the connecting phase for this retry
             # (TUN sealed, TipFree bootstrap allowed, rest blocked).
             self.kill.begin_connect()
@@ -1931,7 +1984,8 @@ class EngineCoordinator:
         label = coord.label
         if lock and coord.deliverable is not None \
                 and lock not in coord.deliverable:
-            detail = f"{label} cannot deliver {lock}; skipped up front"
+            detail = (f"«{label}» نمی‌تواند خروجی {lock} بدهد؛ "
+                      "قفل کشور را عوض کن یا موتور دیگری انتخاب کن")
             coord.set_phase("error", detail)
             self.detail_cb(coord.key, detail)
             raise EngineError(detail, code="LOCK_UNDELIVERABLE")
@@ -2009,7 +2063,7 @@ class EngineCoordinator:
         for coord in candidates:
             if lock and coord.deliverable is not None \
                     and lock not in coord.deliverable:
-                detail = f"{coord.label} cannot deliver {lock}"
+                detail = f"«{coord.label}» نمی‌تواند خروجی {lock} بدهد"
                 coord.set_phase("error", detail)
                 self.detail_cb(coord.key, detail)
                 self.log(f"[auto] {detail}; skipped up front")
@@ -2017,7 +2071,8 @@ class EngineCoordinator:
                 runnable.append(coord)
         if not runnable:
             raise EngineError(
-                f"no free engine can deliver locked country {lock}",
+                f"هیچ موتور رایگانی نمی‌تواند خروجی {lock} بدهد؛ "
+                "قفل کشور را عوض کن",
                 code="LOCK_UNDELIVERABLE")
 
         def order(coord: BaseCoordinator) -> int:

@@ -584,7 +584,10 @@ def test_manual_connect_order_and_disconnect(tmp_path, monkeypatch):
     assert facade.active is None
 
 
-def test_wrong_country_cleanup_kill_stays_blocking(tmp_path, monkeypatch):
+def test_wrong_country_cleanup_releases_kill_switch(tmp_path, monkeypatch):
+    """3.2.0 device log: after every connect error the guard stayed
+    armed, DNS died and the whole connection looked dead. A failed
+    attempt must hand the internet back immediately."""
     facade, events, coords = make_facade(
         tmp_path, monkeypatch,
         specs={"tor": dict(country="US")})
@@ -595,22 +598,32 @@ def test_wrong_country_cleanup_kill_stays_blocking(tmp_path, monkeypatch):
     assert exc.value.code == "EXIT_REJECTED"
     assert coords["tor"].session is None and coords["tor"].stop_count >= 1
     assert not facade.output.running
-    # No leak: guard stays armed (connecting phase: only TipFree +
-    # helpers egress, everything else blocked) until disconnect/quit.
-    assert facade.kill_switch_status() == "connecting"
-    facade.disconnect()
     assert facade.kill_switch_status() == "off"
+    assert event_names(events)[-1] == ("kill", "stop")
 
 
 def test_lock_prefilter_and_gamedns_mode_honesty(tmp_path, monkeypatch):
-    facade, _events, coords = make_facade(tmp_path, monkeypatch)
+    facade, events, coords = make_facade(tmp_path, monkeypatch)
     with pytest.raises(EngineError) as exc:
         facade.connect(settings_for("direct", country="DE",
                                     country_lock=True),
                        lambda step: None)
     assert exc.value.code == "LOCK_UNDELIVERABLE"
+    assert "نمی‌تواند خروجی DE بدهد" in str(exc.value)
     assert coords["direct"].scan_count == 0
-    facade.disconnect()
+    # Preflight runs BEFORE arming: the network was never touched.
+    assert not [e for e in event_names(events) if e[0] == "kill"]
+    assert facade.kill_switch_status() == "off"
+    # Exact 3.2.0 device case: TIP PoW + TR lock.
+    with pytest.raises(EngineError) as exc:
+        facade.connect(settings_for("pow", country="TR",
+                                    country_lock=True),
+                       lambda step: None)
+    assert exc.value.code == "LOCK_UNDELIVERABLE"
+    assert "TR" in str(exc.value)
+    assert coords["pow"].scan_count == 0
+    assert not [e for e in event_names(events) if e[0] == "kill"]
+    assert facade.kill_switch_status() == "off"
 
     with pytest.raises(EngineError) as exc:
         facade.connect(settings_for("gamedns", connection_mode="proxy"),
@@ -795,7 +808,7 @@ def test_every_engine_bootstraps_in_connect_phase_then_seals(
         assert facade.kill_switch_status() == "off", engine
 
 
-def test_retry_after_failure_reenters_connect_phase(tmp_path, monkeypatch):
+def test_retry_after_failure_rearms_cleanly(tmp_path, monkeypatch):
     facade, events, _coords = make_facade(
         tmp_path, monkeypatch,
         specs={"tor": dict(country="US")})
@@ -803,13 +816,14 @@ def test_retry_after_failure_reenters_connect_phase(tmp_path, monkeypatch):
         facade.connect(settings_for("tor", country="DE",
                                     country_lock=True),
                        lambda step: None)
-    assert facade.kill_switch_status() == "connecting"
-    # Retry without disconnect: guard reused via begin_connect, then
-    # a manual engine can bootstrap and seal normally.
+    # Failure released the guard; retry re-arms from scratch and a
+    # manual engine bootstraps and seals normally.
+    assert facade.kill_switch_status() == "off"
     facade.connect(settings_for("direct"), lambda step: None)
-    assert ("kill", "connect") in event_names(events)
+    assert event_names(events).count(("kill", "start")) == 2
     assert facade.kill_switch_status() == "tunnel"
     facade.disconnect()
+    assert facade.kill_switch_status() == "off"
 
 
 def test_progress_logs_exactly_once():
@@ -831,3 +845,138 @@ def test_progress_logs_exactly_once():
     handler = ui_source.split("def _on_connect_detail")[1].split(
         "def ")[0]
     assert "log.add" not in handler
+
+
+# ------------------------------------------------- 3.2.2 device-log fixes
+def test_every_failure_path_releases_kill_switch(tmp_path, monkeypatch):
+    """Scan/start/output/Auto failures all restore the internet."""
+    # scan failure (accepted=0 class from the device log)
+    facade, _e, _c = make_facade(
+        tmp_path, monkeypatch, specs={"direct": dict(fail="scan")})
+    with pytest.raises(EngineError):
+        facade.connect(settings_for("direct"), lambda step: None)
+    assert facade.kill_switch_status() == "off"
+
+    # engine start failure
+    facade, _e, _c = make_facade(
+        tmp_path, monkeypatch, specs={"tor": dict(fail="start")})
+    with pytest.raises(EngineError):
+        facade.connect(settings_for("tor"), lambda step: None)
+    assert facade.kill_switch_status() == "off"
+
+    # output/TUN failure after proof (repair ladder exhausted)
+    events = []
+    facade, _e, _c = make_facade(
+        tmp_path, monkeypatch,
+        output_fake=FakeOutput(events, fail_times=99))
+    with pytest.raises(output.OutputError):
+        facade.connect(settings_for("direct"), lambda step: None)
+    assert facade.kill_switch_status() == "off"
+    assert not facade.output.running
+
+    # Auto: every engine fails
+    facade, _e, _c = make_facade(
+        tmp_path, monkeypatch,
+        specs={key: dict(fail="scan") for key in
+               ("direct", "pow", "tor", "geph", "clean_ip")})
+    with pytest.raises(EngineError) as exc:
+        facade.connect(settings_for("auto"), lambda step: None)
+    assert exc.value.code == "AUTO_FAILED"
+    assert facade.kill_switch_status() == "off"
+
+
+def test_cancel_during_connect_releases_kill_switch(tmp_path, monkeypatch):
+    facade, _e, _c = make_facade(
+        tmp_path, monkeypatch, specs={"tor": dict(delay=0.6)})
+    errors = []
+
+    def run():
+        try:
+            facade.connect(settings_for("tor"), lambda step: None)
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    time.sleep(0.15)
+    facade.disconnect("user cancel")
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert errors and getattr(errors[0], "code", "") == "CANCELLED"
+    assert facade.kill_switch_status() == "off"
+
+
+def test_death_seal_survives_until_disconnect_or_retry(
+        tmp_path, monkeypatch):
+    """Connected engine death stays sealed (no leak); an impossible
+    retry releases it instead of trapping the machine offline."""
+    deaths = []
+    facade, _e, coords = make_facade(
+        tmp_path, monkeypatch, on_death=deaths.append)
+    facade.connect(settings_for("tor"), lambda step: None)
+    coords["tor"].alive = False
+    deadline = time.monotonic() + 4
+    while not deaths and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert facade.kill_switch_status() == "blocking"
+    with pytest.raises(EngineError) as exc:
+        facade.connect(settings_for("pow", country="TR",
+                                    country_lock=True),
+                       lambda step: None)
+    assert exc.value.code == "LOCK_UNDELIVERABLE"
+    assert facade.kill_switch_status() == "off"
+
+
+def test_engine_store_concurrent_saves_never_raise(tmp_path):
+    """GameDNS race progress fires from a thread pool; concurrent
+    saves to one file must not collide on a shared tmp name."""
+    file = tmp_path / "gamedns.json"
+    stores = [EngineStore("gamedns", file) for _ in range(3)]
+    errors = []
+
+    def hammer(store, n):
+        try:
+            for i in range(40):
+                store.update_status(detail=f"resolver {n}-{i}",
+                                    checked=i)
+                store.remember(resolver=f"10.0.0.{n}")
+        except BaseException as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=hammer, args=(s, n))
+               for n, s in enumerate(stores)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not errors
+    data = json.loads(file.read_text(encoding="utf-8"))
+    assert data["engine"] == "gamedns"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_engine_store_save_survives_winerror32(tmp_path, monkeypatch):
+    """A sharing violation on rename retries, then gives up quietly;
+    persistence failure never kills the connect with a raw error."""
+    file = tmp_path / "gamedns.json"
+    store = EngineStore("gamedns", file)
+    real_replace = Path.replace
+    attempts = {"n": 0}
+
+    def flaky(self, target):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise PermissionError(32, "being used by another process")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", flaky)
+    store.update_status(detail="race done")
+    assert json.loads(file.read_text(encoding="utf-8"))["status"][
+        "detail"] == "race done"
+
+    def always_locked(self, target):
+        raise PermissionError(32, "being used by another process")
+
+    monkeypatch.setattr(Path, "replace", always_locked)
+    store.update_status(detail="still fine")  # must not raise
+    assert not list(tmp_path.glob("*.tmp"))
