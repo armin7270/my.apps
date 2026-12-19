@@ -1,8 +1,7 @@
 # TipFree for Windows — notices
 
 TipFree is the free app of **TipsTopNetwork**. It ships only our own
-free engines: Auto, TIP Direct, TIP PoW, Tor+WebTunnel, Geph, Clean IP
-and GameDNS. There is no Xray, no TIP SNI / Pattern SNI spoofing, no
+free engines: Auto, TIP PoW, Tor+WebTunnel and Geph. There is no Xray, no TIP SNI / Pattern SNI spoofing, no
 user config, no subscription and no paid/panel engine in TipFree.
 
 ## Upstream credit
@@ -28,7 +27,7 @@ across all TipsTopNetwork projects.
 - sing-box (SagerNet, GPL-3.0) is the unified TUN/proxy output core,
   pinned at 1.13.14 with the release-archive SHA-256 enforced in
   `tools/stage-helpers.ps1`; its license ships in `bin/licenses`.
-- TIP Direct / Clean IP / PoW outer core (`uac-direct.exe`) is built
+- TIP PoW's internal WARP outer core (`uac-direct.exe`) is built
   from this repository's `winfork/core/direct` (AGPL-3.0-only; licence
   and NOTICE in `bin/licenses`).
 - TIP PoW uses Psiphon tunnel-core through this repository's

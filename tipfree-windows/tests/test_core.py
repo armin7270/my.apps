@@ -12,15 +12,15 @@ from tipfree_windows.version import VERSION, VERSION_CODE
 
 
 def test_windows_version_is_separate_and_after_branch0():
-    assert VERSION == "3.2.2"
-    assert VERSION_CODE == 27  # branch 0 shipped 3.0.21 code 22
+    assert VERSION == "3.2.3"
+    assert VERSION_CODE == 28  # branch 0 shipped 3.0.21 code 22
 
 
 def test_only_free_engines_registered():
-    assert ENGINE_KEYS == ("auto", "direct", "pow", "tor", "geph",
-                           "clean_ip", "gamedns")
+    assert ENGINE_KEYS == ("auto", "pow", "tor", "geph")
     assert not (set(ENGINE_KEYS) & FORBIDDEN_ENGINE_KEYS)
-    for forbidden in ("xray", "sni", "pattern", "panel"):
+    for forbidden in ("xray", "sni", "pattern", "panel",
+                      "direct", "clean_ip", "gamedns"):
         try:
             get_engine(forbidden)
         except KeyError:
@@ -50,6 +50,11 @@ def test_settings_roundtrip_and_validation(tmp_path):
     assert again.settings.bypass_apps == ["chrome.exe"]
     assert again.settings.app_version == VERSION
     assert again.settings.version_code == VERSION_CODE
+
+
+def test_removed_engine_setting_migrates_to_auto():
+    for removed in ("direct", "clean_ip", "gamedns"):
+        assert Settings.from_dict({"engine": removed}).engine == "auto"
 
 
 def test_settings_reject_forbidden_engine_and_bad_port():

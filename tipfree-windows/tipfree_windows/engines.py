@@ -25,25 +25,20 @@ class Engine:
 
 ENGINES: tuple[Engine, ...] = (
     Engine("auto", "خودکار", "Auto", "#2196F3", "orchestrator over the engines below"),
-    Engine("direct", "TIP Direct", "TIP Direct", "#64B5F6",
-           "tipstopnetwork-redesign/windows/runner/direct_engine.cpp"),
     Engine("pow", "TIP PoW", "TIP PoW", "#4FC3F7",
            "tipstopnetwork-redesign/windows/runner/pow_engine.cpp"),
     Engine("tor", "Tor+WebTunnel", "Tor+WebTunnel", "#90CAF9",
            "tipstopnetwork-redesign/windows/runner/tor_engine.cpp"),
     Engine("geph", "Geph", "Geph", "#29B6F6",
            "tipstopnetwork-redesign/windows/runner/geph_engine.cpp"),
-    Engine("clean_ip", "Clean IP", "Clean IP", "#22D3EE",
-           "tipstopnetwork-redesign/windows/runner/clean_ip_engine.h"),
-    Engine("gamedns", "GameDNS", "GameDNS", "#38BDF8",
-           "tipstopnetwork-redesign/lib/core (GameDNS resolver)"),
 )
 
 ENGINE_KEYS: tuple[str, ...] = tuple(e.key for e in ENGINES)
 
 # Names that must never appear as TipFree engines again.
 FORBIDDEN_ENGINE_KEYS = frozenset(
-    {"xray", "sni", "pattern", "panel", "ssh", "subscription", "config"}
+    {"xray", "sni", "pattern", "panel", "ssh", "subscription", "config",
+     "direct", "clean_ip", "gamedns"}  # removed 3.2.3, never return
 )
 
 

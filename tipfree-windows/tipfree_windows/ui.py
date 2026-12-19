@@ -890,7 +890,7 @@ class MainWindow(QMainWindow):
         """Editable per-engine fields backed by the engine's own store.
 
         Only fields the coordinators actually read are editable:
-        auto fast-ping/race window, direct scan mode, tor batching,
+        auto fast-ping/race window, tor batching,
         geph exit. The rest show their stored status honestly.
         """
         if not hasattr(self, "engine_fields_lay"):
@@ -948,10 +948,6 @@ class MainWindow(QMainWindow):
                      200, 10000, "fast_ping_ms")
             spin_row("race_window_s", cfg.get("race_window_s", 25),
                      5, 120, "race_window_s")
-        elif key == "direct":
-            combo_row("scan_mode",
-                      [(v, v) for v in ("fast", "balanced", "deep")],
-                      cfg.get("scan_mode", "balanced"), "scan_mode")
         elif key == "tor":
             spin_row("batch_size", cfg.get("batch_size", 8), 1, 32,
                      "batch_size")
@@ -1211,15 +1207,12 @@ class MainWindow(QMainWindow):
         admin_btn.clicked.connect(
             lambda: pick(elevation.CHOICE_ADMIN))
         lay.addWidget(admin_btn)
-        # GameDNS is TUN-only; an unelevated fallback cannot work
-        # for it, so do not offer a choice that must fail.
-        if s.engine != "gamedns":
-            without_btn = QPushButton(
-                self.t("elev_without_ks" if need.kill_switch
-                       else "elev_without_tun"))
-            without_btn.clicked.connect(
-                lambda: pick(elevation.CHOICE_WITHOUT))
-            lay.addWidget(without_btn)
+        without_btn = QPushButton(
+            self.t("elev_without_ks" if need.kill_switch
+                   else "elev_without_tun"))
+        without_btn.clicked.connect(
+            lambda: pick(elevation.CHOICE_WITHOUT))
+        lay.addWidget(without_btn)
         cancel_btn = QPushButton(self.t("elev_cancel"))
         cancel_btn.clicked.connect(
             lambda: pick(elevation.CHOICE_CANCEL))

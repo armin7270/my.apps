@@ -14,7 +14,8 @@ dynamic session ends, WFP deletes every filter and the internet comes
 back — the guard can never strand the machine.
 
 Phases (3.2.1 device-test fix): the app process itself runs the
-clean-IP/bridge scans, Geph free-account proof of work and DNS, so a
+PoW peer scan, Tor bridge scan, Geph free-account proof of
+work and DNS, so a
 guard that only permits helpers seals the app's own bootstrap and no
 engine can ever connect (every scan accepted=0, Tor stuck at 2%).
 The guard therefore has two phases. CONNECTING: only TipFree.exe

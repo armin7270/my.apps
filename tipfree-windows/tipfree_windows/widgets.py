@@ -140,10 +140,12 @@ class PremiumToggle(QPushButton):
 
 class DiscButton(QPushButton):
     """Signature connect disc (168px) inside a 196px wrap: glass
-    gradient, orange ring, power glyph, label; amber rotating arc
-    while connecting; green breathing disc + pulse rings + orbit arc
-    when connected; dotted wave under the disc. State via the Qt
-    ``state`` property (off/connecting/connected/error)."""
+    gradient, power glyph, label and a state halo (Armin 2026-12-20):
+    disconnected = clean calm red halo, connecting = amber halo with
+    rotating arc, connected = luminous green halo with a gentle pulse
+    (breathing disc + pulse rings + orbit arc). Clear in light and
+    dark. Dotted wave under the disc. State via the Qt ``state``
+    property (off/connecting/connected/error)."""
 
     def __init__(self, text: str = ""):
         super().__init__(text)
@@ -202,6 +204,29 @@ class DiscButton(QPushButton):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(33, 150, 243, alpha))
             painter.drawEllipse(QPointF(x, y), 2.1, 2.1)
+        # state halo: soft radial glow behind the disc, both themes
+        halo_rgb = {"off": (255, 51, 68), "error": (255, 51, 68),
+                    "connecting": (245, 158, 11),
+                    "connected": (34, 197, 94)}.get(
+                        state, (255, 51, 68))
+        if state == "connected":
+            breathe = 0.5 + 0.5 * math.sin(self._pulse * math.pi * 2)
+            halo_r = disc_r + 26 + breathe * 8
+            halo_alpha = int(140 + breathe * 60)
+        elif state == "connecting":
+            halo_r, halo_alpha = disc_r + 24, 150
+        else:  # off/error: clean, calm, static red
+            halo_r, halo_alpha = disc_r + 24, 145
+        halo = QRadialGradient(QPointF(cx, cy), halo_r)
+        inner = QColor(*halo_rgb, halo_alpha)
+        mid = QColor(*halo_rgb, int(halo_alpha * 0.55))
+        edge = QColor(*halo_rgb, 0)
+        halo.setColorAt(0.55, inner)
+        halo.setColorAt(0.80, mid)
+        halo.setColorAt(1.0, edge)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(halo)
+        painter.drawEllipse(QPointF(cx, cy), halo_r, halo_r)
         # outer ring
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(33, 150, 243, 56), 2))
@@ -246,7 +271,7 @@ class DiscButton(QPushButton):
         painter.setBrush(shadow_color)
         painter.drawEllipse(QPointF(cx, cy + 12), disc_r, disc_r)
         painter.setBrush(grad)
-        ring = QColor("#FF8A1E") if state in ("off", "error") \
+        ring = QColor("#FF3344") if state in ("off", "error") \
             else QColor(255, 255, 255, 165)
         painter.setPen(QPen(ring, 3))
         painter.drawEllipse(QPointF(cx, cy), disc_r, disc_r)

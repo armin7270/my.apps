@@ -1,12 +1,12 @@
-"""Visible clean scans (branch 6) — mandatory, observable, honest.
+"""Visible scans — mandatory, observable, honest.
 
-Every engine scans before it starts and reports checked/total/accepted
-live: Direct/PoW/Clean IP race 48 Cloudflare candidates with real TLS
-handshakes (SNI chatgpt.com -> chess.com, waves of 12 — a plain TCP
-probe would accept IPs whose ClientHello the filter kills), Tor probes
-WebTunnel bridges with a real WebSocket-upgrade handshake, GameDNS
-races public resolvers with real UDP queries. Probers are injectable
-for tests; production defaults do the real network work.
+TIP PoW scans before it starts and reports checked/total/accepted
+live: 48 Cloudflare candidates with real TLS handshakes (SNI
+chatgpt.com -> chess.com, waves of 12 — a plain TCP probe would
+accept IPs whose ClientHello the filter kills) for its internal
+WARP outer layer. Tor probes WebTunnel bridges with a real
+WebSocket-upgrade handshake. Probers are injectable for tests;
+production defaults do the real network work.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def scan_clean_peers(progress: Progress | None = None,
                      snis: tuple[str, ...] = ("chatgpt.com", "chess.com"),
                      timeout: float = 45.0,
                      probe_timeout: float = 2.5,
-                     label: str = "Direct") -> CleanScan:
+                     label: str = "PoW") -> CleanScan:
     progress = progress or (lambda _m: None)
     cancel = cancel or threading.Event()
     candidates = candidates or default_candidates()
@@ -108,7 +108,7 @@ def scan_clean_peers(progress: Progress | None = None,
                     if ms is not None:
                         result.accepted.append((f"{ip}:443", ms, sni))
                         accepted_ips.add(ip)
-            progress(f"{label} clean scan {result.checked}/{result.total} "
+            progress(f"{label} scan {result.checked}/{result.total} "
                      f"accepted={len(result.accepted)} sni={sni}")
     rank = {sni: i for i, sni in enumerate(snis)}
     result.accepted.sort(key=lambda item: (item[1], rank.get(item[2], 9)))
@@ -266,83 +266,3 @@ def scan_bridges(bridges: list[Bridge], warm_line: str = "",
     progress(f"Tor bridges {probe_count}/{len(ordered)} checked, "
              f"{len(live)} live")
     return result
-
-
-# ---------- GameDNS resolver race ----------
-@dataclass(frozen=True)
-class DnsServer:
-    ip: str
-    name: str
-    category: str
-
-
-DEFAULT_DNS_SERVERS = (
-    DnsServer("10.202.10.10", "Radar Game", "gaming-ir"),
-    DnsServer("10.202.10.11", "Radar Game 2", "gaming-ir"),
-    DnsServer("78.157.42.100", "Electro", "gaming-ir"),
-    DnsServer("78.157.42.101", "Electro 2", "gaming-ir"),
-    DnsServer("178.22.122.100", "Shecan", "bypass-ir"),
-    DnsServer("185.51.200.2", "Shecan 2", "bypass-ir"),
-    DnsServer("10.202.10.202", "403.online", "bypass-ir"),
-    DnsServer("10.202.10.102", "403.online 2", "bypass-ir"),
-    DnsServer("185.55.226.26", "Begzar", "bypass-ir"),
-    DnsServer("185.55.225.25", "Begzar 2", "bypass-ir"),
-    DnsServer("1.1.1.1", "Cloudflare", "public"),
-    DnsServer("8.8.8.8", "Google", "public"),
-    DnsServer("9.9.9.9", "Quad9", "public"),
-)
-DEFAULT_DNS_DOMAINS = ("api.steampowered.com", "epicgames.com",
-                       "pubgmobile.com", "callofduty.com", "ea.com")
-
-
-@dataclass
-class DnsRaceResult:
-    server: DnsServer
-    samples: list = field(default_factory=list)  # [ms|None]
-
-    @property
-    def ok(self) -> list:
-        return [s for s in self.samples if s is not None]
-
-    @property
-    def median_ms(self) -> float | None:
-        values = sorted(self.ok)
-        return values[(len(values) - 1) // 2] if values else None
-
-    @property
-    def cost(self) -> float:
-        median = self.median_ms
-        if median is None:
-            return float("inf")
-        rate = len(self.ok) / len(self.samples) if self.samples else 0.0
-        return median + (1.0 - rate) * 1000.0
-
-
-def race_dns(servers, domains=DEFAULT_DNS_DOMAINS,
-             progress: Progress | None = None,
-             cancel: threading.Event | None = None,
-             query: Callable[[str, str, float], float | None]
-             = proof.dns_probe,
-             timeout: float = 1.5) -> list[DnsRaceResult]:
-    progress = progress or (lambda _m: None)
-    cancel = cancel or threading.Event()
-    domains = list(domains)[:6] or list(DEFAULT_DNS_DOMAINS)
-
-    def measure(server: DnsServer) -> DnsRaceResult:
-        samples = []
-        for domain in domains:
-            if cancel.is_set():
-                raise ScanCancelled("GameDNS race cancelled")
-            samples.append(query(server.ip, domain, timeout))
-        result = DnsRaceResult(server=server, samples=samples)
-        median = result.median_ms
-        progress(f"GameDNS {server.name} {server.ip}: "
-                 + (f"{median:.0f} ms ({len(result.ok)}/{len(samples)})"
-                    if median is not None else "no answer"))
-        return result
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(measure, list(servers)))
-    ranked = [r for r in results if r.ok]
-    ranked.sort(key=lambda r: r.cost)
-    return ranked

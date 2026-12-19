@@ -5,8 +5,7 @@
  * Floxu1 (https://github.com/Floxu1/UAC-SNI-Spoofer-Windows),
  * licensed under the GNU General Public License v3.0 (see LICENSE).
  * Changes for TipFree: one guard for every free engine (Auto, TIP
- * Direct, TIP PoW, Tor+WebTunnel, Geph, Clean IP, GameDNS) instead of
- * PoW/Direct only, the allowed-helper list and the TUN interface alias
+ * TIP PoW, Tor+WebTunnel, Geph) instead of PoW only, the allowed-helper list and the TUN interface alias
  * come from the command line, and a PING liveness command was added.
  * No Xray/Pattern/SNI code is included.
  *

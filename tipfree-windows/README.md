@@ -4,8 +4,8 @@ TipFree for Windows, rebuilt as a real Windows desktop app instead of a
 Flutter shell shared with Android. PySide6/Qt window with sidebar,
 following the UAC-SNI-Spoofer-Windows 1.1.4 desktop architecture
 (Floxu1, GPL-3.0 — see `NOTICE.md`), with TipsTopNetwork brand tokens
-and only TipFree's own free engines: **Auto, TIP Direct, TIP PoW,
-Tor+WebTunnel, Geph, Clean IP, GameDNS**. No Xray, no SNI spoofing, no
+and only TipFree's own free engines: **Auto, TIP PoW,
+Tor+WebTunnel, Geph**. No Xray, no SNI spoofing, no
 configs, no subscriptions, no paid/panel engines.
 
 ## Identity (branch 1)
@@ -102,22 +102,19 @@ block on the shared runner. Live leak proof needs Armin's PC.
 
 Every free engine has its own coordinator, status and store
 (`%APPDATA%\TipFree\engines\<key>.json`), separate from the shared
-connection settings: Auto, TIP Direct, TIP PoW, Tor+WebTunnel, Geph,
-Clean IP and GameDNS. The adapter contract is real
+connection settings: Auto, TIP PoW, Tor+WebTunnel and Geph.
+The adapter contract is real
 (`tipfree_windows/adapter.py` -> `coordinators.EngineCoordinator`):
-visible clean scan first, then engine start, real in-tunnel traffic,
+visible scan first, then engine start, real in-tunnel traffic,
 exit IP/country proof and country-lock judgement (unknown/T1/wrong
 country rejected, Tor retries with NEWNYM), and only then the unified
-output and "Connected". Auto races the engines (Direct/PoW/Clean IP
-sequential inside the shared WARP outer core, the rest parallel;
-GameDNS excluded), picks the lowest proven ping inside its race
+output and "Connected". Auto races TIP PoW, Tor+WebTunnel and Geph
+in parallel, picks the lowest proven ping inside its race
 window, stops every loser completely and remembers the healthy route
 per network fingerprint + lock, re-proving it next time. Switching
 engines or disconnecting collects the previous engine, output and
 Kill Switch in order; an engine/output death seals the Kill Switch
-blocking instead of leaking. GameDNS is DNS-only: it races real UDP
-resolvers, requires TUN mode, never changes the exit IP and rejects
-any country lock honestly. A missing helper fails that engine
+blocking instead of leaking. A missing helper fails that engine
 honestly and never breaks the others.
 
 Helpers are staged into `bin/` by `tools/stage-helpers.ps1` with

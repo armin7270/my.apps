@@ -17,7 +17,7 @@ from tipfree_windows import coordinators as coord_mod
 from tipfree_windows import output, proof, scan
 from tipfree_windows.adapter import ConnectRequest, EngineAdapter
 from tipfree_windows.coordinators import (
-    BaseCoordinator, EngineCoordinator, GameDnsCoordinator, ScanOutcome,
+    BaseCoordinator, EngineCoordinator, ScanOutcome,
     Session, TorCoordinator, geph_config, is_domestic, parse_geph_exits,
     psiphon_config)
 from tipfree_windows.helpers import EngineError, sanitize_line
@@ -71,49 +71,8 @@ def test_proof_through_local_socks_and_trace_server():
         server.shutdown()
 
 
-def test_dns_wire_and_local_udp_probe():
-    packet = proof.dns_query_packet(0x1234, "example.com")
-    assert packet[:2] == b"\x12\x34" and b"example" in packet
-    answer = struct.pack("!HHHHHH", 0x1234, 0x8180, 1, 1, 0, 0) + b"\x00" * 16
-    assert proof.dns_answer_ok(answer, 0x1234)
-    assert not proof.dns_answer_ok(answer, 0x9999)
-
-    # Local UDP may be blocked in some sandboxes; drive dns_probe's
-    # real wire code through a fake datagram socket instead.
-    sent = {}
-
-    class FakeUdp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def settimeout(self, timeout):
-            sent["timeout"] = timeout
-
-        def sendto(self, data, addr):
-            sent["data"] = data
-            sent["addr"] = addr
-
-        def recvfrom(self, size):
-            qid = struct.unpack("!H", sent["data"][:2])[0]
-            reply = struct.pack("!HHHHHH", qid, 0x8180, 1, 1, 0, 0)
-            return reply + sent["data"][12:], sent["addr"]
-
-    original = proof.socket.socket
-    proof.socket.socket = lambda *a, **k: FakeUdp()
-    try:
-        ms = proof.dns_probe("10.202.10.10", "example.com", 2)
-    finally:
-        proof.socket.socket = original
-    assert ms is not None and ms >= 0
-    assert sent["addr"] == ("10.202.10.10", 53)
-    assert b"example" in sent["data"]
-
-
 # ---------------------------------------------------------------- scans
-def test_clean_scan_second_sni_only_when_needed():
+def test_pow_peer_scan_second_sni_only_when_needed():
     candidates = [f"162.159.198.{2 + i * 5}" for i in range(24)]
     calls = []
 
@@ -141,7 +100,7 @@ def test_clean_scan_second_sni_only_when_needed():
     assert set(calls) == {"chatgpt.com"}  # enough accepted: no 2nd SNI
 
 
-def test_clean_scan_cancel():
+def test_pow_peer_scan_cancel():
     cancel = threading.Event()
     cancel.set()
     with pytest.raises(scan.ScanCancelled):
@@ -172,31 +131,13 @@ def test_bridge_parse_dedupe_placeholder_and_ranking():
     assert result.live and result.ranked[0].host.startswith("b.")
 
 
-def test_dns_race_cost_and_failures():
-    servers = [scan.DnsServer("10.0.0.1", "fast-flaky", "x"),
-               scan.DnsServer("10.0.0.2", "steady", "x"),
-               scan.DnsServer("10.0.0.3", "dead", "x")]
-
-    def query(ip, domain, timeout):
-        if ip.endswith(".1"):
-            return 10.0 if domain == "a.example" else None
-        if ip.endswith(".2"):
-            return 50.0
-        return None
-
-    ranked = scan.race_dns(servers, ["a.example", "b.example"],
-                           query=query)
-    assert [r.server.ip for r in ranked] == ["10.0.0.2", "10.0.0.1"]
-    assert ranked[0].median_ms == 50.0
-
-
 # ---------------------------------------------------------------- stores
 def test_engine_stores_isolated_corrupt_and_route_memory(tmp_path):
-    direct = EngineStore("direct", tmp_path / "direct.json")
+    pow_store1 = EngineStore("pow", tmp_path / "pow1.json")
     tor = EngineStore("tor", tmp_path / "tor.json")
-    direct.update_status(phase="connected", selected="162.159.198.2:443")
-    direct.remember(selected_peer="162.159.198.2:443")
-    assert EngineStore("direct", tmp_path / "direct.json").status.phase \
+    pow_store1.update_status(phase="connected", selected="162.159.198.2:443")
+    pow_store1.remember(selected_peer="162.159.198.2:443")
+    assert EngineStore("pow", tmp_path / "pow1.json").status.phase \
         == "connected"
     assert tor.status.phase == "off" and not tor.memory
 
@@ -305,10 +246,10 @@ def test_outer_core_ownership_and_contract(tmp_path, monkeypatch):
 
     proc = FakeProc()
     outer._proc = proc
-    outer._owners = {"direct", "pow"}
-    outer.release("pow")       # race loser must not kill the winner
+    outer._owners = {"pow", "tor"}
+    outer.release("tor")       # race loser must not kill the winner
     assert not proc.stopped and outer._proc is proc
-    outer.release("direct")
+    outer.release("pow")
     assert proc.stopped and outer._proc is None
 
     class Result:
@@ -321,59 +262,6 @@ def test_outer_core_ownership_and_contract(tmp_path, monkeypatch):
     Result.stdout = "direct-config/9 nope\n"
     with pytest.raises(EngineError):
         outer._verify_contract(tmp_path / "uac-direct.exe")
-
-
-def test_gamedns_coordinator_dns_only(tmp_path, monkeypatch):
-    monkeypatch.setenv("TIPFREE_DATA_DIR", str(tmp_path))
-    game = GameDnsCoordinator(
-        store=EngineStore("gamedns", tmp_path / "gamedns.json"))
-    ranked = [scan.DnsRaceResult(
-        scan.DnsServer("10.202.10.10", "Radar Game", "gaming-ir"),
-        [12.0, 14.0, 13.0])]
-    monkeypatch.setattr(coord_mod.scan, "race_dns",
-                        lambda *a, **k: ranked)
-    monkeypatch.setattr(coord_mod.proof, "dns_probe",
-                        lambda *a, **k: 13.0)
-    monkeypatch.setattr(
-        coord_mod.proof, "fetch_trace_direct",
-        lambda timeout=15: proof.TraceResult("91.98.1.1", "IR", 20))
-    outcome = game.scan(None, threading.Event())
-    assert outcome.accepted == 1 and outcome.selected == "10.202.10.10"
-    session = game.start(outcome, None, threading.Event())
-    assert session.socks_port == 0
-    assert session.dns_server == "10.202.10.10"
-    assert game.probe_traffic() == 13.0
-    trace = game.prove_exit()
-    assert (trace.country, trace.ip) == ("IR", "91.98.1.1")
-    assert game.deliverable == frozenset()  # no locked country, honestly
-
-
-def test_dns_only_output_config():
-    cfg = output.build_singbox_config(output.OutputRequest(
-        mode="tun", dns_only=True, dns_server="10.202.10.10",
-        listen_port=10808, upstream_socks_port=0))
-    assert cfg["route"]["final"] == "direct"
-    assert cfg["outbounds"] == [{"type": "direct", "tag": "direct"}]
-    assert cfg["dns"]["servers"][0]["server"] == "10.202.10.10"
-    assert cfg["dns"]["servers"][0]["detour"] == "direct"
-    assert cfg["dns"]["final"] == "remote-dns"
-    assert output.validate_config(cfg) == []
-    with pytest.raises(output.OutputError):
-        output.build_singbox_config(output.OutputRequest(
-            mode="proxy", dns_only=True, dns_server="10.202.10.10"))
-
-
-@pytest.mark.skipif(not os.environ.get("TIPFREE_SINGBOX"),
-                    reason="real sing-box binary not provided")
-def test_dns_only_config_real_singbox_check(tmp_path):
-    cfg = output.build_singbox_config(output.OutputRequest(
-        mode="tun", dns_only=True, dns_server="10.202.10.10",
-        listen_port=10808, upstream_socks_port=0))
-    path = tmp_path / "gamedns.json"
-    path.write_text(json.dumps(cfg), encoding="utf-8")
-    ok, detail = output.check_with_binary(
-        Path(os.environ["TIPFREE_SINGBOX"]), path)
-    assert ok, detail
 
 
 # ---------------------------------------------------------------- facade
@@ -418,9 +306,7 @@ class FakeCoordinator(BaseCoordinator):
                 f"{self.label} helper missing", code="HELPER_MISSING")
         self.alive = True
         self.session = Session(
-            self.key,
-            socks_port=0 if self.key == "gamedns" else 19101,
-            dns_server="10.202.10.10" if self.key == "gamedns" else "",
+            self.key, socks_port=19101,
             detail=f"{self.key} session")
         return self.session
 
@@ -521,20 +407,11 @@ def make_facade(tmp_path, monkeypatch, specs=None, output_fake=None,
         (bin_dir / name).write_bytes(b"fake")
     events = []
     defaults = {
-        "direct": dict(label="TIP Direct", deliverable=frozenset({"IR"}),
-                       resource_group="warp-outer", network_decided=True,
-                       country="IR", ip="91.98.1.1"),
         "pow": dict(label="TIP PoW",
                     deliverable=frozenset(coord_mod.POW_COUNTRIES),
                     resource_group="warp-outer"),
         "tor": dict(label="Tor+WebTunnel"),
         "geph": dict(label="Geph"),
-        "clean_ip": dict(label="Clean IP", deliverable=frozenset({"IR"}),
-                         resource_group="warp-outer",
-                         network_decided=True, country="IR",
-                         ip="91.98.1.1"),
-        "gamedns": dict(label="GameDNS", deliverable=frozenset(),
-                        country="IR", ip="91.98.1.1"),
     }
     coordinators = {}
     for key, spec in defaults.items():
@@ -552,7 +429,7 @@ def make_facade(tmp_path, monkeypatch, specs=None, output_fake=None,
     return facade, events, coordinators
 
 
-def settings_for(engine="direct", **kw):
+def settings_for(engine="pow", **kw):
     base = dict(engine=engine, connection_mode="tun", kill_switch=True,
                 country="auto", country_lock=False, gateway_lan=False,
                 proxy_port=10808)
@@ -567,18 +444,18 @@ def event_names(events):
 def test_manual_connect_order_and_disconnect(tmp_path, monkeypatch):
     facade, events, coords = make_facade(tmp_path, monkeypatch)
     steps = []
-    result = facade.connect(settings_for("direct"), steps.append)
-    assert result.engine == "direct" and result.exit_country == "IR"
+    result = facade.connect(settings_for("pow"), steps.append)
+    assert result.engine == "pow" and result.exit_country == "DE"
     assert steps == ["scan", "engine", "traffic", "exit", "output"]
     names = event_names(events)
-    assert names.index(("kill", "start")) < names.index(("direct", "scan"))
-    assert names.index(("direct", "exit")) < names.index(("output", "start"))
+    assert names.index(("kill", "start")) < names.index(("pow", "scan"))
+    assert names.index(("pow", "exit")) < names.index(("output", "start"))
     assert names.index(("output", "start")) < names.index(("kill", "seal"))
     assert facade.kill_switch_status() == "tunnel"
-    assert coords["direct"].store.status.phase == "connected"
+    assert coords["pow"].store.status.phase == "connected"
     facade.disconnect()
     names = event_names(events)
-    assert names[-3:] == [("direct", "stop"), ("output", "stop"),
+    assert names[-3:] == [("pow", "stop"), ("output", "stop"),
                           ("kill", "stop")]
     assert facade.kill_switch_status() == "off"
     assert facade.active is None
@@ -602,58 +479,37 @@ def test_wrong_country_cleanup_releases_kill_switch(tmp_path, monkeypatch):
     assert event_names(events)[-1] == ("kill", "stop")
 
 
-def test_lock_prefilter_and_gamedns_mode_honesty(tmp_path, monkeypatch):
+def test_lock_prefilter_before_arming(tmp_path, monkeypatch):
     facade, events, coords = make_facade(tmp_path, monkeypatch)
-    with pytest.raises(EngineError) as exc:
-        facade.connect(settings_for("direct", country="DE",
-                                    country_lock=True),
-                       lambda step: None)
-    assert exc.value.code == "LOCK_UNDELIVERABLE"
-    assert "نمی‌تواند خروجی DE بدهد" in str(exc.value)
-    assert coords["direct"].scan_count == 0
-    # Preflight runs BEFORE arming: the network was never touched.
-    assert not [e for e in event_names(events) if e[0] == "kill"]
-    assert facade.kill_switch_status() == "off"
     # Exact 3.2.0 device case: TIP PoW + TR lock.
     with pytest.raises(EngineError) as exc:
         facade.connect(settings_for("pow", country="TR",
                                     country_lock=True),
                        lambda step: None)
     assert exc.value.code == "LOCK_UNDELIVERABLE"
-    assert "TR" in str(exc.value)
+    assert "نمی‌تواند خروجی TR بدهد" in str(exc.value)
     assert coords["pow"].scan_count == 0
+    # Preflight runs BEFORE arming: the network was never touched.
     assert not [e for e in event_names(events) if e[0] == "kill"]
     assert facade.kill_switch_status() == "off"
-
-    with pytest.raises(EngineError) as exc:
-        facade.connect(settings_for("gamedns", connection_mode="proxy"),
-                       lambda step: None)
-    assert exc.value.code == "MODE_UNSUPPORTED"
-
-    result = facade.connect(settings_for("gamedns"), lambda step: None)
-    assert result.engine == "gamedns" and result.exit_country == "IR"
-    request = facade.output.requests[-1]
-    assert request.dns_only and request.dns_server == "10.202.10.10"
-    assert request.upstream_socks_port == 0
-    facade.disconnect()
 
 
 def test_auto_fast_win_and_loser_cleanup(tmp_path, monkeypatch):
     facade, _events, coords = make_facade(
         tmp_path, monkeypatch,
-        specs={"direct": dict(ping=100, delay=0.02),
+        specs={"pow": dict(ping=100, delay=0.02),
                "tor": dict(ping=50, delay=0.4),
                "geph": dict(ping=60, delay=0.4)})
     result = facade.connect(settings_for("auto"), lambda step: None)
-    assert result.engine == "direct"  # fast proof wins immediately
-    assert coords["pow"].scan_count == 0  # same outer group, never ran
+    assert result.engine == "pow"  # fast proof wins immediately
     facade.disconnect()
+    assert set(coords) == {"pow", "tor", "geph"}
 
 
 def test_auto_slow_window_lowest_proven_ping(tmp_path, monkeypatch):
     facade, _events, coords = make_facade(
         tmp_path, monkeypatch,
-        specs={"direct": dict(ping=200, country="IR"),
+        specs={"pow": dict(ping=200),
                "tor": dict(ping=100),
                "geph": dict(ping=50, delay=0.15)})
     facade.auto_store.settings.update(
@@ -662,58 +518,38 @@ def test_auto_slow_window_lowest_proven_ping(tmp_path, monkeypatch):
     result = facade.connect(settings_for("auto"), lambda step: None)
     assert result.engine == "geph" and result.ping_ms == 50
     assert coords["tor"].session is None
-    assert coords["direct"].session is None
+    assert coords["pow"].session is None
     remembered = facade.memory.lookup(
         coord_mod.network_fingerprint(), None)
     assert remembered and remembered["engine"] == "geph"
     facade.disconnect()
 
 
-def test_auto_group_sequencing_and_lock_prefilter(tmp_path, monkeypatch):
-    facade, events, coords = make_facade(
+def test_auto_lock_prefilter_and_parallel_race(tmp_path, monkeypatch):
+    # PoW cannot deliver TR: visible prefilter, no scan; Tor/Geph race.
+    facade, _events, coords = make_facade(
         tmp_path, monkeypatch,
-        specs={"direct": dict(delay=0.25, fail="scan"),
-               "pow": dict(ping=80),
-               "tor": dict(ping=90, delay=0.05),
+        specs={"tor": dict(ping=90, country="TR"),
                "geph": dict(fail="scan")})
     facade.auto_store.settings.update(
         {"fast_ping_ms": 10, "race_window_mid_s": 0.5,
          "race_window_s": 0.5})
     result = facade.connect(
-        settings_for("auto", country="DE", country_lock=True),
+        settings_for("auto", country="TR", country_lock=True),
         lambda step: None)
-    # Direct/Clean IP cannot deliver DE: visible prefilter, no scan.
-    assert coords["direct"].scan_count == 0
-    assert coords["clean_ip"].scan_count == 0
-    assert coords["direct"].store.status.phase == "error"
-    assert result.engine in ("pow", "tor")
+    assert coords["pow"].scan_count == 0
+    assert coords["pow"].store.status.phase == "error"
+    assert result.engine == "tor"
     facade.disconnect()
-
-    # Warp-outer group is sequential; Tor runs in parallel with it.
-    facade2, events2, _coords2 = make_facade(
-        tmp_path, monkeypatch,
-        specs={"direct": dict(delay=0.25, fail="scan", country="IR"),
-               "pow": dict(ping=80),
-               "tor": dict(ping=90, delay=0.05),
-               "geph": dict(fail="scan")})
-    facade2.auto_store.settings.update(
-        {"fast_ping_ms": 10, "race_window_mid_s": 0.6,
-         "race_window_s": 0.6})
-    result2 = facade2.connect(settings_for("auto"), lambda step: None)
-    times = {(who, what): at for who, what, at in events2}
-    assert times[("tor", "scan")] < times[("pow", "scan")]
-    assert times[("pow", "scan")] >= times[("direct", "scan")] + 0.2
-    assert result2.engine == "pow"
-    facade2.disconnect()
 
 
 def test_engine_switch_collects_previous(tmp_path, monkeypatch):
     facade, events, coords = make_facade(tmp_path, monkeypatch)
-    facade.connect(settings_for("direct"), lambda step: None)
+    facade.connect(settings_for("pow"), lambda step: None)
     facade.connect(settings_for("tor"), lambda step: None)
     names = event_names(events)
-    assert names.index(("direct", "stop")) < names.index(("tor", "scan"))
-    assert coords["direct"].session is None
+    assert names.index(("pow", "stop")) < names.index(("tor", "scan"))
+    assert coords["pow"].session is None
     assert facade.active.key == "tor"
     facade.disconnect()
 
@@ -740,7 +576,7 @@ def test_tun_repair_ladder_and_no_retry_on_missing_helper(
     output_fake = FakeOutput(events, fail_times=1)
     facade, _events, _coords = make_facade(
         tmp_path, monkeypatch, output_fake=output_fake)
-    facade.connect(settings_for("direct"), lambda step: None)
+    facade.connect(settings_for("pow"), lambda step: None)
     assert [(r.stack, r.mtu) for r in output_fake.requests] == [
         ("mixed", 1400), ("gvisor", 1280)]
     facade.disconnect()
@@ -752,7 +588,7 @@ def test_tun_repair_ladder_and_no_retry_on_missing_helper(
     facade2, _e2, _c2 = make_facade(
         tmp_path, monkeypatch, output_fake=output_fake2)
     with pytest.raises(output.OutputError):
-        facade2.connect(settings_for("direct"), lambda step: None)
+        facade2.connect(settings_for("pow"), lambda step: None)
     assert len(output_fake2.requests) == 1  # ladder cannot fix missing bin
     facade2.disconnect()
 
@@ -766,8 +602,8 @@ def test_missing_helper_engine_honest_others_still_work(
     assert exc.value.code == "HELPER_MISSING"
     assert coords["tor"].store.status.phase == "error"
     facade.disconnect()
-    result = facade.connect(settings_for("direct"), lambda step: None)
-    assert result.engine == "direct"
+    result = facade.connect(settings_for("pow"), lambda step: None)
+    assert result.engine == "pow"
     facade.disconnect()
 
 
@@ -776,31 +612,31 @@ def test_adapter_delegates_to_coordinator(tmp_path, monkeypatch):
     adapter = EngineAdapter(facade)
     steps = []
     result = adapter.connect(
-        ConnectRequest("direct", "tun", "auto", False, True, True,
+        ConnectRequest("pow", "tun", "auto", False, True, True,
                        "bypass", 10808),
-        steps.append, settings=settings_for("direct"))
-    assert result.engine == "direct"
+        steps.append, settings=settings_for("pow"))
+    assert result.engine == "pow"
     assert adapter.kill_switch_status() == "tunnel"
-    assert adapter.engine_status("direct")["phase"] == "connected"
+    assert adapter.engine_status("pow")["phase"] == "connected"
     adapter.disconnect()
     assert adapter.kill_switch_status() == "off"
 
 
 def test_every_engine_bootstraps_in_connect_phase_then_seals(
         tmp_path, monkeypatch):
-    """3.2.0 device bug regression, all engines incl. GameDNS/Auto.
+    """3.2.0 device bug regression, all engines incl. Auto.
 
     Kill Switch must arm in CONNECTING phase before any scan (so the
     in-process bootstrap is not sealed shut) and seal only after the
     TUN output starts (proof already done by then).
     """
-    for engine in ("direct", "pow", "tor", "geph", "clean_ip",
-                   "gamedns", "auto"):
+    for engine in ("pow", "tor", "geph", "auto"):
         facade, events, _coords = make_facade(tmp_path, monkeypatch)
         facade.connect(settings_for(engine), lambda step: None)
         names = event_names(events)
-        assert names.index(("kill", "start")) < names.index(
-            (engine if engine != "auto" else "direct", "scan")), engine
+        first_scan = min(names.index((key, "scan")) for key in
+                         ("pow", "tor", "geph") if (key, "scan") in names)
+        assert names.index(("kill", "start")) < first_scan, engine
         assert names.index(("output", "start")) < names.index(
             ("kill", "seal")), engine
         assert facade.kill_switch_status() == "tunnel", engine
@@ -819,7 +655,7 @@ def test_retry_after_failure_rearms_cleanly(tmp_path, monkeypatch):
     # Failure released the guard; retry re-arms from scratch and a
     # manual engine bootstraps and seals normally.
     assert facade.kill_switch_status() == "off"
-    facade.connect(settings_for("direct"), lambda step: None)
+    facade.connect(settings_for("pow"), lambda step: None)
     assert event_names(events).count(("kill", "start")) == 2
     assert facade.kill_switch_status() == "tunnel"
     facade.disconnect()
@@ -831,15 +667,15 @@ def test_progress_logs_exactly_once():
     logs, details = [], []
 
     class _Coord(coord_mod.BaseCoordinator):
-        key = "direct"
-        label = "TIP Direct"
+        key = "pow"
+        label = "TIP PoW"
 
     coord = _Coord(
         log=logs.append, detail=lambda k, m: details.append((k, m)),
-        store=EngineStore("direct", Path("/tmp") / "direct-log-test.json"))
-    coord.progress("Direct clean scan 48/48 accepted=0")
-    assert logs == ["[direct] Direct clean scan 48/48 accepted=0"]
-    assert details == [("direct", "Direct clean scan 48/48 accepted=0")]
+        store=EngineStore("pow", Path("/tmp") / "pow-log-test.json"))
+    coord.progress("PoW scan 48/48 accepted=0")
+    assert logs == ["[pow] PoW scan 48/48 accepted=0"]
+    assert details == [("pow", "PoW scan 48/48 accepted=0")]
     ui_source = (Path(__file__).resolve().parent.parent
                  / "tipfree_windows" / "ui.py").read_text(encoding="utf-8")
     handler = ui_source.split("def _on_connect_detail")[1].split(
@@ -852,9 +688,9 @@ def test_every_failure_path_releases_kill_switch(tmp_path, monkeypatch):
     """Scan/start/output/Auto failures all restore the internet."""
     # scan failure (accepted=0 class from the device log)
     facade, _e, _c = make_facade(
-        tmp_path, monkeypatch, specs={"direct": dict(fail="scan")})
+        tmp_path, monkeypatch, specs={"pow": dict(fail="scan")})
     with pytest.raises(EngineError):
-        facade.connect(settings_for("direct"), lambda step: None)
+        facade.connect(settings_for("pow"), lambda step: None)
     assert facade.kill_switch_status() == "off"
 
     # engine start failure
@@ -870,7 +706,7 @@ def test_every_failure_path_releases_kill_switch(tmp_path, monkeypatch):
         tmp_path, monkeypatch,
         output_fake=FakeOutput(events, fail_times=99))
     with pytest.raises(output.OutputError):
-        facade.connect(settings_for("direct"), lambda step: None)
+        facade.connect(settings_for("pow"), lambda step: None)
     assert facade.kill_switch_status() == "off"
     assert not facade.output.running
 
@@ -878,7 +714,7 @@ def test_every_failure_path_releases_kill_switch(tmp_path, monkeypatch):
     facade, _e, _c = make_facade(
         tmp_path, monkeypatch,
         specs={key: dict(fail="scan") for key in
-               ("direct", "pow", "tor", "geph", "clean_ip")})
+               ("pow", "tor", "geph")})
     with pytest.raises(EngineError) as exc:
         facade.connect(settings_for("auto"), lambda step: None)
     assert exc.value.code == "AUTO_FAILED"
@@ -928,18 +764,18 @@ def test_death_seal_survives_until_disconnect_or_retry(
 
 
 def test_engine_store_concurrent_saves_never_raise(tmp_path):
-    """GameDNS race progress fires from a thread pool; concurrent
+    """Scan progress fires from thread pools; concurrent
     saves to one file must not collide on a shared tmp name."""
-    file = tmp_path / "gamedns.json"
-    stores = [EngineStore("gamedns", file) for _ in range(3)]
+    file = tmp_path / "pow.json"
+    stores = [EngineStore("pow", file) for _ in range(3)]
     errors = []
 
     def hammer(store, n):
         try:
             for i in range(40):
-                store.update_status(detail=f"resolver {n}-{i}",
+                store.update_status(detail=f"scan {n}-{i}",
                                     checked=i)
-                store.remember(resolver=f"10.0.0.{n}")
+                store.remember(selected_peer=f"10.0.0.{n}:443")
         except BaseException as exc:  # noqa: BLE001 - asserted below
             errors.append(exc)
 
@@ -951,15 +787,15 @@ def test_engine_store_concurrent_saves_never_raise(tmp_path):
         thread.join(timeout=10)
     assert not errors
     data = json.loads(file.read_text(encoding="utf-8"))
-    assert data["engine"] == "gamedns"
+    assert data["engine"] == "pow"
     assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_engine_store_save_survives_winerror32(tmp_path, monkeypatch):
     """A sharing violation on rename retries, then gives up quietly;
     persistence failure never kills the connect with a raw error."""
-    file = tmp_path / "gamedns.json"
-    store = EngineStore("gamedns", file)
+    file = tmp_path / "pow.json"
+    store = EngineStore("pow", file)
     real_replace = Path.replace
     attempts = {"n": 0}
 

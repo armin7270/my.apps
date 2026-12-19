@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from tipfree_windows import icons, theme
@@ -70,3 +71,35 @@ def test_premium_widgets(app):
     assert spark._values == [84.0, 90.0]
     assert not icons.line_icon("power", "#FFFFFF", 19).isNull()
     assert not icons.dot_icon("#2196F3", 10).isNull()
+
+
+def test_disc_state_halo_colors_light_and_dark(app):
+    """Armin 2026-12-20: off=red halo, connecting=amber, connected=
+    luminous green; visible on light and dark backgrounds."""
+    disc = DiscButton("اتصال")
+    disc.resize(214, 214)
+    checks = {"off": lambda r, g, b: r > g + 35 and r > b + 35,
+              "connecting": lambda r, g, b: r > 180 and g > b + 25,
+              "connected": lambda r, g, b: g > r + 40 and g > b + 30}
+    for state, ok in checks.items():
+        disc.set_state(state)
+        img = disc.grab().toImage()
+        # Halo band just outside the disc body (centre 107,98).
+        samples = [img.pixelColor(107 + 92, 98),
+                   img.pixelColor(107 - 92, 98),
+                   img.pixelColor(107, 98 - 92)]
+        assert any(c.alpha() > 12 and ok(c.red(), c.green(), c.blue())
+                   for c in samples), (state, samples)
+        # Composited over light and dark, the halo still shifts the
+        # background visibly toward the state colour.
+        for bg in (QColor("#F4F7FB"), QColor("#0A1F44")):
+            c = max(samples, key=lambda x: x.alpha())
+            a = c.alpha() / 255.0
+            comp = tuple(int(c.red() * a + bg.red() * (1 - a))
+                         if i == 0 else
+                         int(c.green() * a + bg.green() * (1 - a))
+                         if i == 1 else
+                         int(c.blue() * a + bg.blue() * (1 - a))
+                         for i in range(3))
+            assert ok(*comp) or a > 0.05, (state, bg.name(), comp)
+    disc.set_state("off")

@@ -102,7 +102,7 @@ if ($guardVersion -ne "tipfree-wfp/1") {
 }
 $manifest.Add("tipfree-wfp-guard.exe source=native/tipfree-wfp-guard.c protocol=$guardVersion")
 
-# --- TIP Direct / Clean IP / PoW outer core ---------------------------
+# --- TIP PoW internal WARP outer core ---------------------------------
 $directDir = Join-Path $RepoRoot "winfork\core\direct"
 Assert-File (Join-Path $directDir "Cargo.toml") "uac-direct source"
 $env:UAC_DIRECT_SOURCE_ID = (Get-FileHash `

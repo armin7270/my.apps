@@ -3,13 +3,12 @@
 Each free engine has its own coordinator, status and store
 (``engines/<key>.json``); shared connection settings stay separate.
 Contract for every engine, no exceptions (same as the current app):
-visible clean scan -> start -> real traffic through the engine's OWN
+visible scan -> start -> real traffic through the engine's OWN
 SOCKS -> exit IP/country proof (unknown/T1 and wrong-country exits
-reject under a lock) -> unified sing-box output (branch 4) -> only
-then "connected". Auto races engine groups in parallel (Direct/PoW/
-Clean IP share the WARP outer core and run one at a time inside their
-group), keeps a limited window after a slow first proof, and the
-lowest proven ping wins; losers are stopped completely. The healthy
+reject under a lock) -> unified sing-box output -> only then
+"connected". Auto races TIP PoW, Tor+WebTunnel and Geph in parallel,
+keeps a limited window after a slow first proof, and the lowest
+proven ping wins; losers are stopped completely. The healthy
 route is remembered per network + lock and re-proven, never trusted.
 
 Helper contracts are the healthy current Windows cores', driven
@@ -17,8 +16,8 @@ directly instead of through the Flutter MethodChannel:
 ``uac-direct.exe`` (direct-config/1), ``uac-psiphon.exe`` (PSIPHON
 notices), ``tor.exe``+``lyrebird.exe`` (WebTunnel bridges, bootstrap %,
 control NEWNYM), ``geph5-client.exe`` (control JSON-RPC, free-account
-proof of work, DPAPI secret). GameDNS is DNS-only: resolver race, then
-a DNS-only TUN; it never claims to change the exit country.
+proof of work, DPAPI secret). The WARP/MASQUE outer core is an
+internal layer of TIP PoW only, not a separate engine.
 """
 
 from __future__ import annotations
@@ -60,8 +59,7 @@ class ScanOutcome:
 @dataclass
 class Session:
     engine: str
-    socks_port: int = 0          # engine SOCKS exit (0 for GameDNS)
-    dns_server: str = ""         # GameDNS winner resolver
+    socks_port: int = 0          # engine SOCKS exit
     detail: str = ""
 
 
@@ -165,7 +163,7 @@ def _wait_until(predicate, deadline: float, cancel: threading.Event,
 
 
 # ---------------------------------------------------------------------
-# Shared WARP/MASQUE outer core (TIP Direct / TIP PoW / Clean IP)
+# Internal WARP/MASQUE outer layer of TIP PoW (not an engine)
 # ---------------------------------------------------------------------
 class OuterCore:
     """Ownership-counted uac-direct.exe, exactly like the current core:
@@ -195,7 +193,7 @@ class OuterCore:
                 and self._connected.is_set())
 
     def helper_path(self) -> Path:
-        return helpers.require_helper("uac-direct.exe", "TIP Direct",
+        return helpers.require_helper("uac-direct.exe", "TIP PoW outer core",
                                       self.app_dir)
 
     def _on_line(self, line: str) -> None:
@@ -215,14 +213,14 @@ class OuterCore:
             if match:
                 self._selected_peer = match.group(1)
             if message:
-                self.log(f"[direct-core] {helpers.sanitize_line(message)}")
+                self.log(f"[pow-outer] {helpers.sanitize_line(message)}")
 
     def acquire(self, owner: str, sni: str, cancel: threading.Event,
                 timeout: float = 90.0,
                 scan_mode: str = "balanced") -> int:
         with self._start_lock:
             if cancel.is_set():
-                raise EngineError("direct start cancelled", code="CANCELLED")
+                raise EngineError("PoW outer start cancelled", code="CANCELLED")
             with self._lock:
                 self._owners.add(owner)
             try:
@@ -236,14 +234,27 @@ class OuterCore:
                 port = previous_port if previous_port and \
                     helpers.port_bindable(previous_port) \
                     else helpers.free_port()
-                data = paths.data_dir() / "engines" / "direct"
+                data = paths.data_dir() / "engines" / "pow-outer"
                 data.mkdir(parents=True, exist_ok=True)
+                # One-time migration of the WARP registration from the
+                # pre-3.2.3 folder name (internal layer, same core).
+                legacy = paths.data_dir() / "engines" / "direct"
+                if legacy.is_dir():
+                    import shutil
+                    for name in ("carrier.toml", "wireguard.toml",
+                                 "endpoint-cache.json"):
+                        src, dst = legacy / name, data / name
+                        if src.is_file() and not dst.exists():
+                            try:
+                                shutil.copy2(src, dst)
+                            except OSError:
+                                pass
                 config = {
                     "config_path": str(data / "carrier.toml"),
                     "wireguard_config_path": str(data / "wireguard.toml"),
                     "protocol": "masque",
                     "masque_transport": "h2",
-                    ("pow_h2_sni" if owner == "pow" else "direct_h2_sni"):
+                    "pow_h2_sni":
                         sni or "chatgpt.com",
                     "scan_mode": scan_mode if scan_mode in
                     ("fast", "balanced", "deep") else "balanced",
@@ -270,13 +281,13 @@ class OuterCore:
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
                     if cancel.is_set():
-                        raise EngineError("direct start cancelled",
+                        raise EngineError("PoW outer start cancelled",
                                           code="CANCELLED")
                     if not self._proc.running:
                         time.sleep(0.3)
                         raise EngineError(
                             self._last_failure
-                            or f"Direct helper exited before connected "
+                            or f"PoW outer helper exited before connected "
                                f"(code {self._proc.returncode})",
                             code="START_FAILED")
                     if self._connected.is_set() and \
@@ -286,15 +297,15 @@ class OuterCore:
                                     10.0, max(1.0, deadline
                                               - time.monotonic()))):
                             raise EngineError(
-                                "Direct SOCKS CONNECT probe failed; core "
+                                "PoW outer SOCKS CONNECT probe failed; core "
                                 "was listening but not passing traffic",
                                 code="START_FAILED")
-                        self.log(f"[direct-core] connected socks={port} "
+                        self.log(f"[pow-outer] connected socks={port} "
                                  f"peer={self._selected_peer or '-'}")
                         return port
                     time.sleep(0.1)
                 raise EngineError(
-                    "Direct helper did not reach connected+SOCKS in time",
+                    "PoW outer helper did not reach connected+SOCKS in time",
                     code="TIMEOUT")
             except BaseException:
                 with self._lock:
@@ -308,13 +319,13 @@ class OuterCore:
                                   capture_output=True, text=True,
                                   timeout=4)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise EngineError(f"Direct helper contract check failed: {exc}",
+            raise EngineError(f"PoW outer helper contract check failed: {exc}",
                               code="START_FAILED") from exc
         out = (proc.stdout or "").strip()
         if proc.returncode != 0 or not re.fullmatch(
                 r"direct-config/1 [0-9a-f]{64}", out):
             raise EngineError(
-                f"Direct helper contract mismatch: {out[:120]!r}",
+                f"PoW outer helper contract mismatch: {out[:120]!r}",
                 code="START_FAILED")
 
     def release(self, owner: str) -> None:
@@ -334,75 +345,6 @@ class OuterCore:
         self._connected.clear()
         if proc is not None:
             proc.stop(timeout=2.0)
-
-
-class DirectCoordinator(BaseCoordinator):
-    key = "direct"
-    label = "TIP Direct"
-    deliverable = frozenset({"IR"})
-    network_decided = True
-    resource_group = "warp-outer"
-
-    def __init__(self, outer: OuterCore, **kw):
-        super().__init__(**kw)
-        self.outer = outer
-        self._scan: scan.CleanScan | None = None
-
-    def helper_paths(self) -> list[Path]:
-        found = helpers.find_helper("uac-direct.exe", self.app_dir)
-        return [found] if found else []
-
-    def scan(self, lock, cancel):
-        self.set_phase("scan", "TIP Direct clean IP+SNI scan")
-        result = scan.scan_clean_peers(
-            progress=self.progress, cancel=cancel, label="Direct",
-            snis=tuple(self.store.settings.get(
-                "sni_priority", ["chatgpt.com", "chess.com"])))
-        self._scan = result
-        self.store.update_status(checked=result.checked,
-                                 total=result.total,
-                                 accepted=len(result.accepted),
-                                 selected=result.selected_peer)
-        return ScanOutcome(result.checked, result.total,
-                           len(result.accepted), result.selected_peer,
-                           result.detail)
-
-    def start(self, outcome, lock, cancel):
-        self.set_phase("start", "starting TIP Direct core")
-        sni = self._scan.selected_sni if self._scan else "chatgpt.com"
-        port = self.outer.acquire(
-            self.key, sni, cancel, timeout=self.start_timeout,
-            scan_mode=str(self.store.settings.get("scan_mode",
-                                                  "balanced")))
-        self.session = Session(self.key, socks_port=port,
-                               detail=f"direct socks={port}")
-        self.store.remember(selected_peer=outcome.selected,
-                            selected_sni=sni)
-        return self.session
-
-    def stop(self):
-        self.outer.release(self.key)
-        super().stop()
-
-
-class CleanIpCoordinator(DirectCoordinator):
-    key = "clean_ip"
-    label = "Clean IP"
-
-    def scan(self, lock, cancel):
-        self.set_phase("scan", "Clean IP visible scan")
-        candidates = self.store.settings.get("candidates") or None
-        result = scan.scan_clean_peers(
-            progress=self.progress, cancel=cancel, label="Clean IP",
-            candidates=list(candidates) if candidates else None)
-        self._scan = result
-        self.store.update_status(checked=result.checked,
-                                 total=result.total,
-                                 accepted=len(result.accepted),
-                                 selected=result.selected_peer)
-        return ScanOutcome(result.checked, result.total,
-                           len(result.accepted), result.selected_peer,
-                           result.detail)
 
 
 # ---------------------------------------------------------------------
@@ -483,7 +425,7 @@ class PowCoordinator(BaseCoordinator):
         return [p for p in found if p]
 
     def scan(self, lock, cancel):
-        self.set_phase("scan", "TIP PoW clean IP+SNI scan")
+        self.set_phase("scan", "TIP PoW peer+SNI scan")
         result = scan.scan_clean_peers(
             progress=self.progress, cancel=cancel, label="PoW")
         self._scan = result
@@ -1651,90 +1593,6 @@ class GephCoordinator(BaseCoordinator):
 
 
 # ---------------------------------------------------------------------
-# GameDNS: DNS-only (resolver race + DNS-only TUN), exit unchanged
-# ---------------------------------------------------------------------
-class GameDnsCoordinator(BaseCoordinator):
-    key = "gamedns"
-    label = "GameDNS"
-    deliverable = frozenset()   # delivers no locked country, honestly
-    scan_timeout = 60.0
-    start_timeout = 30.0
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self._ranked: list[scan.DnsRaceResult] = []
-
-    def scan(self, lock, cancel):
-        self.set_phase("scan", "GameDNS resolver race")
-        disabled = set(self.store.settings.get("disabled_defaults") or [])
-        servers = [s for s in scan.DEFAULT_DNS_SERVERS
-                   if s.ip not in disabled]
-        for entry in self.store.settings.get("servers") or []:
-            if isinstance(entry, dict) and entry.get("ip"):
-                servers.append(scan.DnsServer(
-                    str(entry["ip"]), str(entry.get("name") or entry["ip"]),
-                    "user"))
-        domains = [d for d in (self.store.settings.get("domains") or [])
-                   if isinstance(d, str) and "." in d] \
-            or list(scan.DEFAULT_DNS_DOMAINS)
-        ranked = scan.race_dns(servers, domains, progress=self.progress,
-                               cancel=cancel)
-        self._ranked = ranked
-        selected = ranked[0].server.ip if ranked else ""
-        detail = (f"resolvers={len(servers)} answering={len(ranked)} "
-                  f"selected={selected or '-'}"
-                  + (f" {ranked[0].server.name} "
-                     f"{ranked[0].median_ms:.0f}ms" if ranked else ""))
-        self.store.update_status(checked=len(servers), total=len(servers),
-                                 accepted=len(ranked), selected=selected)
-        return ScanOutcome(len(servers), len(servers), len(ranked),
-                           selected, detail)
-
-    def start(self, outcome, lock, cancel):
-        self.set_phase("start", "starting GameDNS (DNS-only)")
-        if not outcome.selected:
-            raise EngineError("GameDNS race found no answering resolver",
-                              code="START_FAILED")
-        # Real DNS traffic through the winner before anything claims up.
-        domains = list(scan.DEFAULT_DNS_DOMAINS)
-        answered = [proof.dns_probe(outcome.selected, domain, 2.0)
-                    for domain in domains[:3]]
-        if not any(ms is not None for ms in answered):
-            raise EngineError(
-                f"GameDNS winner {outcome.selected} stopped answering",
-                code="START_FAILED")
-        self.session = Session(
-            self.key, socks_port=0, dns_server=outcome.selected,
-            detail=f"gamedns resolver={outcome.selected} (DNS-only; "
-                   "exit IP/country unchanged)")
-        self.store.remember(resolver=outcome.selected)
-        return self.session
-
-    def probe_traffic(self, timeout: float = 15.0) -> float:
-        if self.session is None or not self.session.dns_server:
-            raise EngineError("GameDNS is not running",
-                              code="TRAFFIC_FAILED")
-        samples = [proof.dns_probe(self.session.dns_server, domain, 2.0)
-                   for domain in scan.DEFAULT_DNS_DOMAINS[:3]]
-        good = [ms for ms in samples if ms is not None]
-        if not good:
-            raise EngineError("GameDNS resolver stopped answering",
-                              code="TRAFFIC_FAILED")
-        ping = sorted(good)[(len(good) - 1) // 2]
-        self.store.update_status(ping_ms=ping)
-        return ping
-
-    def prove_exit(self, timeout: float = 15.0,
-                   retry: bool = False) -> proof.TraceResult:
-        # DNS-only: the exit is the real, unchanged direct exit.
-        trace = proof.fetch_trace_direct(timeout)
-        self._trace = trace
-        self.store.update_status(exit_ip=trace.ip,
-                                 exit_country=trace.country)
-        return trace
-
-
-# ---------------------------------------------------------------------
 # Facade: one connect/disconnect/switch contract over all engines,
 # unified output + Kill Switch, Auto race, death monitor.
 # ---------------------------------------------------------------------
@@ -1770,12 +1628,9 @@ class EngineCoordinator:
         common = dict(log=self.log, detail=self.detail_cb,
                       app_dir=app_dir)
         self.coordinators: dict[str, BaseCoordinator] = coordinators or {
-            "direct": DirectCoordinator(outer, **common),
             "pow": PowCoordinator(outer, **common),
             "tor": TorCoordinator(**common),
             "geph": GephCoordinator(**common),
-            "clean_ip": CleanIpCoordinator(outer, **common),
-            "gamedns": GameDnsCoordinator(**common),
         }
         self.auto_store = EngineStore("auto")
         self.memory = RouteMemory(self.auto_store)
@@ -1846,12 +1701,6 @@ class EngineCoordinator:
         lock = settings.country.upper() if (
             settings.country_lock and settings.country != "auto") else None
         mode = settings.connection_mode
-        if engine_key == "gamedns" and mode != "tun":
-            self._release_kill_switch()
-            raise EngineError(
-                "GameDNS is DNS-only and needs TUN mode; in proxy/local "
-                "mode it cannot honestly take over system DNS",
-                code="MODE_UNSUPPORTED")
         # Deliverability preflight BEFORE arming the Kill Switch or
         # touching the network in any way (3.2.0 device log: PoW+TR
         # was rejected only after the guard armed, and the guard
@@ -1905,7 +1754,7 @@ class EngineCoordinator:
                 return EngineError(detail, code="LOCK_UNDELIVERABLE")
             return None
         candidates = [self.coordinators[key] for key in
-                      ("direct", "pow", "tor", "geph", "clean_ip")]
+                      ("pow", "tor", "geph")]
         if any(coord.deliverable is None or lock in coord.deliverable
                for coord in candidates):
             return None
@@ -1998,7 +1847,7 @@ class EngineCoordinator:
             if cancel.is_set():
                 raise EngineError(f"{label} cancelled", code="CANCELLED")
             if outcome.accepted <= 0:
-                detail = outcome.detail or "no clean candidate"
+                detail = outcome.detail or "no candidate"
                 coord.set_phase("error", detail)
                 raise EngineError(f"{label}: {detail}",
                                   code="SCAN_EMPTY")
@@ -2049,14 +1898,14 @@ class EngineCoordinator:
         fingerprint = network_fingerprint()
         remembered = self.memory.lookup(fingerprint, lock)
         remembered_engine = (remembered or {}).get("engine", "")
+        if remembered_engine not in self.coordinators:
+            remembered_engine = ""  # removed engine: never resurrect
         if remembered_engine:
             self.log(f"[auto] remembered healthy route: "
                      f"{remembered_engine} (re-proving, never trusted)")
             self.detail_cb("auto", f"remembered route {remembered_engine}")
-        # GameDNS never races in Auto: DNS-only does not change the
-        # exit and would win on ping dishonestly. Manual only.
         candidates = [self.coordinators[key] for key in
-                      ("direct", "pow", "tor", "geph", "clean_ip")]
+                      ("pow", "tor", "geph")]
         # Visible lock prefilter for every engine, even ones that
         # would never run because a group-mate won first.
         runnable: list[BaseCoordinator] = []
@@ -2080,7 +1929,7 @@ class EngineCoordinator:
                 return 0
             if lock and lock != "IR":
                 return 2 if coord.network_decided else 1
-            return 1 if coord.key == "direct" else 2
+            return 1 if coord.key == "pow" else 2
 
         groups: dict[str, list[BaseCoordinator]] = {}
         for coord in sorted(runnable, key=order):
@@ -2199,8 +2048,7 @@ class EngineCoordinator:
         request = output_mod.OutputRequest.from_settings(
             settings, upstream_socks_port=session.socks_port,
             gateway_listen=gateway_listen,
-            gateway_network=gateway_network,
-            dns_server=session.dns_server)
+            gateway_network=gateway_network)
         # Owner record: merge engine helpers before output mutation.
         self._record_helpers(coord)
         self._start_output(request)

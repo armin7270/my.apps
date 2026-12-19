@@ -101,6 +101,9 @@ def main() -> int:
         win.toggle_theme()
         app.processEvents()
         checks.append(("light theme", win.store.settings.theme == "light"))
+        checks.append(("sidebar only four clean engines",
+                       set(win.engine_buttons) == {"auto", "pow", "tor",
+                                                   "geph"}))
         shot("branch2-light-fa.png")
         # English LTR
         win.toggle_language()
@@ -268,7 +271,7 @@ def main() -> int:
         app.processEvents()
         shot6("branch8-settings-engine-fa.png")
         checks.append(("engine settings card present",
-                       win6.engine_settings_combo.count() == 7))
+                       win6.engine_settings_combo.count() == 4))
         # branch 8: activity session summary + last session
         win6.show_page("activity")
         app.processEvents()

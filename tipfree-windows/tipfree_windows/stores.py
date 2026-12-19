@@ -4,7 +4,7 @@ Shared connection settings (mode, routing, kill switch, country) stay
 in the branch-1 ``settings.json``. Everything engine-specific lives in
 its own file under ``%APPDATA%\\TipFree\\engines\\<key>.json``: the
 engine's settings, its last status and its healthy-route memory
-(selected peer/bridge/exit/resolver, proven exit, ping). One engine's
+(selected peer/bridge/exit, proven exit, ping). One engine's
 corrupt or hand-edited file can never break another engine, and no
 secret is ever stored here (the Geph account stays DPAPI-encrypted in
 its own file, handled by the Geph coordinator).
@@ -28,14 +28,10 @@ from .engines import ENGINE_KEYS
 DEFAULT_SETTINGS: dict[str, dict] = {
     "auto": {"fast_ping_ms": 1800, "race_window_s": 25,
              "race_window_mid_s": 10},
-    "direct": {"scan_mode": "balanced", "sni_priority":
-               ["chatgpt.com", "chess.com"]},
     "pow": {"countries": ["US", "DE", "NL", "GB", "FR", "CA", "JP", "SG"],
             "strategies": ["direct", "fronted"]},
     "tor": {"batch_size": 8, "max_batches": 3, "fragment_first": True},
     "geph": {"exit": ""},          # "" = lightest allowed / lock country
-    "clean_ip": {"candidates": []},  # [] = default clean ranges
-    "gamedns": {"servers": [], "domains": [], "disabled_defaults": []},
 }
 
 
@@ -66,8 +62,8 @@ def engine_file(key: str) -> Path:
 
 
 # One writer lock per store file, shared across instances: progress
-# callbacks fire from scan thread pools (GameDNS resolver race) and
-# several EngineStore objects can point at the same file. Without
+# callbacks fire from scan thread pools and several EngineStore
+# objects can point at the same file. Without
 # this, concurrent saves shared one ``.json.tmp`` and Windows raised
 # WinError 32 on the rename, killing the whole connect (3.2.0 log).
 _FILE_LOCKS: dict[str, threading.Lock] = {}

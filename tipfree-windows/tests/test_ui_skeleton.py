@@ -35,7 +35,7 @@ def window(app, tmp_path, monkeypatch):
 
 def test_sidebar_engines_and_pages(window):
     assert set(window.engine_buttons) == {
-        "auto", "direct", "pow", "tor", "geph", "clean_ip", "gamedns"}
+        "auto", "pow", "tor", "geph"}
     assert set(window.nav_buttons) == set(PAGES)
     for page in PAGES:
         window.show_page(page)
@@ -87,7 +87,7 @@ def test_tiles_persist(window, tmp_path):
 
 def test_diagnostics_report(window):
     report = window.run_diagnostics()
-    assert "TipFree Windows 3.2.2" in report
+    assert "TipFree Windows 3.2.3" in report
     assert "data_dir" in report
 
 
