@@ -12,14 +12,14 @@ MAIN = (pathlib.Path(__file__).resolve().parent.parent / "lib" / "main.dart").re
 
 class PremiumDesignContract(unittest.TestCase):
     def test_light_and_dark_tokens(self):
-        for token in ("0xFFF4F7FB", "0xFFE7EFF8", "0xFF0A1F44", "0xFF071733",
+        for token in ("0xFFEEF5FF", "0xFFDCEBFF", "0xFF0A1F44", "0xFF071733",
                       "alpha: 0.84", "alpha: 0.64"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
         for token in ("0xFFB7E0FF", "0xFF7FC4FF", "0xFF2F7FE0", "0xFF174A9E",
                       "0xFFFFE7B8", "0xFFF5B544", "0xFFD97706",
-                      "0xFF9BF3BC", "0xFF2FCB6B", "0xFF128A43", "tk.orange"):
+                      "0xFF9BF3BC", "0xFF2FCB6B", "0xFF128A43", "tk.red"):
             self.assertIn(token, MAIN)
 
     def test_round_lang_and_theme_buttons(self):
@@ -56,7 +56,7 @@ class PremiumDesignContract(unittest.TestCase):
         # Expanding pulse rings only once connected.
         self.assertIn("if (connected)\n                for (final phase", MAIN)
         # Halo alpha differs for light vs dark so it shows in both.
-        self.assertIn("alpha: tk.dark ? 0.30 : 0.36", MAIN)
+        self.assertIn("connected ? 0.55 : (busy ? 0.48 : 0.46)", MAIN)
 
     def test_brand_header_tipfree_vivid(self):
         # Armin 2026-12-20: TipFree under TipsTopNetwork must be
@@ -65,8 +65,8 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("ValueKey('brand-subheader')", MAIN)
         self.assertIn("text: 'TipsTop'", MAIN)
         self.assertIn("text: 'Network'", MAIN)
-        self.assertIn("fontSize: 13.5", MAIN)
-        self.assertIn("color: tk.cyan", MAIN)
+        self.assertIn("0xFFFFB020", MAIN)
+        self.assertIn("0xFFFF7A00", MAIN)
         self.assertNotIn("'AUTO ENGINE'", MAIN)
 
     def test_no_icon_font(self):

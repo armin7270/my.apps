@@ -95,12 +95,12 @@ class _T {
       ? Colors.black
       : dark
           ? const Color(0xFF0A1F44)
-          : const Color(0xFFF4F7FB);
+          : const Color(0xFFEEF5FF);
   Color get bg2 => black
       ? const Color(0xFF05080F)
       : dark
           ? const Color(0xFF071733)
-          : const Color(0xFFE7EFF8);
+          : const Color(0xFFDCEBFF);
   // Premium glass surface (approved preview 2026-12-19): translucent
   // over the gradient background, never flat solid.
   Color get surface => black
@@ -128,8 +128,8 @@ class _T {
   Color get muted => black
       ? const Color(0xFF9FB0C3)
       : dark
-          ? const Color(0xFF8CA3BF)
-          : const Color(0xFF5B718C);
+          ? const Color(0xFFAAC4E2)
+          : const Color(0xFF3D5A7A);
   Color get accent => const Color(0xFF2196F3);
   Color get cyan => const Color(0xFF22D3EE);
   Color get amber => const Color(0xFFF59E0B);
@@ -1404,7 +1404,7 @@ class _HomePageState extends State<HomePage>
                         key: const ValueKey('brand-header'),
                         text: TextSpan(
                           style: TextStyle(
-                              fontSize: 19,
+                              fontSize: 21,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.3,
                               color: tk.text,
@@ -1426,32 +1426,44 @@ class _HomePageState extends State<HomePage>
                   ],
                 ),
                 const SizedBox(height: 3),
-                // TipFree sits clear under the brand, vivid and
-                // brand-level — never cramped or dull (Armin
-                // 2026-12-20).
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: RichText(
-                    key: const ValueKey('brand-subheader'),
-                    text: TextSpan(
-                      style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.6,
-                          color: tk.text,
-                          fontFamily: 'Rubik'),
-                      children: [
-                        const TextSpan(text: 'Tip'),
-                        TextSpan(
-                          text: 'Free',
-                          style: TextStyle(color: tk.cyan, shadows: [
-                            Shadow(
-                                color: tk.cyan.withValues(alpha: 0.8),
-                                blurRadius: 14),
-                          ]),
-                        ),
-                      ],
-                    ),
+                // Approved preview v2 (Armin 2026-12-20): TipFree
+                // as a vivid orange pill, clear under the brand.
+                Container(
+                  key: const ValueKey('brand-subheader'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    gradient: const LinearGradient(colors: [
+                      Color(0xFFFF8A1E),
+                      Color(0xFFFFB020),
+                      Color(0xFFFF7A00),
+                    ]),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.55)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFFF8A1E)
+                            .withValues(alpha: 0.85),
+                        blurRadius: 22,
+                        spreadRadius: -8,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: const Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text('TipFree',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: Colors.white,
+                            fontFamily: 'Rubik',
+                            shadows: [
+                              Shadow(
+                                  color: Color(0x59924000), blurRadius: 3)
+                            ])),
                   ),
                 ),
                 const SizedBox(height: 5),
@@ -1872,8 +1884,8 @@ class _HomePageState extends State<HomePage>
                     shape: BoxShape.circle,
                     gradient: RadialGradient(
                       colors: [
-                        _haloColor.withValues(alpha: tk.dark ? 0.30 : 0.36),
-                        _haloColor.withValues(alpha: tk.dark ? 0.14 : 0.18),
+                        _haloColor.withValues(alpha: connected ? 0.55 : (busy ? 0.48 : 0.46)),
+                        _haloColor.withValues(alpha: connected ? 0.20 : 0.16),
                         _haloColor.withValues(alpha: 0),
                       ],
                       stops: const [0.52, 0.74, 1.0],
@@ -1943,7 +1955,7 @@ class _HomePageState extends State<HomePage>
                         border: Border.all(
                             color: connected || busy
                                 ? Colors.white.withValues(alpha: 0.65)
-                                : tk.orange,
+                                : tk.red,
                             width: 2),
                         boxShadow: [
                           BoxShadow(

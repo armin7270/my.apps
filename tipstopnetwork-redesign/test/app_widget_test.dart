@@ -284,7 +284,7 @@ void themeModeTests() {
     // buttons in the header; four-way picker stays in Settings.
     final saved = <ShellThemeMode>[];
     await pumpApp(tester, onSaved: saved.add);
-    expect(scaffoldBg(tester), const Color(0xFFF4F7FB));
+    expect(scaffoldBg(tester), const Color(0xFFEEF5FF));
     expect(find.byIcon(Icons.dark_mode), findsOneWidget);
     await tester.tap(find.byIcon(Icons.dark_mode));
     await tester.pump(const Duration(milliseconds: 400));
@@ -299,14 +299,14 @@ void themeModeTests() {
     await pumpApp(tester, saved: ShellThemeMode.black);
     expect(scaffoldBg(tester), Colors.black);
     await pumpApp(tester, saved: ShellThemeMode.light);
-    expect(scaffoldBg(tester), const Color(0xFFF4F7FB));
+    expect(scaffoldBg(tester), const Color(0xFFEEF5FF));
   });
 
   testWidgets('system follows platform only when chosen', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester); // no saved choice: stays light on dark system
-    expect(scaffoldBg(tester), const Color(0xFFF4F7FB));
+    expect(scaffoldBg(tester), const Color(0xFFEEF5FF));
     await pumpApp(tester, saved: ShellThemeMode.system);
     expect(scaffoldBg(tester), const Color(0xFF0A1F44));
   });
