@@ -207,7 +207,12 @@ class Orchestrator {
       phase = StepPhase.tun;
       st(StepPhase.tun, StepState.testing);
       await a.startTun();
-      st(StepPhase.tun, StepState.done);
+      // Post-TUN domain proof BEFORE connected (manual too): the
+      // IP-literal probe never exercised DNS/domain CONNECT.
+      final tunPing = await a.probeThroughTun();
+      st(StepPhase.tun, StepState.done,
+          detail: 'post-TUN domain proof ok ping=${tunPing}ms',
+          pingMs: tunPing);
       st(StepPhase.connected, StepState.done, detail: 'via ${a.name}');
       memory.store(networkFp, lock,
           engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
@@ -435,80 +440,110 @@ class Orchestrator {
       windowEndsAt ??= DateTime.now().add(windowForPing(ping));
     }
 
-    if (proven.isEmpty) {
-      raceOver = true;
-      return EngineResult(
-          engine: 'auto',
-          connected: false,
-          reason: failures.map((f) => '${f.engine}: ${f.reason}').join('; '),
-          error: failures.isEmpty ? null : failures.first.error,
-          steps: [for (final f in failures) ...f.steps]);
-    }
-
-    // Verdict: lowest proven ping wins; TUN only now, only for it.
-    proven.sort((x, y) =>
-        (x.pingMs ?? 1 << 30).compareTo(y.pingMs ?? 1 << 30));
-    raceOver = true;
+    // Verdict with post-TUN proof + fallback: candidates are tried
+    // in proven-ping order; a candidate only wins after startTun AND
+    // the domain proof inside the TUN path pass. Backup engines —
+    // proven or still racing — are NOT cancelled until a winner
+    // passes that proof (Auto US 2026-12-18: PoW was declared
+    // winner, Tor was cancelled, and no app opened anything).
     final byName = {for (final a in pool) a.name: a};
     EngineResult? winner;
-    for (final candidate in proven) {
-      final adapter = byName[candidate.engine];
-      if (adapter == null) continue;
-      final steps = [...candidate.steps];
-      void st(StepState state, {String detail = ''}) {
-        final step = ConnectionStep(
-            candidate.engine, StepPhase.tun, state,
-            detail: detail, pingMs: candidate.pingMs);
-        steps.add(step);
-        onStep?.call(step);
-      }
+    while (winner == null) {
+      proven.sort((x, y) =>
+          (x.pingMs ?? 1 << 30).compareTo(y.pingMs ?? 1 << 30));
+      while (proven.isNotEmpty && winner == null) {
+        final candidate = proven.removeAt(0);
+        final adapter = byName[candidate.engine];
+        if (adapter == null) continue;
+        final steps = [...candidate.steps];
+        void st(StepState state, {String detail = ''}) {
+          final step = ConnectionStep(candidate.engine, StepPhase.tun, state,
+              detail: detail, pingMs: candidate.pingMs);
+          steps.add(step);
+          onStep?.call(step);
+        }
 
-      st(StepState.testing,
-          detail: 'race winner ping=${candidate.pingMs}ms');
-      if (cancelToken?.isCancelled ?? false) {
-        st(StepState.skipped, detail: 'cancelled by user');
+        st(StepState.testing, detail: 'race winner ping=${candidate.pingMs}ms');
+        if (cancelToken?.isCancelled ?? false) {
+          st(StepState.skipped, detail: 'cancelled by user');
+          raceOver = true;
+          for (final a in pool) {
+            unawaited(a.stop());
+          }
+          return EngineResult(
+              engine: candidate.engine,
+              connected: false,
+              reason: 'cancelled',
+              steps: steps);
+        }
+        try {
+          await adapter.startTun();
+          final tunPing = await adapter.probeThroughTun();
+          st(StepState.done,
+              detail: 'post-TUN domain proof ok ping=${tunPing}ms');
+        } catch (e) {
+          // Winner failed inside the TUN: honest rejection, tear it
+          // down, and fall back to the next proven/racing backup —
+          // never declare connected, never kill the backup first.
+          st(StepState.rejected, detail: 'post-TUN proof failed: $e');
+          failures.add(EngineResult(
+              engine: candidate.engine,
+              connected: false,
+              reason: friendlyEngineError(e, fa: false),
+              error: e,
+              steps: steps));
+          await adapter.stop();
+          continue;
+        }
+        final connectedStep = ConnectionStep(
+            candidate.engine, StepPhase.connected, StepState.done,
+            detail: 'via ${candidate.engine}', pingMs: candidate.pingMs);
+        steps.add(connectedStep);
+        onStep?.call(connectedStep);
+        memory.store(networkFp, lock,
+            engine: candidate.engine,
+            exitCountry: candidate.exitCountry,
+            exitIp: candidate.exitIp);
+        winner = EngineResult(
+            engine: candidate.engine,
+            connected: true,
+            reason: 'connected',
+            exitIp: candidate.exitIp,
+            exitCountry: candidate.exitCountry,
+            pingMs: candidate.pingMs,
+            steps: steps);
+      }
+      if (winner != null || pending.isEmpty) break;
+      // No proven candidate survived the TUN proof, but backups are
+      // still racing: wait for the next one instead of giving up.
+      final tagged = <Future<({String name, EngineResult result})?>>[
+        for (final e in pending.entries)
+          e.value.then<({String name, EngineResult result})?>(
+              (r) => (name: e.key, result: r)),
+        if (cancelToken != null)
+          cancelToken.whenCancelled
+              .then<({String name, EngineResult result})?>((_) => null),
+      ];
+      final first = await Future.any(tagged);
+      if (first == null) {
+        raceOver = true;
         for (final a in pool) {
           unawaited(a.stop());
         }
         return EngineResult(
-            engine: candidate.engine,
+            engine: 'auto',
             connected: false,
             reason: 'cancelled',
-            steps: steps);
+            steps: [for (final f in failures) ...f.steps]);
       }
-      try {
-        await adapter.startTun();
-      } catch (e) {
-        st(StepState.rejected, detail: '$e');
-        failures.add(EngineResult(
-            engine: candidate.engine,
-            connected: false,
-            reason: friendlyEngineError(e, fa: false),
-            error: e,
-            steps: steps));
-        unawaited(adapter.stop());
-        continue;
+      pending.remove(first.name);
+      if (first.result.connected) {
+        proven.add(first.result);
+      } else {
+        failures.add(first.result);
       }
-      st(StepState.done);
-      final connectedStep = ConnectionStep(
-          candidate.engine, StepPhase.connected, StepState.done,
-          detail: 'via ${candidate.engine}', pingMs: candidate.pingMs);
-      steps.add(connectedStep);
-      onStep?.call(connectedStep);
-      memory.store(networkFp, lock,
-          engine: candidate.engine,
-          exitCountry: candidate.exitCountry,
-          exitIp: candidate.exitIp);
-      winner = EngineResult(
-          engine: candidate.engine,
-          connected: true,
-          reason: 'connected',
-          exitIp: candidate.exitIp,
-          exitCountry: candidate.exitCountry,
-          pingMs: candidate.pingMs,
-          steps: steps);
-      break;
     }
+    raceOver = true;
     // Losers (proven or still racing) stop; cancelled flag is already
     // set so a late phase can never raise TUN behind the winner.
     for (final a in pool.where((a) => a.name != winner?.engine)) {
