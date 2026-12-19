@@ -27,6 +27,7 @@ object SocksTrace {
         cancelled: () -> Boolean,
         notRunningCode: String,
         engineLabel: String,
+        domainConnect: Boolean = false,
     ): Map<String, String> {
         if (socksPort <= 0) {
             throw EngineException(notRunningCode, "$engineLabel core is not running")
@@ -50,8 +51,24 @@ object SocksTrace {
             check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
                 "$engineLabel SOCKS greeting rejected: ${greeting.joinToString()}"
             }
-            // CONNECT 1.1.1.1:443 (IPv4).
-            out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte())); out.flush()
+            if (domainConnect) {
+                // CONNECT one.one.one.one:443 by DOMAIN (atyp=3): the
+                // exact path apps take through hev mapdns, and the
+                // only path that exercises the engine's own DNS
+                // resolution (GameDNS selected DNS; Psiphon domain
+                // CONNECT). The IP-literal probe below bypasses DNS
+                // entirely — that gap let Auto declare a winner whose
+                // apps never opened (2026-12-18) and made GameDNS
+                // probe the filtered direct path (TLS parse error).
+                val host = "one.one.one.one".toByteArray(Charsets.US_ASCII)
+                out.write(
+                    byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host +
+                        byteArrayOf(1, 0xBB.toByte()),
+                ); out.flush()
+            } else {
+                // CONNECT 1.1.1.1:443 (IPv4).
+                out.write(byteArrayOf(5, 1, 0, 1, 1, 1, 1, 1, 1, 0xBB.toByte())); out.flush()
+            }
             val head = readExactly(input, 4)
             check(head[0].toInt() == 5 && head[1].toInt() == 0) {
                 "$engineLabel SOCKS CONNECT failed, reply code ${head[1].toInt()}"

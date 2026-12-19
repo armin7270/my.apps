@@ -29,6 +29,16 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   bool _active = false;
   Future<void>? _stopping;
 
+  /// Cooperative cancel for the in-flight connect (user tapped Cancel
+  /// while connecting, device 2026-12-19: long start budgets of
+  /// 90-180s trapped the UI with no way out). Bound by the
+  /// orchestrator per connect; every phase call carries it, so
+  /// cancelling completes the Dart future at once AND fires the
+  /// native stop that sets the handler's cancel flag — the Psiphon
+  /// retry loop then exits instead of burning its whole budget.
+  /// stop() itself never carries the token: cleanup must always run.
+  CancelToken? cancelToken;
+
   /// Last cleanup failure, kept for inspection. stop() itself never
   /// throws: the orchestrator fires it unawaited for race losers, and an
   /// engine that never started (e.g. native side missing) must not turn
@@ -65,7 +75,9 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     _stopping = null;
     _proveAttempts = 0;
     final raw = await bridge.scanRaw(engineId,
-        params: scanParams(lock), timeout: scanTimeout);
+        params: scanParams(lock),
+        timeout: scanTimeout,
+        cancelToken: cancelToken);
     return refineScan(raw, bridge.parseScan(raw, engineId));
   }
 
@@ -75,22 +87,31 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     _active = true;
     _stopping = null;
     await bridge.start(engineId,
-        params: startParams(scan), timeout: startTimeout);
+        params: startParams(scan),
+        timeout: startTimeout,
+        cancelToken: cancelToken);
   }
 
   @override
-  Future<int> probeTraffic() => bridge.probeTraffic(engineId);
+  Future<int> probeTraffic() =>
+      bridge.probeTraffic(engineId, cancelToken: cancelToken);
 
   int _proveAttempts = 0;
 
   @override
   Future<ExitProof> proveExit() {
     final attempt = _proveAttempts++;
-    return bridge.proveExit(engineId, params: proveParams(attempt));
+    return bridge.proveExit(engineId,
+        params: proveParams(attempt), cancelToken: cancelToken);
   }
 
   @override
-  Future<void> startTun() => bridge.startTun(engineId);
+  Future<void> startTun() =>
+      bridge.startTun(engineId, cancelToken: cancelToken);
+
+  @override
+  Future<int> probeThroughTun() =>
+      bridge.probeThroughTun(engineId, cancelToken: cancelToken);
 
   @override
   Future<void> stop() {

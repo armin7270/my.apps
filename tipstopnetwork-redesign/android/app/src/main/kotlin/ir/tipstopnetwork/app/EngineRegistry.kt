@@ -69,6 +69,18 @@ interface NativeEngine {
     /** Attach the TUN (TipsVpnService) to this engine's route. */
     fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean)
 
+    /**
+     * Post-TUN proof, run AFTER startTun and BEFORE "connected" is
+     * declared: a domain CONNECT through this engine's SOCKS — the
+     * same resolution+connect path apps take via hev mapdns. The
+     * pre-TUN IP-literal probe never exercises DNS/domain CONNECT,
+     * so it passed while no app opened (Auto, 2026-12-18). Default
+     * falls back to probeTraffic; SOCKS engines override with the
+     * domain variant. Returns measured ping ms.
+     */
+    fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int =
+        probeTraffic(timeoutMs, cancelled)
+
     /** Idempotent cleanup; safe after any failure/cancel, safe twice. */
     fun stop()
 }

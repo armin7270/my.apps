@@ -48,6 +48,9 @@ class CleanIpEngine(
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int =
         direct.probeTraffic(timeoutMs, cancelled)
 
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int =
+        direct.probeThroughTun(timeoutMs, cancelled)
+
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> =
         direct.proveExit(timeoutMs, cancelled)
 
@@ -117,7 +120,16 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
 
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.currentTimeMillis()
-        val trace = SocksTrace.fetch(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS")
+        // Domain CONNECT so the proxy resolves through the SELECTED
+        // game DNS. The old IP-literal probe bypassed it entirely
+        // and TLS'd straight into the filtered path, failing with
+        // "Unable to parse TLS packet header" on device twice
+        // (2026-12-18) no matter which DNS was selected.
+        EngineProgress.emit(name, "GameDNS probe: domain CONNECT via dns=$selectedDns")
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS",
+            domainConnect = true,
+        )
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException("TRAFFIC_FAILED", "GameDNS trace carried no ip=")
         }
@@ -129,6 +141,7 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         var trace = traceCache ?: SocksTrace.fetch(
             socksPort, timeoutMs, cancelled, "EXIT_UNVERIFIABLE", "GameDNS",
+            domainConnect = true,
         ).also { traceCache = it }
         if (trace["loc"].isNullOrBlank() || trace["loc"] == "T1") {
             runCatching { SocksTrace.fetchIpWho(socksPort, timeoutMs, cancelled) }
@@ -149,7 +162,9 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
         val service = ensureVpnService(timeoutMs, cancelled)
         // Own package disallowed: the proxy's direct sockets must bypass
         // the TUN or they would loop back into themselves.
-        service.startTun(mtu, dns, socksPort, disallowOwnPackage = true, udpBlocked = false)
+        // udpBlocked: the proxy has no UDP ASSOCIATE; fail UDP fast
+        // so apps fall back to TCP instead of stalling 15s in hev.
+        service.startTun(mtu, dns, socksPort, disallowOwnPackage = true, udpBlocked = true)
         tunOwner = true
         CrashLog.breadcrumb(context, "game_dns tun up dns=$selectedDns")
         ConnectionState.markConnected(
@@ -336,8 +351,19 @@ internal class GameDnsSocksProxy(private val dnsServer: String) {
             val targetIp = if (host.all { it.isDigit() || it == '.' } || ':' in host) {
                 host
             } else {
-                GameDnsEngine.resolveVia(dnsServer, host, 3_000)?.first
-                    ?: InetAddress.getByName(host).hostAddress
+                // Selected game DNS only — NO silent system-DNS
+                // fallback (that quietly defeated GameDNS). Fail
+                // honestly with a SOCKS error reply instead.
+                val resolved = GameDnsEngine.resolveVia(dnsServer, host, 3_000)
+                EngineProgress.emit(
+                    "game_dns",
+                    "resolve $host via $dnsServer -> " +
+                        (resolved?.let { "${it.first} (${it.second}ms)" } ?: "FAILED"),
+                )
+                resolved?.first ?: run {
+                    out.write(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0)); out.flush()
+                    return
+                }
             }
             val upstream = Socket()
             upstream.connect(InetSocketAddress(targetIp, port), 15_000)

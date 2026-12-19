@@ -590,6 +590,21 @@ class TorEngine(private val context: Context) : NativeEngine {
         return ping
     }
 
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = SocksTrace.fetch(
+            daemonSocksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Tor",
+            domainConnect = true,
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED", "post-TUN domain proof through Tor carried no ip=",
+            )
+        }
+        EngineProgress.emit(name, "Tor post-TUN domain proof ok exit=${trace["loc"] ?: "unknown"}")
+        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+    }
+
     override fun proveExit(
         timeoutMs: Long,
         cancelled: () -> Boolean,

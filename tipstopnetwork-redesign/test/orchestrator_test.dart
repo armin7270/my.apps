@@ -10,7 +10,9 @@ class Fake extends EngineAdapter {
       this.group,
       this.deliverable,
       this.tracker,
+      this.autoEligible = true,
       this.ping = 42,
+      this.tunProofFails = false,
       this.startDelay = const Duration(milliseconds: 30)});
   @override
   final String name;
@@ -20,7 +22,10 @@ class Fake extends EngineAdapter {
   final String? group;
   final Set<String>? deliverable;
   final List<String>? tracker;
+  @override
+  final bool autoEligible;
   final int ping;
+  final bool tunProofFails;
   final Duration startDelay;
   bool tun = false;
   bool stopped = false;
@@ -54,6 +59,15 @@ class Fake extends EngineAdapter {
   Future<void> startTun() async => tun = true;
 
   @override
+  Future<int> probeThroughTun() async {
+    tracker?.add('tunProof:$name');
+    if (tunProofFails) {
+      throw StateError('domain CONNECT dead inside TUN');
+    }
+    return ping;
+  }
+
+  @override
   Future<void> stop() async => stopped = true;
 }
 
@@ -65,6 +79,55 @@ void main() {
     expect(r.connected, isTrue);
     expect(r.engine, 'tor_webtunnel');
     expect(r.exitCountry, 'US');
+  });
+
+  test('prototype (autoEligible=false) never races in Auto, manual works',
+      () async {
+    final proto = Fake('ManualOnly', 'US', autoEligible: false, ping: 1);
+    final tor = Fake('tor_webtunnel', 'US', ping: 900);
+    final auto = await Orchestrator([proto, tor]).connect(lock: 'US');
+    expect(auto.connected, isTrue);
+    expect(auto.engine, 'tor_webtunnel');
+    expect(proto.tun, isFalse);
+
+    final proto2 = Fake('ManualOnly2', 'US', autoEligible: false);
+    final manual = await Orchestrator([proto2])
+        .connect(lock: 'US', manualEngine: 'ManualOnly2');
+    expect(manual.connected, isTrue);
+    expect(manual.engine, 'ManualOnly2');
+    expect(proto2.tun, isTrue);
+  });
+
+  test('Auto: winner failing post-TUN proof falls back to backup',
+      () async {
+    // 2026-12-18 device: PoW won Auto US, Tor was cancelled, no app
+    // opened. Now the winner must prove domain traffic inside the
+    // TUN path first; on failure the backup (Tor) takes over and
+    // was never cancelled before that proof.
+    final tracker = <String>[];
+    final pow = Fake('tip_pow', 'US',
+        ping: 100, tunProofFails: true, tracker: tracker);
+    final tor = Fake('tor_webtunnel', 'US', ping: 900, tracker: tracker);
+    final r = await Orchestrator([pow, tor]).connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'tor_webtunnel');
+    expect(pow.stopped, isTrue);
+    expect(tor.tun, isTrue);
+    expect(
+        r.steps.any((s) =>
+            s.engine == 'tip_pow' &&
+            s.detail.contains('post-TUN proof failed')),
+        isFalse); // failure steps live in failures, winner steps clean
+    expect(tracker, contains('tunProof:tip_pow'));
+    expect(tracker, contains('tunProof:tor_webtunnel'));
+  });
+
+  test('manual: post-TUN proof failure is never connected', () async {
+    final pow = Fake('tip_pow', 'US', tunProofFails: true);
+    final r = await Orchestrator([pow])
+        .connect(lock: 'US', manualEngine: 'tip_pow');
+    expect(r.connected, isFalse);
+    expect(pow.stopped, isTrue);
   });
 
   test('T1 unknown never satisfies a lock', () async {
@@ -144,8 +207,8 @@ void main() {
     expect(r.reason, 'connected');
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP PoW');
-    // Direct never started under a US lock; it was skipped up front.
-    expect(tracker, ['start:TIP PoW', 'started:TIP PoW']);
+    // Direct never started under a US lock; it was skipped up slow.
+    expect(tracker, ['start:TIP PoW', 'started:TIP PoW', 'tunProof:TIP PoW']);
     expect(
         steps.any((s) =>
             s.engine == 'TIP Direct' &&
@@ -163,7 +226,7 @@ void main() {
     final r = await Orchestrator([pow, direct]).connect();
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP Direct');
-    expect(tracker, ['start:TIP Direct', 'started:TIP Direct']);
+    expect(tracker, ['start:TIP Direct', 'started:TIP Direct', 'tunProof:TIP Direct']);
   });
 
   test('Auto: slow Tor 5973ms does not beat PoW 1456ms in window',
@@ -231,6 +294,63 @@ void main() {
       '192.0.2.82:443:CCC:webtunnel',
     ]);
     expect(out, ['192.0.2.82:443:CCC:webtunnel']);
+  });
+
+  // Device 2026-12-19: long-budget connecting trapped the UI
+  // for the whole budget — no disconnect, no engine switch. Cancel
+  // must return immediately, stop the engine, and free the way for
+  // the next connect.
+  test('cancel mid-connect returns at once, stops engine, no TUN',
+      () async {
+    final slow = Fake('ManualOnly', 'US',
+        autoEligible: false, startDelay: const Duration(seconds: 30));
+    final token = CancelToken();
+    final future = Orchestrator([front]).connect(
+        manualEngine: 'ManualOnly', cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r = await future.timeout(const Duration(seconds: 2));
+    expect(r.connected, isFalse);
+    expect(r.reason, 'cancelled');
+    expect(slow.stopped, isTrue);
+    expect(slow.tun, isFalse);
+  });
+
+  test('after cancel, next engine connects (switch mid-connect)',
+      () async {
+    final slow = Fake('ManualOnly', 'US',
+        autoEligible: false, startDelay: const Duration(seconds: 30));
+    final other = Fake('ManualOnly2', 'US', autoEligible: false);
+    final orch = Orchestrator([front, conduit]);
+    final token = CancelToken();
+    final first = orch.connect(manualEngine: 'ManualOnly', cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r1 = await first.timeout(const Duration(seconds: 2));
+    expect(r1.reason, 'cancelled');
+    final r2 = await orch
+        .connect(manualEngine: 'ManualOnly2', cancelToken: CancelToken())
+        .timeout(const Duration(seconds: 2));
+    expect(r2.connected, isTrue);
+    expect(r2.engine, 'ManualOnly2');
+    expect(other.tun, isTrue);
+  });
+
+  test('cancel during Auto race stops every racer', () async {
+    final a = Fake('TIP PoW', 'US',
+        startDelay: const Duration(seconds: 30));
+    final b = Fake('Geph', 'NL', startDelay: const Duration(seconds: 30));
+    final token = CancelToken();
+    final future = Orchestrator([a, b]).connect(cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r = await future.timeout(const Duration(seconds: 2));
+    expect(r.connected, isFalse);
+    expect(r.reason, 'cancelled');
+    expect(a.stopped, isTrue);
+    expect(b.stopped, isTrue);
+    expect(a.tun, isFalse);
+    expect(b.tun, isFalse);
   });
 }
 

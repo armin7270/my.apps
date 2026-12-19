@@ -95,8 +95,20 @@ class _T {
       ? Colors.black
       : dark
           ? const Color(0xFF0A1F44)
-          : const Color(0xFFF6F8FB);
+          : const Color(0xFFF4F7FB);
+  Color get bg2 => black
+      ? const Color(0xFF05080F)
+      : dark
+          ? const Color(0xFF071733)
+          : const Color(0xFFE7EFF8);
+  // Premium glass surface (approved preview 2026-12-19): translucent
+  // over the gradient background, never flat solid.
   Color get surface => black
+      ? const Color(0xFF05080F)
+      : dark
+          ? const Color(0xFF163468).withValues(alpha: 0.64)
+          : Colors.white.withValues(alpha: 0.84);
+  Color get solid => black
       ? const Color(0xFF05080F)
       : dark
           ? const Color(0xFF163468)
@@ -106,7 +118,7 @@ class _T {
       ? const Color(0xFF101827)
       : dark
           ? const Color(0xFF26508F)
-          : const Color(0xFFEDF0FF);
+          : Colors.white.withValues(alpha: 0.62);
   Color get outline => black
       ? const Color(0xFF1E2A3D)
       : dark
@@ -125,20 +137,29 @@ class _T {
   Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
   Color get red => const Color(0xFFFF3344);
   Color get border => dark
-      ? Colors.white.withValues(alpha: 0.10)
-      : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
-  Color get disc1 => dark ? const Color(0xFF174A9E) : const Color(0xFFF4F7FA);
-  Color get discA1 => dark ? const Color(0xFF2F7FE0) : Colors.white;
-  Color get discA2 => dark ? const Color(0xFF7FC4FF) : const Color(0xFFD9E4F2);
+      ? Colors.white.withValues(alpha: 0.11)
+      : const Color(0xFF0E1A2B).withValues(alpha: 0.09);
+  // Raised glass disc (approved preview): same in light and dark.
+  Color get disc1 => const Color(0xFF174A9E);
+  Color get discA1 => const Color(0xFF2F7FE0);
+  Color get discA2 => const Color(0xFF7FC4FF);
+  Color get discHi => const Color(0xFFB7E0FF);
   double get shadowA => dark ? 0.55 : 0.22;
 
   List<BoxShadow> cardShadow(Color glow) => [
         BoxShadow(
-            color: Colors.black.withValues(alpha: shadowA * 0.65),
-            blurRadius: 34,
-            offset: const Offset(0, 16)),
+            color: (dark ? Colors.black : const Color(0xFF0E2A5A))
+                .withValues(alpha: dark ? 0.28 : 0.05),
+            blurRadius: 2,
+            offset: const Offset(0, 1)),
         BoxShadow(
-            color: glow.withValues(alpha: 0.30),
+            color: (dark ? Colors.black : const Color(0xFF0E2A5A))
+                .withValues(alpha: dark ? 0.55 : 0.18),
+            blurRadius: 34,
+            spreadRadius: -14,
+            offset: const Offset(0, 14)),
+        BoxShadow(
+            color: glow.withValues(alpha: 0.22),
             blurRadius: 26,
             offset: const Offset(0, 8)),
       ];
@@ -423,7 +444,7 @@ class _HomePageState extends State<HomePage>
         lines: logLines,
         generatedAt: DateTime.now(),
         platform: defaultTargetPlatform.name,
-        engine: engine,
+        engine: lastAttemptEngine ?? engine,
         lock: lock,
         status: status,
       );
@@ -451,7 +472,7 @@ class _HomePageState extends State<HomePage>
           lines: logLines,
           generatedAt: now,
           platform: defaultTargetPlatform.name,
-          engine: engine,
+          engine: lastAttemptEngine ?? engine,
           lock: lock,
           status: status,
         ),
@@ -492,6 +513,12 @@ class _HomePageState extends State<HomePage>
       SyncedConnectionMemory(InMemoryMemoryStore());
 
   String engine = 'Auto';
+
+  /// Engine of the most recent connect attempt. The log header uses
+  /// this, not the currently selected tile: tapping another engine
+  /// after a test must not rewrite the header (2026-12-19 log said
+  /// engine=Clean IP over earlier engine steps).
+  String? lastAttemptEngine;
   bool updateBusy = false;
   double? updateProgress;
   UpdatePhase? updatePhase;
@@ -737,6 +764,15 @@ class _HomePageState extends State<HomePage>
   Set<String> splitSelection = {};
   bool busy = false;
   bool connected = false;
+
+  /// Cancel-while-connecting (device 2026-12-19: long-budget engines
+  /// connecting trapped the UI — disc and engine tiles were disabled
+  /// for the whole 90-180s budget, so Armin could neither disconnect
+  /// nor switch engine). The token cancels the orchestrator and the
+  /// native phase at once; the generation guard makes a late result
+  /// from a cancelled attempt unable to resurrect state.
+  CancelToken? _connectToken;
+  int _connectGen = 0;
   String status = '';
   int tab = 0;
   int logFilter = 0; // 0 all, 1 errors, 2 warnings/skipped
@@ -901,6 +937,9 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> connect() async {
+    final gen = ++_connectGen;
+    final token = CancelToken();
+    _connectToken = token;
     setState(() {
       busy = true;
       connected = false;
@@ -922,9 +961,11 @@ class _HomePageState extends State<HomePage>
             connectElapsed = DateTime.now().difference(connectStartedAt!));
       }
     });
+    lastAttemptEngine = engine;
     _log('connect requested engine=$engine lock=${lock ?? 'none'}');
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
+    if (gen != _connectGen) return; // cancelled while consent was up
     if (!consent) {
       if (!mounted) return;
       _log('VPN consent denied');
@@ -952,8 +993,19 @@ class _HomePageState extends State<HomePage>
       },
     );
     final result = await orchestrator.connect(
-        lock: lock, manualEngine: engine == 'Auto' ? null : engine);
+        lock: lock,
+        manualEngine: engine == 'Auto' ? null : engine,
+        cancelToken: token);
     if (!mounted) return;
+    if (gen != _connectGen) {
+      // Cancelled (or superseded by an engine switch) while this
+      // attempt was in flight: its late verdict must not touch UI
+      // state, and a late TUN must not stay up behind the cancel.
+      if (result.connected) {
+        unawaited(Future.wait([for (final a in adapters) a.stop()]));
+      }
+      return;
+    }
     _log(result.connected
         ? 'connected engine=${result.engine} exit=${result.exitCountry} ${result.exitIp}'
         : 'rejected: ${result.reason}');
@@ -970,6 +1022,8 @@ class _HomePageState extends State<HomePage>
         connectedEngine = result.engine;
         status = t('متصل — ${result.exitCountry} ${result.exitIp}',
             'Connected — ${result.exitCountry} ${result.exitIp}');
+      } else if (result.reason == 'cancelled') {
+        status = t('اتصال لغو شد', 'Connection cancelled');
       } else if (result.reason.startsWith('geph-no-exit')) {
         status = _cleanDetail(ConnectionStep(
             'Geph', StepPhase.start, StepState.skipped,
@@ -988,9 +1042,58 @@ class _HomePageState extends State<HomePage>
     if (result.connected) {
       setState(() => killBlocking = false);
       _startTicker();
-    } else {
+    } else if (result.reason != 'cancelled') {
       await _engageKillSwitch('connect failed');
     }
+  }
+
+  /// Cancel an in-flight connect NOW: UI frees immediately, the
+  /// native phase/retry loop is stopped, and state returns to
+  /// disconnected without waiting out the engine budget. With
+  /// [thenEngine], the tapped engine is selected and connected once
+  /// cleanup settles (bounded), so switching mid-connect works.
+  Future<void> cancelConnect({String? thenEngine}) async {
+    if (!busy) return;
+    final gen = ++_connectGen;
+    _connectToken?.cancel();
+    _connectToken = null;
+    _connectTicker?.cancel();
+    _log('connect cancelled by user engine=${lastAttemptEngine ?? engine}'
+        '${thenEngine == null ? '' : ' switchTo=$thenEngine'}');
+    final stopping = Future.wait([for (final a in adapters) a.stop()]);
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      connected = false;
+      exitCountry = null;
+      exitIp = null;
+      connectedEngine = null;
+      if (thenEngine != null) engine = thenEngine;
+      status = t('اتصال لغو شد', 'Connection cancelled');
+    });
+    if (thenEngine == null) {
+      unawaited(stopping);
+      return;
+    }
+    // Let the shared Psiphon service process finish dying before the
+    // next engine binds it; bounded so the switch never hangs.
+    try {
+      await stopping.timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Cleanup overran; native bind-retry still guards the rebind.
+    }
+    if (!mounted || gen != _connectGen || busy || connected) return;
+    await connect();
+  }
+
+  /// Engine tile tap: plain select when idle; mid-connect it cancels
+  /// the current attempt cleanly and connects the tapped engine.
+  void _selectEngine(String name) {
+    if (busy) {
+      if (name != engine) unawaited(cancelConnect(thenEngine: name));
+      return;
+    }
+    setState(() => engine = name);
   }
 
   Future<void> disconnect() async {
@@ -1013,8 +1116,12 @@ class _HomePageState extends State<HomePage>
   }
 
   void _onDiscTap() {
-    if (busy) return;
-    if (connected) {
+    // The disc is NEVER dead: while connecting it is the Cancel
+    // button (device 2026-12-19 hang: busy disabled it for the
+    // whole engine budget with no way out).
+    if (busy) {
+      unawaited(cancelConnect());
+    } else if (connected) {
       disconnect();
     } else {
       connect();
@@ -1242,27 +1349,22 @@ class _HomePageState extends State<HomePage>
         final v = 0.65 + 0.35 * _breathe.value;
         return DecoratedBox(
           decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(0, -0.25),
-              radius: 1.15,
-              colors: [
-                tk.accent.withValues(alpha: 0.20 * v),
-                tk.cyan.withValues(alpha: 0.07 * v),
-                tk.bg,
-              ],
-              stops: const [0, 0.45, 0.75],
+            gradient: LinearGradient(
+              begin: const Alignment(-0.42, -1),
+              end: const Alignment(0.42, 1),
+              colors: [tk.bg, tk.bg2],
             ),
           ),
           child: Stack(children: [
             PositionedDirectional(
               top: -60,
               end: -40,
-              child: _glow(220, tk.cyan.withValues(alpha: 0.16 * v)),
+              child: _glow(340, tk.accent.withValues(alpha: (tk.dark ? 0.20 : 0.14) * v)),
             ),
             PositionedDirectional(
               bottom: -70,
               start: -50,
-              child: _glow(240, tk.green.withValues(alpha: 0.12 * v)),
+              child: _glow(300, tk.cyan.withValues(alpha: 0.12 * v)),
             ),
           ]),
         );
@@ -1286,7 +1388,7 @@ class _HomePageState extends State<HomePage>
     return Row(
       children: [
         SizedBox(
-          width: 92,
+          width: 100,
           child: Center(
             child: Directionality(
               textDirection: TextDirection.ltr,
@@ -1348,19 +1450,41 @@ class _HomePageState extends State<HomePage>
           ),
         ),
         SizedBox(
-          width: 92,
+          width: 100,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              // Language only: theme lives in Settings, never in the
-              // header beside the language button (Armin, 2026-12-18).
+              // Round premium language + theme buttons, exactly as
+              // the preview Armin approved 2026-12-19. Theme also
+              // stays in Settings (four-way); this toggles light/dark.
               _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+              const SizedBox(width: 8),
+              _circleIcon(
+                  tk.dark ? Icons.light_mode : Icons.dark_mode,
+                  () => widget.onThemeModeChanged(
+                      tk.dark ? ShellThemeMode.light : ShellThemeMode.dark)),
             ],
           ),
         ),
       ],
     );
   }
+
+  BoxDecoration get _roundDeco => BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF2FA5F8), Color(0xFF1773C9)]),
+        border: Border.all(color: tk.amber.withValues(alpha: 0.55)),
+        boxShadow: [
+          BoxShadow(
+              color: tk.accent.withValues(alpha: 0.75),
+              blurRadius: 24,
+              spreadRadius: -9,
+              offset: const Offset(0, 12)),
+        ],
+      );
 
   Widget _circleLabel(String label, VoidCallback onTap) {
     return Material(
@@ -1369,26 +1493,32 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: Container(
-          width: 42,
-          height: 42,
+          width: 44,
+          height: 44,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [tk.surfaceElevated, tk.surface]),
-            border: Border.all(color: tk.outline),
-            boxShadow: [
-              BoxShadow(
-                  color: tk.accent.withValues(alpha: 0.25),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6)),
-            ],
-          ),
+          decoration: _roundDeco,
           child: Text(label,
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w800, color: tk.accent)),
+              style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white)),
+        ),
+      ),
+    );
+  }
+
+  Widget _circleIcon(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          decoration: _roundDeco,
+          child: Icon(icon, size: 21, color: Colors.white),
         ),
       ),
     );
@@ -1539,13 +1669,14 @@ class _HomePageState extends State<HomePage>
         gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [tk.surface, tk.bg]),
+            colors: [tk.surface, tk.surface]),
         border: Border.all(color: tk.border),
         boxShadow: [
           BoxShadow(
               color: Colors.black.withValues(alpha: tk.shadowA * 0.7),
               blurRadius: 34,
-              offset: const Offset(0, 16)),
+              spreadRadius: -14,
+              offset: const Offset(0, 14)),
           BoxShadow(
               color: tk.accent.withValues(alpha: 0.28),
               blurRadius: 26,
@@ -1566,16 +1697,16 @@ class _HomePageState extends State<HomePage>
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),
-                  gradient: LinearGradient(colors: [
-                    tk.accent.withValues(alpha: 0.38),
-                    tk.cyan.withValues(alpha: 0.14),
-                  ]),
-                  border: Border.all(color: tk.accent.withValues(alpha: 0.65)),
+                  gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF2196F3), Color(0xFF1B7FD4)]),
                   boxShadow: [
                     BoxShadow(
-                        color: tk.accent.withValues(alpha: 0.5),
+                        color: tk.accent.withValues(alpha: 0.7),
                         blurRadius: 22,
-                        offset: const Offset(0, 8)),
+                        spreadRadius: -8,
+                        offset: const Offset(0, 10)),
                   ],
                 ),
               ),
@@ -1601,7 +1732,7 @@ class _HomePageState extends State<HomePage>
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: busy ? null : () => setState(() => engine = name),
+        onTap: () => _selectEngine(name),
         borderRadius: BorderRadius.circular(999),
         child: SizedBox(
           height: 56,
@@ -1613,10 +1744,10 @@ class _HomePageState extends State<HomePage>
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(meta.$1,
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
-                          color: tk.text)),
+                          color: Colors.white)),
                 ),
             ],
           ),
@@ -1659,8 +1790,8 @@ class _HomePageState extends State<HomePage>
           connected
               ? '${connectedEngine ?? engine} · $_elapsedText'
               : busy
-                  ? t('اسکن تمیز و تست ترافیک واقعی در جریان است',
-                      'Clean scan and real-traffic test in progress')
+                  ? t('اسکن تمیز و تست ترافیک واقعی در جریان است؛ برای لغو دکمه رو بزن',
+                      'Clean scan and real-traffic test in progress; tap the button to cancel')
                   : t('برای وصل‌شدن، دکمه رو بزن', 'Tap the button to connect'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12.5, color: tk.muted),
@@ -1736,7 +1867,7 @@ class _HomePageState extends State<HomePage>
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: busy ? null : _onDiscTap,
+                    onTap: _onDiscTap,
                     customBorder: const CircleBorder(),
                     child: Container(
                       width: size - 32,
@@ -1744,16 +1875,30 @@ class _HomePageState extends State<HomePage>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
-                          center: const Alignment(-0.3, -0.45),
-                          radius: 1.1,
-                          colors: [tk.discA2, tk.discA1, tk.disc1],
-                          stops: const [0, 0.62, 1],
+                          center: const Alignment(-0.4, -0.6),
+                          radius: 1.25,
+                          colors: connected
+                              ? const [
+                                  Color(0xFF9BF3BC),
+                                  Color(0xFF2FCB6B),
+                                  Color(0xFF128A43)
+                                ]
+                              : busy
+                                  ? const [
+                                      Color(0xFFFFE7B8),
+                                      Color(0xFFF5B544),
+                                      Color(0xFFD97706)
+                                    ]
+                                  : [tk.discHi, tk.discA2, tk.discA1, tk.disc1],
+                          stops: connected || busy
+                              ? const [0, 0.46, 1]
+                              : const [0, 0.26, 0.62, 1],
                         ),
                         border: Border.all(
-                            color: tk.dark
-                                ? tk.orange.withValues(alpha: 0.75)
-                                : Colors.white.withValues(alpha: 0.4),
-                            width: 1.5),
+                            color: connected || busy
+                                ? Colors.white.withValues(alpha: 0.65)
+                                : tk.orange,
+                            width: 2),
                         boxShadow: [
                           BoxShadow(
                               color: Colors.black
@@ -1761,8 +1906,10 @@ class _HomePageState extends State<HomePage>
                               blurRadius: 56,
                               offset: const Offset(0, 30)),
                           BoxShadow(
-                              color: _stateColor.withValues(alpha: 0.55),
-                              blurRadius: 46),
+                              color: _stateColor.withValues(alpha: 0.6),
+                              blurRadius: 52,
+                              spreadRadius: -12,
+                              offset: const Offset(0, 26)),
                           BoxShadow(
                               color: tk.cyan.withValues(alpha: 0.35),
                               blurRadius: 34,
@@ -1776,6 +1923,26 @@ class _HomePageState extends State<HomePage>
                             // Wavy glass sheen across the disc
                             // (Armin's approved 3.0.8 preview): two
                             // blue/white glass bands drifting gently.
+                            // Specular top highlight (preview ::after).
+                            Positioned(
+                              top: (size - 32) * 0.07,
+                              left: (size - 32) * 0.12,
+                              right: (size - 32) * 0.12,
+                              height: (size - 32) * 0.34,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.white.withValues(alpha: 0.5),
+                                      Colors.white.withValues(alpha: 0),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                             Positioned.fill(
                               child: CustomPaint(
                                 key: const ValueKey('disc-sheen'),
@@ -1786,13 +1953,12 @@ class _HomePageState extends State<HomePage>
                             Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.power_settings_new,
+                                const Icon(Icons.power_settings_new,
                                     size: 58,
-                                    color: _stateColor,
+                                    color: Colors.white,
                                     shadows: [
                                       Shadow(
-                                          color: _stateColor.withValues(
-                                              alpha: 0.95),
+                                          color: Color(0x660A2D6E),
                                           blurRadius: 14)
                                     ]),
                                 const SizedBox(height: 4),
@@ -1800,12 +1966,12 @@ class _HomePageState extends State<HomePage>
                                   connected
                                       ? t('قطع اتصال', 'Disconnect')
                                       : busy
-                                          ? t('در حال اتصال…', 'Connecting…')
+                                          ? t('لغو اتصال', 'Cancel')
                                           : t('اتصال', 'Connect'),
                                   style: TextStyle(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800,
-                                      color: tk.dark ? Colors.white : tk.text),
+                                      color: Colors.white),
                                 ),
                               ],
                             ),
@@ -1849,13 +2015,13 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  BoxDecoration _cardDeco(Color glow, {double radius = 20}) => BoxDecoration(
+  BoxDecoration _cardDeco(Color glow, {double radius = 22}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [tk.surfaceElevated, tk.surface]),
-        border: Border.all(color: tk.outline),
+            colors: [tk.surface, tk.surface]),
+        border: Border.all(color: tk.border),
         boxShadow: tk.cardShadow(glow),
       );
 
@@ -1906,7 +2072,7 @@ class _HomePageState extends State<HomePage>
         child: InkWell(
           key: key,
           onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           child: box,
         ),
       ),
@@ -2177,14 +2343,34 @@ class _HomePageState extends State<HomePage>
                 child: InkWell(
                   key: i == 0 ? const ValueKey('country-tile') : null,
                   onTap: tiles[i].$3,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-                    decoration: _cardDeco(tiles[i].$4, radius: 16),
+                    decoration: _cardDeco(tiles[i].$4, radius: 18),
                     child: Column(
                       children: [
-                        _gradIcon(tiles[i].$1, tiles[i].$4, tiles[i].$5, 23),
+                        Container(
+                          width: 38,
+                          height: 38,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(13),
+                            gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [tiles[i].$4, tiles[i].$5]),
+                            boxShadow: [
+                              BoxShadow(
+                                  color: tiles[i].$5.withValues(alpha: 0.55),
+                                  blurRadius: 20,
+                                  spreadRadius: -8,
+                                  offset: const Offset(0, 10)),
+                            ],
+                          ),
+                          child: Icon(tiles[i].$1,
+                              size: 20, color: Colors.white),
+                        ),
                         const SizedBox(height: 5),
                         Text(tiles[i].$2,
                             maxLines: 1,
@@ -3150,7 +3336,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. GameDNS با DNS انتخاب‌شده خودش ثابت می‌شود و دیگه بی‌صدا به DNS سیستم برنمی‌گردد. پینگ Clean IP تازه اندازه‌گیری می‌شود، نه از کش.\n'نسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -3165,7 +3351,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. GameDNS proves itself through its own selected DNS with no silent system-DNS fallback. Clean IP ping is measured fresh, never cached.\n'Version 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
@@ -3258,7 +3444,7 @@ class _HomePageState extends State<HomePage>
           gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [tk.surface, tk.bg]),
+              colors: [tk.surface, tk.surface]),
           border: Border.all(color: tk.border),
           boxShadow: [
             BoxShadow(
@@ -3283,10 +3469,10 @@ class _HomePageState extends State<HomePage>
                   child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(27),
-                      gradient: LinearGradient(colors: [
-                        tk.accent,
-                        tk.cyan.withValues(alpha: 0.85),
-                      ]),
+                      gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF2196F3), Color(0xFF1B7FD4)]),
                       border: Border.all(
                           color: Colors.white.withValues(alpha: 0.35)),
                       boxShadow: [

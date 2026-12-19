@@ -126,6 +126,11 @@ abstract class EngineAdapter {
   /// still race in parallel.
   String? get resourceGroup => null;
 
+  /// False for engines that must stay manual-only until device
+  /// speed/stability is proven. Auto never races them; manual
+  /// selection still works. All release engines are eligible.
+  bool get autoEligible => true;
+
   /// Visible clean IP/config scan. Mandatory for every engine, every
   /// network, every operator — no exceptions.
   Future<ScanResult> scan({String? lock});
@@ -142,6 +147,14 @@ abstract class EngineAdapter {
   Future<ExitProof> proveExit();
 
   Future<void> startTun();
+
+  /// Post-TUN proof, after startTun and BEFORE "connected": a domain
+  /// CONNECT through this engine's own SOCKS — the resolution+connect
+  /// path apps actually take via hev mapdns. The pre-TUN probe is
+  /// IP-literal and never exercises DNS, so it passed while no app
+  /// opened (Auto US, 2026-12-18). Default: probeTraffic again;
+  /// native adapters override with the domain variant.
+  Future<int> probeThroughTun() => probeTraffic();
 
   /// Idempotent cleanup; safe to call after any failure or cancellation.
   Future<void> stop();

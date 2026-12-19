@@ -273,5 +273,52 @@ void main() {
         'GameDNS',
       });
     });
+
+    test('release set has no prototype engines, all Auto-eligible', () {
+      final bridge = fakeBridge([]);
+      final adapters = buildAdapters(bridge: bridge);
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Front')));
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Conduit')));
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Front CDN')));
+      expect(adapters.map((a) => a.engineId),
+          isNot(contains(anyOf('tip_front', 'tip_conduit', 'tip_front_cdn'))));
+      for (final a in adapters) {
+        expect(a.autoEligible, isTrue, reason: a.name);
+      }
+    });
+
+    // Device 2026-12-19 hang: cancelling while an engine is
+    // connecting must complete the phase at once and fire native
+    // stop (which sets the handler cancel flag, ending the retry
+    // loop) instead of waiting out the whole start budget.
+    test('engine start cancel fires native stop immediately', () async {
+      for (final make in <NativeEngineAdapter Function(NativeBridge)>[
+        PowAdapter.new,
+        TorAdapter.new,
+        GephAdapter.new,
+      ]) {
+        final calls = <String>[];
+        final bridge = NativeBridge(invoker: (method, args) async {
+          calls.add(method);
+          if (method == 'start') {
+            await Future<void>.delayed(const Duration(seconds: 30));
+          }
+          return null;
+        });
+        final adapter = make(bridge);
+        final token = CancelToken();
+        adapter.cancelToken = token;
+        final future = adapter.start(
+            const ScanResult(checked: 1, total: 1, accepted: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        token.cancel();
+        await expectLater(
+          future.timeout(const Duration(seconds: 2)),
+          throwsA(isA<EngineException>()
+              .having((e) => e.code, 'code', EngineErrorCode.cancelled)),
+        );
+        expect(calls, contains('stop'), reason: adapter.name);
+      }
+    });
   });
 }
