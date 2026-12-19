@@ -118,21 +118,20 @@ void main() {
     expect(tor, contains('Semaphore(256)'));
   });
 
-  test('Clean IP and GameDNS are real registered engines', () {
-    final src = read(
-        'android/app/src/main/kotlin/ir/tipstopnetwork/app/CleanGameEngines.kt');
-    expect(src, contains('class CleanIpEngine'));
-    expect(src, contains('class GameDnsEngine'));
-    expect(src, contains('direct.acquire(name'));
-    expect(src, contains('queryDns'));
-    expect(src, contains('resolveVia'));
-    expect(src, isNot(contains('relay(upstream.getInputStream()')));
+  test('clean release registers only PoW, Tor and Geph engines', () {
     final main = read(
         'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt');
-    expect(main, contains('CleanIpEngine(applicationContext, direct)'));
-    expect(main, contains('GameDnsEngine(applicationContext)'));
+    expect(main, contains('EngineRegistry.register(PowEngine('));
+    expect(main, contains('EngineRegistry.register(TorEngine('));
+    expect(main, contains('EngineRegistry.register(GephEngine('));
+    expect(main, isNot(contains('CleanIpEngine')));
+    expect(main, isNot(contains('GameDnsEngine')));
+    expect(
+        File('android/app/src/main/kotlin/ir/tipstopnetwork/app/'
+                'CleanGameEngines.kt')
+            .existsSync(),
+        isFalse);
     final ui = read('lib/main.dart');
     expect(ui, contains('Geph رایگان خروجی'));
-    expect(ui, contains('GameDNS فقط DNS را عوض می‌کند'));
   });
 }

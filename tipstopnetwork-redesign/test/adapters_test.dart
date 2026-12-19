@@ -196,7 +196,7 @@ void main() {
       final startArgs =
           log.firstWhere((e) => e.$1 == 'start').$2;
       expect(startArgs['engine'], 'tip_pow');
-      expect(startArgs['timeoutMs'], 150000);
+      expect(startArgs['timeoutMs'], 210000);
       // Every bridge call carries timeoutMs so native matches Dart.
       expect(log.firstWhere((e) => e.$1 == 'scan').$2['timeoutMs'],
           const PhaseTimeouts().scan.inMilliseconds);
