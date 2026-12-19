@@ -95,8 +95,20 @@ class _T {
       ? Colors.black
       : dark
           ? const Color(0xFF0A1F44)
-          : const Color(0xFFF6F8FB);
+          : const Color(0xFFF4F7FB);
+  Color get bg2 => black
+      ? const Color(0xFF05080F)
+      : dark
+          ? const Color(0xFF071733)
+          : const Color(0xFFE7EFF8);
+  // Premium glass surface (approved preview 2026-12-19): translucent
+  // over the gradient background, never flat solid.
   Color get surface => black
+      ? const Color(0xFF05080F)
+      : dark
+          ? const Color(0xFF163468).withValues(alpha: 0.64)
+          : Colors.white.withValues(alpha: 0.84);
+  Color get solid => black
       ? const Color(0xFF05080F)
       : dark
           ? const Color(0xFF163468)
@@ -106,7 +118,7 @@ class _T {
       ? const Color(0xFF101827)
       : dark
           ? const Color(0xFF26508F)
-          : const Color(0xFFEDF0FF);
+          : Colors.white.withValues(alpha: 0.62);
   Color get outline => black
       ? const Color(0xFF1E2A3D)
       : dark
@@ -125,20 +137,29 @@ class _T {
   Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
   Color get red => const Color(0xFFFF3344);
   Color get border => dark
-      ? Colors.white.withValues(alpha: 0.10)
-      : const Color(0xFF0E1A2B).withValues(alpha: 0.10);
-  Color get disc1 => dark ? const Color(0xFF174A9E) : const Color(0xFFF4F7FA);
-  Color get discA1 => dark ? const Color(0xFF2F7FE0) : Colors.white;
-  Color get discA2 => dark ? const Color(0xFF7FC4FF) : const Color(0xFFD9E4F2);
+      ? Colors.white.withValues(alpha: 0.11)
+      : const Color(0xFF0E1A2B).withValues(alpha: 0.09);
+  // Raised glass disc (approved preview): same in light and dark.
+  Color get disc1 => const Color(0xFF174A9E);
+  Color get discA1 => const Color(0xFF2F7FE0);
+  Color get discA2 => const Color(0xFF7FC4FF);
+  Color get discHi => const Color(0xFFB7E0FF);
   double get shadowA => dark ? 0.55 : 0.22;
 
   List<BoxShadow> cardShadow(Color glow) => [
         BoxShadow(
-            color: Colors.black.withValues(alpha: shadowA * 0.65),
-            blurRadius: 34,
-            offset: const Offset(0, 16)),
+            color: (dark ? Colors.black : const Color(0xFF0E2A5A))
+                .withValues(alpha: dark ? 0.28 : 0.05),
+            blurRadius: 2,
+            offset: const Offset(0, 1)),
         BoxShadow(
-            color: glow.withValues(alpha: 0.30),
+            color: (dark ? Colors.black : const Color(0xFF0E2A5A))
+                .withValues(alpha: dark ? 0.55 : 0.18),
+            blurRadius: 34,
+            spreadRadius: -14,
+            offset: const Offset(0, 14)),
+        BoxShadow(
+            color: glow.withValues(alpha: 0.22),
             blurRadius: 26,
             offset: const Offset(0, 8)),
       ];
@@ -1353,27 +1374,22 @@ class _HomePageState extends State<HomePage>
         final v = 0.65 + 0.35 * _breathe.value;
         return DecoratedBox(
           decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(0, -0.25),
-              radius: 1.15,
-              colors: [
-                tk.accent.withValues(alpha: 0.20 * v),
-                tk.cyan.withValues(alpha: 0.07 * v),
-                tk.bg,
-              ],
-              stops: const [0, 0.45, 0.75],
+            gradient: LinearGradient(
+              begin: const Alignment(-0.42, -1),
+              end: const Alignment(0.42, 1),
+              colors: [tk.bg, tk.bg2],
             ),
           ),
           child: Stack(children: [
             PositionedDirectional(
               top: -60,
               end: -40,
-              child: _glow(220, tk.cyan.withValues(alpha: 0.16 * v)),
+              child: _glow(340, tk.accent.withValues(alpha: (tk.dark ? 0.20 : 0.14) * v)),
             ),
             PositionedDirectional(
               bottom: -70,
               start: -50,
-              child: _glow(240, tk.green.withValues(alpha: 0.12 * v)),
+              child: _glow(300, tk.cyan.withValues(alpha: 0.12 * v)),
             ),
           ]),
         );
@@ -1397,7 +1413,7 @@ class _HomePageState extends State<HomePage>
     return Row(
       children: [
         SizedBox(
-          width: 92,
+          width: 100,
           child: Center(
             child: Directionality(
               textDirection: TextDirection.ltr,
@@ -1459,19 +1475,41 @@ class _HomePageState extends State<HomePage>
           ),
         ),
         SizedBox(
-          width: 92,
+          width: 100,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              // Language only: theme lives in Settings, never in the
-              // header beside the language button (Armin, 2026-12-18).
+              // Round premium language + theme buttons, exactly as
+              // the preview Armin approved 2026-12-19. Theme also
+              // stays in Settings (four-way); this toggles light/dark.
               _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
+              const SizedBox(width: 8),
+              _circleIcon(
+                  tk.dark ? Icons.light_mode : Icons.dark_mode,
+                  () => widget.onThemeModeChanged(
+                      tk.dark ? ShellThemeMode.light : ShellThemeMode.dark)),
             ],
           ),
         ),
       ],
     );
   }
+
+  BoxDecoration get _roundDeco => BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF2FA5F8), Color(0xFF1773C9)]),
+        border: Border.all(color: tk.amber.withValues(alpha: 0.55)),
+        boxShadow: [
+          BoxShadow(
+              color: tk.accent.withValues(alpha: 0.75),
+              blurRadius: 24,
+              spreadRadius: -9,
+              offset: const Offset(0, 12)),
+        ],
+      );
 
   Widget _circleLabel(String label, VoidCallback onTap) {
     return Material(
@@ -1480,26 +1518,32 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: Container(
-          width: 42,
-          height: 42,
+          width: 44,
+          height: 44,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [tk.surfaceElevated, tk.surface]),
-            border: Border.all(color: tk.outline),
-            boxShadow: [
-              BoxShadow(
-                  color: tk.accent.withValues(alpha: 0.25),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6)),
-            ],
-          ),
+          decoration: _roundDeco,
           child: Text(label,
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w800, color: tk.accent)),
+              style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white)),
+        ),
+      ),
+    );
+  }
+
+  Widget _circleIcon(IconData icon, VoidCallback onTap) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          decoration: _roundDeco,
+          child: Icon(icon, size: 21, color: Colors.white),
         ),
       ),
     );
@@ -1647,16 +1691,14 @@ class _HomePageState extends State<HomePage>
       height: 64,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [tk.surface, tk.bg]),
+        color: tk.surface,
         border: Border.all(color: tk.border),
         boxShadow: [
           BoxShadow(
               color: Colors.black.withValues(alpha: tk.shadowA * 0.7),
               blurRadius: 34,
-              offset: const Offset(0, 16)),
+              spreadRadius: -14,
+              offset: const Offset(0, 14)),
           BoxShadow(
               color: tk.accent.withValues(alpha: 0.28),
               blurRadius: 26,
@@ -1677,16 +1719,16 @@ class _HomePageState extends State<HomePage>
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),
-                  gradient: LinearGradient(colors: [
-                    tk.accent.withValues(alpha: 0.38),
-                    tk.cyan.withValues(alpha: 0.14),
-                  ]),
-                  border: Border.all(color: tk.accent.withValues(alpha: 0.65)),
+                  gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF2196F3), Color(0xFF1B7FD4)]),
                   boxShadow: [
                     BoxShadow(
-                        color: tk.accent.withValues(alpha: 0.5),
+                        color: tk.accent.withValues(alpha: 0.7),
                         blurRadius: 22,
-                        offset: const Offset(0, 8)),
+                        spreadRadius: -8,
+                        offset: const Offset(0, 10)),
                   ],
                 ),
               ),
@@ -1724,10 +1766,10 @@ class _HomePageState extends State<HomePage>
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(meta.$1,
-                      style: TextStyle(
+                      style: const TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
-                          color: tk.text)),
+                          color: Colors.white)),
                 ),
             ],
           ),
@@ -1855,16 +1897,30 @@ class _HomePageState extends State<HomePage>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
-                          center: const Alignment(-0.3, -0.45),
-                          radius: 1.1,
-                          colors: [tk.discA2, tk.discA1, tk.disc1],
-                          stops: const [0, 0.62, 1],
+                          center: const Alignment(-0.4, -0.6),
+                          radius: 1.25,
+                          colors: connected
+                              ? const [
+                                  Color(0xFF9BF3BC),
+                                  Color(0xFF2FCB6B),
+                                  Color(0xFF128A43)
+                                ]
+                              : busy
+                                  ? const [
+                                      Color(0xFFFFE7B8),
+                                      Color(0xFFF5B544),
+                                      Color(0xFFD97706)
+                                    ]
+                                  : [tk.discHi, tk.discA2, tk.discA1, tk.disc1],
+                          stops: connected || busy
+                              ? const [0, 0.46, 1]
+                              : const [0, 0.26, 0.62, 1],
                         ),
                         border: Border.all(
-                            color: tk.dark
-                                ? tk.orange.withValues(alpha: 0.75)
-                                : Colors.white.withValues(alpha: 0.4),
-                            width: 1.5),
+                            color: connected || busy
+                                ? Colors.white.withValues(alpha: 0.65)
+                                : tk.orange,
+                            width: 2),
                         boxShadow: [
                           BoxShadow(
                               color: Colors.black
@@ -1872,8 +1928,10 @@ class _HomePageState extends State<HomePage>
                               blurRadius: 56,
                               offset: const Offset(0, 30)),
                           BoxShadow(
-                              color: _stateColor.withValues(alpha: 0.55),
-                              blurRadius: 46),
+                              color: _stateColor.withValues(alpha: 0.6),
+                              blurRadius: 52,
+                              spreadRadius: -12,
+                              offset: const Offset(0, 26)),
                           BoxShadow(
                               color: tk.cyan.withValues(alpha: 0.35),
                               blurRadius: 34,
@@ -1887,6 +1945,26 @@ class _HomePageState extends State<HomePage>
                             // Wavy glass sheen across the disc
                             // (Armin's approved 3.0.8 preview): two
                             // blue/white glass bands drifting gently.
+                            // Specular top highlight (preview ::after).
+                            Positioned(
+                              top: (size - 32) * 0.07,
+                              left: (size - 32) * 0.12,
+                              right: (size - 32) * 0.12,
+                              height: (size - 32) * 0.34,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.white.withValues(alpha: 0.5),
+                                      Colors.white.withValues(alpha: 0),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                             Positioned.fill(
                               child: CustomPaint(
                                 key: const ValueKey('disc-sheen'),
@@ -1897,13 +1975,12 @@ class _HomePageState extends State<HomePage>
                             Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.power_settings_new,
+                                const Icon(Icons.power_settings_new,
                                     size: 58,
-                                    color: _stateColor,
+                                    color: Colors.white,
                                     shadows: [
                                       Shadow(
-                                          color: _stateColor.withValues(
-                                              alpha: 0.95),
+                                          color: Color(0x660A2D6E),
                                           blurRadius: 14)
                                     ]),
                                 const SizedBox(height: 4),
@@ -1916,7 +1993,7 @@ class _HomePageState extends State<HomePage>
                                   style: TextStyle(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800,
-                                      color: tk.dark ? Colors.white : tk.text),
+                                      color: Colors.white),
                                 ),
                               ],
                             ),
@@ -1960,13 +2037,10 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  BoxDecoration _cardDeco(Color glow, {double radius = 20}) => BoxDecoration(
+  BoxDecoration _cardDeco(Color glow, {double radius = 22}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [tk.surfaceElevated, tk.surface]),
-        border: Border.all(color: tk.outline),
+        color: tk.surface,
+        border: Border.all(color: tk.border),
         boxShadow: tk.cardShadow(glow),
       );
 
@@ -2017,7 +2091,7 @@ class _HomePageState extends State<HomePage>
         child: InkWell(
           key: key,
           onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           child: box,
         ),
       ),
@@ -2288,14 +2362,34 @@ class _HomePageState extends State<HomePage>
                 child: InkWell(
                   key: i == 0 ? const ValueKey('country-tile') : null,
                   onTap: tiles[i].$3,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-                    decoration: _cardDeco(tiles[i].$4, radius: 16),
+                    decoration: _cardDeco(tiles[i].$4, radius: 18),
                     child: Column(
                       children: [
-                        _gradIcon(tiles[i].$1, tiles[i].$4, tiles[i].$5, 23),
+                        Container(
+                          width: 38,
+                          height: 38,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(13),
+                            gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [tiles[i].$4, tiles[i].$5]),
+                            boxShadow: [
+                              BoxShadow(
+                                  color: tiles[i].$5.withValues(alpha: 0.55),
+                                  blurRadius: 20,
+                                  spreadRadius: -8,
+                                  offset: const Offset(0, 10)),
+                            ],
+                          ),
+                          child: Icon(tiles[i].$1,
+                              size: 20, color: Colors.white),
+                        ),
                         const SizedBox(height: 5),
                         Text(tiles[i].$2,
                             maxLines: 1,
@@ -3366,10 +3460,7 @@ class _HomePageState extends State<HomePage>
         height: 66,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(33),
-          gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [tk.surface, tk.bg]),
+          color: tk.surface,
           border: Border.all(color: tk.border),
           boxShadow: [
             BoxShadow(
@@ -3394,10 +3485,10 @@ class _HomePageState extends State<HomePage>
                   child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(27),
-                      gradient: LinearGradient(colors: [
-                        tk.accent,
-                        tk.cyan.withValues(alpha: 0.85),
-                      ]),
+                      gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF2196F3), Color(0xFF1B7FD4)]),
                       border: Border.all(
                           color: Colors.white.withValues(alpha: 0.35)),
                       boxShadow: [
