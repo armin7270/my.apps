@@ -132,6 +132,10 @@ class PowEngine(
     @Volatile private var stoppedLatch = CountDownLatch(1)
     @Volatile private var startFailure: String? = null
     @Volatile private var exited = AtomicBoolean(false)
+    /** True only between MSG_START and stop: stale Connected/Exiting
+     *  IPC from a previous tunnel on the reused binding must not
+     *  satisfy or kill the next attempt. */
+    @Volatile private var sessionActive = false
 
     private fun newConnection(): ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(component: ComponentName?, service: IBinder?) {
@@ -320,7 +324,14 @@ class PowEngine(
                     )
                     return
                 } catch (e: EngineException) {
-                    stopPsiphon()
+                    // Stop only the tunnel, KEEP the service binding:
+                    // unbinding kills the ":uacpow" process and the
+                    // next attempt then dies on bind refused while
+                    // Android restarts it (device 2026-12-19 21:44:
+                    // attempt 3 bind refused for both Front CDN and
+                    // Conduit). The same bound service accepts a
+                    // fresh MSG_START with a new config.
+                    stopTunnelOnly()
                     if (e.code == "CANCELLED") throw e
                     lastError = e.message ?: "failed"
                     EngineProgress.emit(
@@ -330,7 +341,12 @@ class PowEngine(
                     if (e.code != "WRONG_PROTOCOL") break
                 }
             }
-            val hint = if (mode == Mode.CONDUIT) {
+            stopPsiphon()
+            // A bind failure is a local process-lifecycle verdict,
+            // never evidence about edges or broker matching.
+            val hint = if (lastError.contains("could not bind")) {
+                " (local Psiphon service bind failed; no edge/broker verdict)"
+            } else if (mode == Mode.CONDUIT) {
                 " (inproxy broker may not have matched a volunteer " +
                     "for this config/network, or WebRTC/NAT failed)"
             } else if (mode == Mode.FRONT_CDN) {
@@ -369,9 +385,10 @@ class PowEngine(
                     if (e.code == "CANCELLED") throw e
                     lastError = "${strategy.label}: ${e.message ?: "failed"}" +
                         if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]"
-                    stopPsiphon()
+                    stopTunnelOnly()
                 }
             }
+            stopPsiphon()
             throw EngineException(
                 "START_FAILED",
                 "TIP PoW Psiphon inner hop failed: $lastError" +
@@ -425,7 +442,10 @@ class PowEngine(
         // then fails the whole strategy in seconds. Fresh connection
         // per attempt, bounded backoff, honest error after all tries.
         val intent = Intent().setClassName(context.packageName, PowPsiphonIpc.SERVICE_CLASS)
-        var boundOk = false
+        // Reuse a live binding from the previous attempt (see
+        // stopTunnelOnly): rebinding a just-killed process is what
+        // produced bind refused on device.
+        var boundOk = bound.get() && outgoing != null
         var bindAttempt = 0
         while (!boundOk && bindAttempt < BIND_ATTEMPTS) {
             bindAttempt++
@@ -458,8 +478,25 @@ class PowEngine(
             }
             lastDiagnostic = "bind attempt $bindAttempt/${BIND_ATTEMPTS} " +
                 if (ok) "timed out" else "refused (process restarting?)"
-            stopPsiphon()
-            if (bindAttempt < BIND_ATTEMPTS) Thread.sleep(BIND_BACKOFF_MS * bindAttempt)
+            // Do NOT stopService here: that kills the very process
+            // Android is (re)starting for the next bind attempt.
+            // Just drop this attempt's connection registration.
+            if (ok) {
+                runCatching { onMain { runCatching { context.unbindService(conn) } } }
+            }
+            bound.set(false)
+            outgoing = null
+            connection = null
+            bindRequested.set(false)
+            if (bindAttempt < BIND_ATTEMPTS) {
+                var slept = 0L
+                val backoff = BIND_BACKOFF_MS * bindAttempt
+                while (slept < backoff) {
+                    if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
+                    Thread.sleep(100)
+                    slept += 100
+                }
+            }
         }
         if (!boundOk) {
             throw EngineException(
@@ -470,6 +507,7 @@ class PowEngine(
         }
         val target = outgoing
             ?: throw EngineException("START_FAILED", "TIP PoW Psiphon service not bound")
+        sessionActive = true
         target.send(Message.obtain(null, PowPsiphonIpc.MSG_START).apply {
             replyTo = incoming
             data = Bundle().apply { putString(PowPsiphonIpc.KEY_CONFIG, config) }
@@ -763,7 +801,29 @@ class PowEngine(
      * for the ":uacpow" process to finish destroying itself before
      * any rebind. Skipping the ack/wait was the bind race above.
      */
+    /**
+     * Stop the tunnel but keep the service process bound and alive
+     * for the next attempt. The service stops its tunnel
+     * synchronously before acking MSG_STOPPED, then accepts a fresh
+     * MSG_START. This avoids the kill-process/rebind race entirely.
+     */
+    private fun stopTunnelOnly() {
+        sessionActive = false
+        if (!bound.get()) {
+            stopPsiphon()
+            return
+        }
+        stoppedLatch = CountDownLatch(1)
+        runCatching {
+            outgoing?.send(Message.obtain(null, PowPsiphonIpc.MSG_STOP).apply {
+                replyTo = incoming
+            })
+        }
+        runCatching { stoppedLatch.await(STOP_ACK_MS, TimeUnit.MILLISECONDS) }
+    }
+
     private fun stopPsiphon() {
+        sessionActive = false
         val conn = connection
         if (conn == null && !bindRequested.get()) {
             outgoing = null
@@ -807,10 +867,12 @@ class PowEngine(
     private fun onIncoming(message: Message): Boolean {
         when (message.what) {
             PowPsiphonIpc.MSG_PROTECT -> protectFd(message)
-            PowPsiphonIpc.MSG_CONNECTED -> connectedLatch.countDown()
+            PowPsiphonIpc.MSG_CONNECTED -> if (sessionActive) connectedLatch.countDown()
             PowPsiphonIpc.MSG_EXITING -> {
-                exited.set(true)
-                connectedLatch.countDown()
+                if (sessionActive) {
+                    exited.set(true)
+                    connectedLatch.countDown()
+                }
             }
             PowPsiphonIpc.MSG_SOCKS_PORT -> {
                 if (message.arg1 > 0) socksPort = message.arg1
@@ -825,14 +887,25 @@ class PowEngine(
                 // prototype engines on device.
                 if (text.isNotBlank()) {
                     lastDiagnostic = text.substringBefore(':').take(60)
-                    // Notices are JSON with noticeType + data.protocol.
+                    // The Android library (PsiphonTunnel.java
+                    // handlePsiphonNotice, pinned shirokhorshid core
+                    // 520f37c) forwards diagnostic notices as
+                    // "NoticeType: {data-json}" — NOT as JSON with a
+                    // noticeType field. Parsing only the JSON form
+                    // made every connected protocol "unknown" and
+                    // suppressed every core notice line on device
+                    // (2026-12-19 21:44 Front CDN + Conduit). The
+                    // data payload carries "protocol" and "region"
+                    // (psiphon/notice.go noticeWithDialParameters).
                     // ConnectingServer is only an attempt; the
                     // authoritative connected protocol comes from
                     // ConnectedServer / ActiveTunnel. The old
                     // last-protocol-wins parse misattributed attempts
                     // as the connected protocol (2026-12-19 log).
-                    val noticeType = NOTICE_TYPE_REGEX.find(text)
+                    val noticeType = NOTICE_PREFIX_REGEX.find(text)
                         ?.groupValues?.getOrNull(1)
+                        ?: NOTICE_TYPE_REGEX.find(text)
+                            ?.groupValues?.getOrNull(1)
                     val proto = PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)
                     // Diagnostic log for the prototype engines
                     // (Front / Conduit / Front CDN): surface the
@@ -930,9 +1003,9 @@ class PowEngine(
         const val OUTER_BUDGET_MS = 45_000L
         const val STOP_ACK_MS = 3_000L
         const val PROCESS_DEATH_WAIT_MS = 1_200L
-        const val BIND_ATTEMPTS = 5
+        const val BIND_ATTEMPTS = 8
         const val BIND_WAIT_MS = 6_000L
-        const val BIND_BACKOFF_MS = 700L
+        const val BIND_BACKOFF_MS = 1_000L
 
         // Behind-WARP ladder from the current app: light direct
         // protocols first, fronted meek (TCP only, SOCKS-chainable)
@@ -959,6 +1032,8 @@ class PowEngine(
 
         val PROTOCOL_REGEX = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]+)\"")
         val NOTICE_TYPE_REGEX = Regex("\"noticeType\"\\s*:\\s*\"([A-Za-z]+)\"")
+        // Real diagnostic format: "ConnectedServer: {\"protocol\":...}"
+        val NOTICE_PREFIX_REGEX = Regex("^([A-Za-z][A-Za-z0-9]*):\\s*\\{")
         val REGION_REGEX = Regex("\"region\"\\s*:\\s*\"([A-Z]{2})\"")
 
         val ALTERNATE_DNS = listOf(
