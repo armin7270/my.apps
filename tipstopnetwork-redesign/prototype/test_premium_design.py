@@ -58,6 +58,17 @@ class PremiumDesignContract(unittest.TestCase):
         # Halo alpha differs for light vs dark so it shows in both.
         self.assertIn("alpha: tk.dark ? 0.30 : 0.36", MAIN)
 
+    def test_brand_header_tipfree_vivid(self):
+        # Armin 2026-12-20: TipFree under TipsTopNetwork must be
+        # clear, vivid and brand-level, not cramped or dull.
+        self.assertIn("ValueKey('brand-header')", MAIN)
+        self.assertIn("ValueKey('brand-subheader')", MAIN)
+        self.assertIn("text: 'TipsTop'", MAIN)
+        self.assertIn("text: 'Network'", MAIN)
+        self.assertIn("fontSize: 13.5", MAIN)
+        self.assertIn("color: tk.cyan", MAIN)
+        self.assertNotIn("'AUTO ENGINE'", MAIN)
+
     def test_no_icon_font(self):
         self.assertNotIn("fontFamily: 'MaterialIcons'", MAIN)
 

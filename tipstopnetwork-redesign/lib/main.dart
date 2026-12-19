@@ -1401,17 +1401,18 @@ class _HomePageState extends State<HomePage>
                     Directionality(
                       textDirection: TextDirection.ltr,
                       child: RichText(
+                        key: const ValueKey('brand-header'),
                         text: TextSpan(
                           style: TextStyle(
-                              fontSize: 21,
+                              fontSize: 19,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.3,
                               color: tk.text,
-                              fontFamily: widget.fa ? 'Vazirmatn' : 'Rubik'),
+                              fontFamily: 'Rubik'),
                           children: [
-                            const TextSpan(text: 'Tip'),
+                            const TextSpan(text: 'TipsTop'),
                             TextSpan(
-                              text: 'Free',
+                              text: 'Network',
                               style: TextStyle(color: tk.accent, shadows: [
                                 Shadow(
                                     color: tk.accent.withValues(alpha: 0.75),
@@ -1424,13 +1425,35 @@ class _HomePageState extends State<HomePage>
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                Text('AUTO ENGINE',
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: tk.muted,
-                        letterSpacing: 2.2,
-                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                // TipFree sits clear under the brand, vivid and
+                // brand-level — never cramped or dull (Armin
+                // 2026-12-20).
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: RichText(
+                    key: const ValueKey('brand-subheader'),
+                    text: TextSpan(
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.6,
+                          color: tk.text,
+                          fontFamily: 'Rubik'),
+                      children: [
+                        const TextSpan(text: 'Tip'),
+                        TextSpan(
+                          text: 'Free',
+                          style: TextStyle(color: tk.cyan, shadows: [
+                            Shadow(
+                                color: tk.cyan.withValues(alpha: 0.8),
+                                blurRadius: 14),
+                          ]),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 5),
                 _shimmerLine(),
               ],

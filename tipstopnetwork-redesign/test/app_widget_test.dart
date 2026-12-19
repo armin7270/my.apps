@@ -15,7 +15,7 @@ void main() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.text('AUTO ENGINE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
     expect(find.text('لوکیشن من'), findsOneWidget);
   });
@@ -92,7 +92,7 @@ void countryPickerTests() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
     expect(find.text('v3.0.21'), findsOneWidget);
-    expect(find.text('AUTO ENGINE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
       expect(finder, findsWidgets);
@@ -244,6 +244,8 @@ void originalLayoutTests() {
     expect(find.byKey(const ValueKey('disc-sheen')), findsOneWidget);
     // State halo present around the disc (clean red while idle).
     expect(find.byKey(const ValueKey('state-halo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     for (final label in ['کشور', 'اسکن', 'امنیت', 'تنظیمات']) {
       expect(find.text(label), findsWidgets, reason: 'tile $label');
     }
