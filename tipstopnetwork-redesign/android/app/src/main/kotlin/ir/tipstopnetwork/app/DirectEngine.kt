@@ -465,7 +465,11 @@ class DirectEngine(private val context: Context) : NativeEngine {
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.nanoTime()
         val trace = try {
-            fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED")
+            // Fresh measurement, never the acquire cache: returning
+            // the cached trace printed ping=1ms and let Clean IP /
+            // Direct win the Auto race instantly on a fake ping
+            // (2026-12-18). Cache is only for proveExit.
+            fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED", fresh = true)
         } catch (e: EngineException) {
             throw e
         } catch (e: Exception) {
@@ -507,9 +511,35 @@ class DirectEngine(private val context: Context) : NativeEngine {
         )
     }
 
-    private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
-        traceCache?.let { (at, trace) ->
-            if (System.currentTimeMillis() - at < 30_000 && running) return trace
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Direct",
+            domainConnect = true,
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "post-TUN domain proof through Direct SOCKS carried no ip=",
+            )
+        }
+        EngineProgress.emit(
+            name,
+            "post-TUN domain proof ok exit=${trace["loc"] ?: "unknown"}",
+        )
+        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+    }
+
+    private fun fetchTrace(
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+        notRunningCode: String,
+        fresh: Boolean = false,
+    ): Map<String, String> {
+        if (!fresh) {
+            traceCache?.let { (at, trace) ->
+                if (System.currentTimeMillis() - at < 30_000 && running) return trace
+            }
         }
         if (!running) {
             throw EngineException(notRunningCode, "Direct core is not running")
