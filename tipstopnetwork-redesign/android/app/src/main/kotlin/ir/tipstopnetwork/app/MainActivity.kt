@@ -34,16 +34,16 @@ class MainActivity : FlutterActivity() {
         // Register once per process: re-registering on Activity recreation
         // replaced the live engine (worker/TUN up, new instance idle) and
         // desynced the UI from the real VPN state.
-        if (EngineRegistry.get("tip_direct") == null) {
+        if (EngineRegistry.get("tip_pow") == null) {
+            // Internal Direct/WARP outer layer for PoW only — NOT a
+            // selectable engine (TIP Direct/Clean IP/GameDNS removed,
+            // Armin 2026-12-19). It is never registered by name.
             val direct = DirectEngine(applicationContext)
-            EngineRegistry.register(direct)
             // TIP PoW chains Psiphon over the same outer core instance
             // (ownership-counted so Auto race losers cannot kill it).
             EngineRegistry.register(PowEngine(applicationContext, direct))
             EngineRegistry.register(TorEngine(applicationContext))
             EngineRegistry.register(GephEngine(applicationContext))
-            EngineRegistry.register(CleanIpEngine(applicationContext, direct))
-            EngineRegistry.register(GameDnsEngine(applicationContext))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler

@@ -3,7 +3,7 @@
 Conduit, TIP Front CDN) are OUT of the release path — no UI tile, no
 adapter, no native registration, no custom core — while the premium
 design, cancel-while-connecting, Auto post-TUN proof/fallback,
-GameDNS domain probe and fresh Clean IP ping stay in.
+stay in.
 """
 import pathlib
 import unittest
@@ -55,13 +55,10 @@ class ReleaseCandidate(unittest.TestCase):
     def test_release_engine_set_exact(self):
         main = read(ROOT / "lib/main.dart")
         rail = main.split("const engines = [")[1].split("];")[0]
-        for name in ("'Auto'", "'TIP PoW'", "'TIP Direct'", "'Geph'",
-                     "'Tor+WebTunnel'", "'Clean IP'", "'GameDNS'"):
+        for name in ("'Auto'", "'TIP PoW'", "'Tor+WebTunnel'", "'Geph'"):
             self.assertIn(name, rail)
         adapters = read(ROOT / "lib/core/adapters.dart")
-        for cls in ("PowAdapter(b)", "DirectAdapter(b)", "GephAdapter(b)",
-                    "TorAdapter(b)", "CleanIpAdapter(b)",
-                    "GameDnsAdapter(b)"):
+        for cls in ("PowAdapter(b)", "TorAdapter(b)", "GephAdapter(b)"):
             self.assertIn(cls, adapters)
 
     def test_cancel_while_connecting_kept(self):
@@ -71,13 +68,31 @@ class ReleaseCandidate(unittest.TestCase):
         self.assertIn("لغو اتصال", main)
         self.assertIn("'Cancel'", main)
 
-    def test_auto_fallback_and_gamedns_domain_probe_kept(self):
+    def test_auto_fallback_kept(self):
         orch = read(ROOT / "lib/core/orchestrator.dart")
         self.assertIn("probeThroughTun", orch)
         self.assertIn("post-TUN proof failed", orch)
-        cg = read(KT / "CleanGameEngines.kt")
-        self.assertIn("domain CONNECT via dns=", cg)
-        self.assertIn("NO silent system-DNS", cg)
+
+    def test_clean_set_no_removed_engines(self):
+        # Armin 2026-12-19 23:57: only Auto/PoW/Tor/Geph; Direct,
+        # Clean IP, GameDNS and prototypes gone from UI/contract/
+        # native registration. Internal WARP layer stays for PoW.
+        main = read(ROOT / "lib/main.dart")
+        rail = main.split("const engines = [")[1].split("];")[0]
+        for gone in ("TIP Direct", "Clean IP", "GameDNS",
+                     "TIP Front", "TIP Conduit"):
+            self.assertNotIn(gone, rail)
+        self.assertIn("migrateEngineSelection", main)
+        self.assertIn("engines.contains(saved) ? saved! : 'Auto'", main)
+        adapters = read(ROOT / "lib/core/adapters.dart")
+        for gone in ("DirectAdapter", "CleanIpAdapter", "GameDnsAdapter"):
+            self.assertNotIn("class " + gone, adapters)
+        activity = read(KT / "MainActivity.kt")
+        self.assertNotIn("CleanIpEngine", activity)
+        self.assertNotIn("GameDnsEngine", activity)
+        self.assertNotIn('register(direct)', activity)
+        self.assertIn("PowEngine(applicationContext, direct)", activity)
+        self.assertFalse((KT / "CleanGameEngines.kt").exists())
 
     def test_candidate_version(self):
         pub = read(ROOT / "pubspec.yaml")

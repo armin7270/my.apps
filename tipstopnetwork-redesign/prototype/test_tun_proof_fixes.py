@@ -1,6 +1,6 @@
 """Contract tests for the 2026-12-19 bundled fixes (Armin: all changes
 in one APK, not skin-only): Auto post-TUN proof + fallback, GameDNS
-domain probe, Clean IP fresh ping, sanitized core notice log,
+sanitized core notice log,
 cancel preserved."""
 import pathlib
 import unittest
@@ -30,21 +30,8 @@ class TunProofFixes(unittest.TestCase):
         trace = read(KT / "SocksTrace.kt")
         self.assertIn("domainConnect", trace)
         self.assertIn("atyp=3", trace)
-        for f in ("PowEngine.kt", "DirectEngine.kt", "GephEngine.kt",
-                  "TorEngine.kt", "CleanGameEngines.kt"):
+        for f in ("PowEngine.kt", "GephEngine.kt", "TorEngine.kt"):
             self.assertIn("probeThroughTun", read(KT / f), f)
-
-    def test_gamedns_domain_probe_no_system_fallback(self):
-        cg = read(KT / "CleanGameEngines.kt")
-        self.assertIn("domain CONNECT via dns=", cg)
-        self.assertIn("NO silent system-DNS", cg)
-        self.assertNotIn("?: InetAddress.getByName(host).hostAddress", cg)
-        self.assertIn("udpBlocked = true", cg)
-        self.assertIn("resolveVia(dnsServer, host", cg)
-
-    def test_clean_ip_fresh_ping(self):
-        direct = read(KT / "DirectEngine.kt")
-        self.assertIn('fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED", fresh = true)', direct)
 
     def test_core_notice_log_sanitized(self):
         pow_ = read(KT / "PowEngine.kt")

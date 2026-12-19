@@ -46,7 +46,7 @@ import java.security.MessageDigest
  * hev-socks5-tunnel into this engine's SOCKS.
  */
 class DirectEngine(private val context: Context) : NativeEngine {
-    override val name: String = "tip_direct"
+    override val name: String = "warp_outer"
 
     @Volatile private var selectedPeer: String? = null
     @Volatile private var worker: Thread? = null
@@ -591,7 +591,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) =
         startTunAs(name, mtu, dns, timeoutMs, cancelled)
 
-    /** TUN for a named owner (tip_direct / clean_ip share this core). */
+    /** TUN for a named owner (PoW shares this internal core). */
     fun startTunAs(owner: String, mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
         if (!running || socksPort <= 0) {
             throw EngineException("TUN_FAILED", "Direct core is not running; TUN has nowhere to forward")

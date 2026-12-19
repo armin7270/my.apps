@@ -164,7 +164,7 @@ typedef NativeInvoker = Future<dynamic> Function(
 /// Single platform channel to the native engine side.
 ///
 /// Wire contract — every call carries `engine` (stable native id, e.g.
-/// `tip_direct`), a `params` map and `timeoutMs` (the Dart-side phase
+/// `tip_pow`), a `params` map and `timeoutMs` (the Dart-side phase
 /// deadline, so the native deadline is exactly the same):
 ///   scan         -> {checked:int, total:int, accepted:int,
 ///                    selected:String?, acceptedPeers:[{peer,pingMs}]?}

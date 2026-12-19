@@ -84,7 +84,7 @@ void main() {
             throw MissingPluginException('no implementation'),
       );
       await expectLater(
-        bridge.scan('tip_direct'),
+        bridge.scan('tip_pow'),
         throwsA(isA<EngineException>()
             .having((e) => e.code, 'code', EngineErrorCode.nativeUnavailable)),
       );
@@ -151,30 +151,6 @@ void main() {
       });
     }
 
-    test('Direct is network-decided and picks fastest accepted peer',
-        () async {
-      final log = <(String, Map<String, dynamic>)>[];
-      final direct = DirectAdapter(
-        fakeBridge(log, scanResponse: {
-          'checked': 50,
-          'total': 50,
-          'accepted': 2,
-          'selected': '162.159.198.1',
-          'acceptedPeers': [
-            {'peer': '162.159.198.1', 'pingMs': 90},
-            {'peer': '162.159.198.2', 'pingMs': 41},
-          ],
-        }),
-        verifiedPeer: '162.159.198.99',
-      );
-      expect(direct.networkDecidedExit, isTrue);
-      final scan = await direct.scan(lock: 'US');
-      expect(scan.selected, '162.159.198.2');
-      final params = log.single.$2['params'] as Map<String, dynamic>;
-      expect((params['candidates'] as List).first, '162.159.198.99');
-      expect((params['candidates'] as List).length, 49);
-    });
-
     test('Tor dedupes bridges and asks new circuit on prove retry',
         () async {
       final log = <(String, Map<String, dynamic>)>[];
@@ -210,11 +186,11 @@ void main() {
     });
 
 
-    test('PoW start gets 150s deadline, sent to native as timeoutMs',
+    test('PoW start gets 210s deadline, sent to native as timeoutMs',
         () async {
       final log = <(String, Map<String, dynamic>)>[];
       final pow = PowAdapter(fakeBridge(log));
-      expect(pow.startTimeout, const Duration(seconds: 150));
+      expect(pow.startTimeout, const Duration(seconds: 210));
       final scan = await pow.scan(lock: 'US');
       await pow.start(scan);
       final startArgs =
@@ -244,16 +220,9 @@ void main() {
           isNull);
     });
 
-    test('PoW deliverable list and GameDNS delivers no locked country', () {
+    test('PoW deliverable list contains US', () {
       final bridge = fakeBridge([]);
       expect(PowAdapter(bridge).deliverableCountries, contains('US'));
-      expect(GameDnsAdapter(bridge).deliverableCountries, isEmpty);
-      // WARP-family exits from Iran are IR: a foreign lock must
-      // pre-reject Direct/Clean IP instead of starting them.
-      expect(DirectAdapter(bridge).deliverableCountries, {'IR'});
-      expect(CleanIpAdapter(bridge).deliverableCountries, {'IR'});
-      // Direct and PoW share the WARP outer core resource group.
-      expect(DirectAdapter(bridge).resourceGroup, 'warp-outer');
       expect(PowAdapter(bridge).resourceGroup, 'warp-outer');
     });
 
@@ -266,22 +235,23 @@ void main() {
       final names = buildAdapters().map((a) => a.name).toSet();
       expect(names, {
         'TIP PoW',
-        'TIP Direct',
-        'Geph',
         'Tor+WebTunnel',
-        'Clean IP',
-        'GameDNS',
+        'Geph',
       });
     });
 
-    test('release set has no prototype engines, all Auto-eligible', () {
+    test('clean release set: no removed/prototype engines, all Auto-eligible', () {
       final bridge = fakeBridge([]);
       final adapters = buildAdapters(bridge: bridge);
       expect(adapters.map((a) => a.name), isNot(contains('TIP Front')));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Conduit')));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Front CDN')));
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Direct')));
+      expect(adapters.map((a) => a.name), isNot(contains('Clean IP')));
+      expect(adapters.map((a) => a.name), isNot(contains('GameDNS')));
       expect(adapters.whereType<NativeEngineAdapter>().map((a) => a.engineId),
-          isNot(contains(anyOf('tip_front', 'tip_conduit', 'tip_front_cdn'))));
+          isNot(contains(anyOf('tip_front', 'tip_conduit', 'tip_front_cdn',
+              'tip_direct', 'clean_ip', 'game_dns'))));
       for (final a in adapters) {
         expect(a.autoEligible, isTrue, reason: a.name);
       }

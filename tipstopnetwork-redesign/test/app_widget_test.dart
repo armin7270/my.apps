@@ -348,4 +348,16 @@ void themeModeTests() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
   });
+
+  test('removed stored engine migrates to Auto', () {
+    expect(migrateEngineSelection('TIP Direct'), 'Auto');
+    expect(migrateEngineSelection('Clean IP'), 'Auto');
+    expect(migrateEngineSelection('GameDNS'), 'Auto');
+    expect(migrateEngineSelection('TIP Front'), 'Auto');
+    expect(migrateEngineSelection(null), 'Auto');
+    expect(migrateEngineSelection('TIP PoW'), 'TIP PoW');
+    expect(migrateEngineSelection('Tor+WebTunnel'), 'Tor+WebTunnel');
+    expect(migrateEngineSelection('Geph'), 'Geph');
+    expect(engines, ['Auto', 'TIP PoW', 'Tor+WebTunnel', 'Geph']);
+  });
 }

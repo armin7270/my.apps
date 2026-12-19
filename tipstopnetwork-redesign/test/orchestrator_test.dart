@@ -143,7 +143,7 @@ void main() {
 
   test('Auto quietly skips unconfigured/unwired engines', () async {
     final panel = _Unconfigured('Geph');
-    final direct = Fake('TIP Direct', 'IR');
+    final direct = Fake('EngineA', 'IR');
     final steps = <ConnectionStep>[];
     final r = await Orchestrator([panel, direct], onStep: steps.add).connect();
     expect(r.connected, isTrue);
@@ -154,7 +154,7 @@ void main() {
 
   test('live steps emit queued/testing before done', () async {
     final steps = <ConnectionStep>[];
-    final r = await Orchestrator([Fake('TIP Direct', 'IR')],
+    final r = await Orchestrator([Fake('EngineA', 'IR')],
             onStep: steps.add)
         .connect();
     expect(r.connected, isTrue);
@@ -170,8 +170,8 @@ void main() {
   });
 
   test('manual unwired engine skips honestly, no scary raw error', () async {
-    final r = await Orchestrator([_Unconfigured('Clean IP')])
-        .connect(manualEngine: 'Clean IP');
+    final r = await Orchestrator([_Unconfigured('EngineB')])
+        .connect(manualEngine: 'EngineB');
     expect(r.connected, isFalse);
     expect(r.reason, 'Clean IP: not configured');
     expect(r.reason, isNot(contains('EngineException')));
@@ -195,7 +195,7 @@ void main() {
   test('shared-resource group runs sequentially, foreign lock skips Direct',
       () async {
     final tracker = <String>[];
-    final direct = Fake('TIP Direct', 'IR',
+    final direct = Fake('EngineA', 'IR',
         networkDecided: true,
         group: 'warp-outer',
         deliverable: const {'IR'},
@@ -211,21 +211,21 @@ void main() {
     expect(tracker, ['start:TIP PoW', 'started:TIP PoW', 'tunProof:TIP PoW']);
     expect(
         steps.any((s) =>
-            s.engine == 'TIP Direct' &&
+            s.engine == 'EngineA' &&
             s.state == StepState.skipped &&
             s.detail == 'cannot deliver US'),
         isTrue);
   });
 
-  test('same group without lock: Direct first, PoW only after failure',
+  test('same group without lock: first engine first, second only after failure',
       () async {
     final tracker = <String>[];
-    final direct = Fake('TIP Direct', 'IR',
+    final direct = Fake('EngineA', 'IR',
         networkDecided: true, group: 'warp-outer', tracker: tracker);
     final pow = Fake('TIP PoW', 'US', group: 'warp-outer', tracker: tracker);
     final r = await Orchestrator([pow, direct]).connect();
     expect(r.connected, isTrue);
-    expect(r.engine, 'TIP Direct');
+    expect(r.engine, 'EngineA');
     expect(tracker, ['start:TIP Direct', 'started:TIP Direct', 'tunProof:TIP Direct']);
   });
 

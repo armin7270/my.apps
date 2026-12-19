@@ -236,8 +236,8 @@ class Orchestrator {
             reason: 'cancelled',
             steps: steps);
       }
-      // Engines that simply are not wired/configured yet (Clean IP /
-      // GameDNS skeletons) are an honest quiet skip in Auto AND manual
+      // Engines that simply are not wired/configured yet are an
+      // honest quiet skip in Auto AND manual
       // selection — never a scary raw error (Armin, 3.0.20 device test:
       // "the rest all errored").
       final quiet = e is EngineException &&
@@ -274,7 +274,7 @@ class Orchestrator {
   /// still raced and re-proven, never trusted blind.
   ///
   /// Engines sharing one native resource ([EngineAdapter.resourceGroup],
-  /// e.g. TIP Direct + TIP PoW on the same WARP outer core) are the one
+  /// e.g. two engines on the same native core) are the one
   /// exception: inside a group they run one at a time, because starting
   /// both together starves the shared core (2026-12-17 23:58 log).
   /// Group order: remembered first; under a foreign lock the lock-capable

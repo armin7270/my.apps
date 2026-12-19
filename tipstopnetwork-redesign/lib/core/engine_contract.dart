@@ -1,7 +1,7 @@
 /// Unified engine contract for TipsTopNetwork.
 ///
-/// Every engine — TIP PoW, TIP Direct, Geph, Tor+WebTunnel, Clean IP,
-/// GameDNS — implements exactly this contract. No engine may bypass a phase:
+/// Every engine — TIP PoW, Tor+WebTunnel, Geph — implements
+/// exactly this contract. No engine may bypass a phase:
 /// scan -> start -> real traffic -> exit-country proof -> TUN -> connected,
 /// or rejected with the real reason. "Connected" is only reachable after a
 /// real request passed through the tunnel and, under a country lock, after
@@ -116,7 +116,7 @@ abstract class EngineAdapter {
   /// the same network, never by serially starting and hoping.
   bool get networkDecidedExit => false;
 
-  /// Engines sharing one native resource (TIP Direct and TIP PoW both
+  /// Engines sharing one native resource (engines on the same
   /// ride the same WARP outer core) carry the same group id. In Auto
   /// they must not start concurrently: the shared core can only be
   /// raised once, and Psiphon dialling through it starves Direct's

@@ -138,59 +138,6 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   }
 }
 
-/// TIP Direct (WARP peer). Exit country is decided by the network, so a
-/// lock can only be honoured from remembered proof on the same network —
-/// the orchestrator pre-rejects instead of serially starting and hoping.
-/// Scan = Windows 2.8.5 design: verified/cache peers first, then the
-/// 48-candidate 162.159.198.0/24 pool; fastest accepted wins, no forced_peer.
-class DirectAdapter extends NativeEngineAdapter {
-  DirectAdapter(super.bridge, {this.verifiedPeer, this.cachedPeers = const []});
-
-  final String? verifiedPeer;
-  final List<String> cachedPeers;
-
-  @override
-  String get name => 'TIP Direct';
-  @override
-  String get engineId => 'tip_direct';
-  @override
-  bool get networkDecidedExit => true;
-
-  /// WARP exit from Iran is IR (proven on device: 104.28.x IR in every
-  /// log). Under a foreign country lock Direct can never honestly
-  /// deliver, so it is rejected up front like GameDNS instead of
-  /// occupying the shared outer core while PoW tries to bootstrap
-  /// (Armin's hard rule + 2026-12-17 23:58 US-lock log).
-  @override
-  Set<String>? get deliverableCountries => const {'IR'};
-
-  @override
-  String? get resourceGroup => 'warp-outer';
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) {
-    final candidates =
-        peerCandidates(verifiedPeer: verifiedPeer, cachedPeers: cachedPeers);
-    return {
-      'lock': lock,
-      'candidates': [for (final c in candidates) c.peer],
-    };
-  }
-
-  @override
-  ScanResult refineScan(Map<String, dynamic> raw, ScanResult parsed) {
-    final fastest = selectFastest(parseAcceptedPeers(raw['acceptedPeers']));
-    if (fastest == null) return parsed;
-    return ScanResult(
-      checked: parsed.checked,
-      total: parsed.total,
-      accepted: parsed.accepted,
-      selected: fastest.peer,
-      detail: parsed.detail,
-    );
-  }
-}
-
 /// TIP PoW (Psiphon). [deliverableCountries] is the configured region list:
 /// it is also passed to native as `allowedCountries`, so the engine can
 /// only ever exit in a listed country — deliverable by construction, and
@@ -308,51 +255,6 @@ class GephAdapter extends NativeEngineAdapter {
   Duration? get startTimeout => const Duration(seconds: 150);
 }
 
-/// Clean IP: visible scan for a clean Cloudflare IP, then connect through
-/// it. Exit is network-decided like Direct (WARP-family path).
-class CleanIpAdapter extends NativeEngineAdapter {
-  CleanIpAdapter(super.bridge, {this.candidates = const []});
-
-  /// Candidate IPs/ranges to scan; empty = native default ranges.
-  final List<String> candidates;
-
-  @override
-  String get name => 'Clean IP';
-  @override
-  String get engineId => 'clean_ip';
-  @override
-  bool get networkDecidedExit => true;
-  @override
-  Set<String>? get deliverableCountries => const {'IR'};
-  @override
-  String? get resourceGroup => 'warp-outer';
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'candidates': candidates};
-}
-
-/// GameDNS: DNS-level routing only. It does not change the exit IP or
-/// country, so it honestly delivers NO locked country — under any lock it
-/// is skipped up front; without a lock its exit proof is the real,
-/// unchanged exit measured through its own path.
-class GameDnsAdapter extends NativeEngineAdapter {
-  GameDnsAdapter(super.bridge, {this.dnsServers = const []});
-
-  final List<String> dnsServers;
-
-  @override
-  String get name => 'GameDNS';
-  @override
-  String get engineId => 'game_dns';
-  @override
-  Set<String>? get deliverableCountries => const {};
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'dnsServers': dnsServers};
-}
-
 /// The full real adapter set wired into main.dart. Only this app's
 /// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
 /// TIP SSH and subscriptions are config/user-server engines and
@@ -360,12 +262,13 @@ class GameDnsAdapter extends NativeEngineAdapter {
 /// explicit order.
 List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
   final b = bridge ?? NativeBridge();
+  // Clean release set (Armin, 2026-12-19): Auto races exactly
+  // TIP PoW / Tor+WebTunnel / Geph. TIP Direct, Clean IP and
+  // GameDNS were removed completely; the internal Direct/WARP
+  // layer under PoW is not an engine and stays native-side.
   return [
     PowAdapter(b),
-    DirectAdapter(b),
-    GephAdapter(b),
     TorAdapter(b),
-    CleanIpAdapter(b),
-    GameDnsAdapter(b),
+    GephAdapter(b),
   ];
 }
