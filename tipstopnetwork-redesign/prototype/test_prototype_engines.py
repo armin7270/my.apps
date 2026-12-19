@@ -152,7 +152,7 @@ class PrototypeEngineContractTests(unittest.TestCase):
         self.assertIn("a.cancelToken = cancelToken", ORCH)
         self.assertIn("cancelled by user", ORCH)
         # Every native phase carries the token; stop() never does.
-        self.assertEqual(ADAPTERS.count("cancelToken: cancelToken"), 5)
+        self.assertEqual(ADAPTERS.count("cancelToken: cancelToken"), 6)
         self.assertIn("CancelToken? cancelToken;", ADAPTERS)
 
     def test_native_cancel_checks_in_retry_and_bind(self):
