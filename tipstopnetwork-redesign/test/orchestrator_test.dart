@@ -252,6 +252,63 @@ void main() {
     ]);
     expect(out, ['192.0.2.82:443:CCC:webtunnel']);
   });
+
+  // Device 2026-12-19: TIP Front/Conduit connecting trapped the UI
+  // for the whole budget — no disconnect, no engine switch. Cancel
+  // must return immediately, stop the engine, and free the way for
+  // the next connect.
+  test('cancel mid-connect returns at once, stops engine, no TUN',
+      () async {
+    final front = Fake('TIP Front', 'US',
+        autoEligible: false, startDelay: const Duration(seconds: 30));
+    final token = CancelToken();
+    final future = Orchestrator([front]).connect(
+        manualEngine: 'TIP Front', cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r = await future.timeout(const Duration(seconds: 2));
+    expect(r.connected, isFalse);
+    expect(r.reason, 'cancelled');
+    expect(front.stopped, isTrue);
+    expect(front.tun, isFalse);
+  });
+
+  test('after cancel, next engine connects (switch mid-connect)',
+      () async {
+    final front = Fake('TIP Front', 'US',
+        autoEligible: false, startDelay: const Duration(seconds: 30));
+    final conduit = Fake('TIP Conduit', 'US', autoEligible: false);
+    final orch = Orchestrator([front, conduit]);
+    final token = CancelToken();
+    final first = orch.connect(manualEngine: 'TIP Front', cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r1 = await first.timeout(const Duration(seconds: 2));
+    expect(r1.reason, 'cancelled');
+    final r2 = await orch
+        .connect(manualEngine: 'TIP Conduit', cancelToken: CancelToken())
+        .timeout(const Duration(seconds: 2));
+    expect(r2.connected, isTrue);
+    expect(r2.engine, 'TIP Conduit');
+    expect(conduit.tun, isTrue);
+  });
+
+  test('cancel during Auto race stops every racer', () async {
+    final a = Fake('TIP PoW', 'US',
+        startDelay: const Duration(seconds: 30));
+    final b = Fake('Geph', 'NL', startDelay: const Duration(seconds: 30));
+    final token = CancelToken();
+    final future = Orchestrator([a, b]).connect(cancelToken: token);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    token.cancel();
+    final r = await future.timeout(const Duration(seconds: 2));
+    expect(r.connected, isFalse);
+    expect(r.reason, 'cancelled');
+    expect(a.stopped, isTrue);
+    expect(b.stopped, isTrue);
+    expect(a.tun, isFalse);
+    expect(b.tun, isFalse);
+  });
 }
 
 class _TimingOut extends EngineAdapter {
