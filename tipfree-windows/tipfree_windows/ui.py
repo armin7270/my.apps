@@ -1322,8 +1322,10 @@ class MainWindow(QMainWindow):
             self.refresh_all()
 
     def _on_connect_detail(self, engine: str, detail: str):
+        # Live UI detail only. Coordinators already write each line
+        # to the log exactly once; logging here again printed every
+        # scan/bootstrap line twice (3.2.0 device log).
         self._connect_detail_text = detail
-        self.log.add(f"[{engine}] {detail}")
         if self.state.phase in (Phase.CONNECTING, Phase.CONNECTED):
             self.refresh_all()
 
@@ -1758,7 +1760,7 @@ class MainWindow(QMainWindow):
             getter = getattr(self.adapter, "kill_switch_status", None)
             status = str(getter() or "") if callable(getter) else ""
             tokens = theme_mod.tokens(s.theme)
-            color = (tokens["connected"] if status in ("tunnel", "blocking")
+            color = (tokens["connected"] if status in ("tunnel", "blocking", "connecting")
                      else tokens["error"] if status == "error"
                      else tokens["muted"])
             self.kill_status_label.setStyleSheet(
@@ -1797,7 +1799,7 @@ class MainWindow(QMainWindow):
                 status = str(getter() or "")
             except Exception:
                 status = "error"
-        if status == "blocking":
+        if status in ("blocking", "connecting"):
             return self.t("kill_status_armed")
         if status == "tunnel":
             return self.t("kill_status_tunnel")

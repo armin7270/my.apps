@@ -11,16 +11,24 @@
  * No Xray/Pattern/SNI code is included.
  *
  * Protocol (stdin/stdout, one reply line per command):
- *   tipfree-wfp-guard.exe [--tun-alias <alias>] <helper.exe> [...]
+ *   tipfree-wfp-guard.exe [--tun-alias <alias>]
+ *                         [--connect-app <TipFree.exe>] <helper.exe> [...]
  *       Opens a DYNAMIC WFP session and installs, in one transaction,
  *       at ALE_AUTH_CONNECT v4+v6 in its own sublayer:
  *         permit loopback, permit DHCP (svchost, UDP 68->67 / 546->547),
- *         permit each listed helper executable, block everything else.
+ *         permit each listed helper executable, permit the connect
+ *         app (TipFree.exe itself: its in-process scans / account PoW /
+ *         DNS are the bootstrap), block everything else.
  *       Replies "OK" (or "ERROR <hex>"), then reads commands:
- *         TUN   - also permit traffic whose next-hop interface is the
- *                 TUN adapter (alias, default "TipFree")
- *         BLOCK - remove the TUN permit (engine/output died: no leak)
- *         PING  - liveness, replies OK
+ *         CONNECT - connecting phase: permit connect app, seal TUN
+ *                   (initial state; explicit user retry re-enters it)
+ *         SEAL    - connected: remove the connect-app permit AND
+ *                   permit the TUN interface in one transaction, so
+ *                   only helpers + TUN + loopback + DHCP can egress
+ *         TUN     - legacy spelling of SEAL
+ *         BLOCK   - remove the TUN permit, connect app stays sealed
+ *                   (engine/output died: no leak, no bootstrap)
+ *         PING    - liveness, replies OK
  *       EOF on stdin (clean quit, crash of the parent via the
  *       kill-on-close job, or this process dying) closes the dynamic
  *       session, which deletes every filter and restores the internet.
@@ -130,26 +138,52 @@ static DWORD add_base_policy(HANDLE engine, const GUID *key, int argc,
     return result;
 }
 
-static DWORD set_tunnel(HANDLE engine, const GUID *key, NET_LUID luid, UINT64 ids[2])
+static DWORD add_app_permit(HANDLE engine, const GUID *key,
+                            const GUID *layer, const wchar_t *path,
+                            UINT64 *id)
+{
+    FWP_BYTE_BLOB *app_id = NULL;
+    DWORD result = FwpmGetAppIdFromFileName0(path, &app_id);
+    if (result != ERROR_SUCCESS)
+        return result;
+    FWPM_FILTER_CONDITION0 app = {0};
+    app.fieldKey = FWPM_CONDITION_ALE_APP_ID;
+    app.conditionValue.type = FWP_BYTE_BLOB_TYPE;
+    app.conditionValue.byteBlob = app_id;
+    result = add_filter(engine, key, layer, FWP_ACTION_PERMIT, &app, 1, id);
+    FwpmFreeMemory0((void **)&app_id);
+    return result;
+}
+
+/* One transaction per phase change: the connect-app permit and the
+ * TUN permit swap atomically, so there is no instant where both the
+ * app bootstrap and the tunnel are open, and none where a proven
+ * tunnel is left without its permit. */
+static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
+                       UINT64 tun_ids[2], const wchar_t *connect_app,
+                       UINT64 app_ids[2], BOOL want_app, BOOL want_tun)
 {
     DWORD result = FwpmTransactionBegin0(engine, 0);
     if (result != ERROR_SUCCESS)
         return result;
-    UINT64 next[2] = {0};
-    for (size_t i = 0; i < ARRAYSIZE(layers); ++i) {
-        if (ids[i])
-            result = FwpmFilterDeleteById0(engine, ids[i]);
-        if (result != ERROR_SUCCESS)
-            break;
-        if (luid.Value) {
+    UINT64 next_tun[2] = {0};
+    UINT64 next_app[2] = {0};
+    for (size_t i = 0; i < ARRAYSIZE(layers) && result == ERROR_SUCCESS; ++i) {
+        if (tun_ids[i])
+            result = FwpmFilterDeleteById0(engine, tun_ids[i]);
+        if (result == ERROR_SUCCESS && app_ids[i])
+            result = FwpmFilterDeleteById0(engine, app_ids[i]);
+        if (result == ERROR_SUCCESS && want_tun && luid.Value) {
             FWPM_FILTER_CONDITION0 route = {0};
             route.fieldKey = FWPM_CONDITION_IP_NEXTHOP_INTERFACE;
             route.conditionValue.type = FWP_UINT64;
             route.conditionValue.uint64 = &luid.Value;
-            result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT, &route, 1, &next[i]);
+            result = add_filter(engine, key, layers[i], FWP_ACTION_PERMIT,
+                                &route, 1, &next_tun[i]);
         }
-        if (result != ERROR_SUCCESS)
-            break;
+        if (result == ERROR_SUCCESS && want_app && connect_app)
+            result = add_app_permit(engine, key, layers[i], connect_app,
+                                    &next_app[i]);
     }
     if (result == ERROR_SUCCESS)
         result = FwpmTransactionCommit0(engine);
@@ -157,8 +191,10 @@ static DWORD set_tunnel(HANDLE engine, const GUID *key, NET_LUID luid, UINT64 id
         FwpmTransactionAbort0(engine);
         return result;
     }
-    ids[0] = next[0];
-    ids[1] = next[1];
+    tun_ids[0] = next_tun[0];
+    tun_ids[1] = next_tun[1];
+    app_ids[0] = next_app[0];
+    app_ids[1] = next_app[1];
     return ERROR_SUCCESS;
 }
 
@@ -178,19 +214,29 @@ int wmain(int argc, wchar_t **argv)
         return 0;
     }
     const wchar_t *tun_alias = L"TipFree";
+    const wchar_t *connect_app = NULL;
     int first = 1;
     BOOL check = FALSE;
     if (first < argc && wcscmp(argv[first], L"--check") == 0) {
         check = TRUE;
         first++;
     }
-    if (first + 1 < argc && wcscmp(argv[first], L"--tun-alias") == 0) {
-        tun_alias = argv[first + 1];
-        first += 2;
+    for (;;) {
+        if (first + 1 < argc && wcscmp(argv[first], L"--tun-alias") == 0) {
+            tun_alias = argv[first + 1];
+            first += 2;
+        } else if (first + 1 < argc &&
+                   wcscmp(argv[first], L"--connect-app") == 0) {
+            connect_app = argv[first + 1];
+            first += 2;
+        } else {
+            break;
+        }
     }
     if (!check && first >= argc) {
         fprintf(stderr,
                 "usage: tipfree-wfp-guard.exe [--tun-alias <alias>] "
+                "[--connect-app <TipFree.exe>] "
                 "<helper.exe> [...]\n"
                 "       tipfree-wfp-guard.exe --check [<helper.exe> ...]\n");
         return 2;
@@ -217,11 +263,19 @@ int wmain(int argc, wchar_t **argv)
     }
     sublayer.displayData.name = L"TipFree Kill Switch egress guard";
     sublayer.weight = 0xF000;
+    UINT64 tun_ids[2] = {0};
+    UINT64 app_ids[2] = {0};
     error = FwpmTransactionBegin0(engine, 0);
     if (error == ERROR_SUCCESS) {
         error = FwpmSubLayerAdd0(engine, &sublayer, NULL);
         if (error == ERROR_SUCCESS)
             error = add_base_policy(engine, &sublayer.subLayerKey, argc, argv, first);
+        /* Connecting phase from the first instant: TipFree.exe may
+         * bootstrap (scans/PoW/DNS), everything else stays blocked. */
+        for (size_t i = 0; connect_app && i < ARRAYSIZE(layers) &&
+             error == ERROR_SUCCESS; ++i)
+            error = add_app_permit(engine, &sublayer.subLayerKey,
+                                   layers[i], connect_app, &app_ids[i]);
         if (error == ERROR_SUCCESS && !check)
             error = FwpmTransactionCommit0(engine);
         if (error != ERROR_SUCCESS || check)
@@ -231,15 +285,23 @@ int wmain(int argc, wchar_t **argv)
 
     if (error == ERROR_SUCCESS && !check) {
         char input[32];
-        UINT64 ids[2] = {0};
         while (fgets(input, sizeof(input), stdin)) {
             NET_LUID luid = {0};
-            if (strcmp(input, "TUN\n") == 0) {
+            if (strcmp(input, "SEAL\n") == 0 ||
+                strcmp(input, "TUN\n") == 0) {
                 error = ConvertInterfaceAliasToLuid(tun_alias, &luid);
                 if (error == ERROR_SUCCESS)
-                    error = set_tunnel(engine, &sublayer.subLayerKey, luid, ids);
+                    error = set_phase(engine, &sublayer.subLayerKey, luid,
+                                      tun_ids, connect_app, app_ids,
+                                      FALSE, TRUE);
+            } else if (strcmp(input, "CONNECT\n") == 0) {
+                error = set_phase(engine, &sublayer.subLayerKey, luid,
+                                  tun_ids, connect_app, app_ids,
+                                  TRUE, FALSE);
             } else if (strcmp(input, "BLOCK\n") == 0) {
-                error = set_tunnel(engine, &sublayer.subLayerKey, luid, ids);
+                error = set_phase(engine, &sublayer.subLayerKey, luid,
+                                  tun_ids, connect_app, app_ids,
+                                  FALSE, FALSE);
             } else if (strcmp(input, "PING\n") == 0) {
                 error = ERROR_SUCCESS;
             } else {

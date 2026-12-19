@@ -1846,8 +1846,13 @@ class EngineCoordinator:
                 "GameDNS is DNS-only and needs TUN mode; in proxy/local "
                 "mode it cannot honestly take over system DNS",
                 code="MODE_UNSUPPORTED")
-        # Kill Switch first, before any engine traffic: TUN mode only,
-        # honestly reported otherwise (never fake cover).
+        # Kill Switch first, in CONNECTING phase: everything except
+        # TipFree.exe itself (in-process scans/PoW/DNS bootstrap) and
+        # the helpers is hard-blocked from the first instant, so no
+        # app can leak while engines bootstrap — and the bootstrap
+        # itself is not sealed shut (3.2.0 device bug: scans all
+        # accepted=0, Tor stuck at bootstrap 2%). Seal happens only
+        # after real-traffic + exit proof and TUN output start.
         self._arm_kill_switch(settings)
         try:
             if engine_key == "auto":
@@ -1884,12 +1889,14 @@ class EngineCoordinator:
             self.detail_cb("kill", "Kill Switch needs TUN mode")
             return
         if self.kill.running:
-            # Reuse the still-blocking guard from a failed attempt;
-            # seal the TUN again before any new engine traffic.
-            if self.kill.status != killswitch.STATUS_BLOCKING:
-                self.kill.set_tunnel(False)
+            # Reuse the guard left sealed by a failed attempt/death;
+            # explicitly re-enter the connecting phase for this retry
+            # (TUN sealed, TipFree bootstrap allowed, rest blocked).
+            self.kill.begin_connect()
             self._kill_armed = True
-            self.detail_cb("kill", "Kill Switch armed (WFP blocking)")
+            self.log("[kill] Kill Switch connecting phase "
+                     "(bootstrap allowed, rest blocked)")
+            self.detail_cb("kill", "Kill Switch connecting phase")
             return
         allowed = killswitch.allowed_helper_paths(self.app_dir)
         # The output core must exist for TUN anyway; require it in the
@@ -1903,13 +1910,21 @@ class EngineCoordinator:
             self._kill_error = ("no engine helpers packaged in bin/; "
                                 "Kill Switch NOT active")
             raise EngineError(self._kill_error, code="HELPER_MISSING")
+        connect_app = killswitch.connect_app_path(self.app_dir)
+        if connect_app is None and sys.platform == "win32" \
+                and getattr(sys, "frozen", False):
+            self._kill_error = ("TipFree.exe path not provable; Kill "
+                                "Switch NOT active")
+            raise EngineError(self._kill_error, code="HELPER_MISSING")
         try:
-            self.kill.start(allowed)
+            self.kill.start(allowed, connect_app=connect_app)
         except killswitch.KillSwitchError as exc:
             self._kill_error = str(exc)
             raise EngineError(str(exc), code=exc.code) from exc
         self._kill_armed = True
-        self.detail_cb("kill", "Kill Switch armed (WFP blocking)")
+        self.log("[kill] Kill Switch connecting phase "
+                 "(bootstrap allowed, rest blocked)")
+        self.detail_cb("kill", "Kill Switch connecting phase")
 
     def _run_engine(self, coord: BaseCoordinator, lock, cancel,
                     on_step, *, auto: bool) -> _Proven:
@@ -2136,9 +2151,12 @@ class EngineCoordinator:
         self._start_output(request)
         if self._kill_armed:
             if settings.connection_mode == "tun":
-                self.kill.set_tunnel(True)
+                # Proof done + TUN up: atomically drop the TipFree.exe
+                # bootstrap permit and permit the TUN interface.
+                self.kill.seal_connected()
+                self.log("[kill] Kill Switch sealed — TUN + helpers only")
                 self.detail_cb("kill",
-                               "Kill Switch active — TUN + helpers only")
+                               "Kill Switch sealed — TUN + helpers only")
         coord.set_phase("connected",
                         f"connected via {coord.label} "
                         f"{proven.trace.country} {proven.trace.ip}")

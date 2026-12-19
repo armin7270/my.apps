@@ -22,7 +22,7 @@ if mode == "error":
 print("OK", flush=True)
 for line in sys.stdin:
     cmd = line.strip()
-    if cmd in ("TUN", "BLOCK", "PING"):
+    if cmd in ("TUN", "BLOCK", "PING", "CONNECT", "SEAL"):
         print("OK", flush=True)
     else:
         print("ERROR 00000057", flush=True)
@@ -101,18 +101,24 @@ def test_leak_matrix_no_direct_egress_when_engine_dead():
 
 def test_manager_lifecycle_and_owner_record(tmp_path):
     mgr, store = manager(tmp_path)
-    info = mgr.start(HELPERS)
-    assert mgr.status == ks.STATUS_BLOCKING and mgr.blocking
+    info = mgr.start(HELPERS, connect_app=r"C:\TipFree\TipFree.exe")
+    # Connecting phase first: bootstrap allowed, TUN not yet.
+    assert mgr.status == ks.STATUS_CONNECTING and mgr.connecting
     assert info["pid"] and mgr.ping()
+    assert info["connect_app"].endswith("TipFree.exe")
     record = store.read()
-    assert record["kill_switch"]["state"] == "blocking"
+    assert record["kill_switch"]["state"] == "connecting"
     assert record["kill_switch"]["helper"]["exe"] == "tipfree-wfp-guard.exe"
     assert "sing-box.exe" in record["kill_switch"]["allowed"]
-    mgr.set_tunnel(True)
+    mgr.seal_connected()  # proof done: app permit dropped, TUN allowed
     assert mgr.status == ks.STATUS_TUNNEL and mgr.running
     assert store.read()["kill_switch"]["state"] == "tunnel"
-    mgr.set_tunnel(False)  # engine died: seal again, do not release
-    assert mgr.status == ks.STATUS_BLOCKING
+    mgr.set_tunnel(False)  # engine died: sealed, app NOT re-allowed
+    assert mgr.status == ks.STATUS_BLOCKING and mgr.blocking
+    mgr.begin_connect()  # explicit retry re-enters connecting phase
+    assert mgr.status == ks.STATUS_CONNECTING
+    mgr.seal_connected()
+    assert mgr.status == ks.STATUS_TUNNEL
     mgr.stop()
     assert mgr.status == ks.STATUS_OFF and not mgr.running
     assert store.read_or_none() is None  # nothing else owned: cleared
@@ -187,3 +193,33 @@ def test_guard_source_is_dynamic_session_and_credited():
     build = (root / "tools" / "build-wfp-guard.ps1").read_text(
         encoding="utf-8")
     assert "tipfree-wfp/1" in build and "fwpuclnt.lib" in build
+
+
+def test_connect_phase_policy_and_decide_matrix():
+    """3.2.0 device bug: KS sealed the app's own bootstrap.
+
+    Connecting: TipFree.exe + helpers pass, browsers/DNS blocked.
+    Sealed/dead: TipFree.exe direct egress blocked again.
+    """
+    policy = ks.Policy(tuple(HELPERS),
+                       connect_app_path=r"C:\TipFree\TipFree.exe")
+    assert ks.validate_policy(policy, check_exists=False) == []
+    rules = policy.rules()
+    connect_rules = [r for r in rules if r["match"] == "connect-app"]
+    assert len(connect_rules) == 2  # v4 + v6
+    assert all(r["conditional"] == "connecting-phase"
+               for r in connect_rules)
+    app = r"C:\TipFree\TipFree.exe"
+    assert ks.decide(policy, app_path=app, connecting=True)[0] == "permit"
+    assert ks.decide(policy, app_path=app, connecting=False)[0] == "block"
+    assert ks.decide(policy, app_path=app, tunnel_allowed=True,
+                     interface_alias="Ethernet")[0] == "block"
+    assert ks.decide(policy, app_path=r"C:\x\chrome.exe",
+                     connecting=True)[0] == "block"
+    assert ks.decide(policy, app_path=HELPERS[2],
+                     connecting=True)[0] == "permit"
+    # Only the exact TipFree.exe may be the connect app.
+    for bad in (r"C:\x\python.exe", r"C:\x\chrome.exe",
+                r"C:\TipFree\bin\sing-box.exe"):
+        bad_policy = ks.Policy(tuple(HELPERS), connect_app_path=bad)
+        assert ks.validate_policy(bad_policy, check_exists=False), bad

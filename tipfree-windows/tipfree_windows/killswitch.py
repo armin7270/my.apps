@@ -13,6 +13,18 @@ kills it through the branch-3 kill-on-close Job Object. Either way the
 dynamic session ends, WFP deletes every filter and the internet comes
 back — the guard can never strand the machine.
 
+Phases (3.2.1 device-test fix): the app process itself runs the
+clean-IP/bridge scans, Geph free-account proof of work and DNS, so a
+guard that only permits helpers seals the app's own bootstrap and no
+engine can ever connect (every scan accepted=0, Tor stuck at 2%).
+The guard therefore has two phases. CONNECTING: only TipFree.exe
+itself (exact install path) plus the helpers may egress; everything
+else stays hard-blocked. SEALED (after real traffic + exit proof and
+TUN output start): the TipFree.exe permit is removed in the same
+transaction that permits the TUN interface, so only helpers + TUN +
+loopback + DHCP pass. Engine death keeps the seal (BLOCK); a user
+retry re-enters CONNECTING explicitly; disconnect/quit releases.
+
 Honesty rules: the status is ``blocking``/``tunnel`` only after the
 helper itself replied OK to installing the policy. Missing helper,
 missing administrator rights or a WFP/driver error surface as an
@@ -41,9 +53,11 @@ PROTOCOL = "tipfree-wfp/1"
 DEFAULT_TUN_ALIAS = "TipFree"
 
 # Executables that may egress directly while the guard is armed: the
-# engine helpers and the sing-box output core. The app itself is NOT
-# allowed (its proof traffic rides loopback SOCKS), and no forbidden
-# engine binary may ever be whitelisted.
+# engine helpers and the sing-box output core. TipFree.exe itself is
+# permitted ONLY during the connecting phase (its in-process scans /
+# account PoW / DNS are the bootstrap); the permit is removed when
+# the tunnel is proven. No forbidden engine binary may be whitelisted.
+CONNECT_APP_NAME = "tipfree.exe"
 ALLOWED_HELPER_NAMES = (
     "sing-box.exe", "uac-direct.exe", "uac-psiphon.exe", "tor.exe",
     "lyrebird.exe", "geph5-client.exe",
@@ -54,7 +68,8 @@ FORBIDDEN_HELPER_NAMES = frozenset({
 })
 
 STATUS_OFF = "off"
-STATUS_BLOCKING = "blocking"    # policy installed, TUN not (yet) allowed
+STATUS_BLOCKING = "blocking"    # sealed: TUN not allowed, app not allowed
+STATUS_CONNECTING = "connecting"  # bootstrap: TipFree.exe + helpers only
 STATUS_TUNNEL = "tunnel"        # policy installed, TUN interface allowed
 STATUS_ERROR = "error"
 STATUS_UNAVAILABLE = "unavailable"
@@ -72,6 +87,7 @@ class Policy:
 
     allowed_paths: tuple[str, ...]
     tun_alias: str = DEFAULT_TUN_ALIAS
+    connect_app_path: str = ""  # TipFree.exe, connecting phase only
 
     def rules(self) -> list[dict]:
         rules: list[dict] = []
@@ -85,6 +101,11 @@ class Policy:
             for path in self.allowed_paths:
                 rules.append({"layer": layer, "action": "permit",
                               "match": "app", "app": path, "weight": 15})
+            if self.connect_app_path:
+                rules.append({"layer": layer, "action": "permit",
+                              "match": "connect-app",
+                              "app": self.connect_app_path, "weight": 15,
+                              "conditional": "connecting-phase"})
             rules.append({"layer": layer, "action": "permit",
                           "match": "tun-interface", "alias": self.tun_alias,
                           "weight": 15, "conditional": "tunnel-allowed"})
@@ -119,6 +140,16 @@ def validate_policy(policy: Policy, *, check_exists: bool = True) -> list[str]:
         seen.add(key)
         if check_exists and not path.exists():
             errors.append(f"allowed helper does not exist: {raw}")
+    if policy.connect_app_path:
+        if _exe_name(policy.connect_app_path) != CONNECT_APP_NAME:
+            errors.append("connect-phase app must be TipFree.exe: "
+                          + policy.connect_app_path)
+        if _norm_path(policy.connect_app_path) in {
+                _norm_path(p) for p in policy.allowed_paths}:
+            errors.append("connect-phase app duplicates a helper")
+        if check_exists and not Path(policy.connect_app_path).exists():
+            errors.append("connect-phase app does not exist: "
+                          + policy.connect_app_path)
     alias = policy.tun_alias or ""
     if not re.fullmatch(r"[A-Za-z0-9 _.\-]{1,64}", alias):
         errors.append(f"invalid TUN alias: {alias!r}")
@@ -128,7 +159,8 @@ def validate_policy(policy: Policy, *, check_exists: bool = True) -> list[str]:
 def decide(policy: Policy, *, app_path: str = "", interface_alias: str = "",
            loopback: bool = False, protocol: str = "tcp",
            local_port: int = 0, remote_port: int = 0,
-           tunnel_allowed: bool = False) -> tuple[str, str]:
+           tunnel_allowed: bool = False,
+           connecting: bool = False) -> tuple[str, str]:
     """Mirror of the WFP decision, for leak tests and diagnostics.
 
     Permits (weight 15) outrank the hard block (weight 0) inside our
@@ -143,6 +175,10 @@ def decide(policy: Policy, *, app_path: str = "", interface_alias: str = "",
     allowed = {_norm_path(p) for p in policy.allowed_paths}
     if app_path and _norm_path(app_path) in allowed:
         return "permit", "helper"
+    if (connecting and app_path and policy.connect_app_path
+            and _norm_path(app_path)
+            == _norm_path(policy.connect_app_path)):
+        return "permit", "connect-app"
     if tunnel_allowed and interface_alias == policy.tun_alias:
         return "permit", "tun-interface"
     return "block", "kill-switch-block"
@@ -181,6 +217,24 @@ def allowed_helper_paths(app_dir: Path | None = None) -> list[Path]:
     return found
 
 
+def connect_app_path(app_dir: Path | None = None) -> Path | None:
+    """Exact TipFree.exe path allowed during the connecting phase.
+
+    Frozen: sys.executable IS TipFree.exe. Dev/source runs return the
+    packaged exe beside the helpers when present, else None (never
+    whitelist python.exe — that would open egress for any script).
+    """
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        return exe if exe.name.lower() == CONNECT_APP_NAME else None
+    root = app_dir or paths.app_dir()
+    for candidate in (root / "TipFree.exe",
+                      paths.bundle_root() / "TipFree.exe"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
 class KillSwitchManager:
     """Owns one guard helper + its owner-record section.
 
@@ -212,17 +266,24 @@ class KillSwitchManager:
 
     @property
     def running(self) -> bool:
-        return (self.status in (STATUS_BLOCKING, STATUS_TUNNEL)
+        return (self.status in (STATUS_CONNECTING, STATUS_BLOCKING,
+                                STATUS_TUNNEL)
                 and self._proc is not None and self._proc.poll() is None)
 
     @property
     def blocking(self) -> bool:
         return self.running and self.status == STATUS_BLOCKING
 
+    @property
+    def connecting(self) -> bool:
+        return self.running and self.status == STATUS_CONNECTING
+
     def _command(self, policy: Policy) -> list[str]:
+        extra = (["--connect-app", policy.connect_app_path]
+                 if policy.connect_app_path else [])
         if self.command_prefix is not None:
             return [*self.command_prefix, "--tun-alias", policy.tun_alias,
-                    *policy.allowed_paths]
+                    *extra, *policy.allowed_paths]
         guard = self.guard_path or find_guard()
         if guard is None or not Path(guard).exists():
             raise KillSwitchError(
@@ -230,14 +291,21 @@ class KillSwitchManager:
                 "TipFree (bin/); Kill Switch NOT active",
                 code="HELPER_MISSING")
         return [str(guard), "--tun-alias", policy.tun_alias,
-                *policy.allowed_paths]
+                *extra, *policy.allowed_paths]
 
-    def start(self, allowed_paths, tun_alias: str = DEFAULT_TUN_ALIAS) -> dict:
-        """Install the blocking policy; TUN is allowed only afterwards."""
+    def start(self, allowed_paths, tun_alias: str = DEFAULT_TUN_ALIAS,
+              connect_app: str | Path | None = None) -> dict:
+        """Install the policy in CONNECTING phase.
+
+        Helpers + TipFree.exe (bootstrap scans/PoW/DNS) may egress;
+        everything else is hard-blocked and TUN is not yet allowed.
+        Call seal_connected() after proof + TUN output start.
+        """
         with self._lock:
             if self.running:
                 return self._info()
-            policy = Policy(tuple(str(p) for p in allowed_paths), tun_alias)
+            policy = Policy(tuple(str(p) for p in allowed_paths), tun_alias,
+                            str(connect_app) if connect_app else "")
             errors = validate_policy(
                 policy, check_exists=self.command_prefix is None)
             if errors:
@@ -268,23 +336,63 @@ class KillSwitchManager:
                 self._cleanup_locked()
                 raise
             self.policy = policy
-            self.status = STATUS_BLOCKING
+            self.status = STATUS_CONNECTING
             self.last_error = ""
-            self._record_section(policy, state=STATUS_BLOCKING,
+            self._record_section(policy, state=STATUS_CONNECTING,
                                  pid=self._proc.pid)
-            self.log("kill switch armed (WFP blocking; helpers + loopback "
-                     "+ DHCP only, TUN not yet allowed)")
+            self.log("kill switch armed (connecting phase: TipFree + "
+                     "helpers + loopback + DHCP only; everything else "
+                     "blocked, TUN not yet allowed)")
             return self._info()
 
+    def begin_connect(self) -> None:
+        """Re-enter CONNECTING for a retry (TUN sealed, app allowed)."""
+        with self._lock:
+            if not self.running:
+                raise KillSwitchError(
+                    "Kill Switch guard is not running; cannot begin "
+                    "connect phase", code="NOT_RUNNING")
+            if self.status == STATUS_CONNECTING:
+                return
+            self._send("CONNECT")
+            self._expect_ok("enter kill switch connecting phase")
+            self.status = STATUS_CONNECTING
+            if self.policy is not None:
+                self._record_section(self.policy, state=self.status,
+                                     pid=self._proc.pid if self._proc else None)
+            self.log("kill switch: connecting phase (TipFree bootstrap "
+                     "allowed, TUN sealed)")
+
+    def seal_connected(self) -> None:
+        """SEAL: drop TipFree.exe permit, permit TUN, one transaction."""
+        with self._lock:
+            if not self.running:
+                raise KillSwitchError(
+                    "Kill Switch guard is not running; cannot seal",
+                    code="NOT_RUNNING")
+            self._send("SEAL")
+            self._expect_ok("seal kill switch and allow TUN")
+            self.status = STATUS_TUNNEL
+            if self.policy is not None:
+                self._record_section(self.policy, state=self.status,
+                                     pid=self._proc.pid if self._proc else None)
+            self.log("kill switch sealed (TUN + helpers only; TipFree "
+                     "direct egress blocked)")
+
     def set_tunnel(self, allowed: bool) -> None:
-        """Allow the TUN interface (connected) or seal it (engine died)."""
+        """Allow TUN + seal app (connected) or seal TUN (engine died).
+
+        BLOCK never re-allows TipFree.exe: after engine death the
+        machine stays sealed until an explicit retry (begin_connect)
+        or disconnect. TUN is the legacy spelling of SEAL.
+        """
         with self._lock:
             if not self.running:
                 raise KillSwitchError(
                     "Kill Switch guard is not running; cannot "
                     + ("allow TUN" if allowed else "block"),
                     code="NOT_RUNNING")
-            self._send("TUN" if allowed else "BLOCK")
+            self._send("SEAL" if allowed else "BLOCK")
             self._expect_ok("allow TUN interface" if allowed
                             else "block TUN interface")
             self.status = STATUS_TUNNEL if allowed else STATUS_BLOCKING
@@ -313,7 +421,7 @@ class KillSwitchManager:
             self.status = STATUS_OFF
             self.policy = None
             self._clear_record_section()
-            if was in (STATUS_BLOCKING, STATUS_TUNNEL):
+            if was in (STATUS_CONNECTING, STATUS_BLOCKING, STATUS_TUNNEL):
                 self.log("kill switch released; WFP filters removed, "
                          "internet restored")
 
@@ -322,7 +430,9 @@ class KillSwitchManager:
         return {"status": self.status,
                 "pid": self._proc.pid if self._proc else None,
                 "tun_alias": self.policy.tun_alias if self.policy else "",
-                "allowed": list(self.policy.allowed_paths) if self.policy else []}
+                "allowed": list(self.policy.allowed_paths) if self.policy else [],
+                "connect_app": (self.policy.connect_app_path
+                                if self.policy else "")}
 
     def _fail(self, message: str) -> None:
         self.status = STATUS_ERROR

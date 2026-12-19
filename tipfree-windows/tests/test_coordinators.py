@@ -478,12 +478,21 @@ class FakeKill:
 
     @property
     def running(self):
-        return self.status in ("blocking", "tunnel")
+        return self.status in ("connecting", "blocking", "tunnel")
 
-    def start(self, allowed):
+    def start(self, allowed, connect_app=None):
         self.events.append(("kill", "start", time.monotonic()))
-        self.status = "blocking"
+        self.connect_app = connect_app
+        self.status = "connecting"
         return {"status": self.status}
+
+    def begin_connect(self):
+        self.events.append(("kill", "connect", time.monotonic()))
+        self.status = "connecting"
+
+    def seal_connected(self):
+        self.events.append(("kill", "seal", time.monotonic()))
+        self.status = "tunnel"
 
     def set_tunnel(self, allowed):
         self.events.append(
@@ -564,7 +573,7 @@ def test_manual_connect_order_and_disconnect(tmp_path, monkeypatch):
     names = event_names(events)
     assert names.index(("kill", "start")) < names.index(("direct", "scan"))
     assert names.index(("direct", "exit")) < names.index(("output", "start"))
-    assert names.index(("output", "start")) < names.index(("kill", "tunnel"))
+    assert names.index(("output", "start")) < names.index(("kill", "seal"))
     assert facade.kill_switch_status() == "tunnel"
     assert coords["direct"].store.status.phase == "connected"
     facade.disconnect()
@@ -586,8 +595,9 @@ def test_wrong_country_cleanup_kill_stays_blocking(tmp_path, monkeypatch):
     assert exc.value.code == "EXIT_REJECTED"
     assert coords["tor"].session is None and coords["tor"].stop_count >= 1
     assert not facade.output.running
-    # No leak: guard remains blocking until explicit disconnect/quit.
-    assert facade.kill_switch_status() == "blocking"
+    # No leak: guard stays armed (connecting phase: only TipFree +
+    # helpers egress, everything else blocked) until disconnect/quit.
+    assert facade.kill_switch_status() == "connecting"
     facade.disconnect()
     assert facade.kill_switch_status() == "off"
 
@@ -761,3 +771,63 @@ def test_adapter_delegates_to_coordinator(tmp_path, monkeypatch):
     assert adapter.engine_status("direct")["phase"] == "connected"
     adapter.disconnect()
     assert adapter.kill_switch_status() == "off"
+
+
+def test_every_engine_bootstraps_in_connect_phase_then_seals(
+        tmp_path, monkeypatch):
+    """3.2.0 device bug regression, all engines incl. GameDNS/Auto.
+
+    Kill Switch must arm in CONNECTING phase before any scan (so the
+    in-process bootstrap is not sealed shut) and seal only after the
+    TUN output starts (proof already done by then).
+    """
+    for engine in ("direct", "pow", "tor", "geph", "clean_ip",
+                   "gamedns", "auto"):
+        facade, events, _coords = make_facade(tmp_path, monkeypatch)
+        facade.connect(settings_for(engine), lambda step: None)
+        names = event_names(events)
+        assert names.index(("kill", "start")) < names.index(
+            (engine if engine != "auto" else "direct", "scan")), engine
+        assert names.index(("output", "start")) < names.index(
+            ("kill", "seal")), engine
+        assert facade.kill_switch_status() == "tunnel", engine
+        facade.disconnect()
+        assert facade.kill_switch_status() == "off", engine
+
+
+def test_retry_after_failure_reenters_connect_phase(tmp_path, monkeypatch):
+    facade, events, _coords = make_facade(
+        tmp_path, monkeypatch,
+        specs={"tor": dict(country="US")})
+    with pytest.raises(EngineError):
+        facade.connect(settings_for("tor", country="DE",
+                                    country_lock=True),
+                       lambda step: None)
+    assert facade.kill_switch_status() == "connecting"
+    # Retry without disconnect: guard reused via begin_connect, then
+    # a manual engine can bootstrap and seal normally.
+    facade.connect(settings_for("direct"), lambda step: None)
+    assert ("kill", "connect") in event_names(events)
+    assert facade.kill_switch_status() == "tunnel"
+    facade.disconnect()
+
+
+def test_progress_logs_exactly_once():
+    """3.2.0 device log printed every scan line twice."""
+    logs, details = [], []
+
+    class _Coord(coord_mod.BaseCoordinator):
+        key = "direct"
+        label = "TIP Direct"
+
+    coord = _Coord(
+        log=logs.append, detail=lambda k, m: details.append((k, m)),
+        store=EngineStore("direct", Path("/tmp") / "direct-log-test.json"))
+    coord.progress("Direct clean scan 48/48 accepted=0")
+    assert logs == ["[direct] Direct clean scan 48/48 accepted=0"]
+    assert details == [("direct", "Direct clean scan 48/48 accepted=0")]
+    ui_source = (Path(__file__).resolve().parent.parent
+                 / "tipfree_windows" / "ui.py").read_text(encoding="utf-8")
+    handler = ui_source.split("def _on_connect_detail")[1].split(
+        "def ")[0]
+    assert "log.add" not in handler
