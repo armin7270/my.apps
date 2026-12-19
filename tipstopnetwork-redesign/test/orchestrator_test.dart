@@ -208,7 +208,7 @@ void main() {
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP PoW');
     // Direct never started under a US lock; it was skipped up front.
-    expect(tracker, ['start:TIP PoW', 'started:TIP PoW']);
+    expect(tracker, ['start:TIP PoW', 'started:TIP PoW', 'tunProof:TIP PoW']);
     expect(
         steps.any((s) =>
             s.engine == 'TIP Direct' &&
@@ -226,7 +226,7 @@ void main() {
     final r = await Orchestrator([pow, direct]).connect();
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP Direct');
-    expect(tracker, ['start:TIP Direct', 'started:TIP Direct']);
+    expect(tracker, ['start:TIP Direct', 'started:TIP Direct', 'tunProof:TIP Direct']);
   });
 
   test('Auto: slow Tor 5973ms does not beat PoW 1456ms in window',
