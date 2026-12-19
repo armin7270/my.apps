@@ -130,6 +130,41 @@ class PrototypeEngineContractTests(unittest.TestCase):
         self.assertEqual(ADAPTERS.count("bool get autoEligible => false"), 3)
         self.assertIn("? a.autoEligible", ORCH)
 
+    # Device 2026-12-19 hang: while TIP Front/Conduit were
+    # connecting, the disc and engine tiles were disabled for the
+    # whole budget — no disconnect, no switch. Cancel must stay
+    # reachable and wired end to end.
+    def test_cancel_while_connecting_ui_never_dead(self):
+        self.assertNotIn("onTap: busy ? null : _onDiscTap", MAIN_DART)
+        self.assertIn("onTap: _onDiscTap", MAIN_DART)
+        self.assertNotIn(
+            "onTap: busy ? null : () => setState(() => engine = name)",
+            MAIN_DART,
+        )
+        self.assertIn("onTap: () => _selectEngine(name)", MAIN_DART)
+        self.assertIn("unawaited(cancelConnect());", MAIN_DART)
+        self.assertIn("cancelConnect(thenEngine: name)", MAIN_DART)
+        self.assertIn("connect cancelled by user", MAIN_DART)
+        self.assertIn("cancelToken: token", MAIN_DART)
+
+    def test_cancel_token_bound_through_orchestrator_and_adapters(self):
+        self.assertIn("CancelToken? cancelToken", ORCH)
+        self.assertIn("a.cancelToken = cancelToken", ORCH)
+        self.assertIn("cancelled by user", ORCH)
+        # Every native phase carries the token; stop() never does.
+        self.assertEqual(ADAPTERS.count("cancelToken: cancelToken"), 5)
+        self.assertIn("CancelToken? cancelToken;", ADAPTERS)
+
+    def test_native_cancel_checks_in_retry_and_bind(self):
+        # Retry loop and bind wait honour the handler cancel flag
+        # promptly instead of burning the whole budget.
+        self.assertIn(
+            'if (cancelled()) throw EngineException("CANCELLED", "$label start cancelled")',
+            POW,
+        )
+        self.assertIn("bindLatch.await(100, TimeUnit.MILLISECONDS)", POW)
+        self.assertNotIn("bindLatch.await(minOf(budgetMs, BIND_WAIT_MS)", POW)
+
 
 if __name__ == "__main__":
     unittest.main()
