@@ -103,6 +103,7 @@ class PowEngine(
     @Volatile private var lastExitCountry: String? = null
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     @Volatile private var lastDiagnostic: String = ""
+    @Volatile private var lastNoticeLine: String? = null
     /** Authoritative connected protocol: only from ConnectedServer /
      *  ActiveTunnel notices, never from ConnectingServer attempts. */
     @Volatile private var activeProtocol: String? = null
@@ -607,6 +608,37 @@ class PowEngine(
         return lastPingMs
     }
 
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = try {
+            SocksTrace.fetch(
+                socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", label,
+                domainConnect = true,
+            )
+        } catch (e: EngineException) {
+            throw e
+        } catch (e: Exception) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "post-TUN domain proof through $label SOCKS failed: " +
+                    "${e.javaClass.simpleName}: ${e.message}",
+            )
+        }
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "post-TUN domain proof through $label SOCKS carried no ip=",
+            )
+        }
+        val ms = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        EngineProgress.emit(
+            name,
+            "$label post-TUN domain proof ok pingMs=$ms " +
+                "exit=${trace["loc"] ?: "unknown"} protocol=${activeProtocol ?: "unknown"}",
+        )
+        return ms
+    }
+
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         val trace = fetchTrace(timeoutMs, cancelled, "EXIT_UNVERIFIABLE")
         // Unknown/'T1' country is returned exactly as measured; it
@@ -802,6 +834,25 @@ class PowEngine(
                     val noticeType = NOTICE_TYPE_REGEX.find(text)
                         ?.groupValues?.getOrNull(1)
                     val proto = PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)
+                    // Diagnostic log for the prototype engines
+                    // (Front / Conduit / Front CDN): surface the
+                    // core's own notices so the Akamai/Fastly edge
+                    // scan, dial attempts, broker pairing and
+                    // errors are visible in the app log instead of
+                    // a silent 180s wait (2026-12-19). Sanitized:
+                    // notice type + protocol + region only — never
+                    // server IPs, hosts or raw notice JSON.
+                    if (mode != Mode.POW && noticeType != null) {
+                        val region = REGION_REGEX.find(text)
+                            ?.groupValues?.getOrNull(1)
+                        val line = "$label core notice: $noticeType" +
+                            (proto?.let { " protocol=$it" } ?: "") +
+                            (region?.let { " region=$it" } ?: "")
+                        if (line != lastNoticeLine) {
+                            lastNoticeLine = line
+                            EngineProgress.emit(name, line)
+                        }
+                    }
                     if (proto != null) {
                         when (noticeType) {
                             "ConnectedServer", "ActiveTunnel" -> {
@@ -908,6 +959,7 @@ class PowEngine(
 
         val PROTOCOL_REGEX = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]+)\"")
         val NOTICE_TYPE_REGEX = Regex("\"noticeType\"\\s*:\\s*\"([A-Za-z]+)\"")
+        val REGION_REGEX = Regex("\"region\"\\s*:\\s*\"([A-Z]{2})\"")
 
         val ALTERNATE_DNS = listOf(
             "208.67.222.222:5353",
