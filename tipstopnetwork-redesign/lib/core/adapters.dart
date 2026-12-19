@@ -203,9 +203,11 @@ class PowAdapter extends NativeEngineAdapter {
   final Set<String> countries;
 
   /// Psiphon behind WARP can take a long time to bootstrap; give start
-  /// a generous 150s (Dart and native, via timeoutMs) instead of the
-  /// default 45s, which rejected healthy-but-slow starts.
-  static const powStartTimeout = Duration(seconds: 150);
+  /// a generous 210s (Dart and native, via timeoutMs): up to 90s for
+  /// the Direct/WARP outer leg routes, then the Psiphon strategy
+  /// ladder. The old budget starved the last outer route to ~5s on
+  /// device (2026-12-19 23:50) and rejected healthy-but-slow starts.
+  static const powStartTimeout = Duration(seconds: 210);
 
   @override
   Duration? get startTimeout => powStartTimeout;

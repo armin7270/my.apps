@@ -86,3 +86,34 @@ class ReleaseCandidate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PowOuterLegBudget(unittest.TestCase):
+    """Device 2026-12-19 23:50: PoW US scan healthy, outer leg died
+    with 'Direct core not ready within 4965ms' — the 45s outer cap
+    split across routes starved the last one."""
+
+    def test_outer_budget_and_route_floor(self):
+        pow_ = read(KT / "PowEngine.kt")
+        self.assertIn("OUTER_BUDGET_MS = 90_000L", pow_)
+        direct = read(KT / "DirectEngine.kt")
+        self.assertIn("MIN_ROUTE_BUDGET_MS = 20_000L", direct)
+        # deadline extends instead of starting a starved route
+        self.assertIn("remaining < MIN_ROUTE_BUDGET_MS", direct)
+        self.assertIn("deadline += MIN_ROUTE_BUDGET_MS - remaining", direct)
+        # retry falls through to the next scan endpoint
+        self.assertIn("trying next scan endpoint", direct)
+
+    def test_stage_logs_and_cancel(self):
+        pow_ = read(KT / "PowEngine.kt")
+        for stage in ("preparing Direct/WARP outer leg",
+                      "outer leg ready in",
+                      "starting Psiphon strategy"):
+            self.assertIn(stage, pow_)
+        direct = read(KT / "DirectEngine.kt")
+        self.assertIn("Direct/WARP stage: preparing outer leg route", direct)
+        # cancel still honoured inside acquire/acquireOnce loops
+        self.assertIn('throw EngineException("CANCELLED", "direct start cancelled")',
+                      direct)
+        adapters = read(ROOT / "lib/core/adapters.dart")
+        self.assertIn("powStartTimeout = Duration(seconds: 210)", adapters)

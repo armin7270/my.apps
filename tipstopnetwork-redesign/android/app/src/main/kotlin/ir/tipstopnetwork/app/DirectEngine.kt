@@ -215,26 +215,61 @@ class DirectEngine(private val context: Context) : NativeEngine {
             selectedPeer?.let { it to alternateSni }) +
             acceptedRoutes).distinct().take(4)
             .ifEmpty { listOf(null to selectedSni) }
-        val deadline = System.currentTimeMillis() + timeoutMs
+        var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
         for ((index, route) in routes.withIndex()) {
             val (peer, sni) = route
             if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
-            val remaining = deadline - System.currentTimeMillis()
-            if (remaining <= 3_000) break
+            var remaining = deadline - System.currentTimeMillis()
+            // A route must never start with a starved ~5s budget
+            // (device 2026-12-19 23:50: PoW outer leg died with
+            // "Direct core not ready within 4965ms" on the last
+            // route after earlier routes ate the 45s cap). Extend
+            // the deadline so every route gets a realistic minimum;
+            // cancel still interrupts within ~50ms.
+            if (remaining < MIN_ROUTE_BUDGET_MS) {
+                deadline += MIN_ROUTE_BUDGET_MS - remaining
+                remaining = MIN_ROUTE_BUDGET_MS
+            }
             // Reserve budget for later routes: one dead peer must not
-            // eat the whole start deadline.
+            // eat the whole start deadline, and no route gets less
+            // than the realistic minimum while routes remain.
+            val routesLeft = routes.size - index
             val attemptBudget = if (index < routes.lastIndex) {
-                minOf(remaining, maxOf(15_000L, remaining / (routes.size - index)))
+                maxOf(
+                    MIN_ROUTE_BUDGET_MS,
+                    minOf(remaining, remaining / routesLeft),
+                )
             } else remaining
             selectedPeer = peer
             selectedSni = sni
+            EngineProgress.emit(
+                name,
+                "Direct/WARP stage: preparing outer leg route " +
+                    "${index + 1}/${routes.size} peer=${peer ?: "auto"} " +
+                    "sni=$sni budgetMs=$attemptBudget",
+            )
             try {
                 acquireOnce(owner, attemptBudget, cancelled)
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: outer leg ready route " +
+                        "${index + 1}/${routes.size} peer=${peer ?: "auto"} sni=$sni",
+                )
                 return
             } catch (e: EngineException) {
                 if (e.code == "CANCELLED") throw e
                 lastError = e
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: route ${index + 1}/${routes.size} " +
+                        "failed (${e.message}); " +
+                        if (index < routes.lastIndex) {
+                            "trying next scan endpoint"
+                        } else {
+                            "no routes left"
+                        },
+                )
             }
         }
         throw lastError ?: EngineException("TIMEOUT", "Direct core not ready within ${timeoutMs}ms")
@@ -623,6 +658,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private companion object {
         const val SERVICE_WAIT_MS = 5_000L
+        /** Realistic per-route readiness floor: core start + CONNECT
+         *  probe + TLS trace cannot honestly fit in ~5s. */
+        const val MIN_ROUTE_BUDGET_MS = 20_000L
         const val CONNECT_PROBE_MS = 6_000L
         const val TLS_PROBE_MS = 9_000L
     }

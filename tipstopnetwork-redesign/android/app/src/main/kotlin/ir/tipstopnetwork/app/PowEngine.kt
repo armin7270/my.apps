@@ -166,7 +166,18 @@ class PowEngine(
 
         // Outer leg: reuse the shared core if Direct already raised it
         // in the Auto race; otherwise start it with the scan winner.
+        EngineProgress.emit(
+            name,
+            "TIP PoW stage: scan done; preparing Direct/WARP outer leg " +
+                "budgetMs=${minOf(remaining(), OUTER_BUDGET_MS)}",
+        )
+        val outerStartedAt = System.currentTimeMillis()
         outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
+        EngineProgress.emit(
+            name,
+            "TIP PoW stage: Direct/WARP outer leg ready in " +
+                "${System.currentTimeMillis() - outerStartedAt}ms; starting Psiphon",
+        )
         try {
             val outerPort = outer.socksPortValue()
             if (outerPort <= 0) {
@@ -177,6 +188,11 @@ class PowEngine(
                 if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
                 if (remaining() <= 5_000) break
                 val budget = minOf(remaining(), strategy.timeoutMs)
+                EngineProgress.emit(
+                    name,
+                    "TIP PoW stage: starting Psiphon strategy " +
+                        "${strategy.label} budgetMs=$budget",
+                )
                 try {
                     startPsiphon(strategy, outerPort, budget, cancelled)
                     running = true
@@ -716,7 +732,9 @@ class PowEngine(
     }
 
     private companion object {
-        const val OUTER_BUDGET_MS = 45_000L
+        // 90s: up to 4 scan routes x realistic per-route floor; the old
+        // 45s cap starved the last route to ~5s on device (2026-12-19).
+        const val OUTER_BUDGET_MS = 90_000L
         const val STOP_ACK_MS = 3_000L
         const val PROCESS_DEATH_WAIT_MS = 1_200L
         const val BIND_ATTEMPTS = 8
