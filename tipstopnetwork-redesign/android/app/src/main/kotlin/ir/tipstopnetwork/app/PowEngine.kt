@@ -441,7 +441,17 @@ class PowEngine(
                     intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
                 )
             }
-            if (ok && bindLatch.await(minOf(budgetMs, BIND_WAIT_MS), TimeUnit.MILLISECONDS)) {
+            // Poll the bind latch in slices so a user cancel during
+            // connecting is honoured within ~100ms, not after the
+            // whole bind wait (device 2026-12-19 hang report).
+            var bindWaited = 0L
+            val bindLimit = minOf(budgetMs, BIND_WAIT_MS)
+            while (ok && bindLatch.count > 0L && bindWaited < bindLimit) {
+                if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
+                bindLatch.await(100, TimeUnit.MILLISECONDS)
+                bindWaited += 100
+            }
+            if (ok && bindLatch.count == 0L) {
                 boundOk = true
                 break
             }
