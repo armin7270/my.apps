@@ -231,12 +231,18 @@ jobs:
                 'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \
                 'Lir/tipstopnetwork/app/TorEngine;' \
                 'Lir/tipstopnetwork/app/GephEngine;' \
-                'Lir/tipstopnetwork/app/CleanIpEngine;' \
-                'Lir/tipstopnetwork/app/GameDnsEngine;' \
                 'Lir/tipstopnetwork/app/CrashLog;'; do
               grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
                 echo "Class definition missing from release dex: $cls"; exit 1; }
               echo "Class defined: $cls"
+            done
+            # Clean release (Armin 2026-12-19): removed engines must
+            # not be defined in the release dex at all.
+            for cls in 'Lir/tipstopnetwork/app/CleanIpEngine;' \
+                'Lir/tipstopnetwork/app/GameDnsEngine;'; do
+              grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt && {
+                echo "Removed engine class still in release dex: $cls"; exit 1; }
+              echo "Removed engine absent: $cls"
             done
             grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
           done
