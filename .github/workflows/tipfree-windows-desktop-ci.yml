@@ -25,7 +25,7 @@ jobs:
         working-directory: tipfree-windows
     env:
       QT_QPA_PLATFORM: offscreen
-      TIPFREE_VERSION: "3.2.3"
+      TIPFREE_VERSION: "3.2.4"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -179,7 +179,7 @@ jobs:
           # --- update worker dry-run with a test pending record ---
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           $size = (Get-Item $setup).Length
-          $pending = @{ version = "3.2.3"; code = 28; setup_path = $setup;
+          $pending = @{ version = "3.2.4"; code = 29; setup_path = $setup;
                         sha256 = $hash; size = $size; created_at = 0 } |
             ConvertTo-Json
           $pendingPath = Join-Path $env:TEMP "tipfree-pending-test.json"
@@ -190,12 +190,12 @@ jobs:
             "--update-worker", $pendingPath, "--dry-run", "--out", `
             $planPath -Wait | Out-Null
           $plan = Get-Content $planPath -Raw | ConvertFrom-Json
-          if ($plan.version -ne "3.2.3" -or $plan.size -ne $size) {
+          if ($plan.version -ne "3.2.4" -or $plan.size -ne $size) {
             throw "worker dry-run plan mismatch"
           }
           Write-Host "update worker dry-run OK: v$($plan.version) $($plan.size) bytes"
           # wrong SHA must be refused by the worker (exit 3)
-          $bad = @{ version = "3.2.3"; code = 28; setup_path = $setup;
+          $bad = @{ version = "3.2.4"; code = 29; setup_path = $setup;
                     sha256 = ("0" * 64); size = $size; created_at = 0 } |
             ConvertTo-Json
           $bad | Set-Content $pendingPath
@@ -228,8 +228,8 @@ jobs:
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:
-          name: tipfree-windows-desktop-3.2.3-test
+          name: tipfree-windows-desktop-3.2.4-test
           path: |
-            tipfree-windows/installer/Output/TipFree-3.2.3-Setup.exe
+            tipfree-windows/installer/Output/TipFree-3.2.4-Setup.exe
             tipfree-windows/qa/*.png
           if-no-files-found: error

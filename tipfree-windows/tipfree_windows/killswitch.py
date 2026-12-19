@@ -19,8 +19,16 @@ work and DNS, so a
 guard that only permits helpers seals the app's own bootstrap and no
 engine can ever connect (every scan accepted=0, Tor stuck at 2%).
 The guard therefore has two phases. CONNECTING: only TipFree.exe
-itself (exact install path) plus the helpers may egress; everything
-else stays hard-blocked. SEALED (after real traffic + exit proof and
+itself (exact install path) plus the helpers may egress, and the
+Windows DNS Client (svchost, UDP/TCP 53) may resolve for them —
+helpers resolve broker/bridge hostnames through the system DNS
+service, so without that permit Geph died with "cannot send
+request to front" and Tor stayed at bootstrap 2% under Kill Switch
+(2026-12-20 device log) even though the helper executables
+themselves were allowlisted. The DNS permit exists ONLY in the
+connecting phase and is removed with the connect-app permit on
+SEAL/BLOCK, so the sealed tunnel never leaks DNS. Everything else
+stays hard-blocked. SEALED (after real traffic + exit proof and
 TUN output start): the TipFree.exe permit is removed in the same
 transaction that permits the TUN interface, so only helpers + TUN +
 loopback + DHCP pass. Engine death keeps the seal (BLOCK); a user
@@ -107,6 +115,11 @@ class Policy:
                               "match": "connect-app",
                               "app": self.connect_app_path, "weight": 15,
                               "conditional": "connecting-phase"})
+            for proto in ("udp", "tcp"):
+                rules.append({"layer": layer, "action": "permit",
+                              "match": "dns-svchost", "weight": 15,
+                              "protocol": proto, "remote_port": 53,
+                              "conditional": "connecting-phase"})
             rules.append({"layer": layer, "action": "permit",
                           "match": "tun-interface", "alias": self.tun_alias,
                           "weight": 15, "conditional": "tunnel-allowed"})
@@ -173,6 +186,9 @@ def decide(policy: Policy, *, app_path: str = "", interface_alias: str = "",
     if (name == "svchost.exe" and protocol.lower() == "udp"
             and (local_port, remote_port) in ((68, 67), (546, 547))):
         return "permit", "dhcp"
+    if (connecting and name == "svchost.exe" and remote_port == 53
+            and protocol.lower() in ("udp", "tcp")):
+        return "permit", "dns-connecting"
     allowed = {_norm_path(p) for p in policy.allowed_paths}
     if app_path and _norm_path(app_path) in allowed:
         return "permit", "helper"

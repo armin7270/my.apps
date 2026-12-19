@@ -1,18 +1,22 @@
-"""Real-traffic + exit proof (branch 6).
+"""Real-traffic + exit proof (branch 6, strengthened 3.2.4).
 
-"Connected" is earned only here: a real HTTPS request to
-``https://one.one.one.one/cdn-cgi/trace`` (1.1.1.1:443, verified TLS,
-SNI + hostname check) through the engine's OWN SOCKS exit — never
-through another engine's path (the 2026-12-16 bug class). The trace
-carries the exit ``ip=`` and ``loc=`` country; unknown/T1 country is
-unverifiable and never satisfies a country lock. Endpoint parameters
-are injectable so integration tests can prove the same code path
-against a local SOCKS upstream + local trace server.
+"Connected" is earned only here: real HTTPS requests through the
+engine's OWN SOCKS exit — never through another engine's path (the
+2026-12-16 bug class). Several independent providers are asked in
+turn (Cloudflare trace first): on 2026-12-20 a healthy Tor tunnel
+with proven traffic was killed because the single Cloudflare
+endpoint answered ``loc=T1`` three times. T1 means "country
+unknown", not "wrong country", so one provider's T1 must not veto
+a working tunnel — but a verifiable wrong country still rejects
+under a lock, and if every provider is unverifiable the exit is
+rejected honestly. Endpoint parameters are injectable so tests can
+prove the same code path against a local SOCKS upstream.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import socket
 import ssl
 import struct
@@ -119,12 +123,13 @@ def socks_connect_probe(socks_port: int, host: str = "1.1.1.1",
 
 def _fetch_trace(sock: socket.socket, *, server_hostname: str,
                  use_tls: bool, timeout: float,
-                 started: float) -> TraceResult:
+                 started: float, path: str = "/cdn-cgi/trace",
+                 parser=None) -> TraceResult:
     sock.settimeout(timeout)
     if use_tls:
         context = ssl.create_default_context()
         sock = context.wrap_socket(sock, server_hostname=server_hostname)
-    request = (f"GET /cdn-cgi/trace HTTP/1.1\r\nHost: {server_hostname}\r\n"
+    request = (f"GET {path} HTTP/1.1\r\nHost: {server_hostname}\r\n"
                "User-Agent: TipFree-Windows\r\nConnection: close\r\n\r\n")
     sock.sendall(request.encode("ascii"))
     chunks: list[bytes] = []
@@ -142,11 +147,38 @@ def _fetch_trace(sock: socket.socket, *, server_hostname: str,
     if " 200" not in status_line:
         raise ProofError(f"trace request failed: {status_line!r}",
                          code="EXIT_UNVERIFIABLE")
-    trace = parse_trace(body, ping_ms)
+    trace = (parser or parse_trace)(body, ping_ms)
     if not trace.ip:
-        raise ProofError("trace response carried no ip= line",
+        raise ProofError("exit proof response carried no IP",
                          code="EXIT_UNVERIFIABLE")
     return trace
+
+
+def _parse_json_exit(body: str, ping_ms: float) -> TraceResult:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return TraceResult(ip="", country="", ping_ms=ping_ms)
+    if not isinstance(data, dict):
+        return TraceResult(ip="", country="", ping_ms=ping_ms)
+    ip = str(data.get("ip") or data.get("ipAddress") or "")
+    country = str(data.get("country_code") or data.get("countryCode")
+                  or data.get("country") or "").upper()
+    if len(country) != 2:
+        country = ""
+    return TraceResult(ip=ip, country=country, ping_ms=ping_ms)
+
+
+# (dest, host, path, parser) — asked in order through the engine
+# SOCKS. Hostnames resolve inside the tunnel (SOCKS domain CONNECT),
+# so no DNS leaks and the answer describes the real exit; the first
+# provider keeps its literal-IP destination so it needs no DNS.
+EXIT_PROVIDERS = (
+    ("1.1.1.1", "one.one.one.one", "/cdn-cgi/trace", parse_trace),
+    ("ipwho.is", "ipwho.is", "/", _parse_json_exit),
+    ("ipapi.co", "ipapi.co", "/json/", _parse_json_exit),
+    ("freeipapi.com", "freeipapi.com", "/api/json", _parse_json_exit),
+)
 
 
 def fetch_trace_via_socks(socks_port: int, timeout: float = 20.0, *,
@@ -170,3 +202,47 @@ def fetch_trace_via_socks(socks_port: int, timeout: float = 20.0, *,
             sock.close()
         except OSError:
             pass
+
+
+def fetch_exit_via_socks(socks_port: int, timeout: float = 20.0, *,
+                         providers=EXIT_PROVIDERS) -> TraceResult:
+    """Ask independent providers until one gives a verifiable country.
+
+    A provider answering T1/unknown (or failing) never vetoes the
+    tunnel by itself; the first verifiable answer wins. If none is
+    verifiable but at least one carried an exit IP, that result is
+    returned so judge_exit rejects it honestly as unverifiable. If
+    every provider failed outright, the traffic itself is unproven
+    and ProofError is raised.
+    """
+    per_provider = max(4.0, timeout / max(1, len(providers)))
+    best: TraceResult | None = None
+    errors: list[str] = []
+    for dest, host, path, parser in providers:
+        started = time.monotonic()
+        try:
+            sock = socks_connect(socks_port, dest, 443, per_provider)
+        except (OSError, ProofError) as exc:
+            errors.append(f"{host}: {exc}")
+            continue
+        try:
+            trace = _fetch_trace(sock, server_hostname=host,
+                                 use_tls=True, timeout=per_provider,
+                                 started=started, path=path,
+                                 parser=parser)
+        except (OSError, ssl.SSLError, ProofError) as exc:
+            errors.append(f"{host}: {exc}")
+            continue
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if trace.verifiable:
+            return trace
+        if best is None:
+            best = trace
+    if best is not None:
+        return best
+    raise ProofError(
+        "real traffic through SOCKS failed: " + "; ".join(errors[:3]))

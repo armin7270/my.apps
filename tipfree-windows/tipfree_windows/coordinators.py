@@ -90,7 +90,7 @@ class BaseCoordinator:
         self.store = store or EngineStore(self.key)
         self.detail_cb = detail or (lambda _k, _m: None)
         self.app_dir = app_dir
-        self.trace_fetcher = trace_fetcher or proof.fetch_trace_via_socks
+        self.trace_fetcher = trace_fetcher or proof.fetch_exit_via_socks
         self.session: Session | None = None
         self._trace: proof.TraceResult | None = None
 
@@ -217,7 +217,8 @@ class OuterCore:
 
     def acquire(self, owner: str, sni: str, cancel: threading.Event,
                 timeout: float = 90.0,
-                scan_mode: str = "balanced") -> int:
+                scan_mode: str = "balanced",
+                peers: list[str] | None = None) -> int:
         with self._start_lock:
             if cancel.is_set():
                 raise EngineError("PoW outer start cancelled", code="CANCELLED")
@@ -249,20 +250,53 @@ class OuterCore:
                                 shutil.copy2(src, dst)
                             except OSError:
                                 pass
+                # Seed the core's clean-H2 hint list with the peers
+                # our own TLS scan just proved reachable, so the
+                # carrier search starts from clean edges instead of
+                # seeds the filter answers 400 to (2026-12-20 log).
+                if peers:
+                    hints_path = data / "uac-pow-clean-h2.json"
+                    existing: list[str] = []
+                    try:
+                        loaded = json.loads(
+                            hints_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            existing = [str(x) for x in
+                                        loaded.get("peers", [])]
+                    except (OSError, ValueError):
+                        existing = []
+                    merged: list[str] = []
+                    for peer in list(peers) + existing:
+                        if peer not in merged:
+                            merged.append(peer)
+                    try:
+                        hints_path.write_text(
+                            json.dumps({"peers": merged[:16]}),
+                            encoding="utf-8")
+                    except OSError:
+                        pass
                 config = {
                     "config_path": str(data / "carrier.toml"),
                     "wireguard_config_path": str(data / "wireguard.toml"),
                     "protocol": "masque",
                     "masque_transport": "h2",
-                    "pow_h2_sni":
-                        sni or "chatgpt.com",
+                    # The direct carrier reads direct_h2_sni; the
+                    # pow_h2_sni spelling belongs to the PoW route
+                    # and was silently ignored here, so the carrier
+                    # fell back to www.cloudflare.com and every
+                    # candidate answered connect-ip 400 (3.2.3 log).
+                    "direct_h2_sni": sni or "chatgpt.com",
+                    "pow_h2_sni": sni or "chatgpt.com",
                     "scan_mode": scan_mode if scan_mode in
                     ("fast", "balanced", "deep") else "balanced",
                     "endpoint_cache_path": str(data / "endpoint-cache.json"),
                     "obfuscation_profile": "balanced",
                     "retry_obfuscation_profiles": True,
                     "listen": f"127.0.0.1:{port}",
-                    "h2_fragmentation": False,
+                    # Healthy carrier races plain + fragmented
+                    # ClientHello; fragmentation off left one shape
+                    # for the filter to kill.
+                    "h2_fragmentation": True,
                     "api_camo": "auto",
                     "log_level": "info",
                 }
@@ -305,7 +339,9 @@ class OuterCore:
                         return port
                     time.sleep(0.1)
                 raise EngineError(
-                    "PoW outer helper did not reach connected+SOCKS in time",
+                    "لایه بیرونی TIP PoW وصل نشد؛ مسیر MASQUE روی این "
+                    "شبکه جواب نداد (PoW outer helper did not reach "
+                    "connected+SOCKS in time)",
                     code="TIMEOUT")
             except BaseException:
                 with self._lock:
@@ -473,9 +509,12 @@ class PowCoordinator(BaseCoordinator):
         self._stop_psiphon()
         deadline = time.monotonic() + self.start_timeout
         sni = self._scan.selected_sni if self._scan else "chatgpt.com"
+        peers = [peer for peer, _ms, _sni in
+                 (self._scan.accepted if self._scan else [])][:12]
         outer_port = self.outer.acquire(
             self.key, sni, cancel,
-            timeout=min(45.0, max(5.0, deadline - time.monotonic())))
+            timeout=min(45.0, max(5.0, deadline - time.monotonic())),
+            peers=peers)
         self._outer_claimed = True
         try:
             helper = helpers.require_helper("uac-psiphon.exe", "TIP PoW",
@@ -2004,8 +2043,8 @@ class EngineCoordinator:
             errors = [f"{key}: {value}" for key, value in results.items()
                       if isinstance(value, Exception)]
             raise EngineError(
-                "Auto: no engine proved real traffic"
-                + (f" ({'; '.join(errors[:4])})" if errors else ""),
+                "حالت خودکار وصل نشد؛ هیچ موتوری ترافیک واقعی ثابت نکرد"
+                + (f" — {'؛ '.join(errors[:4])}" if errors else ""),
                 code="AUTO_FAILED")
         proven_list.sort(key=lambda p: p.ping_ms)
         winner = proven_list[0]

@@ -12,8 +12,8 @@ from tipfree_windows.version import VERSION, VERSION_CODE
 
 
 def test_windows_version_is_separate_and_after_branch0():
-    assert VERSION == "3.2.3"
-    assert VERSION_CODE == 28  # branch 0 shipped 3.0.21 code 22
+    assert VERSION == "3.2.4"
+    assert VERSION_CODE == 29  # branch 0 shipped 3.0.21 code 22
 
 
 def test_only_free_engines_registered():

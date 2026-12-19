@@ -62,11 +62,11 @@ def test_updater_reads_windows_section_only():
     assert update is not None
     assert update.file_id == "win-file"
     assert update.download_name.endswith("Setup.exe")
-    # 3.2.3 code 28 is newer than manifest windows 3.0.21 code 22:
+    # 3.2.4 code 29 is newer than manifest windows 3.0.21 code 22:
     # no update loop, Android fields never consulted.
-    assert VERSION_CODE == 28
+    assert VERSION_CODE == 29
     assert not update.is_newer
-    newer = dict(MANIFEST, windows=dict(MANIFEST["windows"], version="3.2.4", code=29))
+    newer = dict(MANIFEST, windows=dict(MANIFEST["windows"], version="3.2.5", code=30))
     assert updater.parse_manifest(newer).is_newer
 
 
