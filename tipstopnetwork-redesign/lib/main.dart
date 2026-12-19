@@ -765,6 +765,15 @@ class _HomePageState extends State<HomePage>
   Set<String> splitSelection = {};
   bool busy = false;
   bool connected = false;
+
+  /// Cancel-while-connecting (device 2026-12-19: TIP Front/Conduit
+  /// connecting trapped the UI — disc and engine tiles were disabled
+  /// for the whole 90-180s budget, so Armin could neither disconnect
+  /// nor switch engine). The token cancels the orchestrator and the
+  /// native phase at once; the generation guard makes a late result
+  /// from a cancelled attempt unable to resurrect state.
+  CancelToken? _connectToken;
+  int _connectGen = 0;
   String status = '';
   int tab = 0;
   int logFilter = 0; // 0 all, 1 errors, 2 warnings/skipped
@@ -932,6 +941,9 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> connect() async {
+    final gen = ++_connectGen;
+    final token = CancelToken();
+    _connectToken = token;
     setState(() {
       busy = true;
       connected = false;
@@ -957,6 +969,7 @@ class _HomePageState extends State<HomePage>
     _log('connect requested engine=$engine lock=${lock ?? 'none'}');
     rebuildAdapters();
     final consent = await bridge.requestVpnConsent();
+    if (gen != _connectGen) return; // cancelled while consent was up
     if (!consent) {
       if (!mounted) return;
       _log('VPN consent denied');
@@ -984,8 +997,19 @@ class _HomePageState extends State<HomePage>
       },
     );
     final result = await orchestrator.connect(
-        lock: lock, manualEngine: engine == 'Auto' ? null : engine);
+        lock: lock,
+        manualEngine: engine == 'Auto' ? null : engine,
+        cancelToken: token);
     if (!mounted) return;
+    if (gen != _connectGen) {
+      // Cancelled (or superseded by an engine switch) while this
+      // attempt was in flight: its late verdict must not touch UI
+      // state, and a late TUN must not stay up behind the cancel.
+      if (result.connected) {
+        unawaited(Future.wait([for (final a in adapters) a.stop()]));
+      }
+      return;
+    }
     _log(result.connected
         ? 'connected engine=${result.engine} exit=${result.exitCountry} ${result.exitIp}'
         : 'rejected: ${result.reason}');
@@ -1002,6 +1026,8 @@ class _HomePageState extends State<HomePage>
         connectedEngine = result.engine;
         status = t('متصل — ${result.exitCountry} ${result.exitIp}',
             'Connected — ${result.exitCountry} ${result.exitIp}');
+      } else if (result.reason == 'cancelled') {
+        status = t('اتصال لغو شد', 'Connection cancelled');
       } else if (result.reason.startsWith('geph-no-exit')) {
         status = _cleanDetail(ConnectionStep(
             'Geph', StepPhase.start, StepState.skipped,
@@ -1020,9 +1046,58 @@ class _HomePageState extends State<HomePage>
     if (result.connected) {
       setState(() => killBlocking = false);
       _startTicker();
-    } else {
+    } else if (result.reason != 'cancelled') {
       await _engageKillSwitch('connect failed');
     }
+  }
+
+  /// Cancel an in-flight connect NOW: UI frees immediately, the
+  /// native phase/retry loop is stopped, and state returns to
+  /// disconnected without waiting out the engine budget. With
+  /// [thenEngine], the tapped engine is selected and connected once
+  /// cleanup settles (bounded), so switching mid-connect works.
+  Future<void> cancelConnect({String? thenEngine}) async {
+    if (!busy) return;
+    final gen = ++_connectGen;
+    _connectToken?.cancel();
+    _connectToken = null;
+    _connectTicker?.cancel();
+    _log('connect cancelled by user engine=${lastAttemptEngine ?? engine}'
+        '${thenEngine == null ? '' : ' switchTo=$thenEngine'}');
+    final stopping = Future.wait([for (final a in adapters) a.stop()]);
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      connected = false;
+      exitCountry = null;
+      exitIp = null;
+      connectedEngine = null;
+      if (thenEngine != null) engine = thenEngine;
+      status = t('اتصال لغو شد', 'Connection cancelled');
+    });
+    if (thenEngine == null) {
+      unawaited(stopping);
+      return;
+    }
+    // Let the shared Psiphon service process finish dying before the
+    // next engine binds it; bounded so the switch never hangs.
+    try {
+      await stopping.timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Cleanup overran; native bind-retry still guards the rebind.
+    }
+    if (!mounted || gen != _connectGen || busy || connected) return;
+    await connect();
+  }
+
+  /// Engine tile tap: plain select when idle; mid-connect it cancels
+  /// the current attempt cleanly and connects the tapped engine.
+  void _selectEngine(String name) {
+    if (busy) {
+      if (name != engine) unawaited(cancelConnect(thenEngine: name));
+      return;
+    }
+    setState(() => engine = name);
   }
 
   Future<void> disconnect() async {
@@ -1045,8 +1120,12 @@ class _HomePageState extends State<HomePage>
   }
 
   void _onDiscTap() {
-    if (busy) return;
-    if (connected) {
+    // The disc is NEVER dead: while connecting it is the Cancel
+    // button (device 2026-12-19 hang: busy disabled it for the
+    // whole engine budget with no way out).
+    if (busy) {
+      unawaited(cancelConnect());
+    } else if (connected) {
       disconnect();
     } else {
       connect();
@@ -1633,7 +1712,7 @@ class _HomePageState extends State<HomePage>
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: busy ? null : () => setState(() => engine = name),
+        onTap: () => _selectEngine(name),
         borderRadius: BorderRadius.circular(999),
         child: SizedBox(
           height: 56,
@@ -1691,8 +1770,8 @@ class _HomePageState extends State<HomePage>
           connected
               ? '${connectedEngine ?? engine} · $_elapsedText'
               : busy
-                  ? t('اسکن تمیز و تست ترافیک واقعی در جریان است',
-                      'Clean scan and real-traffic test in progress')
+                  ? t('اسکن تمیز و تست ترافیک واقعی در جریان است؛ برای لغو دکمه رو بزن',
+                      'Clean scan and real-traffic test in progress; tap the button to cancel')
                   : t('برای وصل‌شدن، دکمه رو بزن', 'Tap the button to connect'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12.5, color: tk.muted),
@@ -1768,7 +1847,7 @@ class _HomePageState extends State<HomePage>
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: busy ? null : _onDiscTap,
+                    onTap: _onDiscTap,
                     customBorder: const CircleBorder(),
                     child: Container(
                       width: size - 32,
@@ -1832,7 +1911,7 @@ class _HomePageState extends State<HomePage>
                                   connected
                                       ? t('قطع اتصال', 'Disconnect')
                                       : busy
-                                          ? t('در حال اتصال…', 'Connecting…')
+                                          ? t('لغو اتصال', 'Cancel')
                                           : t('اتصال', 'Connect'),
                                   style: TextStyle(
                                       fontSize: 18,
