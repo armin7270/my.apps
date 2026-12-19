@@ -242,6 +242,8 @@ void originalLayoutTests() {
     // Approved 3.0.8 preview: wavy glass sheen on the disc and the
     // four colourful tiles (country/scan/security/settings).
     expect(find.byKey(const ValueKey('disc-sheen')), findsOneWidget);
+    // State halo present around the disc (clean red while idle).
+    expect(find.byKey(const ValueKey('state-halo')), findsOneWidget);
     for (final label in ['کشور', 'اسکن', 'امنیت', 'تنظیمات']) {
       expect(find.text(label), findsWidgets, reason: 'tile $label');
     }

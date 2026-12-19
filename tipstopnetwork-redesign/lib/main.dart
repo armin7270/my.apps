@@ -1744,7 +1744,11 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Color get _stateColor => connected ? tk.green : (busy ? tk.amber : tk.accent);
+  // State halo law (Armin, 2026-12-20): disconnected = clean calm red
+  // halo, connecting = spinning amber, connected = luminous green
+  // halo with a slow pulse; visible in light and dark alike.
+  Color get _haloColor => connected ? tk.green : (busy ? tk.amber : tk.red);
+  Color get _stateColor => _haloColor;
 
   Widget _connectMain({required bool narrow}) {
     final avail = MediaQuery.of(context).size.width;
@@ -1832,23 +1836,54 @@ class _HomePageState extends State<HomePage>
             alignment: Alignment.center,
             clipBehavior: Clip.none,
             children: [
-              // Blue/gold particle halo while connecting (inspired by,
-              // not copied from, Hiddify's connecting glow).
-              if (busy || connected)
+              // State halo: clean calm red when disconnected,
+              // amber while connecting, luminous green with a slow
+              // pulse once connected (light and dark).
+              Transform.scale(
+                scale: connected ? 1 + 0.05 * _breathe.value : 1.0,
+                child: Container(
+                  key: const ValueKey('state-halo'),
+                  width: size * 1.3,
+                  height: size * 1.3,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        _haloColor.withValues(alpha: tk.dark ? 0.30 : 0.36),
+                        _haloColor.withValues(alpha: tk.dark ? 0.14 : 0.18),
+                        _haloColor.withValues(alpha: 0),
+                      ],
+                      stops: const [0.52, 0.74, 1.0],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _haloColor.withValues(
+                            alpha: connected ? 0.45 : 0.30),
+                        blurRadius: 48,
+                        spreadRadius: 4,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Spinning amber particle halo while connecting only.
+              if (busy)
                 CustomPaint(
                   size: Size(size * 1.18, size * 1.18),
                   painter: _HaloPainter(
                     _orbit.value,
-                    busy ? tk.amber : tk.green,
+                    tk.amber,
                     tk.cyan,
-                    busy ? 1.0 : 0.55,
+                    1.0,
                   ),
                 ),
-              for (final phase in [0.0, 0.5])
-                _pulseRing(size, (_pulse.value + phase) % 1.0),
+              // Slow expanding pulse rings only once connected.
+              if (connected)
+                for (final phase in [0.0, 0.5])
+                  _pulseRing(size, (_pulse.value + phase) % 1.0),
               CustomPaint(
                 size: Size(size, size),
-                painter: _OrbitPainter(_orbit.value, tk.cyan),
+                painter: _OrbitPainter(_orbit.value, _haloColor),
               ),
               Transform.scale(
                 scale: 1 + 0.03 * _breathe.value,
@@ -2436,7 +2471,6 @@ class _HomePageState extends State<HomePage>
       return t('IP تمیز پیدا نشد', 'No clean candidate');
     }
     if (d.startsWith('cannot deliver')) {
-      final lockCode = d.split(' ').last;
       return t('کشور انتخابی را نمی‌دهد', 'Cannot deliver selected country');
     }
     if (d.startsWith('exit country unverifiable')) {

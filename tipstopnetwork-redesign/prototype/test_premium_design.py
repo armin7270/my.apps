@@ -42,6 +42,22 @@ class PremiumDesignContract(unittest.TestCase):
                       "_tiles", "_navBar", "DoublePeakPainter"):
             self.assertIn(token, MAIN)
 
+    def test_state_halo_three_states(self):
+        # Armin 2026-12-20: disconnected clean calm red halo,
+        # connecting spinning amber, connected luminous green slow
+        # pulse; light and dark.
+        self.assertIn("ValueKey('state-halo')", MAIN)
+        self.assertIn("connected ? tk.green : (busy ? tk.amber : tk.red)", MAIN)
+        self.assertIn("0xFFFF3344", MAIN)  # clean red
+        self.assertIn("0xFFF59E0B", MAIN)  # amber
+        self.assertIn("scale: connected ? 1 + 0.05 * _breathe.value : 1.0", MAIN)
+        # Spinning particle halo only while connecting.
+        self.assertIn("if (busy)\n                CustomPaint(", MAIN)
+        # Expanding pulse rings only once connected.
+        self.assertIn("if (connected)\n                for (final phase", MAIN)
+        # Halo alpha differs for light vs dark so it shows in both.
+        self.assertIn("alpha: tk.dark ? 0.30 : 0.36", MAIN)
+
     def test_no_icon_font(self):
         self.assertNotIn("fontFamily: 'MaterialIcons'", MAIN)
 
