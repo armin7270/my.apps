@@ -10,7 +10,7 @@ configs, no subscriptions, no paid/panel engines.
 
 ## Identity (branch 1)
 
-- Version **3.1.1**, code **24** — Windows-only, independent from
+- Version **3.2.0**, code **25** — Windows-only, independent from
   Android (3.0.21+22) and from the manifest top level. The updater
   reads only the Drive manifest `windows` section.
 - Data in `%APPDATA%\TipFree` (`settings.json`, log, backups);
@@ -18,6 +18,18 @@ configs, no subscriptions, no paid/panel engines.
 - Same Inno Setup AppId as the previous Windows app: in-place upgrade.
 - Android (`tipstopnetwork-redesign/android`, shared Flutter lib) and
   sibling projects are untouched by this folder.
+
+## Premium theme (3.2.0)
+
+Armin-approved light/minimal premium design (2026-12-19 preview):
+light is the default hero (a saved user theme still wins), frosted
+cards over a fixed gradient/glow backdrop (Qt has no backdrop-filter;
+Windows 11 Mica enriches the frame), signature QPainter connect disc
+with ring/arc/pulse/orbit/dotted wave, real ping sparkline, premium
+pill toggles and segmented controls, bundled Vazirmatn/Rubik fonts
+and tintable SVG line icons. Dark and EN are first-class twins; every
+tile, engine and 3.1.1 behaviour (incl. the admin/UAC elevation
+dialog) is preserved.
 
 ## Skeleton (branch 2)
 
@@ -139,7 +151,7 @@ python main.py
 ## Build
 
 ```powershell
-.\build.ps1   # stage helpers + PyInstaller + Inno Setup -> installer\Output\TipFree-3.1.1-Setup.exe
+.\build.ps1   # stage helpers + PyInstaller + Inno Setup -> installer\Output\TipFree-3.2.0-Setup.exe
 .\build.ps1 -SkipHelpers   # dev skeleton only; engines fail honestly
 ```
 

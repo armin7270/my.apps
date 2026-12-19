@@ -34,24 +34,35 @@ from .settings import COUNTRIES, SettingsStore
 from .state import (ConnectionState, LogBuffer, Phase, STEPS,
                     load_last_session, save_last_session)
 from .stores import EngineStore
+from .widgets import DiscButton, PremiumToggle, RootWidget, Sparkline, card_shadow
 from .version import VERSION, VERSION_CODE
 
 PAGES = ("connect", "routing", "activity", "settings", "support")
-PAGE_ICONS = {"connect": "shield", "routing": "route", "activity": "activity",
+PAGE_ICONS = {"connect": "power", "routing": "route", "activity": "activity",
               "settings": "settings", "support": "support"}
 
 
-def _card(title: str = "", hint: str = "", icon_name: str = "") -> tuple[QFrame, QVBoxLayout]:
-    frame = QFrame(objectName="card")
+def _card(title: str = "", hint: str = "", icon_name: str = "",
+          hero: bool = False) -> tuple[QFrame, QVBoxLayout]:
+    frame = QFrame(objectName="heroCard" if hero else "card")
+    frame.setGraphicsEffect(card_shadow(theme_mod.CURRENT))
     lay = QVBoxLayout(frame)
-    lay.setContentsMargins(16, 14, 16, 14)
-    lay.setSpacing(6)
+    lay.setContentsMargins(20, 18, 20, 18)
+    lay.setSpacing(8)
     if title:
         row = QHBoxLayout()
+        row.setSpacing(9)
         if icon_name:
+            well = QFrame(objectName="iconWell")
+            well.setFixedSize(32, 32)
+            well_lay = QHBoxLayout(well)
+            well_lay.setContentsMargins(0, 0, 0, 0)
             lab = QLabel()
-            lab.setPixmap(icons.icon(icon_name, 20).pixmap(20, 20))
-            row.addWidget(lab)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            tint = icons.ICON_TINTS.get(icon_name, "#2196F3")
+            lab.setPixmap(icons.line_icon(icon_name, tint, 17).pixmap(17, 17))
+            well_lay.addWidget(lab)
+            row.addWidget(well)
         t = QLabel(title, objectName="cardTitle")
         row.addWidget(t)
         row.addStretch(1)
@@ -63,30 +74,20 @@ def _card(title: str = "", hint: str = "", icon_name: str = "") -> tuple[QFrame,
     return frame, lay
 
 
-class Toggle(QPushButton):
-    """Pill on/off switch bound to a settings attribute."""
+class Toggle(PremiumToggle):
+    """Premium pill switch bound to a settings attribute."""
 
     def __init__(self, window: "MainWindow", attr: str):
-        super().__init__()
         self.window = window
         self.attr = attr
-        self.setCheckable(True)
-        self.setFixedWidth(96)
-        self.setChecked(bool(getattr(window.store.settings, attr)))
-        self._refresh()
+        super().__init__(bool(getattr(window.store.settings, attr)))
+        self.setToolTip(tr(window.lang, "on" if self.isChecked() else "off"))
         self.toggled.connect(self._on_toggle)
-
-    def _refresh(self):
-        self.setText(tr(self.window.lang, "on" if self.isChecked() else "off"))
-        color = "#22C55E" if self.isChecked() else "#64748B"
-        self.setStyleSheet(
-            f"QPushButton{{background:{color};color:white;border:none;"
-            "border-radius:14px;padding:6px 14px;font-weight:700;}")
 
     def _on_toggle(self, value: bool):
         setattr(self.window.store.settings, self.attr, value)
         self.window.save_settings(f"{self.attr}={'on' if value else 'off'}")
-        self._refresh()
+        self.setToolTip(tr(self.window.lang, "on" if value else "off"))
         self.window.refresh_connect_tiles()
 
 
@@ -95,12 +96,12 @@ class Segment(QFrame):
 
     def __init__(self, window: "MainWindow", attr: str,
                  options: list[tuple[str, str]]):
-        super().__init__(objectName="stepsCard")
+        super().__init__(objectName="segmentTrack")
         self.window = window
         self.attr = attr
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(4)
+        lay.setSpacing(2)
         self.group = QButtonGroup(self)
         self.buttons: dict[str, QPushButton] = {}
         current = getattr(window.store.settings, attr)
@@ -165,6 +166,7 @@ class MainWindow(QMainWindow):
         self._connect_after_start = connect_after_start
         self._platform = platform or sys.platform
         self._build_ui()
+        self._apply_mica()
         self._setup_tray()
         self.log.add(f"TipFree Windows {VERSION} code {VERSION_CODE} started; "
                      f"data={paths.data_dir().name} engine={self.store.settings.engine}")
@@ -201,6 +203,27 @@ class MainWindow(QMainWindow):
         if not self.store.settings.first_run_done:
             QTimer.singleShot(400, self.open_wizard)
 
+    def _apply_mica(self):
+        """Windows 11 Mica backdrop for the window itself (best
+        effort). Qt has no backdrop-filter inside the content, so
+        frosted cards sit on the fixed gradient/glow; Mica only
+        enriches the frame where the OS offers it."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            hwnd = int(self.winId())
+            dwm = ctypes.windll.dwmapi
+            backdrop = ctypes.c_int(2)  # DWMSBT_MAINWINDOW (Mica)
+            dwm.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(backdrop),
+                                      ctypes.sizeof(backdrop))
+            dark = ctypes.c_int(
+                1 if self.store.settings.theme == "dark" else 0)
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark),
+                                      ctypes.sizeof(dark))
+        except Exception:
+            pass
+
     @property
     def lang(self) -> str:
         return self.store.settings.language
@@ -217,8 +240,9 @@ class MainWindow(QMainWindow):
                 Qt.LayoutDirection.RightToLeft if self.lang == "fa"
                 else Qt.LayoutDirection.LeftToRight)
             app.setStyleSheet(theme_mod.stylesheet(s.theme, self.lang))
+        theme_mod.load_fonts()
         self._update_widgets = []
-        root = QWidget(objectName="root")
+        root = RootWidget(s.theme)
         outer = QHBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -236,48 +260,55 @@ class MainWindow(QMainWindow):
     def _sidebar(self) -> QWidget:
         s = self.store.settings
         side = QWidget(objectName="sidebar")
-        side.setFixedWidth(286)
+        side.setFixedWidth(266)
         lay = QVBoxLayout(side)
-        lay.setContentsMargins(18, 18, 18, 18)
-        lay.setSpacing(12)
+        lay.setContentsMargins(18, 22, 18, 16)
+        lay.setSpacing(6)
         brand_row = QHBoxLayout()
+        brand_row.setSpacing(11)
         logo = QLabel()
-        logo.setPixmap(icons.logo_pixmap(38))
-        logo.setFixedSize(42, 42)
+        logo.setPixmap(icons.logo_pixmap(40))
+        logo.setFixedSize(40, 40)
         logo.setScaledContents(True)
         brand_col = QVBoxLayout()
+        brand_col.setSpacing(2)
         name = QLabel(objectName="brandName")
-        name.setText('TipsTop<font color="#22D3EE">Network</font>')
+        name.setText('TipsTop<font color="#2196F3">Network</font>')
+        name.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         brand_col.addWidget(name)
-        brand_col.addWidget(QLabel(self.t("subtitle"), objectName="brandSub"))
+        sub = QLabel(self.t("subtitle"), objectName="brandSub")
+        sub.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        brand_col.addWidget(sub)
         brand_row.addWidget(logo)
         brand_row.addLayout(brand_col)
         brand_row.addStretch(1)
         lay.addLayout(brand_row)
+        lay.addSpacing(14)
 
-        # engine switch (2-column grid, like the approved preview)
-        engine_card, engine_lay = _card()
-        grid = QGridLayout()
-        grid.setSpacing(4)
+        lay.addWidget(QLabel(self.t("engines_label"),
+                             objectName="sectionLabel"))
         self.engine_group = QButtonGroup(self)
         self.engine_buttons: dict[str, QPushButton] = {}
-        for i, engine in enumerate(ENGINES):
-            label = engine.label_fa if self.lang == "fa" else engine.label_en
-            btn = QPushButton(label, objectName="engine")
+        for engine in ENGINES:
+            btn = QPushButton(objectName="engine")
             btn.setCheckable(True)
             btn.setChecked(engine.key == s.engine)
-            btn.clicked.connect(lambda _=False, k=engine.key: self.pick_engine(k))
+            btn.setIcon(icons.dot_icon(engine.color, 10))
+            btn.setIconSize(btn.iconSize())
+            btn.clicked.connect(
+                lambda _=False, k=engine.key: self.pick_engine(k))
             self.engine_group.addButton(btn)
             self.engine_buttons[engine.key] = btn
-            grid.addWidget(btn, i // 2, i % 2)
-        engine_lay.addLayout(grid)
-        lay.addWidget(engine_card)
+            lay.addWidget(btn)
+        self._refresh_engine_labels()
+        lay.addSpacing(12)
 
+        lay.addWidget(QLabel(self.t("menu_label"),
+                             objectName="sectionLabel"))
         self.nav_buttons: dict[str, QPushButton] = {}
         nav_group = QButtonGroup(self)
         for page in PAGES:
             btn = QPushButton(self.t(f"page_{page}"), objectName="nav")
-            btn.setIcon(icons.icon(PAGE_ICONS[page], 20))
             btn.setCheckable(True)
             btn.clicked.connect(lambda _=False, p=page: self.show_page(p))
             nav_group.addButton(btn)
@@ -285,144 +316,258 @@ class MainWindow(QMainWindow):
             lay.addWidget(btn)
         lay.addStretch(1)
 
-        theme_btn = QPushButton(self.t("theme_toggle"))
-        theme_btn.setIcon(icons.icon("moon", 18))
+        rounds = QHBoxLayout()
+        rounds.setSpacing(14)
+        theme_col = QVBoxLayout()
+        theme_col.setSpacing(5)
+        theme_btn = QPushButton(objectName="roundBtn")
+        theme_btn.setFixedSize(46, 46)
+        theme_btn.setIcon(icons.line_icon(
+            "moon" if s.theme == "light" else "sun", "#FFFFFF", 20))
+        theme_btn.setToolTip(self.t("theme_toggle"))
         theme_btn.clicked.connect(self.toggle_theme)
-        lay.addWidget(theme_btn)
-        lang_btn = QPushButton(self.t("lang_toggle"))
-        lang_btn.setIcon(icons.icon("globe", 18))
+        theme_col.addWidget(theme_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        theme_lab = QLabel(self.t("theme_toggle"), objectName="muted")
+        theme_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        theme_col.addWidget(theme_lab)
+        lang_col = QVBoxLayout()
+        lang_col.setSpacing(5)
+        lang_btn = QPushButton("EN" if self.lang == "fa" else "فا",
+                               objectName="roundBtn")
+        lang_btn.setFixedSize(46, 46)
+        lang_btn.setToolTip(self.t("lang_toggle"))
         lang_btn.clicked.connect(self.toggle_language)
-        lay.addWidget(lang_btn)
-        data_btn = QPushButton(self.t("data_folder"))
-        data_btn.setIcon(icons.icon("folder", 18))
+        lang_col.addWidget(lang_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        lang_lab = QLabel(self.t("lang_toggle"), objectName="muted")
+        lang_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lang_col.addWidget(lang_lab)
+        rounds.addStretch(1)
+        rounds.addLayout(theme_col)
+        rounds.addLayout(lang_col)
+        rounds.addStretch(1)
+        lay.addLayout(rounds)
+        lay.addSpacing(6)
+        data_btn = QPushButton(self.t("data_folder"), objectName="dataFolder")
+        data_btn.setIcon(icons.line_icon(
+            "folder", theme_mod.tokens(s.theme)["muted"], 16))
         data_btn.clicked.connect(self.open_data_folder)
         lay.addWidget(data_btn)
         version_lab = QLabel(f"TipFree {VERSION} · code {VERSION_CODE}",
                              objectName="muted")
         version_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        version_lab.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         lay.addWidget(version_lab)
         return side
+
+    def _refresh_engine_labels(self):
+        current = self.store.settings.engine
+        for engine in ENGINES:
+            btn = self.engine_buttons.get(engine.key)
+            if btn is None:
+                continue
+            label = engine.label_fa if self.lang == "fa" else engine.label_en
+            btn.setText(label + ("   ✓" if engine.key == current else ""))
+            btn.setChecked(engine.key == current)
 
     def _scroll_page(self, title_key: str, hint_key: str = "") -> tuple[QWidget, QVBoxLayout]:
         inner = QWidget()
         lay = QVBoxLayout(inner)
-        lay.setContentsMargins(24, 20, 24, 24)
-        lay.setSpacing(14)
-        lay.addWidget(QLabel(self.t(title_key), objectName="pageTitle"))
+        lay.setContentsMargins(30, 26, 30, 30)
+        lay.setSpacing(16)
+        head = QHBoxLayout()
+        head.setSpacing(16)
+        head_col = QVBoxLayout()
+        head_col.setSpacing(4)
+        head_col.addWidget(QLabel(self.t(title_key), objectName="pageTitle"))
         if hint_key:
             hint = QLabel(self.t(hint_key), objectName="pageHint")
             hint.setWordWrap(True)
-            lay.addWidget(hint)
+            head_col.addWidget(hint)
+        head.addLayout(head_col, 1)
+        self._last_head_row = head
+        lay.addLayout(head)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(inner)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         return scroll, lay
 
     # ---------- connect page ----------
     def _page_connect(self) -> QWidget:
         s = self.store.settings
         page, lay = self._scroll_page("connect_title", "connect_hint")
+        # status pill in the page head (preview)
+        self.status_pill = QLabel(self.t("state_off"),
+                                  objectName="statusPill")
+        self._last_head_row.addWidget(
+            self.status_pill, alignment=Qt.AlignmentFlag.AlignBottom)
+        # live steps strip: numbered/done chips + detail label
         steps = QFrame(objectName="stepsCard")
+        steps.setGraphicsEffect(card_shadow(s.theme))
         steps_lay = QHBoxLayout(steps)
-        steps_lay.setContentsMargins(14, 8, 14, 8)
-        self.steps_label = QLabel(self.t("steps_ready"), objectName="muted")
-        steps_lay.addWidget(self.steps_label)
-        steps_lay.addStretch(1)
+        steps_lay.setContentsMargins(16, 10, 16, 10)
+        steps_lay.setSpacing(8)
         self.step_chips: dict[str, QLabel] = {}
-        for step in STEPS:
-            chip = QLabel(self.t(f"step_{step}"), objectName="muted")
+        for i, step in enumerate(STEPS):
+            if i:
+                sep = QFrame()
+                sep.setFrameShape(QFrame.Shape.HLine)
+                sep.setStyleSheet(
+                    f"color: {theme_mod.tokens(s.theme)['border']};")
+                steps_lay.addWidget(sep, 1)
+            chip = QLabel(objectName="muted")
             self.step_chips[step] = chip
             steps_lay.addWidget(chip)
         lay.addWidget(steps)
+        self.steps_label = QLabel(self.t("steps_ready"), objectName="muted")
+        self.steps_label.setWordWrap(True)
+        lay.addWidget(self.steps_label)
 
         grid = QGridLayout()
-        grid.setSpacing(14)
-        # hero: disc + state
-        hero, hero_lay = _card()
+        grid.setSpacing(16)
+        # hero: signature disc + state (full width, preview)
+        hero, hero_lay = _card(hero=True)
+        hero_lay.setContentsMargins(36, 22, 36, 22)
         hero_row = QHBoxLayout()
-        self.disc = QPushButton(self.t("disc_connect"), objectName="disc")
-        self.disc.setFixedSize(168, 168)
-        self.disc.setProperty("state", "off")
+        hero_row.setSpacing(34)
+        self.disc = DiscButton(self.t("disc_connect"))
         self.disc.clicked.connect(self.on_disc)
         hero_row.addWidget(self.disc)
         hero_col = QVBoxLayout()
-        self.state_label = QLabel(self.t("state_off"), objectName="stateLabel")
+        hero_col.setSpacing(8)
+        hero_col.addStretch(1)
+        self.state_label = QLabel(self.t("state_off"),
+                                  objectName="stateLabel")
         hero_col.addWidget(self.state_label)
-        self.state_hint = QLabel(self.t("state_off_hint"), objectName="cardHint")
+        self.state_hint = QLabel(self.t("state_off_hint"),
+                                 objectName="cardHint")
         self.state_hint.setWordWrap(True)
         hero_col.addWidget(self.state_hint)
-        self.mode_chip = QLabel(objectName="muted")
-        hero_col.addWidget(self.mode_chip)
+        exit_row = QHBoxLayout()
+        exit_row.setSpacing(10)
+        self.exit_label = QLabel("— · —", objectName="exitPill")
+        self.exit_label.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        exit_row.addWidget(self.exit_label)
+        self.mode_chip = QLabel(objectName="chip")
+        self.mode_chip.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        exit_row.addWidget(self.mode_chip)
+        exit_row.addStretch(1)
+        hero_col.addLayout(exit_row)
         hero_col.addStretch(1)
         hero_row.addLayout(hero_col, 1)
         hero_lay.addLayout(hero_row)
-        grid.addWidget(hero, 0, 0, 1, 2)
-        # country + lock
+        grid.addWidget(hero, 0, 0, 1, 3)
+        # row 1: country+lock / mode / ping (preview order)
         country, country_lay = _card(self.t("country_title"),
                                      self.t("country_hint"), "globe")
+        lock_row = QHBoxLayout()
+        lock_row.setSpacing(10)
         self.country_combo = QComboBox()
         for code, fa, en in COUNTRIES:
             self.country_combo.addItem(fa if self.lang == "fa" else en, code)
         idx = self.country_combo.findData(s.country)
         self.country_combo.setCurrentIndex(max(idx, 0))
         self.country_combo.currentIndexChanged.connect(self._pick_country)
-        country_lay.addWidget(self.country_combo)
-        lock_row = QHBoxLayout()
-        lock_row.addWidget(QLabel(self.t("country_lock"), objectName="cardTitle"))
-        lock_row.addStretch(1)
+        lock_row.addWidget(self.country_combo, 1)
+        lock_row.addWidget(QLabel(self.t("country_lock"),
+                                  objectName="cardTitle"))
         self.country_lock_toggle = Toggle(self, "country_lock")
         lock_row.addWidget(self.country_lock_toggle)
+        country_lay.addStretch(1)
         country_lay.addLayout(lock_row)
-        self.exit_label = QLabel("— · —", objectName="cardValue")
-        country_lay.addWidget(self.exit_label)
-        grid.addWidget(country, 0, 2)
-        # ping / traffic (real proof values; traffic counters never faked)
-        ping, ping_lay = _card(self.t("ping_title"), self.t("ping_hint"), "ping")
-        self.ping_label = QLabel("— ms", objectName="cardValue")
-        ping_lay.addWidget(self.ping_label)
-        grid.addWidget(ping, 1, 0)
-        traffic, traffic_lay = _card(self.t("traffic_title"),
-                                     self.t("traffic_hint"), "traffic")
-        self.traffic_label = QLabel("0 / 0 MB", objectName="cardValue")
-        traffic_lay.addWidget(self.traffic_label)
-        grid.addWidget(traffic, 1, 1)
-        # connection mode
-        mode, mode_lay = _card(self.t("mode_title"), self.t("mode_hint"), "route")
+        grid.addWidget(country, 1, 0)
+        mode, mode_lay = _card(self.t("mode_title"), self.t("mode_hint"),
+                               "mode")
         self.mode_segment = Segment(self, "connection_mode", [
             ("tun", self.t("mode_tun")), ("proxy", self.t("mode_proxy")),
             ("local", self.t("mode_local"))])
+        mode_lay.addStretch(1)
         mode_lay.addWidget(self.mode_segment)
-        grid.addWidget(mode, 1, 2)
-        # kill / split / iran / gateway
-        kill, kill_lay = _card(self.t("kill_title"), self.t("kill_hint"), "kill")
-        self.kill_toggle = Toggle(self, "kill_switch")
-        kill_lay.addWidget(self.kill_toggle)
-        self.kill_status_label = QLabel(objectName="cardValue")
+        grid.addWidget(mode, 1, 1)
+        ping, ping_lay = _card(self.t("ping_title"), self.t("ping_hint"),
+                               "ping")
+        self.ping_label = QLabel("— ms", objectName="bigValue")
+        self.ping_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        ping_lay.addWidget(self.ping_label)
+        self.ping_spark = Sparkline()
+        ping_lay.addWidget(self.ping_spark)
+        grid.addWidget(ping, 1, 2)
+        # row 2: traffic / kill switch / split (preview order)
+        traffic, traffic_lay = _card(self.t("traffic_title"),
+                                     self.t("traffic_hint"), "traffic")
+        traf_row = QHBoxLayout()
+        traf_row.setSpacing(22)
+        down_col = QVBoxLayout()
+        self.traffic_down_label = QLabel("0.0 MB", objectName="cardValue")
+        self.traffic_down_label.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        down_col.addWidget(self.traffic_down_label)
+        down_col.addWidget(QLabel("↓ " + self.t("traffic_down"),
+                                  objectName="muted"))
+        up_col = QVBoxLayout()
+        self.traffic_up_label = QLabel("0.0 MB", objectName="cardValue")
+        self.traffic_up_label.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        up_col.addWidget(self.traffic_up_label)
+        up_col.addWidget(QLabel("↑ " + self.t("traffic_up"),
+                                objectName="muted"))
+        traf_row.addLayout(down_col)
+        traf_row.addLayout(up_col)
+        traf_row.addStretch(1)
+        traffic_lay.addStretch(1)
+        traffic_lay.addLayout(traf_row)
+        self.traffic_label = QLabel("0 / 0 MB", objectName="muted")
+        self.traffic_label.hide()
+        traffic_lay.addWidget(self.traffic_label)
+        grid.addWidget(traffic, 2, 0)
+        kill, kill_lay = _card(self.t("kill_title"), self.t("kill_hint"),
+                               "kill")
+        kill_row = QHBoxLayout()
+        self.kill_status_label = QLabel(objectName="cardHint")
         self.kill_status_label.setWordWrap(True)
-        kill_lay.addWidget(self.kill_status_label)
-        grid.addWidget(kill, 2, 0)
-        split, split_lay = _card(self.t("split_title"), self.t("split_hint"), "split")
+        kill_row.addWidget(self.kill_status_label, 1)
+        self.kill_toggle = Toggle(self, "kill_switch")
+        kill_row.addWidget(self.kill_toggle)
+        kill_lay.addStretch(1)
+        kill_lay.addLayout(kill_row)
+        grid.addWidget(kill, 2, 1)
+        split, split_lay = _card(self.t("split_title"),
+                                 self.t("split_hint"), "split")
+        split_row = QHBoxLayout()
         self.split_label = QLabel(objectName="cardValue")
-        split_lay.addWidget(self.split_label)
+        split_row.addWidget(self.split_label)
+        split_row.addStretch(1)
         split_btn = QPushButton(self.t("page_routing"))
         split_btn.clicked.connect(lambda: self.show_page("routing"))
-        split_lay.addWidget(split_btn)
-        grid.addWidget(split, 2, 1)
-        iran, iran_lay = _card(self.t("iran_title"), self.t("iran_hint"), "iran")
+        split_row.addWidget(split_btn)
+        split_lay.addStretch(1)
+        split_lay.addLayout(split_row)
+        grid.addWidget(split, 2, 2)
+        # row 3: iran direct / gateway / update (all tiles kept)
+        iran, iran_lay = _card(self.t("iran_title"), self.t("iran_hint"),
+                               "iran")
+        iran_row = QHBoxLayout()
+        iran_row.addStretch(1)
         self.iran_toggle = Toggle(self, "iran_direct")
-        iran_lay.addWidget(self.iran_toggle)
-        grid.addWidget(iran, 2, 2)
+        iran_row.addWidget(self.iran_toggle)
+        iran_lay.addStretch(1)
+        iran_lay.addLayout(iran_row)
+        grid.addWidget(iran, 3, 0)
         gateway, gateway_lay = _card(self.t("gateway_title"),
                                      self.t("gateway_hint"), "gateway")
-        self.gateway_toggle = Toggle(self, "gateway_lan")
-        gateway_lay.addWidget(self.gateway_toggle)
-        self.gateway_label = QLabel(objectName="cardValue")
+        gw_row = QHBoxLayout()
+        self.gateway_label = QLabel(objectName="cardHint")
         self.gateway_label.setWordWrap(True)
-        gateway_lay.addWidget(self.gateway_label)
-        grid.addWidget(gateway, 3, 0)
-        # update tile
+        gw_row.addWidget(self.gateway_label, 1)
+        self.gateway_toggle = Toggle(self, "gateway_lan")
+        gw_row.addWidget(self.gateway_toggle)
+        gateway_lay.addStretch(1)
+        gateway_lay.addLayout(gw_row)
+        grid.addWidget(gateway, 3, 1)
         update_card, update_lay = self._update_card()
-        grid.addWidget(update_card, 3, 1, 1, 2)
+        grid.addWidget(update_card, 3, 2)
         for col in range(3):
             grid.setColumnStretch(col, 1)
         lay.addLayout(grid)
@@ -617,13 +762,16 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(QLabel(self.t(label_key), objectName="cardTitle"))
         row.addStretch(1)
+        if isinstance(widget, (QComboBox, QSpinBox)):
+            widget.setMinimumWidth(170)
+            widget.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         row.addWidget(widget)
         lay.addLayout(row)
 
     def _page_settings(self) -> QWidget:
         s = self.store.settings
         page, lay = self._scroll_page("settings_title")
-        general, general_lay = _card(self.t("settings_title"), "", "settings")
+        general, general_lay = _card(self.t("general_title"), "", "settings")
         self.auto_toggle = Toggle(self, "auto_connect")
         self._setting_row(general_lay, "auto_connect", self.auto_toggle)
         self.start_toggle = Toggle(self, "start_with_windows")
@@ -881,8 +1029,12 @@ class MainWindow(QMainWindow):
     def show_page(self, page: str):
         self.page = page
         self.stack.setCurrentWidget(self.page_widgets[page])
+        muted = theme_mod.tokens(self.store.settings.theme)["muted"]
         for key, btn in self.nav_buttons.items():
             btn.setChecked(key == page)
+            btn.setIcon(icons.line_icon(
+                PAGE_ICONS[key],
+                "#FFFFFF" if key == page else muted, 19))
         if page == "activity":
             self.refresh_activity()
 
@@ -905,6 +1057,7 @@ class MainWindow(QMainWindow):
             self.disconnect_now("engine switch")
         self.store.settings.engine = key
         self.state.engine = key
+        self._refresh_engine_labels()
         self.save_settings(f"engine={key}")
         self.refresh_connect_tiles()
 
@@ -1599,10 +1752,17 @@ class MainWindow(QMainWindow):
         mode_label = {"tun": "TUN", "proxy": self.t("mode_proxy"),
                       "local": self.t("mode_local")}[s.connection_mode]
         engine = get_engine(s.engine)
-        label = engine.label_fa if self.lang == "fa" else engine.label_en
-        self.mode_chip.setText(f"{label} · {mode_label} · Windows")
+        self.mode_chip.setText(f"{engine.label_en} · {mode_label}")
         if hasattr(self, "kill_status_label"):
             self.kill_status_label.setText(self._kill_status_text())
+            getter = getattr(self.adapter, "kill_switch_status", None)
+            status = str(getter() or "") if callable(getter) else ""
+            tokens = theme_mod.tokens(s.theme)
+            color = (tokens["connected"] if status in ("tunnel", "blocking")
+                     else tokens["error"] if status == "error"
+                     else tokens["muted"])
+            self.kill_status_label.setStyleSheet(
+                f"color: {color}; font-weight: 600;")
         if hasattr(self, "gateway_label"):
             plan = gateway_mod.gateway_plan(s.gateway_lan)
             if not s.gateway_lan:
@@ -1700,17 +1860,31 @@ class MainWindow(QMainWindow):
                      Phase.CONNECTED: "disc_disconnect",
                      Phase.DISCONNECTING: "disc_connecting"}[phase]
         self.disc.setText(self.t(disc_text))
-        self.disc.setProperty("state", phase.value)
-        self.disc.style().unpolish(self.disc)
-        self.disc.style().polish(self.disc)
+        self.disc.set_state(phase.value)
+        tokens = theme_mod.tokens(self.store.settings.theme)
+        state_color = {Phase.OFF: tokens["accent"],
+                       Phase.ERROR: tokens["error"],
+                       Phase.CONNECTING: tokens["connecting"],
+                       Phase.CONNECTED: tokens["connected"],
+                       Phase.DISCONNECTING: tokens["connecting"]}[phase]
+        self.state_label.setStyleSheet(f"color: {state_color};")
+        if hasattr(self, "status_pill"):
+            dot = {"off": tokens["accent"], "error": tokens["error"],
+                   "connecting": tokens["connecting"],
+                   "connected": tokens["connected"],
+                   "disconnecting": tokens["connecting"]}[phase.value]
+            self.status_pill.setText(
+                f'<font color="{dot}">●</font>  {self.t(labels[phase])}')
         if phase == Phase.ERROR:
             err = self.state.summary.last_error
             self.state_hint.setText(err)
         elif phase == Phase.CONNECTED:
-            self.state_hint.setText(
-                f"{self.state.summary.exit_country} · {self.state.summary.exit_ip}")
+            self.state_hint.setText(self.t("state_connected_hint"))
         else:
             self.state_hint.setText(self.t("state_off_hint"))
+        self.steps_label.setVisible(
+            phase in (Phase.CONNECTING, Phase.ERROR)
+            or bool(getattr(self, "_connect_detail_text", "")))
         if phase == Phase.OFF:
             self.steps_label.setText(self.t("steps_ready"))
         elif getattr(self, "_connect_detail_text", ""):
@@ -1718,19 +1892,31 @@ class MainWindow(QMainWindow):
         else:
             done = " ✓ ".join(self.t(f"step_{s}") for s in self.state.done_steps)
             self.steps_label.setText(done or self.t("state_connecting"))
-        for step, chip in self.step_chips.items():
-            mark = "✓ " if step in self.state.done_steps else \
-                ("● " if step == self.state.step else "")
-            chip.setText(mark + self.t(f"step_{step}"))
+        for i, (step, chip) in enumerate(self.step_chips.items()):
+            if step in self.state.done_steps or phase == Phase.CONNECTED:
+                mark = "✓"
+            elif step == self.state.step:
+                mark = "●"
+            else:
+                mark = str(i + 1)
+            chip.setText(f"{mark}  {self.t(f'step_{step}')}")
         self.exit_label.setText(
             f"{self.state.summary.exit_country} · {self.state.summary.exit_ip}"
             if self.state.summary.exit_ip else "— · —")
+        self.exit_label.setVisible(bool(self.state.summary.exit_ip))
         self.ping_label.setText(
             f"{self.state.summary.ping_ms:.0f} ms"
             if self.state.summary.ping_ms else "— ms")
         self.traffic_label.setText(
             f"{self.state.summary.download_bytes / 1e6:.1f} / "
             f"{self.state.summary.upload_bytes / 1e6:.1f} MB")
+        if hasattr(self, "traffic_down_label"):
+            self.traffic_down_label.setText(
+                f"{self.state.summary.download_bytes / 1e6:.1f} MB")
+            self.traffic_up_label.setText(
+                f"{self.state.summary.upload_bytes / 1e6:.1f} MB")
+        if hasattr(self, "ping_spark") and phase == Phase.CONNECTED:
+            self.ping_spark.push(self.state.summary.ping_ms)
         if getattr(self, "tray_disconnect_action", None) is not None:
             self.tray_disconnect_action.setEnabled(
                 phase in (Phase.CONNECTED, Phase.CONNECTING))

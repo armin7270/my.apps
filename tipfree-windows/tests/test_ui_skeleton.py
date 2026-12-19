@@ -59,6 +59,9 @@ def test_disc_attempt_fails_honestly_never_connected(window):
 
 
 def test_theme_and_language_toggle(window, app):
+    assert window.store.settings.theme == "light"  # premium default
+    window.toggle_theme()
+    app.processEvents()
     assert window.store.settings.theme == "dark"
     window.toggle_theme()
     app.processEvents()
@@ -84,7 +87,7 @@ def test_tiles_persist(window, tmp_path):
 
 def test_diagnostics_report(window):
     report = window.run_diagnostics()
-    assert "TipFree Windows 3.1.1" in report
+    assert "TipFree Windows 3.2.0" in report
     assert "data_dir" in report
 
 

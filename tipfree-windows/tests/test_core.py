@@ -12,8 +12,8 @@ from tipfree_windows.version import VERSION, VERSION_CODE
 
 
 def test_windows_version_is_separate_and_after_branch0():
-    assert VERSION == "3.1.1"
-    assert VERSION_CODE == 24  # branch 0 shipped 3.0.21 code 22
+    assert VERSION == "3.2.0"
+    assert VERSION_CODE == 25  # branch 0 shipped 3.0.21 code 22
 
 
 def test_only_free_engines_registered():
@@ -59,7 +59,7 @@ def test_settings_reject_forbidden_engine_and_bad_port():
     assert s.engine == "auto"
     assert s.proxy_port == 10808
     assert s.connection_mode == "tun"
-    assert s.theme == "dark"
+    assert s.theme == "light"
 
 
 def test_corrupt_settings_backed_up_not_crash(tmp_path):

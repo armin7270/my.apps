@@ -24,7 +24,7 @@ across all TipsTopNetwork projects.
 ## Third-party components
 
 - PySide6 / Qt — LGPL-3.0 (dynamically linked via PyInstaller bundle).
-- Vazirmatn / Rubik fonts, when bundled — SIL Open Font License 1.1.
+- Vazirmatn / Rubik fonts bundled in `assets/fonts` — SIL Open Font License 1.1.
 - sing-box (SagerNet, GPL-3.0) is the unified TUN/proxy output core,
   pinned at 1.13.14 with the release-archive SHA-256 enforced in
   `tools/stage-helpers.ps1`; its license ships in `bin/licenses`.

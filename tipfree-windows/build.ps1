@@ -1,9 +1,9 @@
 # TipFree Windows desktop build: stage helpers, PyInstaller bundle,
-# Inno Setup. Usage: .\build.ps1 [-Version 3.1.1] [-SkipHelpers]
+# Inno Setup. Usage: .\build.ps1 [-Version 3.2.0] [-SkipHelpers]
 # -SkipHelpers is a dev-only skeleton build: engines then fail
 # honestly at runtime instead of pretending to connect.
 param(
-    [string]$Version = "3.1.1",
+    [string]$Version = "3.2.0",
     [switch]$SkipHelpers
 )
 $ErrorActionPreference = "Stop"

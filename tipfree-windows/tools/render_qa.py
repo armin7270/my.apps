@@ -69,6 +69,7 @@ def main() -> int:
         os.environ["TIPFREE_DATA_DIR"] = tmp
         store = SettingsStore(Path(tmp) / "settings.json")
         store.settings.first_run_done = True
+        store.settings.theme = "dark"  # QA sequence starts dark
         win = MainWindow(store=store)
         win.resize(1400, 900)
         win.show()

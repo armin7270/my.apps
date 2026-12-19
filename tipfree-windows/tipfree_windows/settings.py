@@ -71,7 +71,7 @@ class Settings:
     tun_mtu: int = 1400                   # 1200-1500 (repair ladder 1280)
     tun_stack: str = "mixed"              # mixed | gvisor | system
     proxy_port: int = 10808
-    theme: str = "dark"
+    theme: str = "light"  # premium preview: light is the hero default
     language: str = "fa"
     first_run_done: bool = False
 
@@ -85,7 +85,7 @@ class Settings:
         if self.close_behavior not in CLOSE_BEHAVIORS:
             self.close_behavior = "tray"
         if self.theme not in THEMES:
-            self.theme = "dark"
+            self.theme = "light"
         if self.language not in LANGUAGES:
             self.language = "fa"
         if self.dns not in DNS_CHOICES:

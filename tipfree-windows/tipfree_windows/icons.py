@@ -130,3 +130,83 @@ def logo_pixmap(size: int = 40) -> QPixmap:
             size * 2, size * 2, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
     return QPixmap()
+
+
+# --- Premium preview line icons (stroke style, tintable, SVG only) ---
+_LINE = {
+    "power": '<path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/>',
+    "route": '<circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/>'
+             '<path d="M9 19h6a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h1"/>',
+    "activity": '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+    "settings": '<circle cx="12" cy="12" r="3.2"/>'
+                '<path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/>',
+    "support": '<circle cx="12" cy="12" r="9"/>'
+               '<path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.6V14"/>'
+               '<circle cx="12" cy="17.4" r="0.6" fill="{c}"/>',
+    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
+    "kill": '<path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/>'
+            '<path d="M9 12l2 2 4-4"/>',
+    "shield": '<path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/>'
+              '<path d="M9 12l2 2 4-4"/>',
+    "ping": '<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',
+    "traffic": '<path d="M7 4L3 8l4 4"/><path d="M3 8h14"/>'
+               '<path d="M17 20l4-4-4-4"/><path d="M21 16H7"/>',
+    "split": '<circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/>'
+             '<path d="M9 19h6a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h1"/>',
+    "iran": '<path d="M5 21V4"/><path d="M5 4h13l-2.5 4L18 12H5"/>',
+    "gateway": '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/>'
+               '<path d="M11 18.5h2"/>',
+    "update": '<path d="M12 3v12M6.5 10L12 15.5 17.5 10"/><path d="M4 20h16"/>',
+    "mode": '<rect x="3" y="4" width="18" height="13" rx="2.5"/>'
+            '<path d="M8 21h8M12 17v4"/>',
+    "moon": '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/>'
+           '<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M19.4 4.6l-1.8 1.8M6.4 17.6l-1.8 1.8"/>',
+    "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    "wizard": '<path d="M12 2l2.2 6.2L21 9l-5 4.4 1.6 6.6L12 16.5 6.4 20 8 13.4 3 9l6.8-.8z"/>',
+    "diag": '<path d="M14.5 6.5a4.5 4.5 0 0 1-6 4.2L3 16.2V21h4.8l5.5-5.5a4.5 4.5 0 0 0 4.2-6l-3 3-2.8-.7-.7-2.8z"/>',
+    "backup": '<ellipse cx="12" cy="5.5" rx="8" ry="3"/>'
+              '<path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/>'
+              '<path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    "check": '<path d="M4 12.5l5 5L20 6.5"/>',
+}
+
+# Card icon-well tint per icon (preview --c values).
+ICON_TINTS = {
+    "globe": "#0EA5E9", "mode": "#8B5CF6", "ping": "#F59E0B",
+    "traffic": "#16A34A", "kill": "#EF4444", "split": "#0891B2",
+    "iran": "#16A34A", "gateway": "#8B5CF6", "update": "#2196F3",
+    "settings": "#2196F3", "route": "#8B5CF6", "activity": "#16A34A",
+    "support": "#EC4899", "wizard": "#F59E0B", "diag": "#5B718C",
+    "backup": "#2196F3", "shield": "#2196F3", "power": "#2196F3",
+}
+
+
+def line_icon(name: str, color: str = "#5B718C", size: int = 19) -> QIcon:
+    body = _LINE.get(name, _LINE["shield"]).replace("{c}", color)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+           f'fill="none" stroke="{color}" stroke-width="2" '
+           f'stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
+    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    pix = QPixmap(size * 2, size * 2)
+    pix.fill(Qt.GlobalColor.transparent)
+    from PySide6.QtGui import QPainter
+    painter = QPainter(pix)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(pix)
+
+
+def dot_icon(color: str, size: int = 8) -> QIcon:
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+           f'<circle cx="12" cy="12" r="7" fill="{color}"/>'
+           f'<circle cx="12" cy="12" r="11" fill="{color}" '
+           f'fill-opacity="0.18"/></svg>')
+    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    pix = QPixmap(size * 2, size * 2)
+    pix.fill(Qt.GlobalColor.transparent)
+    from PySide6.QtGui import QPainter
+    painter = QPainter(pix)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(pix)
