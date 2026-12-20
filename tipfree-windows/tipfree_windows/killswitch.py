@@ -80,10 +80,10 @@ DEFAULT_TUN_ALIAS = "TipFree"
 CONNECT_APP_NAME = "tipfree.exe"
 ALLOWED_HELPER_NAMES = (
     "sing-box.exe", "uac-direct.exe", "uac-psiphon.exe", "tor.exe",
-    "lyrebird.exe", "geph5-client.exe",
+    "lyrebird.exe", "geph5-client.exe", "xray.exe",
 )
 FORBIDDEN_HELPER_NAMES = frozenset({
-    "xray.exe", "xray", "sing-box-fork.exe", "foxybox.exe",
+    "sing-box-fork.exe", "foxybox.exe",
     "tipfree-wfp-guard.exe",  # the guard needs no network at all
 })
 

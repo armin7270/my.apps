@@ -64,7 +64,8 @@ def test_traffic_counters_config_loopback_only():
     # Dry-run builds carry no secret.
     plain = output_mod.build_singbox_config(
         output_mod.OutputRequest(upstream_socks_port=19090))
-    assert "experimental" not in plain
+    assert "clash_api" not in plain.get("experimental", {})
+    assert plain["experimental"]["cache_file"]["enabled"] is True
 
 
 def test_traffic_totals_reads_clash_api():

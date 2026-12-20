@@ -16,11 +16,14 @@ def test_windows_version_is_separate_and_after_branch0():
     assert VERSION_CODE == 32  # branch 0 shipped 3.0.21 code 22
 
 
-def test_only_free_engines_registered():
-    assert ENGINE_KEYS == ("auto", "pow", "tor", "geph")
+def test_restored_engines_registered():
+    # 3.2.7: clean-version decision cancelled by Armin; Xray,
+    # Direct, Clean IP and GameDNS are back.
+    assert ENGINE_KEYS == ("auto", "xray", "direct", "pow", "tor",
+                           "geph", "clean_ip", "gamedns")
     assert not (set(ENGINE_KEYS) & FORBIDDEN_ENGINE_KEYS)
-    for forbidden in ("xray", "sni", "pattern", "panel",
-                      "direct", "clean_ip", "gamedns"):
+    for forbidden in ("sni", "pattern", "panel", "ssh",
+                      "subscription", "config"):
         try:
             get_engine(forbidden)
         except KeyError:
@@ -52,13 +55,14 @@ def test_settings_roundtrip_and_validation(tmp_path):
     assert again.settings.version_code == VERSION_CODE
 
 
-def test_removed_engine_setting_migrates_to_auto():
-    for removed in ("direct", "clean_ip", "gamedns"):
-        assert Settings.from_dict({"engine": removed}).engine == "auto"
+def test_restored_engine_setting_kept():
+    for restored in ("xray", "direct", "clean_ip", "gamedns"):
+        assert Settings.from_dict(
+            {"engine": restored}).engine == restored
 
 
 def test_settings_reject_forbidden_engine_and_bad_port():
-    s = Settings.from_dict({"engine": "xray", "proxy_port": 80,
+    s = Settings.from_dict({"engine": "panel", "proxy_port": 80,
                             "connection_mode": "vpn", "theme": "neon",
                             "unknown_key": 1})
     assert s.engine == "auto"

@@ -4,9 +4,9 @@ TipFree for Windows, rebuilt as a real Windows desktop app instead of a
 Flutter shell shared with Android. PySide6/Qt window with sidebar,
 following the UAC-SNI-Spoofer-Windows 1.1.4 desktop architecture
 (Floxu1, GPL-3.0 — see `NOTICE.md`), with TipsTopNetwork brand tokens
-and only TipFree's own free engines: **Auto, TIP PoW,
-Tor+WebTunnel, Geph**. No Xray, no SNI spoofing, no
-configs, no subscriptions, no paid/panel engines.
+with engines **Auto, Xray, TIP Direct, TIP PoW, Tor+WebTunnel,
+Geph, Clean IP, GameDNS** (restored in 3.2.7; Xray auto alive
+configs + user link/subscription, SNI scanner, operator profiles).
 
 ## Identity (branch 1)
 

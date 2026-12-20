@@ -216,7 +216,7 @@ def test_backup_roundtrip_checksum_and_no_secrets(tmp_path):
 
     # Hand-edited backup with secret-like + forbidden fields: dropped.
     evil = {"platform": "windows", "settings": {
-        "engine": "xray", "proxy_port": 99999,
+        "engine": "panel", "proxy_port": 99999,
         "api_token": "should-not-survive", "password": "nope"}}
     evil_path = tmp_path / "evil.json"
     evil_path.write_text(json.dumps(evil), encoding="utf-8")

@@ -29,14 +29,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable
 
-from . import helpers, scan
+from . import helpers, scan, xray_links
 
 Progress = Callable[[str], None]
 
 # Session-overhead penalty applied to the raw probe latency when
 # ranking: a Tor bridge handshake does not include circuit build,
 # a Geph front handshake does not include broker/session setup.
-_PENALTY = {"pow": 1.0, "geph": 1.2, "tor": 2.0}
+_PENALTY = {"direct": 0.9, "clean_ip": 0.95, "pow": 1.0,
+            "xray": 1.1, "geph": 1.2, "tor": 2.0}
 GEPH_FRONTS = ("gcore.com", "fonts.bunny.net", "www.cdn77.com")
 
 
@@ -54,7 +55,8 @@ class EngineProbe:
 
 def recommend(probes: list[EngineProbe]) -> str:
     """Fastest proven engine key, or "auto" when none proved."""
-    proven = [p for p in probes if p.ok]
+    # GameDNS is DNS-only; it never wins the wizard recommendation.
+    proven = [p for p in probes if p.ok and p.key != "gamedns"]
     if not proven:
         return "auto"
     return min(proven, key=lambda p: p.score).key
@@ -132,13 +134,76 @@ def probe_geph(progress: Progress | None = None,
                        detail=f"broker fronts 0/{len(fronts)}")
 
 
+def _probe_clean(key: str, progress=None, cancel=None,
+                 scanner=scan.scan_clean_peers) -> EngineProbe:
+    try:
+        result = scanner(progress=progress, cancel=cancel,
+                         candidates=scan.default_candidates()[:12],
+                         timeout=10.0, probe_timeout=2.0, label="wizard")
+    except Exception as exc:
+        return EngineProbe(key, False, detail=str(exc)[:120])
+    if result.accepted:
+        ms = min(item[1] for item in result.accepted)
+        return EngineProbe(key, True, ms,
+                           f"clean peers {len(result.accepted)}/"
+                           f"{result.checked}")
+    return EngineProbe(key, False,
+                       detail=f"clean peers 0/{result.checked}")
+
+
+def probe_direct(progress=None, cancel=None, **kw) -> EngineProbe:
+    return _probe_clean("direct", progress, cancel, **kw)
+
+
+def probe_clean_ip(progress=None, cancel=None, **kw) -> EngineProbe:
+    return _probe_clean("clean_ip", progress, cancel, **kw)
+
+
+def probe_xray(progress=None, cancel=None, fetcher=None,
+               ranker=None) -> EngineProbe:
+    fetcher = fetcher or xray_links.fetch_auto_links
+    ranker = ranker or xray_links.rank_links
+    try:
+        links = fetcher(progress=progress)
+        if not links:
+            return EngineProbe("xray", False,
+                               detail="auto config feed empty")
+        ranked = ranker(links, limit=24, progress=progress)
+    except Exception as exc:
+        return EngineProbe("xray", False, detail=str(exc)[:120])
+    if ranked:
+        return EngineProbe("xray", True, ranked[0].ms or 0.0,
+                           f"configs reachable {len(ranked)}, "
+                           f"best {ranked[0].label}")
+    return EngineProbe("xray", False,
+                       detail=f"configs 0 reachable of {len(links)}")
+
+
+def probe_gamedns(progress=None, cancel=None, racer=scan.race_dns
+                  ) -> EngineProbe:
+    try:
+        ranked = racer(list(scan.DEFAULT_DNS_SERVERS),
+                       progress=progress, cancel=cancel)
+    except Exception as exc:
+        return EngineProbe("gamedns", False, detail=str(exc)[:120])
+    if ranked and ranked[0].median_ms is not None:
+        return EngineProbe("gamedns", True, ranked[0].median_ms,
+                           f"resolver {ranked[0].server.name} "
+                           f"{ranked[0].server.ip}")
+    return EngineProbe("gamedns", False, detail="no resolver answered")
+
+
 def probe_all(progress: Progress | None = None,
               cancel: threading.Event | None = None,
               probers: dict | None = None) -> list[EngineProbe]:
-    """Probe every engine in parallel; order pow/tor/geph."""
-    probers = probers or {"pow": probe_pow, "tor": probe_tor,
-                          "geph": probe_geph}
-    keys = [k for k in ("pow", "tor", "geph") if k in probers]
+    """Probe every engine in parallel (GameDNS shown, never wins)."""
+    probers = probers or {"xray": probe_xray, "direct": probe_direct,
+                          "pow": probe_pow, "tor": probe_tor,
+                          "geph": probe_geph,
+                          "clean_ip": probe_clean_ip,
+                          "gamedns": probe_gamedns}
+    keys = [k for k in ("xray", "direct", "pow", "tor", "geph",
+                        "clean_ip", "gamedns") if k in probers]
     with ThreadPoolExecutor(max_workers=max(1, len(keys))) as pool:
         futures = {key: pool.submit(probers[key], progress, cancel)
                    for key in keys}
@@ -150,3 +215,46 @@ def probe_all(progress: Progress | None = None,
                 results.append(EngineProbe(key, False,
                                            detail=str(exc)[:120]))
     return results
+
+
+def detect_operator_dpi(progress: Progress | None = None,
+                        fetcher=None, plain_prober=None,
+                        fragment_prober=None, ech_fetcher=None) -> dict:
+    """Operator (ASN/org) + DPI behaviour for the magic wizard.
+
+    Plain ClientHello vs fragmented ClientHello vs ECH availability
+    decides the recommendation (Irancell/IP-style vs MCI/SNI-style),
+    exactly the upstream wizard idea, with injectable probers.
+    """
+    from . import advanced
+    progress = progress or (lambda _m: None)
+    info = {}
+    try:
+        info = (fetcher or advanced.fetch_public_ip)()
+    except Exception as exc:
+        progress(f"operator detect failed: {exc}")
+    carrier = advanced.operator_from_asn(
+        info.get("org", ""), info.get("asn", "")) if info else "other"
+    plain = plain_prober or (lambda: scan.tls_probe(
+        "chatgpt.com", "chatgpt.com", 2.5))
+    fragment = fragment_prober or plain
+    try:
+        plain_ok = plain() is not None
+    except Exception:
+        plain_ok = False
+    try:
+        fragment_ok = fragment() is not None
+    except Exception:
+        fragment_ok = False
+    ech_ok = False
+    try:
+        ech_ok = bool((ech_fetcher or advanced.fetch_ech_config)(
+            "chatgpt.com"))
+    except Exception:
+        ech_ok = False
+    dpi = advanced.dpi_classify(fragment_ok, plain_ok, ech_ok)
+    result = {"carrier": carrier, "public_ip": info, "dpi": dpi,
+              "plain_ok": plain_ok, "fragment_ok": fragment_ok,
+              "ech_ok": ech_ok}
+    progress(f"wizard operator={carrier} dpi={dpi}")
+    return result

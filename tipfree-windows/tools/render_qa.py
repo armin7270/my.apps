@@ -21,6 +21,7 @@ from tipfree_windows.coordinators import ConnectResult
 from tipfree_windows.helpers import EngineError
 from tipfree_windows.settings import SettingsStore
 from tipfree_windows.state import Phase
+from tipfree_windows.engines import ENGINES
 from tipfree_windows.ui import PAGES, MainWindow
 
 
@@ -101,9 +102,10 @@ def main() -> int:
         win.toggle_theme()
         app.processEvents()
         checks.append(("light theme", win.store.settings.theme == "light"))
-        checks.append(("sidebar only four clean engines",
-                       set(win.engine_buttons) == {"auto", "pow", "tor",
-                                                   "geph"}))
+        checks.append(("sidebar all restored engines",
+                       set(win.engine_buttons) == {
+                           "auto", "xray", "direct", "pow", "tor",
+                           "geph", "clean_ip", "gamedns"}))
         shot("branch2-light-fa.png")
         # English LTR
         win.toggle_language()
@@ -271,7 +273,25 @@ def main() -> int:
         app.processEvents()
         shot6("branch8-settings-engine-fa.png")
         checks.append(("engine settings card present",
-                       win6.engine_settings_combo.count() == 4))
+                       win6.engine_settings_combo.count() == len(ENGINES)))
+        # advanced tools page: SNI/Gene/Xray/gateway/guide cards
+        win6.show_page("tools")
+        app.processEvents()
+        shot6("tools-dark-fa.png")
+        checks.append(("tools page cards present",
+                       hasattr(win6, "public_ip_label")
+                       and hasattr(win6, "sni_lab_label")
+                       and hasattr(win6, "gene_label")
+                       and hasattr(win6, "xray_profiles_label")
+                       and hasattr(win6, "gateway_tools_label")))
+        win6.toggle_theme(); app.processEvents()
+        shot6("tools-light-fa.png")
+        win6.toggle_language(); app.processEvents()
+        shot6("tools-light-en.png")
+        win6.toggle_theme(); app.processEvents()
+        shot6("tools-dark-en.png")
+        win6.toggle_language(); win6.toggle_theme()
+        app.processEvents()
         # branch 8: activity session summary + last session
         win6.show_page("activity")
         app.processEvents()

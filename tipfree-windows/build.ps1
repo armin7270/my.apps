@@ -54,12 +54,13 @@ if ($Sign) {
 if (-not $SkipHelpers) {
     $required = @(
         "tipfree-wfp-guard.exe", "uac-direct.exe", "uac-psiphon.exe",
-        "server_entries.txt", "geph5-client.exe", "tor.exe",
+        "server_entries.txt", "geph5-client.exe", "tor.exe", "xray.exe",
         "lyrebird.exe", "geoip", "geoip6", "tor-bridges-webtunnel.txt",
         "sing-box.exe", "HELPER-MANIFEST.txt",
         "licenses\NOTICE.md", "licenses\GPL-3.0.txt",
         "licenses\AGPL-3.0-direct.txt", "licenses\geph-MPL-2.0.txt",
-        "licenses\tor-BSD-3-Clause.txt", "licenses\sing-box-LICENSE.txt"
+        "licenses\tor-BSD-3-Clause.txt", "licenses\sing-box-LICENSE.txt",
+        "licenses\xray-LICENSE.txt"
     )
     foreach ($name in $required) {
         $path = "dist\TipFree\_internal\bin\$name"

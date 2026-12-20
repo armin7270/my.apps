@@ -56,7 +56,7 @@ def test_policy_rules_both_layers_block_last():
 
 
 def test_policy_rejects_forbidden_and_unknown_helpers():
-    for bad in (r"C:\x\xray.exe", r"C:\x\chrome.exe",
+    for bad in (r"C:\x\chrome.exe",
                 r"C:\x\tipfree-wfp-guard.exe"):
         errors = ks.validate_policy(ks.Policy((bad,)), check_exists=False)
         assert errors, bad

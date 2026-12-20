@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater, wizard_probe
+from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, scan, system, theme as theme_mod, updater, wizard_probe
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -37,9 +37,10 @@ from .stores import EngineStore
 from .widgets import DiscButton, PremiumToggle, RootWidget, Sparkline, card_shadow
 from .version import VERSION, VERSION_CODE
 
-PAGES = ("connect", "routing", "activity", "settings", "support")
+PAGES = ("connect", "routing", "activity", "settings", "tools", "support")
 PAGE_ICONS = {"connect": "power", "routing": "route", "activity": "activity",
-              "settings": "settings", "support": "support"}
+              "settings": "settings", "tools": "globe",
+              "support": "support"}
 
 
 def _card(title: str = "", hint: str = "", icon_name: str = "",
@@ -72,6 +73,64 @@ def _card(title: str = "", hint: str = "", icon_name: str = "",
         h.setWordWrap(True)
         lay.addWidget(h)
     return frame, lay
+
+
+def _premium_card(title: str = "", hint: str = "",
+                  icon_name: str = "") -> tuple[QFrame, QVBoxLayout]:
+    """Card for the magic wizard / engine settings / SNI pages.
+
+    Armin rejected the first bespoke pass (2026-12-20: not pretty,
+    not like our main panel), so this is now literally the approved
+    home card (_card: frosted surface, hairline border, radius 20,
+    layered shadow, 32px tinted icon well, bold cardTitle, muted
+    cardHint) with only roomier inner spacing for these denser
+    pages. No separate visual language."""
+    frame, lay = _card(title, hint, icon_name)
+    lay.setSpacing(12)
+    return frame, lay
+
+
+def _raised(btn: QPushButton) -> QPushButton:
+    """Brand-blue drop shadow under a primary button, so it sits
+    raised off the card like the home TUN segment / sidebar connect
+    button instead of lying flat."""
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QGraphicsDropShadowEffect
+    effect = QGraphicsDropShadowEffect(btn)
+    effect.setColor(QColor(33, 150, 243, 95))
+    effect.setBlurRadius(20)
+    effect.setOffset(0, 7)
+    btn.setGraphicsEffect(effect)
+    return btn
+
+
+def _choice_grid(combo: QComboBox, columns: int = 4) -> QGridLayout:
+    """Raised pill choice cards bound two-way to a (hidden) combo, so
+    all existing wizard/settings logic keeps reading the combo."""
+    grid = QGridLayout()
+    grid.setSpacing(10)
+    group = QButtonGroup(grid)
+    group.setExclusive(True)
+    buttons = []
+    for i in range(combo.count()):
+        btn = QPushButton(combo.itemText(i), objectName="choiceCard")
+        btn.setCheckable(True)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumHeight(44)
+        btn.clicked.connect(
+            lambda _v=False, idx=i: combo.setCurrentIndex(idx))
+        group.addButton(btn, i)
+        buttons.append(btn)
+        grid.addWidget(btn, i // columns, i % columns)
+
+    def sync(index):
+        for i, btn in enumerate(buttons):
+            btn.setChecked(i == index)
+
+    combo.currentIndexChanged.connect(sync)
+    sync(combo.currentIndex())
+    combo.hide()
+    return grid
 
 
 class Toggle(PremiumToggle):
@@ -204,6 +263,13 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(600, self.attempt_connect)
         if not self.store.settings.first_run_done:
             QTimer.singleShot(400, self.open_wizard)
+        # Reconnect when internet returns (respecting manual stop):
+        # watch reachability only while disconnected + opted in.
+        self._was_online = True
+        self._manual_stop = False
+        self._net_timer = QTimer(self)
+        self._net_timer.timeout.connect(self._poll_internet_return)
+        self._net_timer.start(15000)
 
     def _apply_mica(self):
         """Windows 11 Mica backdrop for the window itself (best
@@ -890,6 +956,23 @@ class MainWindow(QMainWindow):
             lambda: self._set_setting("close_behavior",
                                       self.close_combo.currentData()))
         self._setting_row(general_lay, "close_behavior", self.close_combo)
+        self.carrier_combo = QComboBox()
+        for value, label in (("auto", "خودکار / Auto"),
+                             ("mci", "همراه اول / MCI"),
+                             ("irancell", "ایرانسل / Irancell")):
+            self.carrier_combo.addItem(label, value)
+        self.carrier_combo.setCurrentIndex(max(
+            self.carrier_combo.findData(
+                getattr(s, "carrier_profile", "auto")), 0))
+        self.carrier_combo.currentIndexChanged.connect(
+            lambda: self._set_setting(
+                "carrier_profile", self.carrier_combo.currentData()))
+        self._setting_row(general_lay, "page_tools", self.carrier_combo)
+        self.reconnect_toggle = Toggle(self, "reconnect_on_internet")
+        self._setting_row(general_lay, "auto_connect",
+                          self.reconnect_toggle)
+        self.guide_toggle = Toggle(self, "guide_enabled")
+        self._setting_row(general_lay, "guide_title", self.guide_toggle)
         lay.addWidget(general)
 
         net, net_lay = _card(self.t("dns_title"), "", "globe")
@@ -935,7 +1018,7 @@ class MainWindow(QMainWindow):
         self._setting_row(filters_lay, "tun_stack", self.stack_combo)
         lay.addWidget(filters)
 
-        engine_card, engine_lay = _card(
+        engine_card, engine_lay = _premium_card(
             self.t("engine_settings_title"),
             self.t("engine_settings_hint"), "settings")
         self.engine_settings_combo = QComboBox()
@@ -947,14 +1030,49 @@ class MainWindow(QMainWindow):
             self.engine_settings_combo.findData(s.engine), 0))
         self.engine_settings_combo.currentIndexChanged.connect(
             self._refresh_engine_settings)
+        engine_lay.addLayout(_choice_grid(self.engine_settings_combo, 4))
         engine_lay.addWidget(self.engine_settings_combo)
-        self.engine_status_label = QLabel(objectName="cardHint")
+        status_panel = QFrame(objectName="innerPanel")
+        status_lay = QHBoxLayout(status_panel)
+        status_lay.setContentsMargins(16, 12, 16, 12)
+        status_lay.setSpacing(9)
+        dot = QLabel("●", objectName="chip")
+        status_lay.addWidget(dot)
+        self.engine_status_label = QLabel(objectName="premiumHint")
         self.engine_status_label.setWordWrap(True)
-        engine_lay.addWidget(self.engine_status_label)
+        status_lay.addWidget(self.engine_status_label, 1)
+        engine_lay.addWidget(status_panel)
         self.engine_fields_lay = QVBoxLayout()
+        self.engine_fields_lay.setSpacing(10)
         engine_lay.addLayout(self.engine_fields_lay)
         lay.addWidget(engine_card)
         self._refresh_engine_settings()
+
+        sni_card, sni_lay = _premium_card(
+            self.t("sni_scanner_title"), self.t("sni_scanner_hint"),
+            "search")
+        self.sni_scan_btn = _raised(QPushButton(
+            self.t("sni_scanner_run"), objectName="magicPrimary"))
+        self.sni_scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sni_scan_btn.setMinimumHeight(48)
+        self.sni_scan_btn.clicked.connect(self.run_sni_scan)
+        sni_lay.addWidget(self.sni_scan_btn)
+        results_panel = QFrame(objectName="innerPanel")
+        results_lay = QVBoxLayout(results_panel)
+        results_lay.setContentsMargins(16, 12, 16, 12)
+        self.sni_results = QLabel(
+            "بهترین SNIها بعد اسکن اینجا میان و خودکار اولویت "
+            "Direct / PoW / Clean IP می‌شن."
+            if self.lang == "fa" else
+            "Best SNIs appear here after a scan and automatically "
+            "become Direct / PoW / Clean IP priority.",
+            objectName="premiumHint")
+        self.sni_results.setWordWrap(True)
+        self.sni_results.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        results_lay.addWidget(self.sni_results)
+        sni_lay.addWidget(results_panel)
+        lay.addWidget(sni_card)
 
         backup, backup_lay = _card(self.t("backup_title"), "", "backup")
         row = QHBoxLayout()
@@ -998,11 +1116,13 @@ class MainWindow(QMainWindow):
         while self.engine_fields_lay.count():
             item = self.engine_fields_lay.takeAt(0)
             if item.widget() is not None:
+                item.widget().hide()  # no ghost frame over new fields
                 item.widget().deleteLater()
             elif item.layout() is not None:
                 while item.layout().count():
                     sub = item.layout().takeAt(0)
                     if sub.widget() is not None:
+                        sub.widget().hide()
                         sub.widget().deleteLater()
         key = self.engine_settings_combo.currentData()
         store = EngineStore(key)
@@ -1014,36 +1134,160 @@ class MainWindow(QMainWindow):
                if status.exit_ip else "")
             + (f" · {status.last_error}" if status.last_error else ""))
 
+        fa_labels = {
+            "fast_ping_ms": ("مهلت پینگ سریع", "میلی‌ثانیه"),
+            "race_window_s": ("پنجره مسابقه موتورها", "ثانیه"),
+            "batch_size": ("اندازه هر دسته پل", ""),
+            "max_batches": ("حداکثر دسته پل", ""),
+            "probe_limit": ("سقف تست کانفیگ‌ها", ""),
+            "fallback_attempts": ("تلاش جایگزین", ""),
+            "config_link": ("لینک کانفیگ خودت", "VLESS / VMess / Trojan"),
+            "subscription_url": ("لینک اشتراک", ""),
+            "operator": ("اپراتور", ""),
+            "scan_mode": ("حالت اسکن", ""),
+            "sni_priority": ("اولویت SNI", "با کاما جدا کن"),
+            "servers": ("سرورهای DNS", "با کاما جدا کن"),
+            "domains": ("دامنه‌های بازی", "با کاما جدا کن"),
+            "exit": ("کشور خروجی", ""),
+        }
+        en_labels = {
+            "fast_ping_ms": ("Fast-ping deadline", "ms"),
+            "race_window_s": ("Engine race window", "seconds"),
+            "batch_size": ("Bridge batch size", ""),
+            "max_batches": ("Max bridge batches", ""),
+            "probe_limit": ("Config probe limit", ""),
+            "fallback_attempts": ("Fallback attempts", ""),
+            "config_link": ("Your config link", "VLESS / VMess / Trojan"),
+            "subscription_url": ("Subscription URL", ""),
+            "operator": ("Operator", ""),
+            "scan_mode": ("Scan mode", ""),
+            "sni_priority": ("SNI priority", "comma separated"),
+            "servers": ("DNS servers", "comma separated"),
+            "domains": ("Game domains", "comma separated"),
+            "exit": ("Exit country", ""),
+        }
+
+        def field_frame(label, hint=""):
+            frame = QFrame(objectName="fieldRow")
+            lay = QHBoxLayout(frame)
+            lay.setContentsMargins(16, 12, 16, 12)
+            lay.setSpacing(12)
+            col = QVBoxLayout()
+            col.setSpacing(1)
+            col.addWidget(QLabel(label, objectName="fieldLabel"))
+            if hint:
+                col.addWidget(QLabel(hint, objectName="fieldHint"))
+            lay.addLayout(col, 1)
+            self.engine_fields_lay.addWidget(frame)
+            return lay
+
+        def names(label):
+            table = fa_labels if self.lang == "fa" else en_labels
+            return table.get(label, (label, ""))
+
         def spin_row(label, value, lo, hi, field):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label, objectName="cardTitle"))
-            row.addStretch(1)
-            spin = QSpinBox()
+            title, hint = names(label)
+            lay = field_frame(title, hint)
+            spin = QSpinBox(objectName="premiumInput")
             spin.setRange(lo, hi)
             spin.setValue(int(value))
+            spin.setFixedWidth(130)
+            spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
             spin.valueChanged.connect(
                 lambda v, f=field: self._save_engine_setting(key, f, int(v)))
-            row.addWidget(spin)
-            self.engine_fields_lay.addLayout(row)
+            lay.addWidget(spin)
             return spin
 
         def combo_row(label, options, value, field):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label, objectName="cardTitle"))
-            row.addStretch(1)
-            combo = QComboBox()
+            title, hint = names(label)
+            lay = field_frame(title, hint)
+            combo = QComboBox(objectName="premiumInput")
             for opt_value, opt_label in options:
                 combo.addItem(opt_label, opt_value)
             combo.setCurrentIndex(max(combo.findData(value), 0))
+            combo.setMinimumWidth(170)
             combo.currentIndexChanged.connect(
                 lambda _i, c=combo, f=field:
                 self._save_engine_setting(key, f, c.currentData()))
-            row.addWidget(combo)
-            self.engine_fields_lay.addLayout(row)
+            lay.addWidget(combo)
             return combo
 
+        def text_row(label, value, field, secret=False):
+            title, hint = names(label)
+            lay = field_frame(title, hint)
+            edit = QLineEdit(str(value or ""), objectName="premiumInput")
+            edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            edit.setMinimumWidth(300)
+            if secret:
+                edit.setEchoMode(QLineEdit.EchoMode.Password)
+            edit.editingFinished.connect(
+                lambda e=edit, f=field:
+                self._save_engine_setting(key, f, e.text().strip()))
+            lay.addWidget(edit, 1)
+            return edit
+
+        def check_row(label, value, field):
+            btn = QPushButton(label, objectName="wizardCheck")
+            btn.setCheckable(True)
+            btn.setChecked(bool(value))
+            btn.setMinimumHeight(50)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setText(("✓ " if value else "○ ") + label)
+            btn.toggled.connect(
+                lambda on, b=btn, f=field, lab=label: (
+                    b.setText(("✓ " if on else "○ ") + lab),
+                    self._save_engine_setting(key, f, bool(on))))
+            self.engine_fields_lay.addWidget(btn)
+            return btn
+
         cfg = store.settings
-        if key == "auto":
+        fa = self.lang == "fa"
+        if key == "xray":
+            hint = QLabel(
+                "خالی بذاری خودکار از لیست کانفیگ زنده پیدا می‌کنه؛ "
+                "یا لینک VLESS/VMess/Trojan خودت / لینک اشتراک رو بده."
+                if fa else
+                "Empty = auto alive-config list; or paste your own "
+                "VLESS/VMess/Trojan link / subscription URL.",
+                objectName="cardHint")
+            hint.setWordWrap(True)
+            self.engine_fields_lay.addWidget(hint)
+            text_row("config_link", cfg.get("config_link", ""),
+                     "config_link", secret=True)
+            text_row("subscription_url", cfg.get("subscription_url", ""),
+                     "subscription_url", secret=True)
+            combo_row("operator",
+                      [("auto", "خودکار" if fa else "Auto"),
+                       ("mci", "همراه اول" if fa else "MCI"),
+                       ("irancell", "ایرانسل" if fa else "Irancell")],
+                      cfg.get("operator") or "auto", "operator")
+            spin_row("probe_limit", cfg.get("probe_limit", 60), 5, 200,
+                     "probe_limit")
+            spin_row("fallback_attempts",
+                     cfg.get("fallback_attempts", 6), 1, 20,
+                     "fallback_attempts")
+            check_row("Mux", cfg.get("mux", False), "mux")
+        elif key in ("direct", "clean_ip", "pow"):
+            combo_row("scan_mode",
+                      [("fast", "سریع" if fa else "Fast"),
+                       ("balanced", "متعادل" if fa else "Balanced"),
+                       ("deep", "عمیق" if fa else "Deep")],
+                      cfg.get("scan_mode") or "balanced", "scan_mode")
+            sni = cfg.get("sni_priority") or []
+            text_row("sni_priority",
+                     ", ".join(sni) if isinstance(sni, list) else sni,
+                     "sni_priority_text")
+        elif key == "gamedns":
+            servers = cfg.get("servers") or []
+            text_row("servers",
+                     ", ".join(servers) if isinstance(servers, list)
+                     else servers, "servers_text")
+            domains = cfg.get("domains") or []
+            text_row("domains",
+                     ", ".join(domains) if isinstance(domains, list)
+                     else domains, "domains_text")
+        elif key == "auto":
             spin_row("fast_ping_ms", cfg.get("fast_ping_ms", 1800),
                      200, 10000, "fast_ping_ms")
             spin_row("race_window_s", cfg.get("race_window_s", 25),
@@ -1058,20 +1302,408 @@ class MainWindow(QMainWindow):
                       [(code, fa if self.lang == "fa" else en)
                        for code, fa, en in COUNTRIES],
                       cfg.get("exit") or "auto", "exit")
-        else:
-            label = QLabel(str(cfg), objectName="cardHint")
-            label.setWordWrap(True)
-            label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-            self.engine_fields_lay.addWidget(label)
+        # Deep per-engine fields (UAC parity): every remaining stored
+        # setting is editable with the same premium rows; coordinators
+        # read these exact keys.
+        shown = {"config_link", "subscription_url", "operator",
+                 "probe_limit", "fallback_attempts", "mux", "scan_mode",
+                 "sni_priority", "servers", "domains", "fast_ping_ms",
+                 "race_window_s", "batch_size", "max_batches", "exit",
+                 "profiles", "bookmarks", "verified_configs",
+                 "gene_strategies", "countries", "strategies"}
+        for field, value in cfg.items():
+            if field in shown:
+                continue
+            if isinstance(value, bool):
+                check_row(field, value, field)
+            elif isinstance(value, int):
+                spin_row(field, value, 0, 65535, field)
+            elif isinstance(value, list):
+                text_row(field, ", ".join(str(x) for x in value),
+                         field + "_text")
+            elif isinstance(value, dict):
+                continue
+            else:
+                text_row(field, str(value or ""), field)
+
+    def run_sni_scan(self):
+        """Real TLS SNI scan; best SNIs saved as Direct/PoW priority."""
+        if getattr(self, "_sni_scanning", False):
+            return
+        self._sni_scanning = True
+        self.sni_scan_btn.setEnabled(False)
+        self.sni_results.setText(self.t("sni_scanner_running"))
+
+        def worker():
+            try:
+                results = scan.scan_snis(
+                    progress=lambda m: self.log.add(m))
+                lines = [f"{r.sni}: "
+                         + (f"{r.ms:.0f}ms via {r.peer}"
+                            if r.ms is not None else "no handshake")
+                         for r in results]
+                best = [r.sni for r in results
+                        if r.ms is not None][:4]
+                if best:
+                    for engine_key in ("direct", "pow", "clean_ip"):
+                        store = EngineStore(engine_key)
+                        store.settings["sni_priority"] = best
+                        store.save()
+                text = "\n".join(lines)
+            except Exception as exc:
+                text = f"SNI scan failed: {exc}"
+            QTimer.singleShot(0, lambda: self._sni_scan_done(text))
+
+        threading.Thread(target=worker, daemon=True,
+                         name="tipfree-sni-scan").start()
+
+    def _sni_scan_done(self, text: str):
+        self._sni_scanning = False
+        if hasattr(self, "sni_scan_btn"):
+            self.sni_scan_btn.setEnabled(True)
+        if hasattr(self, "sni_results"):
+            self.sni_results.setText(text)
+        self.refresh_activity()
 
     def _save_engine_setting(self, key: str, field: str, value):
         store = EngineStore(key)
         if field == "exit" and value == "auto":
             value = ""
+        if field.endswith("_text"):
+            value = [part.strip() for part in str(value).split(",")
+                     if part.strip()]
+            field = field[:-5]
         store.settings[field] = value
         store.save()
-        self.log.add(f"engine setting {key}.{field}={value}")
+        shown = "***" if field in ("config_link",
+                                   "subscription_url") else value
+        self.log.add(f"engine setting {key}.{field}={shown}")
         self.refresh_activity()
+
+    # ---------- advanced tools page ----------
+    def _tools_result(self, label, text):
+        QTimer.singleShot(0, lambda: label.setText(text))
+
+    def _page_tools(self) -> QWidget:
+        page, lay = self._scroll_page("tools_title", "tools_hint")
+        fa = self.lang == "fa"
+
+        def result_label(text):
+            lab = QLabel(text, objectName="premiumHint")
+            lab.setWordWrap(True)
+            lab.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            panel = QFrame(objectName="innerPanel")
+            pl = QVBoxLayout(panel)
+            pl.setContentsMargins(16, 12, 16, 12)
+            pl.addWidget(lab)
+            return panel, lab
+
+        def primary(text):
+            btn = _raised(QPushButton(text, objectName="magicPrimary"))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumHeight(46)
+            return btn
+
+        # Public IP / operator / ASN card
+        card, cl = _premium_card(self.t("public_ip_title"),
+                                 "IP · ASN · operator · city · timezone",
+                                 "globe")
+        panel, self.public_ip_label = result_label(
+            "—" )
+        btn = primary("بررسی آی‌پی عمومی" if fa else "Check public IP")
+        btn.clicked.connect(self._run_public_ip)
+        cl.addWidget(btn); cl.addWidget(panel); lay.addWidget(card)
+
+        # SNI Maker / Finder / Lab + ECH
+        card, cl = _premium_card(self.t("sni_lab_title"),
+                                 "Maker · Finder · Lab · ECH keys", "globe")
+        self.sni_source_edit = QLineEdit(objectName="premiumInput")
+        self.sni_source_edit.setPlaceholderText(
+            "SNI list / domains, comma separated")
+        self.sni_source_edit.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        cl.addWidget(self.sni_source_edit)
+        row = QHBoxLayout()
+        for text, fn in (("SNI Maker", self._run_sni_maker),
+                         ("SNI Finder", self._run_sni_finder),
+                         ("SNI Lab + ECH", self._run_sni_lab)):
+            b = primary(text); b.clicked.connect(fn); row.addWidget(b)
+        cl.addLayout(row)
+        panel, self.sni_lab_label = result_label("—")
+        cl.addWidget(panel); lay.addWidget(card)
+
+        # Gene Lab
+        card, cl = _premium_card(self.t("gene_title"),
+                                 "strategies.json · safe ClientHello ops",
+                                 "settings")
+        self.gene_edit = QPlainTextEdit()
+        self.gene_edit.setPlaceholderText('{"strategies": [...]}')
+        self.gene_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.gene_edit.setMinimumHeight(80)
+        cl.addWidget(self.gene_edit)
+        btn = primary("وارد کردن و اعتبارسنجی" if fa
+                      else "Import & validate")
+        btn.clicked.connect(self._run_gene_import)
+        cl.addWidget(btn)
+        panel, self.gene_label = result_label("—")
+        cl.addWidget(panel); lay.addWidget(card)
+
+        # Xray profiles / bookmarks / verified
+        card, cl = _premium_card(self.t("xray_profiles_title"),
+                                 "profiles · bookmarks · verified country · "
+                                 "SNI spoof / ECH / Reality", "globe")
+        self.xray_profile_edit = QLineEdit(objectName="premiumInput")
+        self.xray_profile_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.xray_profile_edit.setPlaceholderText(
+            "vless://… / vmess://… / trojan://…")
+        self.xray_profile_edit.setLayoutDirection(
+            Qt.LayoutDirection.LeftToRight)
+        cl.addWidget(self.xray_profile_edit)
+        row = QHBoxLayout()
+        for text, fn in (
+                ("افزودن پروفایل" if fa else "Add profile",
+                 self._xray_profile_add),
+                ("بوک‌مارک" if fa else "Bookmark",
+                 lambda: self._xray_profile_mark("bookmarks")),
+                ("تأییدشده کشوری" if fa else "Verified country",
+                 lambda: self._xray_profile_mark("verified_configs"))):
+            b = primary(text); b.clicked.connect(fn); row.addWidget(b)
+        cl.addLayout(row)
+        panel, self.xray_profiles_label = result_label(
+            self._xray_profiles_summary())
+        cl.addWidget(panel); lay.addWidget(card)
+
+        # Gateway / PS5 / devices
+        card, cl = _premium_card(self.t("gateway_tools_title"),
+                                 "ARP gateway · PS5 HTTP · SOCKS5 LAN · "
+                                 "live devices", "gateway")
+        self.gateway_mode_combo = QComboBox(objectName="premiumInput")
+        for value, label in (("explicit", "Explicit proxy"),
+                             ("arp", "ARP auto gateway"),
+                             ("ps5", "PS5 (HTTP)"),
+                             ("socks5", "SOCKS5 LAN")):
+            self.gateway_mode_combo.addItem(label, value)
+        mode = getattr(self.store.settings, "gateway_mode", "explicit")
+        self.gateway_mode_combo.setCurrentIndex(
+            max(self.gateway_mode_combo.findData(mode), 0))
+        self.gateway_mode_combo.currentIndexChanged.connect(
+            lambda: self._set_setting(
+                "gateway_mode", self.gateway_mode_combo.currentData()))
+        cl.addLayout(_choice_grid(self.gateway_mode_combo, 4))
+        cl.addWidget(self.gateway_mode_combo)
+        btn = primary("بررسی دستگاه‌های شبکه" if fa
+                      else "Scan LAN devices")
+        btn.clicked.connect(self._run_gateway_devices)
+        cl.addWidget(btn)
+        panel, self.gateway_tools_label = result_label("—")
+        cl.addWidget(panel); lay.addWidget(card)
+
+        # Step-by-step guide / coach
+        card, cl = _premium_card(self.t("guide_title"), "", "support")
+        try:
+            from . import advanced
+            steps = advanced.GUIDE_STEPS.get(
+                self.lang, advanced.GUIDE_STEPS.get("fa", []))
+        except Exception:
+            steps = []
+        for i, step in enumerate(steps, 1):
+            title = step.get("title", "") if isinstance(step, dict) else str(step)
+            body = step.get("body", "") if isinstance(step, dict) else ""
+            lab = QLabel(f"{i}. {title}" + (f" — {body}" if body else ""),
+                         objectName="premiumHint")
+            lab.setWordWrap(True)
+            cl.addWidget(lab)
+        btn = primary("بازنشانی راهنما" if fa else "Reset guide")
+        btn.clicked.connect(self._reset_guide)
+        cl.addWidget(btn); lay.addWidget(card)
+        lay.addStretch(1)
+        return page
+
+    def _run_public_ip(self):
+        def work():
+            try:
+                from . import advanced
+                info = advanced.fetch_public_ip()
+                carrier = advanced.operator_from_asn(
+                    info.get("org", ""), info.get("asn", ""))
+                text = (f"{info.get('ip','')} · {info.get('country','')} "
+                        f"{info.get('city','')} · ASN {info.get('asn','')} "
+                        f"{info.get('org','')} · {carrier} · "
+                        f"{info.get('timezone','')}")
+                if carrier in ("mci", "irancell"):
+                    self.store.settings.carrier_profile = carrier
+                    QTimer.singleShot(0, lambda: self.save_settings(
+                        "carrier detected"))
+            except Exception as exc:
+                text = f"public IP failed: {exc}"
+            self._tools_result(self.public_ip_label, text)
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-public-ip").start()
+
+    def _sni_candidates(self):
+        raw = self.sni_source_edit.text().strip()
+        if raw:
+            try:
+                from . import advanced
+                return advanced.decode_sni_source(raw)
+            except Exception:
+                return [p.strip() for p in raw.replace("\n", ",").split(",")
+                        if p.strip()]
+        store = EngineStore("pow")
+        return list(store.settings.get("sni_priority")
+                    or ["chatgpt.com", "chess.com"])
+
+    def _sni_tester(self, sni):
+        return scan.tls_probe(sni, sni, 2.5)
+
+    def _run_sni_maker(self):
+        def work():
+            try:
+                from . import advanced
+                healthy = advanced.sni_maker(
+                    self._sni_candidates(), self._sni_tester)
+                names = [h.get("sni", h) if isinstance(h, dict) else h
+                         for h in healthy]
+                for key in ("direct", "pow", "clean_ip"):
+                    st = EngineStore(key)
+                    if names:
+                        st.settings["sni_priority"] = names[:4]
+                    st.save()
+                text = "\n".join(str(h) for h in healthy) or "none healthy"
+            except Exception as exc:
+                text = f"SNI Maker failed: {exc}"
+            self._tools_result(self.sni_lab_label, text)
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-sni-maker").start()
+
+    def _run_sni_finder(self):
+        def work():
+            try:
+                from . import advanced
+                finder = advanced.SniFinder(
+                    carrier=getattr(self.store.settings,
+                                    "carrier_profile", "auto"))
+                for sni in self._sni_candidates():
+                    ms = self._sni_tester(sni)
+                    finder.record(sni, ms)
+                text = "\n".join(str(r) for r in finder.rank()) \
+                    or "none ranked"
+            except Exception as exc:
+                text = f"SNI Finder failed: {exc}"
+            self._tools_result(self.sni_lab_label, text)
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-sni-finder").start()
+
+    def _run_sni_lab(self):
+        def work():
+            lines = []
+            try:
+                from . import advanced
+                for sni in self._sni_candidates()[:8]:
+                    lines.append(str(advanced.sni_lab_probe(
+                        sni, self._sni_tester)))
+                    try:
+                        ech = advanced.fetch_ech_config(sni)
+                        lines.append(f"ECH {sni}: "
+                                     f"{'ok' if ech else 'none'}")
+                    except Exception as exc:
+                        lines.append(f"ECH {sni}: {exc}")
+            except Exception as exc:
+                lines.append(f"SNI Lab failed: {exc}")
+            self._tools_result(self.sni_lab_label, "\n".join(lines))
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-sni-lab").start()
+
+    def _run_gene_import(self):
+        try:
+            import json as _json
+            from . import advanced
+            data = _json.loads(self.gene_edit.toPlainText() or "{}")
+            pool = advanced.GenePool()
+            count = pool.import_strategies(data)
+            store = EngineStore("xray")
+            store.settings["gene_strategies"] = data
+            store.save()
+            self.gene_label.setText(f"Gene Lab: {count} strategies imported")
+        except Exception as exc:
+            self.gene_label.setText(f"Gene Lab failed: {exc}")
+
+    def _xray_profiles_summary(self):
+        store = EngineStore("xray")
+        profiles = store.settings.get("profiles") or []
+        bookmarks = store.settings.get("bookmarks") or []
+        verified = store.settings.get("verified_configs") or []
+        names = []
+        for item in profiles:
+            if isinstance(item, dict):
+                names.append(str(item.get("name") or item.get("label")
+                                 or "profile"))
+        return (f"profiles={len(profiles)} bookmarks={len(bookmarks)} "
+                f"verified={len(verified)}"
+                + ("\n" + "\n".join(names) if names else ""))
+
+    def _xray_profile_add(self):
+        uri = self.xray_profile_edit.text().strip()
+        if not uri:
+            return
+        store = EngineStore("xray")
+        profiles = list(store.settings.get("profiles") or [])
+        try:
+            from . import advanced
+            profile = advanced.XrayProfileStore(profiles).add(uri)
+            profiles = profile if isinstance(profile, list) else profiles
+        except Exception:
+            from . import xray_links
+            link = xray_links.parse_link(uri)
+            if link is None:
+                self.xray_profiles_label.setText("invalid Xray link")
+                return
+            profiles.append({"name": link.label, "uri": uri,
+                             "protocol": link.protocol})
+        store.settings["profiles"] = profiles
+        store.save()
+        self.xray_profile_edit.clear()
+        self.xray_profiles_label.setText(self._xray_profiles_summary())
+
+    def _xray_profile_mark(self, field):
+        uri = self.xray_profile_edit.text().strip()
+        store = EngineStore("xray")
+        items = list(store.settings.get(field) or [])
+        if uri and uri not in items:
+            items.append(uri)
+        store.settings[field] = items
+        store.save()
+        self.xray_profile_edit.clear()
+        self.xray_profiles_label.setText(self._xray_profiles_summary())
+
+    def _run_gateway_devices(self):
+        def work():
+            try:
+                import subprocess
+                out = subprocess.run(["arp", "-a"], capture_output=True,
+                                     text=True, timeout=8).stdout
+                from . import advanced
+                lan = gateway_mod.detect_lan()
+                devices = advanced.parse_arp_table(out, lan.network)
+                plan = gateway_mod.gateway_plan(
+                    True, lan,
+                    port=int(getattr(self.store.settings,
+                                     "gateway_port", 10810)))
+                text = (f"mode={getattr(self.store.settings,'gateway_mode','explicit')} "
+                        f"listen={plan.get('listen')} port={plan.get('port')} "
+                        f"ready={plan.get('ready')}\n"
+                        + "\n".join(str(d) for d in devices))
+            except Exception as exc:
+                text = f"gateway scan failed: {exc}"
+            self._tools_result(self.gateway_tools_label, text)
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-gateway-devices").start()
+
+    def _reset_guide(self):
+        self.store.settings.coach_seen = []
+        self.store.settings.guide_enabled = True
+        self.save_settings("guide reset")
+
 
     # ---------- support page ----------
     def _page_support(self) -> QWidget:
@@ -1279,7 +1911,39 @@ class MainWindow(QMainWindow):
             save_last_session(self.state.summary)
 
     # connection attempt: real coordinators, honest proof before connected
+    def _poll_internet_return(self):
+        if not getattr(self.store.settings,
+                       "reconnect_on_internet", False):
+            return
+        if getattr(self, "_manual_stop", False):
+            return
+        from .state import Phase as _Phase
+        # Self-healing reconnect runs as Phase.CONNECTING (begin_connect),
+        # so CONNECTING already covers the reconnecting state.
+        if self.state.phase in (_Phase.CONNECTED, _Phase.CONNECTING):
+            self._was_online = True
+            return
+        def work():
+            import socket
+            online = False
+            try:
+                with socket.create_connection(("1.1.1.1", 443),
+                                              timeout=3):
+                    online = True
+            except OSError:
+                online = False
+            def apply():
+                if online and not self._was_online:
+                    self.log.add("internet returned; auto reconnect")
+                    self.attempt_connect()
+                self._was_online = online
+            QTimer.singleShot(0, apply)
+        threading.Thread(target=work, daemon=True,
+                         name="tipfree-net-watch").start()
+
     def disconnect_now(self, reason: str = "user"):
+        if reason == "user":
+            self._manual_stop = True
         """Disconnect engine + restore output (tray, disc, close, quit)."""
         self.adapter.disconnect()
         if getattr(self.adapter, "coordinator", None) is None:
@@ -1355,6 +2019,7 @@ class MainWindow(QMainWindow):
     def attempt_connect(self, instant: bool = False,
                         _session_mode: str | None = None,
                         _session_kill: bool | None = None):
+        self._manual_stop = False
         s = self.store.settings
         mode = _session_mode or s.connection_mode
         kill = s.kill_switch if _session_kill is None else _session_kill
@@ -1655,8 +2320,42 @@ class MainWindow(QMainWindow):
         s = self.store.settings
         dlg = QDialog(self)
         dlg.setWindowTitle(self.t("wizard_title"))
-        dlg.setMinimumWidth(460)
+        dlg.setMinimumWidth(680)
+        dlg.setMinimumHeight(620)
+        # Step 1 (probe rows for every engine + choice grid) is tall;
+        # open at a size that fits it without squeezing rows together.
+        dlg.resize(760, 920)
         lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(28, 20, 28, 20)
+        lay.setSpacing(14)
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        well = QFrame(objectName="iconWell")
+        well.setFixedSize(36, 36)
+        well_lay = QHBoxLayout(well)
+        well_lay.setContentsMargins(0, 0, 0, 0)
+        lab = QLabel()
+        lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tint = icons.ICON_TINTS.get("activity", "#2196F3")
+        lab.setPixmap(icons.line_icon("activity", tint, 19).pixmap(19, 19))
+        well_lay.addWidget(lab)
+        header.addWidget(well)
+        hcol = QVBoxLayout()
+        hcol.setSpacing(2)
+        hcol.addWidget(QLabel(self.t("wizard_title"),
+                              objectName="premiumTitle"))
+        hh = QLabel(self.t("wizard_hint"), objectName="premiumHint")
+        hh.setWordWrap(True)
+        hcol.addWidget(hh)
+        header.addLayout(hcol, 1)
+        step_dots = []
+        for n in range(1, 6):
+            dot = QLabel(str(n), objectName="stepDot")
+            dot.setFixedSize(28, 28)
+            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            step_dots.append(dot)
+            header.addWidget(dot)
+        lay.addLayout(header)
         stack = QStackedWidget()
         engine_combo = QComboBox()
         for engine in ENGINES:
@@ -1665,15 +2364,54 @@ class MainWindow(QMainWindow):
                 engine.key)
         engine_combo.setCurrentIndex(max(engine_combo.findData(s.engine), 0))
         probe_title = QLabel(self.t("wizard_probe_title"),
-                             objectName="cardTitle")
+                             objectName="premiumTitle")
         probe_hint = QLabel(self.t("wizard_probe_hint"),
-                            objectName="cardHint")
+                            objectName="premiumHint")
         probe_hint.setWordWrap(True)
         probe_label = QLabel(self.t("wizard_probe_running"),
-                             objectName="cardHint")
+                             objectName="premiumHint")
         probe_label.setWordWrap(True)
         probe_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        probe_again_btn = QPushButton(self.t("wizard_probe_again"))
+        probe_again_btn = _raised(QPushButton(
+            self.t("wizard_probe_again"), objectName="magicPrimary"))
+        probe_again_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        probe_again_btn.setMinimumHeight(48)
+        probe_rows_lay = QVBoxLayout()
+        probe_rows_lay.setSpacing(8)
+        probe_rows_widget = QWidget()
+        probe_rows_widget.setLayout(probe_rows_lay)
+
+        def render_probe_rows(probes, recommended):
+            while probe_rows_lay.count():
+                item = probe_rows_lay.takeAt(0)
+                if item.widget() is not None:
+                    item.widget().hide()
+                    item.widget().deleteLater()
+            for probe in probes:
+                if probe.key == "auto":
+                    continue
+                best = probe.key == recommended and probe.ok
+                row_frame = QFrame(
+                    objectName="probeRowBest" if best else "probeRow")
+                row_lay = QHBoxLayout(row_frame)
+                row_lay.setContentsMargins(16, 9, 16, 9)
+                row_lay.setSpacing(12)
+                row_lay.addWidget(QLabel(
+                    ("★ " if best else "") + engine_label(probe.key),
+                    objectName="probeNameBest" if best else "probeName"))
+                detail = QLabel(str(probe.detail), objectName="fieldHint")
+                detail.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+                row_lay.addWidget(detail, 1)
+                chip = QLabel(
+                    f"{probe.ms:.0f} ms" if probe.ok else "✗",
+                    objectName="probeMs" if probe.ok else "probeFail")
+                chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                # 30px tall pill: the old 26px chip clipped the
+                # ping text at the bottom (Armin's rejected render).
+                chip.setFixedSize(92, 30)
+                row_frame.setMinimumHeight(48)
+                row_lay.addWidget(chip)
+                probe_rows_lay.addWidget(row_frame)
         probe_state = {"cancel": None, "result": None, "timer": None}
 
         def engine_label(key):
@@ -1691,15 +2429,30 @@ class MainWindow(QMainWindow):
             probe_label.setText(self.t("wizard_probe_running"))
             probe_again_btn.setEnabled(False)
 
+            probe_state["operator_dpi"] = None
+            probe_state["applied"] = False
+
             def work():
                 try:
                     probes = wizard_probe.probe_all(cancel=cancel)
                 except Exception as exc:  # probe must never kill wizard
                     probes = [wizard_probe.EngineProbe(
                         "auto", False, detail=str(exc)[:120])]
+                # Publish the probe result immediately: operator/DPI
+                # detection is slower and must never delay (or lose)
+                # the recommendation if the user finishes the wizard.
                 probe_state["result"] = probes
 
+            def dpi_work():
+                try:
+                    probe_state["operator_dpi"] = \
+                        wizard_probe.detect_operator_dpi()
+                except Exception:
+                    probe_state["operator_dpi"] = {}
+
             _threading.Thread(target=work, name="wizard-probe",
+                              daemon=True).start()
+            _threading.Thread(target=dpi_work, name="wizard-dpi",
                               daemon=True).start()
             timer = QTimer(dlg)
             probe_state["timer"] = timer
@@ -1711,7 +2464,28 @@ class MainWindow(QMainWindow):
                         cancel.set()
                         timer.stop()
                     return
-                timer.stop()
+                if probe_state.get("applied"):
+                    # Recommendation already applied; only wait for the
+                    # parallel operator/DPI result, then stop.
+                    od = probe_state.get("operator_dpi")
+                    if od is None:
+                        if not dlg.isVisible():
+                            timer.stop()
+                        return
+                    timer.stop()
+                    carrier = od.get("carrier") or od.get("operator")
+                    if carrier in ("mci", "irancell"):
+                        self.store.settings.carrier_profile = carrier
+                        self.store.save()
+                    dpi = od.get("dpi") or {}
+                    extra = " · ".join(str(x) for x in (
+                        carrier, dpi.get("label") or dpi.get("mode")
+                        if isinstance(dpi, dict) else dpi) if x)
+                    if extra and extra not in probe_label.text():
+                        probe_label.setText(
+                            probe_label.text() + f"\n{extra}")
+                    return
+                probe_state["applied"] = True
                 probe_again_btn.setEnabled(True)
                 lines = []
                 for probe in probes:
@@ -1730,7 +2504,25 @@ class MainWindow(QMainWindow):
                     lines.append(self.t(
                         "wizard_probe_recommend").format(
                             engine=engine_label(recommended)))
-                probe_label.setText("\n".join(lines))
+                od = probe_state.get("operator_dpi") or {}
+                carrier = od.get("carrier") or od.get("operator")
+                if carrier in ("mci", "irancell"):
+                    self.store.settings.carrier_profile = carrier
+                    self.store.save()
+                dpi = od.get("dpi") or {}
+                extra = " · ".join(str(x) for x in (
+                    carrier, dpi.get("label") or dpi.get("mode")
+                    if isinstance(dpi, dict) else dpi) if x)
+                probe_label.setText(
+                    (lines[-1] if lines else "")
+                    + (f"\n{extra}" if extra else ""))
+                render_probe_rows(
+                    [p for p in probes if p.key != "auto"], recommended)
+                # Rows arrive after the dialog opened; grow it so
+                # they never overlap/squeeze (rejected render bug).
+                needed = dlg.sizeHint().height()
+                if needed > dlg.height():
+                    dlg.resize(dlg.width(), min(needed, 980))
                 index = engine_combo.findData(recommended)
                 if index >= 0:
                     engine_combo.setCurrentIndex(index)
@@ -1786,36 +2578,89 @@ class MainWindow(QMainWindow):
         diag_label.setWordWrap(True)
         diag_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
 
+        engine_grid = _choice_grid(engine_combo, 4)
+        mode_grid = _choice_grid(mode_combo, 3)
+        lang_grid = _choice_grid(lang_combo, 2)
+        theme_grid = _choice_grid(theme_combo, 2)
+        for btn in (kill_check, iran_check, auto_check, start_check,
+                    connect_now_check):
+            btn.setMinimumHeight(54)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        finish_label.setObjectName("premiumHint")
+        diag_label.setObjectName("premiumHint")
         pages = (
-            ("wizard_step_engine",
-             [probe_title, probe_hint, probe_label, probe_again_btn,
-              engine_combo]),
-            ("wizard_step_mode", [mode_combo]),
-            ("wizard_step_lang", [lang_combo, theme_combo]),
-            ("wizard_step_safety",
-             [kill_check, iran_check, auto_check, start_check]),
-            ("wizard_step_finish",
-             [finish_label, diag_label, connect_now_check]),
+            ("wizard_step_engine", None),
+            ("wizard_step_mode", None),
+            ("wizard_step_lang", None),
+            ("wizard_step_safety", None),
+            ("wizard_step_finish", None),
         )
-        for title_key, widgets in pages:
-            page = QWidget()
-            page_lay = QVBoxLayout(page)
-            page_lay.addWidget(QLabel(self.t(title_key),
-                                      objectName="cardTitle"))
-            for w in widgets:
-                page_lay.addWidget(w)
+        for index, (title_key, _none) in enumerate(pages):
+            card, page_lay = _premium_card(self.t(title_key), "",
+                                           "activity" if index == 0
+                                           else "settings")
+            if index == 0:
+                page_lay.addWidget(probe_title)
+                page_lay.addWidget(probe_hint)
+                page_lay.addWidget(probe_rows_widget)
+                rec_panel = QFrame(objectName="innerPanel")
+                rec_lay = QHBoxLayout(rec_panel)
+                rec_lay.setContentsMargins(16, 12, 16, 12)
+                rec_lay.addWidget(QLabel("★", objectName="chip"))
+                rec_lay.addWidget(probe_label, 1)
+                page_lay.addWidget(rec_panel)
+                page_lay.addWidget(probe_again_btn)
+                page_lay.addLayout(engine_grid)
+                page_lay.addWidget(engine_combo)
+            elif index == 1:
+                page_lay.addLayout(mode_grid)
+                page_lay.addWidget(mode_combo)
+            elif index == 2:
+                page_lay.addLayout(lang_grid)
+                page_lay.addWidget(lang_combo)
+                page_lay.addLayout(theme_grid)
+                page_lay.addWidget(theme_combo)
+            elif index == 3:
+                for w in (kill_check, iran_check, auto_check, start_check):
+                    page_lay.addWidget(w)
+            else:
+                page_lay.addWidget(finish_label)
+                diag_panel = QFrame(objectName="innerPanel")
+                diag_lay = QVBoxLayout(diag_panel)
+                diag_lay.setContentsMargins(16, 12, 16, 12)
+                diag_lay.addWidget(diag_label)
+                page_lay.addWidget(diag_panel)
+                page_lay.addWidget(connect_now_check)
             page_lay.addStretch(1)
-            stack.addWidget(page)
+            stack.addWidget(card)
         lay.addWidget(stack)
         row = QHBoxLayout()
-        back_btn = QPushButton(self.t("back"))
-        next_btn = QPushButton(self.t("next"), objectName="primary")
+        back_btn = QPushButton(self.t("back"), objectName="wizardBack")
+        back_btn.setMinimumHeight(48)
+        back_btn.setMinimumWidth(130)
+        back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        next_btn = _raised(QPushButton(self.t("next"),
+                                       objectName="magicPrimary"))
+        next_btn.setMinimumHeight(48)
+        next_btn.setMinimumWidth(170)
+        next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         row.addWidget(back_btn)
         row.addStretch(1)
         row.addWidget(next_btn)
         lay.addLayout(row)
 
         def sync():
+            # Step 1 carries every probe row; later steps are short.
+            # Size the dialog to the step so no page is a tall empty
+            # card (or a squeezed one).
+            target_h = 920 if stack.currentIndex() == 0 else 640
+            if dlg.height() != target_h:
+                dlg.resize(dlg.width(), target_h)
+            for i, dot in enumerate(step_dots):
+                dot.setObjectName(
+                    "stepDotOn" if i == stack.currentIndex() else "stepDot")
+                dot.style().unpolish(dot)
+                dot.style().polish(dot)
             back_btn.setEnabled(stack.currentIndex() > 0)
             next_btn.setText(self.t("finish")
                              if stack.currentIndex() == stack.count() - 1

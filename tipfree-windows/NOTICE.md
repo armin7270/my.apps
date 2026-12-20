@@ -1,8 +1,8 @@
 # TipFree for Windows — notices
 
-TipFree is the free app of **TipsTopNetwork**. It ships only our own
-free engines: Auto, TIP PoW, Tor+WebTunnel and Geph. There is no Xray, no TIP SNI / Pattern SNI spoofing, no
-user config, no subscription and no paid/panel engine in TipFree.
+TipFree is the free app of **TipsTopNetwork**. Engines: Auto, Xray,
+TIP Direct, TIP PoW, Tor+WebTunnel, Geph, Clean IP and GameDNS
+(restored in 3.2.7 after the clean-version decision was cancelled).
 
 ## Upstream credit
 
@@ -10,9 +10,12 @@ The native desktop skeleton of this Windows rebuild follows the desktop
 architecture of **UAC-SNI-Spoofer-Windows 1.1.4** by **Floxu1**
 (https://github.com/Floxu1/UAC-SNI-Spoofer-Windows), licensed under the
 **GNU General Public License v3.0** (see `LICENSE`). The audit that
-guided the rebuild is kept with the project records. No Xray/Pattern
-engine code from upstream is included in TipFree; the Patterniha
-SNI-spoofing method credited by upstream is not part of this app.
+guided the rebuild is kept with the project records. Feature design
+for the restored engines (Xray auto alive-configs, operator profiles,
+SNI scanner, Direct/Clean IP/GameDNS) follows
+**UAC-SNI-Spoofer-Windows** (GPL-3.0) and **UAC-SNI-Spoofer-Android**
+(AGPL-3.0) by **Floxu1**; the Patterniha free-config lists credited
+by upstream are used as a public config source in Xray auto mode.
 
 ## Brand
 
@@ -38,6 +41,9 @@ across all TipsTopNetwork projects.
   (tor 0.4.9.18, lyrebird) from dist.torproject.org, BSD-3-Clause
   (licence in `bin/licenses`), with the repo's bundled WebTunnel
   bridges and geoip data.
+- Xray (`xray.exe`) is the official Xray-core v26.11.9 Windows
+  release (XTLS/Xray-core, MPL-2.0), pinned by SHA-256 in
+  `tools/stage-helpers.ps1`; its licence ships in `bin/licenses`.
 - Geph (`geph5-client.exe`) is built from the pinned
   geph-official/geph5 commit (geph5-client-v0.5.5), MPL-2.0
   (licence in `bin/licenses`).

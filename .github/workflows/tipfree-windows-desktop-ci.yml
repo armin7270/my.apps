@@ -131,7 +131,7 @@ jobs:
           if (-not (Test-Path "dist\TipFree\TipFree.exe")) { throw "bundle missing" }
           $required = @(
             "tipfree-wfp-guard.exe", "uac-direct.exe", "uac-psiphon.exe",
-            "server_entries.txt", "geph5-client.exe", "tor.exe",
+            "server_entries.txt", "geph5-client.exe", "tor.exe", "xray.exe",
             "lyrebird.exe", "geoip", "geoip6", "tor-bridges-webtunnel.txt",
             "sing-box.exe", "HELPER-MANIFEST.txt",
             "licenses\NOTICE.md", "licenses\GPL-3.0.txt",
@@ -311,7 +311,7 @@ jobs:
           if (-not (Test-Path "$dir\TipFree.exe")) { throw "installed TipFree.exe missing" }
           $bin = "$dir\_internal\bin"
           foreach ($name in @("tipfree-wfp-guard.exe", "uac-direct.exe",
-              "uac-psiphon.exe", "server_entries.txt", "geph5-client.exe",
+              "uac-psiphon.exe", "server_entries.txt", "geph5-client.exe", "xray.exe",
               "tor.exe", "lyrebird.exe", "geoip", "geoip6",
               "tor-bridges-webtunnel.txt", "sing-box.exe",
               "HELPER-MANIFEST.txt")) {

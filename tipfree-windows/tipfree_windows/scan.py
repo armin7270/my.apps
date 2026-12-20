@@ -266,3 +266,137 @@ def scan_bridges(bridges: list[Bridge], warm_line: str = "",
     progress(f"Tor bridges {probe_count}/{len(ordered)} checked, "
              f"{len(live)} live")
     return result
+
+# ---------- GameDNS resolver race ----------
+@dataclass(frozen=True)
+class DnsServer:
+    ip: str
+    name: str
+    category: str
+
+
+DEFAULT_DNS_SERVERS = (
+    DnsServer("10.202.10.10", "Radar Game", "gaming-ir"),
+    DnsServer("10.202.10.11", "Radar Game 2", "gaming-ir"),
+    DnsServer("78.157.42.100", "Electro", "gaming-ir"),
+    DnsServer("78.157.42.101", "Electro 2", "gaming-ir"),
+    DnsServer("178.22.122.100", "Shecan", "bypass-ir"),
+    DnsServer("185.51.200.2", "Shecan 2", "bypass-ir"),
+    DnsServer("10.202.10.202", "403.online", "bypass-ir"),
+    DnsServer("10.202.10.102", "403.online 2", "bypass-ir"),
+    DnsServer("185.55.226.26", "Begzar", "bypass-ir"),
+    DnsServer("185.55.225.25", "Begzar 2", "bypass-ir"),
+    DnsServer("1.1.1.1", "Cloudflare", "public"),
+    DnsServer("8.8.8.8", "Google", "public"),
+    DnsServer("9.9.9.9", "Quad9", "public"),
+)
+DEFAULT_DNS_DOMAINS = ("api.steampowered.com", "epicgames.com",
+                       "pubgmobile.com", "callofduty.com", "ea.com")
+
+
+@dataclass
+class DnsRaceResult:
+    server: DnsServer
+    samples: list = field(default_factory=list)  # [ms|None]
+
+    @property
+    def ok(self) -> list:
+        return [s for s in self.samples if s is not None]
+
+    @property
+    def median_ms(self) -> float | None:
+        values = sorted(self.ok)
+        return values[(len(values) - 1) // 2] if values else None
+
+    @property
+    def cost(self) -> float:
+        median = self.median_ms
+        if median is None:
+            return float("inf")
+        rate = len(self.ok) / len(self.samples) if self.samples else 0.0
+        return median + (1.0 - rate) * 1000.0
+
+
+def race_dns(servers, domains=DEFAULT_DNS_DOMAINS,
+             progress: Progress | None = None,
+             cancel: threading.Event | None = None,
+             query: Callable[[str, str, float], float | None]
+             = proof.dns_probe,
+             timeout: float = 1.5) -> list[DnsRaceResult]:
+    progress = progress or (lambda _m: None)
+    cancel = cancel or threading.Event()
+    domains = list(domains)[:6] or list(DEFAULT_DNS_DOMAINS)
+
+    def measure(server: DnsServer) -> DnsRaceResult:
+        samples = []
+        for domain in domains:
+            if cancel.is_set():
+                raise ScanCancelled("GameDNS race cancelled")
+            samples.append(query(server.ip, domain, timeout))
+        result = DnsRaceResult(server=server, samples=samples)
+        median = result.median_ms
+        progress(f"GameDNS {server.name} {server.ip}: "
+                 + (f"{median:.0f} ms ({len(result.ok)}/{len(samples)})"
+                    if median is not None else "no answer"))
+        return result
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(measure, list(servers)))
+    ranked = [r for r in results if r.ok]
+    ranked.sort(key=lambda r: r.cost)
+    return ranked
+
+
+# ---------- SNI scanner (UAC SNI Lab / finder parity) ----------
+DEFAULT_SNI_CANDIDATES = (
+    "chatgpt.com", "chess.com", "www.google.com", "www.microsoft.com",
+    "www.cloudflare.com", "speed.cloudflare.com", "www.amazon.com",
+    "www.wikipedia.org", "github.com", "www.youtube.com",
+    "fonts.googleapis.com", "ajax.googleapis.com",
+)
+
+
+@dataclass
+class SniProbeResult:
+    sni: str
+    peer: str
+    ms: float | None
+
+
+def scan_snis(snis=DEFAULT_SNI_CANDIDATES,
+              peers: list[str] | None = None,
+              progress: Progress | None = None,
+              cancel: threading.Event | None = None,
+              prober: Callable[[str, str, float], float | None]
+              = tls_probe,
+              timeout: float = 30.0) -> list[SniProbeResult]:
+    """Real TLS ClientHello RTT per candidate SNI on clean peers.
+
+    Ranked fastest-first; dead SNIs (filter kills the handshake)
+    sort last with ms=None — never faked.
+    """
+    progress = progress or (lambda _m: None)
+    cancel = cancel or threading.Event()
+    peers = peers or default_candidates()[:6]
+    deadline = time.monotonic() + timeout
+    results: list[SniProbeResult] = []
+    for sni in snis:
+        if cancel.is_set():
+            raise ScanCancelled("SNI scan cancelled")
+        best: SniProbeResult | None = None
+        for peer in peers:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                ms = prober(peer, sni, min(2.5, remaining))
+            except Exception:
+                ms = None
+            if ms is not None and (best is None or ms < (best.ms or 1e9)):
+                best = SniProbeResult(sni, peer, ms)
+        results.append(best or SniProbeResult(sni, "", None))
+        progress(f"SNI {sni}: "
+                 + (f"{best.ms:.0f}ms via {best.peer}"
+                    if best else "no handshake"))
+    results.sort(key=lambda r: (r.ms is None, r.ms or 0.0))
+    return results

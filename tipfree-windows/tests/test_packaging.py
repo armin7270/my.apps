@@ -49,14 +49,16 @@ def test_stage_helpers_pins_every_free_engine():
     assert "download failed after 4 attempts" in script
 
 
-def test_no_forbidden_engines_in_packaging():
-    for path in (ROOT / "tools" / "stage-helpers.ps1",
-                 ROOT / "build.ps1", ROOT / "TipFree.spec",
-                 REPO / ".github" / "workflows" /
-                 "tipfree-windows-desktop-ci.yml"):
-        text = read(path).lower()
-        for forbidden in ("xray", "patterniha", "sni-spoof", "subscription"):
-            assert forbidden not in text, (path, forbidden)
+def test_restored_xray_helper_in_packaging():
+    # 3.2.7: Xray engine restored; helper pinned + required.
+    stage = read(ROOT / "tools" / "stage-helpers.ps1")
+    assert "xray.exe" in stage and "26.11.9" in stage
+    assert "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d" in stage
+    assert "xray-LICENSE.txt" in stage
+    assert "xray.exe" in read(ROOT / "build.ps1")
+    ci = read(REPO / ".github" / "workflows" /
+              "tipfree-windows-desktop-ci.yml")
+    assert "xray.exe" in ci
 
 
 def test_spec_bundles_bin_helpers():

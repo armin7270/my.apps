@@ -35,7 +35,8 @@ def window(app, tmp_path, monkeypatch):
 
 def test_sidebar_engines_and_pages(window):
     assert set(window.engine_buttons) == {
-        "auto", "pow", "tor", "geph"}
+        "auto", "xray", "direct", "pow", "tor", "geph",
+        "clean_ip", "gamedns"}
     assert set(window.nav_buttons) == set(PAGES)
     for page in PAGES:
         window.show_page(page)
@@ -47,7 +48,7 @@ def test_engine_switch_persists(window, tmp_path):
     window.pick_engine("tor")
     assert SettingsStore(tmp_path / "settings.json").settings.engine == "tor"
     with pytest.raises(KeyError):
-        window.pick_engine("xray")
+        window.pick_engine("panel")
 
 
 def test_disc_attempt_fails_honestly_never_connected(window):

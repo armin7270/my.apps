@@ -1,10 +1,9 @@
-"""Engine registry — only TipFree's own free engines.
+"""Engine registry — TipFree engines (restored set, 3.2.7).
 
-Hard rule (Armin): Xray, TIP SNI / Pattern SNI spoofing, user configs,
-subscriptions and paid/panel engines never come back into TipFree.
-The registry is the single source the UI switch, Auto and the
-coordinators read from, so a removed engine cannot sneak
-back through a stray UI tile.
+Armin cancelled the clean-version decision on 2026-12-20: Xray,
+TIP Direct, Clean IP and GameDNS return alongside TIP PoW,
+Tor+WebTunnel and Geph. The registry is the single source the UI
+switch, Auto and the coordinators read from.
 """
 
 from __future__ import annotations
@@ -18,28 +17,34 @@ class Engine:
     label_fa: str
     label_en: str
     color: str  # identity color (TipsTopNetwork UI skill)
-    # Healthy native cores/helpers from the current Windows build that
-    # the coordinators drive. Paths are repo-relative references.
     core_ref: str
 
 
 ENGINES: tuple[Engine, ...] = (
-    Engine("auto", "خودکار", "Auto", "#2196F3", "orchestrator over the engines below"),
+    Engine("auto", "خودکار", "Auto", "#2196F3",
+           "orchestrator over the engines below"),
+    Engine("xray", "Xray", "Xray", "#26A69A",
+           "Xray-core helper; auto alive configs + user link/subscription"),
+    Engine("direct", "TIP Direct", "TIP Direct", "#66BB6A",
+           "uac-direct.exe WARP/MASQUE outer, no inner layer"),
     Engine("pow", "TIP PoW", "TIP PoW", "#4FC3F7",
-           "tipstopnetwork-redesign/windows/runner/pow_engine.cpp"),
+           "aether WARP/MASQUE outer + Psiphon inner"),
     Engine("tor", "Tor+WebTunnel", "Tor+WebTunnel", "#90CAF9",
-           "tipstopnetwork-redesign/windows/runner/tor_engine.cpp"),
+           "tor.exe + lyrebird WebTunnel bridges"),
     Engine("geph", "Geph", "Geph", "#29B6F6",
-           "tipstopnetwork-redesign/windows/runner/geph_engine.cpp"),
+           "geph5-client.exe broker fronts"),
+    Engine("clean_ip", "Clean IP", "Clean IP", "#9CCC65",
+           "uac-direct.exe with clean-peer scan candidates"),
+    Engine("gamedns", "GameDNS", "GameDNS", "#FFCA28",
+           "DNS-only resolver race; manual, never in Auto"),
 )
 
 ENGINE_KEYS: tuple[str, ...] = tuple(e.key for e in ENGINES)
 
-# Names that must never appear as TipFree engines again.
+# Names that are features, not engines (subscription/config import
+# live inside the Xray engine settings).
 FORBIDDEN_ENGINE_KEYS = frozenset(
-    {"xray", "sni", "pattern", "panel", "ssh", "subscription", "config",
-     "direct", "clean_ip", "gamedns"}  # removed 3.2.3, never return
-)
+    {"sni", "pattern", "panel", "ssh", "subscription", "config"})
 
 
 def get_engine(key: str) -> Engine:

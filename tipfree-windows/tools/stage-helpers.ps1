@@ -1,4 +1,4 @@
-# Stage every free-engine helper into bin/ for the PyInstaller bundle.
+# Stage every engine helper into bin/ for the PyInstaller bundle.
 #
 # Sources are pinned and verified; nothing is silently skipped. If a
 # helper cannot be built or downloaded this script fails loudly, so a
@@ -13,6 +13,7 @@
 #   uac-direct              this repo winfork/core/direct (Cargo --locked)
 #   uac-psiphon             this repo winfork/pow_helper (Go, -revision pin)
 #   tipfree-wfp-guard       native/tipfree-wfp-guard.c (MSVC, branch 5)
+#   xray                    Xray-core v26.11.9 release zip, SHA-256 pinned
 param(
     [string]$Destination,
     [string]$RepoRoot,
@@ -42,6 +43,8 @@ $TorDaemonVersion = "0.4.9.18"
 # expert bundle). Enforced on every staging run.
 $TorBundleSha256 = "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9"
 $GephCommit = "cf2d90fbbd933b145c6fe1e426b4c908cdb9ca35"
+$XrayVersion = "26.11.9"
+$XraySha256 = "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d"
 
 New-Item -ItemType Directory -Force $Destination | Out-Null
 $licenses = Join-Path $Destination "licenses"
@@ -322,6 +325,37 @@ if ($SkipSingBox) {
     }
 }
 
+# --- Xray (restored engine, 3.2.7) --------------------------------------
+$xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/" +
+    "v$XrayVersion/Xray-windows-64.zip"
+$xrayZip = Join-Path $WorkDir "xray-$XrayVersion.zip"
+Invoke-Download $xrayUrl $xrayZip "Xray archive"
+$xrayHash = (Get-FileHash -LiteralPath $xrayZip -Algorithm SHA256).Hash.ToLower()
+if ($xrayHash -ne $XraySha256) {
+    throw "Xray archive checksum mismatch: $xrayHash"
+}
+Write-Host "Xray $XrayVersion archive sha256 verified: $xrayHash"
+$manifest.Add("xray version=$XrayVersion url=$xrayUrl archive-sha256=$xrayHash")
+$xrayStage = Join-Path $WorkDir "xray"
+if (Test-Path -LiteralPath $xrayStage) {
+    Remove-Item -LiteralPath $xrayStage -Recurse -Force
+}
+Expand-Archive -LiteralPath $xrayZip -DestinationPath $xrayStage -Force
+$xrayExe = Get-ChildItem $xrayStage -Recurse -Filter xray.exe |
+    Select-Object -First 1
+if (-not $xrayExe) { throw "xray.exe missing from release zip" }
+Copy-Required $xrayExe.FullName "xray.exe" "xray.exe" | Out-Null
+$xrayLicense = Get-ChildItem $xrayStage -Recurse -Filter LICENSE |
+    Select-Object -First 1
+if (-not $xrayLicense) { throw "Xray LICENSE missing from zip" }
+Copy-Required $xrayLicense.FullName "licenses\xray-LICENSE.txt" `
+    "Xray license" | Out-Null
+$xrayVersionOut = (& (Join-Path $Destination "xray.exe") version) -join " "
+Write-Host "xray version: $xrayVersionOut"
+if ($xrayVersionOut -notmatch [regex]::Escape($XrayVersion)) {
+    throw "xray version mismatch: $xrayVersionOut"
+}
+
 # --- App notices ----------------------------------------------------------
 Copy-Required (Join-Path $appRoot "NOTICE.md") "licenses\NOTICE.md" `
     "TipFree NOTICE" | Out-Null
@@ -331,6 +365,7 @@ Copy-Required (Join-Path $appRoot "LICENSE") "licenses\GPL-3.0.txt" `
 # --- Required set ---------------------------------------------------------
 $required = @(
     "tipfree-wfp-guard.exe", "uac-direct.exe", "uac-psiphon.exe",
+    "xray.exe", "licenses\xray-LICENSE.txt",
     "server_entries.txt", "licenses\AGPL-3.0-direct.txt",
     "licenses\NOTICE.md", "licenses\GPL-3.0.txt"
 )

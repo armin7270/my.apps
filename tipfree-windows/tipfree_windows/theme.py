@@ -116,9 +116,6 @@ QPushButton {{ background: {t['surface2']};
     padding: 9px 16px; font-weight: 600; }}
 QPushButton:hover {{ border-color: rgba(33,150,243,0.45); }}
 QPushButton:pressed {{ background: {t['track']}; }}
-QPushButton#wizardCheck:checked {{ color: white; font-weight: 700;
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-    stop:0 #16A34A, stop:1 #15803D); border: none; }}
 QPushButton#primary {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
     stop:0 #2196F3, stop:1 #1B7FD4); color: white; border: none;
     border-radius: 13px; padding: 10px 18px; font-weight: 600; }}
@@ -183,4 +180,85 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
 QToolTip {{ background: {t['surface_solid']}; color: {t['text']};
     border: 1px solid {t['border']}; border-radius: 8px; padding: 4px 8px; }}
 QMessageBox {{ background: {t['surface_solid']}; }}
+
+/* --- Magic wizard + per-engine settings + SNI scanner, rebuilt
+   2026-12-20 after Armin rejected the first pass ("not pretty, not
+   like our main panel design"). These two pages now reuse the exact
+   approved home language and nothing else: card = QFrame#card
+   (frosted surface, hairline border, radius 20), icon well =
+   QFrame#iconWell, primary = QPushButton#primary (solid brand-blue
+   gradient, raised with a drop shadow in ui.py), engine choice =
+   home segment/sidebar pill (track fill idle, brand blue checked),
+   probe/field rows = home inner surface, winner/on = the soft
+   connected green of the connected home. No orange-blue gradient,
+   no flat bespoke card. Scoped via dedicated object names. --- */
+QFrame#premiumCard {{ background: {t['surface']};
+    border: 1px solid {t['border']}; border-radius: 20px; }}
+QFrame#innerPanel {{ background: {t['surface2']};
+    border: 1px solid {t['border']}; border-radius: 16px; }}
+QFrame#fieldRow {{ background: {t['surface2']};
+    border: 1px solid {t['border']}; border-radius: 14px; }}
+QFrame#probeRow {{ background: {t['surface2']};
+    border: 1px solid {t['border']}; border-radius: 14px; }}
+QFrame#probeRowBest {{ background: rgba(34,197,94,0.12);
+    border: 1px solid rgba(34,197,94,0.45); border-radius: 14px; }}
+QFrame#iconWellBig {{ background: rgba(33,150,243,0.12);
+    border: 1px solid rgba(33,150,243,0.24); border-radius: 10px; }}
+QLabel#premiumTitle {{ font-size: 18px; font-weight: 700; }}
+QLabel#premiumHint {{ font-size: 12px; color: {t['muted']}; }}
+QLabel#fieldLabel {{ font-size: 13px; font-weight: 600; }}
+QLabel#fieldHint {{ font-size: 11px; color: {t['muted']}; }}
+QLabel#probeName {{ font-size: 13px; font-weight: 600; }}
+QLabel#probeNameBest {{ font-size: 13px; font-weight: 700;
+    color: {t['connected']}; }}
+QLabel#probeMs {{ font-family: Rubik, sans-serif; font-size: 12px;
+    font-weight: 700; color: {t['connected']};
+    background: rgba(34,197,94,0.14);
+    border: 1px solid rgba(34,197,94,0.35); border-radius: 15px;
+    padding: 5px 12px; }}
+QLabel#probeFail {{ font-size: 12px; font-weight: 700; color: {t['error']};
+    background: rgba(255,51,68,0.10);
+    border: 1px solid rgba(255,51,68,0.30); border-radius: 15px;
+    padding: 5px 12px; }}
+QLabel#stepDot {{ background: {t['surface']}; color: {t['muted']};
+    border: 1px solid {t['border']}; border-radius: 14px;
+    font-size: 12px; font-weight: 700; }}
+QLabel#stepDotOn {{ color: white; border: 1px solid #1B7FD4;
+    border-radius: 14px; font-size: 12px; font-weight: 700;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #2196F3, stop:1 #1B7FD4); }}
+QPushButton#choiceCard {{ background: {t['track']};
+    border: 1px solid {t['border']}; border-radius: 12px;
+    padding: 10px 10px; font-size: 13px; font-weight: 600;
+    color: {t['muted']}; }}
+QPushButton#choiceCard:hover {{ color: {t['text']};
+    border-color: rgba(33,150,243,0.45); }}
+QPushButton#choiceCard:checked {{ color: white; font-weight: 600;
+    border: 1px solid #1B7FD4;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #2196F3, stop:1 #1B7FD4); }}
+QPushButton#wizardCheck {{ background: {t['surface2']};
+    border: 1px solid {t['border']}; border-radius: 14px;
+    padding: 13px 16px; font-size: 13px; font-weight: 600;
+    color: {t['text']}; text-align: left; }}
+QPushButton#wizardCheck:hover {{ border-color: rgba(33,150,243,0.45); }}
+QPushButton#wizardCheck:checked {{ color: {t['connected']};
+    font-weight: 700; background: rgba(34,197,94,0.14);
+    border: 1px solid rgba(34,197,94,0.50); }}
+QPushButton#magicPrimary {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #2196F3, stop:1 #1B7FD4); color: white; border: none;
+    border-radius: 13px; padding: 10px 18px; font-size: 14px;
+    font-weight: 600; }}
+QPushButton#magicPrimary:hover {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #2FA5F8, stop:1 #2196F3); }}
+QPushButton#magicPrimary:disabled {{ background: {t['track']};
+    color: {t['faint']}; }}
+QPushButton#wizardBack:disabled {{ background: {t['track']};
+    color: {t['faint']}; border: 1px solid {t['border2']}; }}
+QComboBox#premiumInput, QSpinBox#premiumInput, QLineEdit#premiumInput {{
+    background: {t['input']}; border: 1px solid {t['border']};
+    border-radius: 12px; padding: 8px 12px; font-size: 13px;
+    font-weight: 500; }}
+QComboBox#premiumInput:focus, QSpinBox#premiumInput:focus,
+QLineEdit#premiumInput:focus {{ border-color: {t['accent']}; }}
 """

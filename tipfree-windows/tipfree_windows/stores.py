@@ -12,10 +12,13 @@ its own file, handled by the Geph coordinator).
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import inspect
 import itertools
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -25,14 +28,289 @@ from pathlib import Path
 from . import paths
 from .engines import ENGINE_KEYS
 
+_SNI_PRIORITY = ["chatgpt.com", "chess.com"]
+
+# Complete per-engine defaults for all eight engines. Nested dicts are
+# merged deeply on load (see ``_deep_merge``): a store file written by
+# an older build keeps every value it has and gains every field added
+# since, instead of the whole nested block being replaced or dropped.
+# Lists are replaced wholesale (a shorter stored list is a deliberate
+# deletion, never resurrected from the defaults).
 DEFAULT_SETTINGS: dict[str, dict] = {
-    "auto": {"fast_ping_ms": 1800, "race_window_s": 25,
-             "race_window_mid_s": 10},
-    "pow": {"countries": ["US", "DE", "NL", "GB", "FR", "CA", "JP", "SG"],
-            "strategies": ["direct", "fronted"]},
-    "tor": {"batch_size": 8, "max_batches": 3, "fragment_first": True},
+    "auto": {
+        "fast_ping_ms": 1800,
+        "race_window_s": 25,
+        "race_window_mid_s": 10,
+        "carrier_profile": "auto",      # auto | mci | irancell
+    },
+    "xray": {
+        "spoof_method": "auto",
+        "fake_sni": "chatgpt.com",
+        "ech": {"enabled": False, "config_list": "", "fragment": "none"},
+        "ech_enabled": False,
+        "reality_enabled": False,
+        "reality_public_key": "",
+        "reality_short_id": "",
+        "reality_spider_x": "",
+        "reality_server_name": "",
+        "reality_fingerprint": "chrome",
+        "profiles": [],
+        "bookmarks": [],
+        "verified_configs": [],
+        "operator": "auto",             # auto | mci | irancell
+        "tuning_preset": "balanced",
+        "tuning": {"preset": "balanced", "fake_probe_enabled": True,
+                   "fake_probe_count": 1, "fake_probe_delay_ms": 5,
+                   "multi_fragment_size": 5, "sni_split_delay_ms": 5,
+                   "tls_record_delay_ms": 5, "route_probe_timeout_ms": 8000,
+                   "initial_race_enabled": True,
+                   "strategy_cache_enabled": True,
+                   "warm_tcp_pool_enabled": True, "warm_tcp_pool_size": 2,
+                   "log_level": "normal"},
+        "mux": False,
+        "mux_concurrency": 8,
+        "probe_limit": 60,
+        "fallback": {"enabled": True, "attempts": 6},
+        "fallback_attempts": 6,
+        "config_link": "",
+        "subscription_url": "",
+    },
+    "direct": {
+        "fragment_enabled": False,
+        "fragment_variant": "A",
+        "fragment_lengths": "6,98,1",
+        "fragment_delays": "0",
+        "fragment_max_split": 0,
+        "fragment_second_stage_enabled": True,
+        "fragment_second_lengths": "114,1",
+        "fragment_second_delays": "1",
+        "fragment_second_max_split": 11,
+        "fragment_tcp_enabled": False,
+        "fragment_tcp_lengths": "1",
+        "fragment_tcp_delays": "1",
+        "fragment_tcp_max_split": 201,
+        "dns_mode": "auto",
+        "custom_resolvers": [],
+        "udp_noise": False,
+        "block_quic": True,
+        "ipv6": False,
+        "scan_mode": "balanced",        # fast | balanced | deep
+        "sni_priority": list(_SNI_PRIORITY),
+    },
+    "pow": {
+        "recipe": "auto",
+        "key_fetch": "auto",
+        "firewall_profile": "auto",     # auto | mci | irancell
+        "speed_mode": "balanced",
+        "speed_irancell_h3": False,
+        "speed_startup_test": False,
+        "parallel_masque": False,
+        "lowest_rtt": False,
+        "lowest_rtt_ip": False,
+        "direct_psiphon_first": False,
+        "transport": "auto",
+        "outer_transport": "auto",
+        "exit_chain": True,
+        "exit_mode": "chain",           # chain | warp | psiphon
+        "h2_fragmentation": True,
+        "ip_version": "auto",           # auto | v4 | v6 | both
+        "masque_ip_version": "auto",
+        "scan_mode": "balanced",        # fast/turbo | balanced | deep/thorough
+        "sni_priority": list(_SNI_PRIORITY),
+        "countries": ["US", "DE", "NL", "GB", "FR", "CA", "JP", "SG"],
+        "strategies": ["direct", "fronted"],
+    },
+    "tor": {
+        "transport": "auto",
+        "custom_bridges": [],
+        "entry_nodes": [],
+        "exclude_nodes": [],
+        "exclude_exit_nodes": ["ir"],
+        "upstream_proxy": "",
+        "bootstrap_timeout": 75,
+        "bootstrap_timeout_s": 75,
+        "stall_timeout": 24,
+        "stall_timeout_s": 24,
+        "isolate_streams": False,
+        "only_80_443": False,
+        "reachable_80_443_only": False,
+        "ipv6": False,
+        "use_ipv6": False,
+        "socks_port": 0,                # 0 = pick a free port at start
+        "http_port": 0,
+        "control_port": 0,
+        "dns_port": 0,
+        "batch_size": 8,
+        "max_batches": 3,
+        "fragment_first": True,
+    },
     "geph": {"exit": ""},          # "" = lightest allowed / lock country
+    "clean_ip": {
+        "carrier": "auto",              # auto | mci | irancell
+        "cache_cooldown_min": 30,
+        "candidates": [],
+        "scan_mode": "balanced",
+        "sni_priority": list(_SNI_PRIORITY),
+    },
+    "gamedns": {
+        "servers": [],                  # user resolvers, added to defaults
+        "domains": [],                  # [] = built-in game domains
+        "disabled_defaults": [],
+    },
 }
+
+
+def default_settings(key: str) -> dict:
+    """Deep copy of one engine's defaults (never the shared original)."""
+    if key not in ENGINE_KEYS:
+        raise KeyError(f"unknown TipFree engine: {key!r}")
+    return copy.deepcopy(DEFAULT_SETTINGS[key])
+
+
+def _deep_merge(default, stored):
+    """Merge ``stored`` over ``default`` with the defaults as schema.
+
+    Dicts merge key by key (unknown stored keys are dropped, missing
+    keys keep their default); lists replace wholesale but are deep
+    copied; a stored value whose type contradicts the default (dict
+    where a scalar belongs, bool where an int belongs, ...) falls back
+    to the default so a hand-edited store can never crash a
+    coordinator that does ``int(settings["batch_size"])``.
+    """
+    if isinstance(default, dict):
+        if not isinstance(stored, dict):
+            return copy.deepcopy(default)
+        return {k: _deep_merge(v, stored[k]) if k in stored
+                else copy.deepcopy(v)
+                for k, v in default.items()}
+    if isinstance(default, list):
+        if isinstance(stored, (list, tuple)):
+            return copy.deepcopy(list(stored))
+        return copy.deepcopy(default)
+    if isinstance(default, bool):
+        return stored if isinstance(stored, bool) else default
+    if isinstance(default, int):
+        if isinstance(stored, bool):
+            return default
+        return stored if isinstance(stored, int) else default
+    if isinstance(default, float):
+        if isinstance(stored, bool):
+            return default
+        return stored if isinstance(stored, (int, float)) else default
+    if isinstance(default, str):
+        return stored if isinstance(stored, str) else default
+    return copy.deepcopy(stored)
+
+
+def merge_engine_settings(key: str, stored: object,
+                          base: dict | None = None) -> dict:
+    """``stored`` deep-merged over ``base`` (defaults when omitted)."""
+    schema = default_settings(key)
+    if base is not None:
+        schema = _deep_merge(schema, base)
+    return _deep_merge(schema, stored)
+
+
+# Keys that must never leave this machine in a backup: credentials,
+# config/subscription links (they embed uuids/passwords) and anything
+# secret-shaped. ``advanced.sanitize_engine_settings`` is the primary
+# sanitizer when that module exists; this local pass always runs after
+# it as a belt-and-braces guarantee, and alone when it does not.
+_SECRET_KEY_NAMES = frozenset({
+    "config_link", "subscription_url", "subscription", "link", "uri",
+    "source_uri", "url", "uuid", "password", "passwd", "token",
+    "secret", "credential", "credentials", "api_key", "apikey",
+    "private_key", "cookie", "auth", "session",
+})
+_SECRET_KEY_HINTS = ("token", "password", "secret", "credential",
+                     "api_key", "apikey", "private", "cookie")
+_CREDENTIAL_VALUE = re.compile(
+    r"^(?:vless|vmess|trojan|ss|ssr|hysteria2?|tuic)://"
+    r"|://[^/\s@]+:[^/\s@]+@", re.IGNORECASE)
+
+
+def _strip_credentials(value):
+    if isinstance(value, dict):
+        cleaned = {}
+        for k, v in value.items():
+            name = str(k).lower()
+            if name in _SECRET_KEY_NAMES or any(
+                    hint in name for hint in _SECRET_KEY_HINTS):
+                continue
+            if name == "upstream_proxy" and isinstance(v, str) and "@" in v:
+                cleaned[k] = ""     # proxy user:pass@host never exported
+                continue
+            cleaned[k] = _strip_credentials(v)
+        return cleaned
+    if isinstance(value, list):
+        return [_strip_credentials(v) for v in value
+                if not (isinstance(v, str)
+                        and _CREDENTIAL_VALUE.search(v))]
+    if isinstance(value, str) and _CREDENTIAL_VALUE.search(value):
+        return ""
+    return copy.deepcopy(value)
+
+
+def _advanced_sanitize(key: str, settings: dict) -> dict | None:
+    """``advanced.sanitize_engine_settings`` when available, else None.
+
+    Imported lazily and called by inspected signature so a missing or
+    still-changing advanced module can never break store/backup code.
+    """
+    try:
+        import importlib
+        module = importlib.import_module(".advanced", __package__)
+        func = getattr(module, "sanitize_engine_settings")
+    except Exception:
+        return None
+    try:
+        params = [p for p in inspect.signature(func).parameters.values()
+                  if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        names = [p.name for p in params]
+        if len(params) >= 2:
+            # (engine, settings) unless the names say the reverse.
+            if names[0] in ("settings", "data", "value", "raw") and \
+                    names[1] in ("engine", "key", "engine_key", "name"):
+                result = func(copy.deepcopy(settings), key)
+            else:
+                result = func(key, copy.deepcopy(settings))
+        elif len(params) == 1:
+            result = func(copy.deepcopy(settings))
+        else:
+            result = func()
+    except Exception:
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def sanitize_engine_settings(key: str, settings: object) -> dict:
+    """Credential-free copy of ``settings`` without filling defaults.
+
+    Used on backup import: fields absent from the backup stay absent,
+    so applying the result never resets a local value (above all the
+    config/subscription link, which backups never carry) to a default.
+    """
+    data = settings if isinstance(settings, dict) else {}
+    sanitized = _advanced_sanitize(key, data)
+    return _strip_credentials(sanitized if sanitized is not None else data)
+
+
+def exportable_settings(key: str, settings: object) -> dict:
+    """Backup-safe copy of one engine's settings.
+
+    Deep-merged over the defaults (so every current field is present),
+    passed through ``advanced.sanitize_engine_settings`` when that
+    module exists, then stripped of credentials/subscription links
+    locally regardless. The local store itself is never sanitized:
+    config links keep working on this machine, they just do not ride
+    along in a backup.
+    """
+    merged = merge_engine_settings(
+        key, settings if isinstance(settings, dict) else {})
+    sanitized = _advanced_sanitize(key, merged)
+    if sanitized is not None:
+        merged = merge_engine_settings(key, sanitized)
+    return _strip_credentials(merged)
 
 
 @dataclass
@@ -83,7 +361,7 @@ class EngineStore:
             raise KeyError(f"unknown TipFree engine: {key!r}")
         self.key = key
         self.file = file or engine_file(key)
-        self.settings: dict = dict(DEFAULT_SETTINGS.get(key, {}))
+        self.settings: dict = default_settings(key)
         self.status = EngineStatus()
         self.memory: dict = {}
         self._load()
@@ -106,10 +384,10 @@ class EngineStore:
             return
         settings = data.get("settings")
         if isinstance(settings, dict):
-            merged = dict(DEFAULT_SETTINGS.get(self.key, {}))
-            merged.update({k: v for k, v in settings.items()
-                           if k in merged})
-            self.settings = merged
+            # Deep merge: nested dicts keep stored values and gain
+            # fields added since the file was written; nested lists
+            # (profiles, bridges, candidates, ...) survive intact.
+            self.settings = merge_engine_settings(self.key, settings)
         status = data.get("status")
         if isinstance(status, dict):
             known = {f for f in EngineStatus.__dataclass_fields__}
@@ -128,6 +406,10 @@ class EngineStore:
         instead of surfacing as a raw connect error.
         """
         with _file_lock(self.file):
+            # Normalize through the deep merge so every current field
+            # (including ones added after this store file was first
+            # written) is persisted, with the right type.
+            self.settings = merge_engine_settings(self.key, self.settings)
             payload = {"engine": self.key, "settings": self.settings,
                        "status": asdict(self.status.touch()),
                        "memory": self.memory}
@@ -156,6 +438,29 @@ class EngineStore:
                 except OSError:
                     pass
         return self.file
+
+    def apply_settings(self, data: object, *,
+                       keep_current: bool = True) -> dict:
+        """Deep-merge ``data`` into this engine's settings and save.
+
+        With ``keep_current`` (backup import) fields absent from
+        ``data`` keep their current local value — a sanitized backup
+        has no config/subscription link, and importing it must not
+        wipe the link stored on this machine. Without it, absent
+        fields fall back to the defaults.
+        """
+        base = self.settings if keep_current else None
+        self.settings = merge_engine_settings(
+            self.key, data if isinstance(data, dict) else {}, base=base)
+        self.save()
+        return self.settings
+
+    def update_settings(self, **fields) -> dict:
+        return self.apply_settings(fields)
+
+    def exportable_settings(self) -> dict:
+        """Backup-safe settings (sanitized, no credentials/links)."""
+        return exportable_settings(self.key, self.settings)
 
     def update_status(self, **fields) -> EngineStatus:
         for name, value in fields.items():

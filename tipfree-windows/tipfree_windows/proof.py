@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import socket
 import ssl
 import struct
@@ -246,3 +247,65 @@ def fetch_exit_via_socks(socks_port: int, timeout: float = 20.0, *,
         return best
     raise ProofError(
         "real traffic through SOCKS failed: " + "; ".join(errors[:3]))
+
+def fetch_trace_direct(timeout: float = 15.0, *,
+                       dest_host: str = "1.1.1.1", dest_port: int = 443,
+                       server_hostname: str = "one.one.one.one",
+                       use_tls: bool = True) -> TraceResult:
+    """Unchanged-exit measurement for GameDNS (DNS-only, no tunnel)."""
+    started = time.monotonic()
+    try:
+        sock = socket.create_connection((dest_host, dest_port),
+                                        timeout=timeout)
+    except OSError as exc:
+        raise ProofError(f"direct trace failed: {exc}") from exc
+    try:
+        return _fetch_trace(sock, server_hostname=server_hostname,
+                            use_tls=use_tls, timeout=timeout,
+                            started=started)
+    except (OSError, ssl.SSLError) as exc:
+        raise ProofError(f"direct trace failed: {exc}",
+                         code="EXIT_UNVERIFIABLE") from exc
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+# ---------- DNS wire probe (GameDNS race + proof) ----------
+def dns_query_packet(query_id: int, name: str) -> bytes:
+    labels = [part for part in name.strip(".").split(".") if part]
+    if not labels or any(not (1 <= len(part) <= 63) for part in labels):
+        raise ValueError(f"bad DNS name {name!r}")
+    packet = struct.pack("!HHHHHH", query_id & 0xFFFF, 0x0100, 1, 0, 0, 0)
+    for label in labels:
+        encoded = label.encode("ascii")
+        packet += bytes([len(encoded)]) + encoded
+    return packet + b"\x00" + struct.pack("!HH", 1, 1)
+
+
+def dns_answer_ok(data: bytes, query_id: int) -> bool:
+    if len(data) < 12:
+        return False
+    rid, flags, _qd, answers = struct.unpack("!HHHH", data[:8])
+    return (rid == (query_id & 0xFFFF) and bool(flags & 0x8000)
+            and (flags & 0x000F) == 0 and answers > 0)
+
+
+def dns_probe(server_ip: str, domain: str, timeout: float = 1.5,
+              server_port: int = 53) -> float | None:
+    """One real UDP A query; measured ms or None (never faked)."""
+    query_id = int.from_bytes(os.urandom(2), "big") or 1
+    started = time.monotonic()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(dns_query_packet(query_id, domain),
+                        (server_ip, server_port))
+            data, _addr = sock.recvfrom(1500)
+    except (OSError, ValueError):
+        return None
+    if not dns_answer_ok(data, query_id):
+        return None
+    return (time.monotonic() - started) * 1000.0

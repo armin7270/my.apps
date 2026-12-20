@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Callable
 
 from . import gateway as gateway_mod
-from . import helpers, killswitch, output as output_mod, paths, proof, scan
+from . import (advanced, helpers, killswitch, output as output_mod, paths,
+               proof, scan, xray_links)
 from .engines import get_engine
 from .helpers import EngineError, ManagedProcess
 from .owner import OwnerStore, helper_identity, new_record
@@ -54,6 +55,7 @@ class ScanOutcome:
     accepted: int = 0
     selected: str = ""
     detail: str = ""
+    dns_server: str = ""         # GameDNS winner resolver
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Session:
     engine: str
     socks_port: int = 0          # engine SOCKS exit
     detail: str = ""
+    dns_server: str = ""         # GameDNS winner resolver
 
 
 @dataclass
@@ -88,6 +91,17 @@ class BaseCoordinator:
                  trace_fetcher=None):
         self.log = log or (lambda _m: None)
         self.store = store or EngineStore(self.key)
+        try:
+            _carrier = str(self.store.settings.get("carrier")
+                           or self.store.settings.get("operator")
+                           or "auto")
+            if _carrier in ("mci", "irancell"):
+                _wrapped = advanced.apply_carrier_profile(
+                    {self.key: dict(self.store.settings)}, _carrier)
+                if isinstance(_wrapped.get(self.key), dict):
+                    self.store.settings = _wrapped[self.key]
+        except Exception:
+            pass
         self.detail_cb = detail or (lambda _k, _m: None)
         self.app_dir = app_dir
         self.trace_fetcher = trace_fetcher or proof.fetch_exit_via_socks
@@ -258,7 +272,8 @@ class OuterCore:
     def acquire(self, owner: str, sni: str, cancel: threading.Event,
                 timeout: float = 90.0,
                 scan_mode: str = "balanced",
-                peers: list[str] | None = None) -> int:
+                peers: list[str] | None = None,
+                extra_config: dict | None = None) -> int:
         with self._start_lock:
             if cancel.is_set():
                 raise EngineError("PoW outer start cancelled", code="CANCELLED")
@@ -340,6 +355,10 @@ class OuterCore:
                     "api_camo": "auto",
                     "log_level": "info",
                 }
+                if extra_config:
+                    config.update({k: v for k, v in extra_config.items()
+                                   if k not in ("listen", "config_path",
+                                                "wireguard_config_path")})
                 config_path = data / "config.json"
                 tmp = config_path.with_suffix(".json.tmp")
                 tmp.write_text(json.dumps(config, indent=2),
@@ -436,6 +455,98 @@ class OuterCore:
             proc.stop(timeout=2.0)
 
 
+class DirectCoordinator(BaseCoordinator):
+    key = "direct"
+    label = "TIP Direct"
+    deliverable = frozenset({"IR"})
+    network_decided = True
+    resource_group = "warp-outer"
+
+    def __init__(self, outer: OuterCore, **kw):
+        super().__init__(**kw)
+        self.outer = outer
+        self._scan: scan.CleanScan | None = None
+
+    def helper_paths(self) -> list[Path]:
+        found = helpers.find_helper("uac-direct.exe", self.app_dir)
+        return [found] if found else []
+
+    def scan(self, lock, cancel):
+        self.set_phase("scan", "TIP Direct clean IP+SNI scan")
+        result = scan.scan_clean_peers(
+            progress=self.progress, cancel=cancel, label="Direct",
+            snis=tuple(self.store.settings.get(
+                "sni_priority", ["chatgpt.com", "chess.com"])))
+        self._scan = result
+        self.store.update_status(checked=result.checked,
+                                 total=result.total,
+                                 accepted=len(result.accepted),
+                                 selected=result.selected_peer)
+        return ScanOutcome(result.checked, result.total,
+                           len(result.accepted), result.selected_peer,
+                           result.detail)
+
+    def start(self, outcome, lock, cancel):
+        self.set_phase("start", "starting TIP Direct core")
+        sni = self._scan.selected_sni if self._scan else "chatgpt.com"
+        cfg = self.store.settings
+        extra = {
+            "fragment_plan": advanced.fragment_plan(cfg),
+            "dns_mode": cfg.get("dns_mode", "auto"),
+            "custom_resolvers": advanced.parse_resolvers(
+                cfg.get("custom_resolvers") or []),
+            "udp_noise": bool(cfg.get("udp_noise")),
+            "block_quic": bool(cfg.get("block_quic")),
+            "ipv6": bool(cfg.get("ipv6")),
+        }
+        port = self.outer.acquire(
+            self.key, sni, cancel, timeout=self.start_timeout,
+            scan_mode=str(cfg.get("scan_mode", "balanced")),
+            extra_config=extra)
+        self.session = Session(self.key, socks_port=port,
+                               detail=f"direct socks={port}")
+        self.store.remember(selected_peer=outcome.selected,
+                            selected_sni=sni)
+        return self.session
+
+    def stop(self):
+        self.outer.release(self.key)
+        super().stop()
+
+
+class CleanIpCoordinator(DirectCoordinator):
+    key = "clean_ip"
+    label = "Clean IP"
+
+    def scan(self, lock, cancel):
+        self.set_phase("scan", "Clean IP visible scan")
+        candidates = self.store.settings.get("candidates") or None
+        carrier = str(self.store.settings.get("carrier") or "auto")
+        cache = advanced.CleanIpCache.from_dict(
+            self.store.memory.get("clean_ip_cache") or {})
+        cached = cache.ordered(carrier=carrier)
+        if cached:
+            candidates = cached + [c for c in (candidates or [])
+                                   if c not in cached]
+        result = scan.scan_clean_peers(
+            progress=self.progress, cancel=cancel, label="Clean IP",
+            candidates=list(candidates) if candidates else None)
+        self._scan = result
+        for peer, _ms, _sni in result.accepted:
+            cache.record_success(carrier, peer)
+        if not result.accepted and cached:
+            for peer in cached[:8]:
+                cache.record_failure(carrier, peer)
+        self.store.memory["clean_ip_cache"] = cache.to_dict()
+        self.store.update_status(checked=result.checked,
+                                 total=result.total,
+                                 accepted=len(result.accepted),
+                                 selected=result.selected_peer)
+        return ScanOutcome(result.checked, result.total,
+                           len(result.accepted), result.selected_peer,
+                           result.detail)
+
+
 # ---------------------------------------------------------------------
 # TIP PoW: outer core + Psiphon inner hop
 # ---------------------------------------------------------------------
@@ -516,7 +627,9 @@ class PowCoordinator(BaseCoordinator):
     def scan(self, lock, cancel):
         self.set_phase("scan", "TIP PoW peer+SNI scan")
         result = scan.scan_clean_peers(
-            progress=self.progress, cancel=cancel, label="PoW")
+            progress=self.progress, cancel=cancel, label="PoW",
+            snis=tuple(self.store.settings.get(
+                "sni_priority", ["chatgpt.com", "chess.com"])))
         self._scan = result
         self.store.update_status(checked=result.checked,
                                  total=result.total,
@@ -567,7 +680,11 @@ class PowCoordinator(BaseCoordinator):
         outer_port = self.outer.acquire(
             self.key, sni, cancel,
             timeout=min(45.0, max(5.0, deadline - time.monotonic())),
-            peers=peers)
+            peers=peers,
+            scan_mode=str(self.store.settings.get("scan_mode",
+                                                  "balanced")),
+            extra_config=advanced.pow_outer_config(
+                self.store.settings, sni))
         self._outer_claimed = True
         try:
             helper = helpers.require_helper("uac-psiphon.exe", "TIP PoW",
@@ -580,7 +697,10 @@ class PowCoordinator(BaseCoordinator):
                     "server_entries.txt in bin/ beside TipFree.exe",
                     code="HELPER_MISSING")
             last_error = "Psiphon did not connect"
-            for strategy in POW_STRATEGIES:
+            strategies = list(POW_STRATEGIES)
+            if self.store.settings.get("direct_psiphon_first"):
+                strategies.reverse()
+            for strategy in strategies:
                 if cancel.is_set():
                     raise EngineError("PoW start cancelled",
                                       code="CANCELLED")
@@ -902,6 +1022,14 @@ class TorCoordinator(BaseCoordinator):
     def scan(self, lock, cancel):
         self.set_phase("scan", "Tor WebTunnel bridge scan")
         self._bridges = self._load_bridges()
+        custom = self.store.settings.get("custom_bridges") or []
+        if custom:
+            lines = custom if isinstance(custom, list) else \
+                str(custom).splitlines()
+            parsed = scan.parse_bridges("\n".join(str(x) for x in lines))
+            seen = {b.line for b in self._bridges}
+            self._bridges = parsed + [b for b in self._bridges
+                                      if b.line not in seen]
         warm = str(self.store.memory.get("last_good_bridge") or "")
         result = scan.scan_bridges(self._bridges, warm_line=warm,
                                    progress=self.progress, cancel=cancel)
@@ -1029,6 +1157,8 @@ class TorCoordinator(BaseCoordinator):
             lines.append("StrictNodes 1")
         lines += ["ConfluxEnabled 1", "FetchDirInfoEarly 1",
                   "SafeLogging 1", f"Log notice file {notice_log}"]
+        lines += advanced.torrc_extra_lines(
+            self.store.settings, lock=lock)
         torrc = data_root / f"torrc-{stamp}"
         torrc.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self._daemon_port = daemon_port
@@ -1709,6 +1839,241 @@ class GephCoordinator(BaseCoordinator):
 
 
 # ---------------------------------------------------------------------
+# GameDNS: DNS-only (resolver race + DNS-only TUN), exit unchanged
+# ---------------------------------------------------------------------
+class GameDnsCoordinator(BaseCoordinator):
+    key = "gamedns"
+    label = "GameDNS"
+    deliverable = frozenset()   # delivers no locked country, honestly
+    scan_timeout = 60.0
+    start_timeout = 30.0
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._ranked: list[scan.DnsRaceResult] = []
+
+    def scan(self, lock, cancel):
+        self.set_phase("scan", "GameDNS resolver race")
+        disabled = set(self.store.settings.get("disabled_defaults") or [])
+        servers = [s for s in scan.DEFAULT_DNS_SERVERS
+                   if s.ip not in disabled]
+        for entry in self.store.settings.get("servers") or []:
+            if isinstance(entry, dict) and entry.get("ip"):
+                servers.append(scan.DnsServer(
+                    str(entry["ip"]), str(entry.get("name") or entry["ip"]),
+                    "user"))
+        domains = [d for d in (self.store.settings.get("domains") or [])
+                   if isinstance(d, str) and "." in d] \
+            or list(scan.DEFAULT_DNS_DOMAINS)
+        ranked = scan.race_dns(servers, domains, progress=self.progress,
+                               cancel=cancel)
+        self._ranked = ranked
+        selected = ranked[0].server.ip if ranked else ""
+        detail = (f"resolvers={len(servers)} answering={len(ranked)} "
+                  f"selected={selected or '-'}"
+                  + (f" {ranked[0].server.name} "
+                     f"{ranked[0].median_ms:.0f}ms" if ranked else ""))
+        self.store.update_status(checked=len(servers), total=len(servers),
+                                 accepted=len(ranked), selected=selected)
+        return ScanOutcome(len(servers), len(servers), len(ranked),
+                           selected, detail)
+
+    def start(self, outcome, lock, cancel):
+        self.set_phase("start", "starting GameDNS (DNS-only)")
+        if not outcome.selected:
+            raise EngineError("GameDNS race found no answering resolver",
+                              code="START_FAILED")
+        # Real DNS traffic through the winner before anything claims up.
+        domains = list(scan.DEFAULT_DNS_DOMAINS)
+        answered = [proof.dns_probe(outcome.selected, domain, 2.0)
+                    for domain in domains[:3]]
+        if not any(ms is not None for ms in answered):
+            raise EngineError(
+                f"GameDNS winner {outcome.selected} stopped answering",
+                code="START_FAILED")
+        self.session = Session(
+            self.key, socks_port=0, dns_server=outcome.selected,
+            detail=f"gamedns resolver={outcome.selected} (DNS-only; "
+                   "exit IP/country unchanged)")
+        self.store.remember(resolver=outcome.selected)
+        return self.session
+
+    def probe_traffic(self, timeout: float = 15.0) -> float:
+        if self.session is None or not self.session.dns_server:
+            raise EngineError("GameDNS is not running",
+                              code="TRAFFIC_FAILED")
+        samples = [proof.dns_probe(self.session.dns_server, domain, 2.0)
+                   for domain in scan.DEFAULT_DNS_DOMAINS[:3]]
+        good = [ms for ms in samples if ms is not None]
+        if not good:
+            raise EngineError("GameDNS resolver stopped answering",
+                              code="TRAFFIC_FAILED")
+        ping = sorted(good)[(len(good) - 1) // 2]
+        self.store.update_status(ping_ms=ping)
+        return ping
+
+    def prove_exit(self, timeout: float = 15.0,
+                   retry: bool = False) -> proof.TraceResult:
+        # DNS-only: the exit is the real, unchanged direct exit.
+        trace = proof.fetch_trace_direct(timeout)
+        self._trace = trace
+        self.store.update_status(exit_ip=trace.ip,
+                                 exit_country=trace.country)
+        return trace
+
+
+
+# ---------------------------------------------------------------------
+# Xray (restored 3.2.7): auto alive-config feed + user link/subscription
+# ---------------------------------------------------------------------
+class XrayCoordinator(BaseCoordinator):
+    """Xray-core helper with ranked configs and ordered fallback.
+
+    Scan: user link/subscription from the engine store when set,
+    otherwise the public auto alive-config feeds; candidates are
+    probed (real TCP/TLS) and ranked. Start tries ranked configs in
+    order until the SOCKS inbound answers; the facade then proves
+    real traffic + exit before anything claims connected.
+    """
+    key = "xray"
+    label = "Xray"
+    scan_timeout = 90.0
+    start_timeout = 120.0
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._proc: ManagedProcess | None = None
+        self._ranked: list[xray_links.XrayLink] = []
+        self._active_link: xray_links.XrayLink | None = None
+
+    def helper_paths(self) -> list[Path]:
+        found = helpers.find_helper("xray.exe", self.app_dir)
+        return [found] if found else []
+
+    def scan(self, lock, cancel):
+        self.set_phase("scan", "Xray config scan")
+        settings = self.store.settings
+        links: list[xray_links.XrayLink] = []
+        for field in ("profiles", "bookmarks", "verified_configs"):
+            for item in settings.get(field) or []:
+                uri = item.get("uri") if isinstance(item, dict) else item
+                if uri:
+                    links += xray_links.parse_links(str(uri))
+        user_link = str(settings.get("config_link") or "").strip()
+        subscription = str(settings.get("subscription_url") or "").strip()
+        if user_link:
+            links += xray_links.parse_links(user_link)
+            self.progress(f"Xray user config: {len(links)} link(s)")
+        if not links and subscription:
+            try:
+                links = xray_links.parse_links(
+                    xray_links.fetch_text(subscription))
+                self.progress(f"Xray subscription: {len(links)} configs")
+            except Exception as exc:
+                self.progress(f"Xray subscription fetch failed: "
+                              f"{str(exc)[:100]}")
+        if not links:
+            links = xray_links.fetch_auto_links(progress=self.progress)
+        if cancel.is_set():
+            raise EngineError("Xray scan cancelled", code="CANCELLED")
+        if not links:
+            self.store.update_status(checked=0, total=0, accepted=0,
+                                     selected="")
+            return ScanOutcome(0, 0, 0, "",
+                               "no Xray configs from user/subscription/"
+                               "auto feeds")
+        operator = str(settings.get("operator") or "auto")
+        ranked = xray_links.rank_links(
+            links, limit=int(settings.get("probe_limit") or 60),
+            operator=operator, progress=self.progress)
+        self._ranked = ranked
+        selected = ranked[0].label if ranked else ""
+        self.store.update_status(checked=min(len(links), 60),
+                                 total=len(links),
+                                 accepted=len(ranked), selected=selected)
+        detail = (f"configs={len(links)} reachable={len(ranked)} "
+                  f"selected={selected or '-'}")
+        return ScanOutcome(min(len(links), 60), len(links),
+                           len(ranked), selected, detail)
+
+    def start(self, outcome, lock, cancel):
+        self.set_phase("start", "starting Xray")
+        self.stop()
+        if not self._ranked:
+            raise EngineError("Xray scan found no reachable config",
+                              code="SCAN_EMPTY")
+        exe = helpers.require_helper("xray.exe", "Xray", self.app_dir)
+        mux = bool(self.store.settings.get("mux"))
+        attempts = int(self.store.settings.get("fallback_attempts") or 6)
+        last_error = "no config tried"
+        for link in self._ranked[:max(1, attempts)]:
+            if cancel.is_set():
+                raise EngineError("Xray start cancelled",
+                                  code="CANCELLED")
+            port = helpers.free_port()
+            folder = paths.data_dir() / "engines" / "xray"
+            folder.mkdir(parents=True, exist_ok=True)
+            config_path = folder / "config.json"
+            config = xray_links.build_config(link, port, mux=mux)
+            plan = advanced.spoof_plan(
+                str(self.store.settings.get("spoof_method") or "combined"),
+                str(self.store.settings.get("fake_sni") or ""),
+                ech=str(self.store.settings.get("ech") or ""))
+            config["tipfree_spoof"] = plan
+            outbound = config["outbounds"][0]
+            stream = outbound.setdefault("streamSettings", {})
+            if plan.get("fragment"):
+                stream["sockopt"] = {"tcpFastOpen": True}
+            tls = stream.get("tlsSettings")
+            if isinstance(tls, dict) and plan.get("ech"):
+                tls["echConfigList"] = plan["ech"]
+            if isinstance(tls, dict) and plan.get("fake_sni"):
+                tls["serverName"] = plan["fake_sni"]
+            tmp = config_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(config), encoding="utf-8")
+            tmp.replace(config_path)
+            self.progress(f"Xray trying {link.label} "
+                          f"({link.ms:.0f}ms)" if link.ms else
+                          f"Xray trying {link.label}")
+            proc = ManagedProcess(
+                [str(exe), "run", "-c", str(config_path)],
+                log=self.log, secret=link.credential)
+            deadline = time.monotonic() + 12.0
+            while time.monotonic() < deadline:
+                if cancel.is_set():
+                    proc.stop(timeout=2.0)
+                    raise EngineError("Xray start cancelled",
+                                      code="CANCELLED")
+                if not proc.running:
+                    break
+                if helpers.socks_greeting_ok(port):
+                    self._proc = proc
+                    self._active_link = link
+                    self.session = Session(
+                        self.key, socks_port=port,
+                        detail=f"xray socks={port} config={link.label}")
+                    self.store.remember(selected_config=link.label)
+                    return self.session
+                time.sleep(0.2)
+            last_error = (f"{link.label}: "
+                          + (proc.tail(2) or "SOCKS did not answer"))
+            proc.stop(timeout=2.0)
+            self.progress(f"Xray config failed, next: {last_error[:140]}")
+        raise EngineError(f"Xray configs all failed: {last_error}",
+                          code="START_FAILED")
+
+    def stop(self):
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            proc.stop(timeout=2.0)
+        super().stop()
+
+    def running(self) -> bool:
+        return (self.session is not None and self._proc is not None
+                and self._proc.running)
+
+
+# ---------------------------------------------------------------------
 # Facade: one connect/disconnect/switch contract over all engines,
 # unified output + Kill Switch, Auto race, death monitor.
 # ---------------------------------------------------------------------
@@ -1757,9 +2122,13 @@ class EngineCoordinator:
         common = dict(log=self.log, detail=self.detail_cb,
                       app_dir=app_dir)
         self.coordinators: dict[str, BaseCoordinator] = coordinators or {
+            "xray": XrayCoordinator(**common),
+            "direct": DirectCoordinator(outer, **common),
             "pow": PowCoordinator(outer, **common),
             "tor": TorCoordinator(**common),
             "geph": GephCoordinator(**common),
+            "clean_ip": CleanIpCoordinator(outer, **common),
+            "gamedns": GameDnsCoordinator(**common),
         }
         self.auto_store = EngineStore("auto")
         self.memory = RouteMemory(self.auto_store)
@@ -1914,7 +2283,8 @@ class EngineCoordinator:
                 return EngineError(detail, code="LOCK_UNDELIVERABLE")
             return None
         candidates = [self.coordinators[key] for key in
-                      ("pow", "tor", "geph")]
+                      ("xray", "direct", "pow", "tor", "geph",
+                       "clean_ip") if key in self.coordinators]
         if any(coord.deliverable is None or lock in coord.deliverable
                for coord in candidates):
             return None
@@ -2065,7 +2435,8 @@ class EngineCoordinator:
                      f"{remembered_engine} (re-proving, never trusted)")
             self.detail_cb("auto", f"remembered route {remembered_engine}")
         candidates = [self.coordinators[key] for key in
-                      ("pow", "tor", "geph")]
+                      ("xray", "direct", "pow", "tor", "geph",
+                       "clean_ip") if key in self.coordinators]
         # Visible lock prefilter for every engine, even ones that
         # would never run because a group-mate won first.
         runnable: list[BaseCoordinator] = []
@@ -2208,7 +2579,8 @@ class EngineCoordinator:
         request = output_mod.OutputRequest.from_settings(
             settings, upstream_socks_port=session.socks_port,
             gateway_listen=gateway_listen,
-            gateway_network=gateway_network)
+            gateway_network=gateway_network,
+            dns_server=getattr(session, "dns_server", ""))
         # Owner record: merge engine helpers before output mutation.
         self._record_helpers(coord)
         self._start_output(request)
