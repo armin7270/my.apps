@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV banner (320x180): TipsTopNetwork double-peak mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#0A1F44"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M96,128 L140,52 L168,104 L192,64 L232,128 Z" />
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M140,52 L168,104 L192,64 L232,128 L196,128 L168,84 L150,116 L128,128 L96,128 Z" />
+</vector>

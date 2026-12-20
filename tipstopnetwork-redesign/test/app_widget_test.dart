@@ -318,8 +318,14 @@ void themeModeTests() {
     await tester.tap(find.text('تنظیمات').last);
     await tester.pump(const Duration(milliseconds: 600));
     final row = find.byKey(const ValueKey('theme-mode-row'));
-    await tester.ensureVisible(row);
+    // Settings is a lazy ListView and grew past one screen (Xray /
+    // tools / extras cards): the theme row is not even built until
+    // scrolled to. scrollUntilVisible builds + reveals it; a plain
+    // ensureVisible throws "No element" (CI 50672337267).
+    await tester.scrollUntilVisible(row, 300,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
+    expect(row, findsOneWidget);
     expect(
         tester
             .widget<Text>(find.byKey(const ValueKey('theme-mode-value')))
@@ -342,6 +348,9 @@ void themeModeTests() {
       expect(saved.last, mode);
     }
     // Reopen: last choice (black) is the selected radio.
+    await tester.scrollUntilVisible(row, 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row);
     await tester.pump(const Duration(milliseconds: 500));
     final group = tester.widget<RadioGroup<ShellThemeMode>>(
@@ -353,15 +362,32 @@ void themeModeTests() {
     expect(tester.takeException(), isNull);
   });
 
-  test('removed stored engine migrates to Auto', () {
-    expect(migrateEngineSelection('TIP Direct'), 'Auto');
-    expect(migrateEngineSelection('Clean IP'), 'Auto');
-    expect(migrateEngineSelection('GameDNS'), 'Auto');
-    expect(migrateEngineSelection('TIP Front'), 'Auto');
-    expect(migrateEngineSelection(null), 'Auto');
+  test('stored engine migration: restored set valid, junk to Auto', () {
+    // Full engine set restored 2026-12-20: Direct/Clean IP/GameDNS
+    // (and Xray) are real selectable engines again, so a stored
+    // selection of them must survive, not migrate away.
+    expect(migrateEngineSelection('TIP Direct'), 'TIP Direct');
+    expect(migrateEngineSelection('Clean IP'), 'Clean IP');
+    expect(migrateEngineSelection('GameDNS'), 'GameDNS');
+    expect(migrateEngineSelection('Xray'), 'Xray');
     expect(migrateEngineSelection('TIP PoW'), 'TIP PoW');
     expect(migrateEngineSelection('Tor+WebTunnel'), 'Tor+WebTunnel');
     expect(migrateEngineSelection('Geph'), 'Geph');
-    expect(engines, ['Auto', 'TIP PoW', 'Tor+WebTunnel', 'Geph']);
+    expect(migrateEngineSelection('Auto'), 'Auto');
+    // Only genuinely unknown names (removed prototypes / corrupt
+    // storage) fall back to Auto.
+    expect(migrateEngineSelection('TIP Front'), 'Auto');
+    expect(migrateEngineSelection('TIP Conduit'), 'Auto');
+    expect(migrateEngineSelection(''), 'Auto');
+    expect(migrateEngineSelection(null), 'Auto');
+    expect(engines, [
+      'Auto',
+      'Xray',
+      'TIP PoW',
+      'TIP Direct',
+      'Tor+WebTunnel',
+      'Geph',
+      'Clean IP',
+      'GameDNS',
+    ]);
   });
-}

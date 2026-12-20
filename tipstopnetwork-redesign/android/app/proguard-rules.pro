@@ -60,3 +60,14 @@
 -keep class ir.tipstopnetwork.app.EngineSettings { *; }
 -keep class ir.tipstopnetwork.app.DirectEngine { *; }
 -keep class libv2ray.** { *; }
+
+# 3.0.25 extras: system-instantiated components + CI dex checks.
+-keep class ir.tipstopnetwork.app.TipFreeTileService { *; }
+-keep class ir.tipstopnetwork.app.TipFreeWidgetProvider { *; }
+-keep class ir.tipstopnetwork.app.BootConnectReceiver { *; }
+-keep class ir.tipstopnetwork.app.QrScanActivity { *; }
+-keep class ir.tipstopnetwork.app.LanShare { *; }
+-keep class ir.tipstopnetwork.app.GpsSpoof { *; }
+-keep class ir.tipstopnetwork.app.ExtrasStore { *; }
+-keep class ir.tipstopnetwork.app.TrafficLedger { *; }
+-keep class ir.tipstopnetwork.app.TrackerBlocklist { *; }

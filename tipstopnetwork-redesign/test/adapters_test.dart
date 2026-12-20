@@ -232,11 +232,17 @@ void main() {
     });
 
     test('buildAdapters returns the full real set', () {
+      // Full set restored 2026-12-20 (clean-version decision
+      // revoked): exactly these seven, no prototypes.
       final names = buildAdapters().map((a) => a.name).toSet();
       expect(names, {
+        'Xray',
         'TIP PoW',
+        'TIP Direct',
         'Tor+WebTunnel',
         'Geph',
+        'Clean IP',
+        'GameDNS',
       });
     });
 

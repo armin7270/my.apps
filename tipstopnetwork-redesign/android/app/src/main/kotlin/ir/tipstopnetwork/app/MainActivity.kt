@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
@@ -27,6 +28,10 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private var engineHandler: EngineChannelHandler? = null
+    private var channel: MethodChannel? = null
+
+    /** Launch action from tile/widget/boot, consumed once by Dart. */
+    @Volatile private var pendingLaunchAction: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,12 +55,17 @@ class MainActivity : FlutterActivity() {
             EngineRegistry.register(GameDnsEngine(applicationContext))
             EngineRegistry.register(XrayEngine(applicationContext))
         }
+        pendingLaunchAction = intent?.action?.takeIf {
+            it == LaunchActions.ACTION_CONNECT ||
+                it == LaunchActions.ACTION_TOGGLE
+        }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ENGINE_CHANNEL,
         )
+        this.channel = channel
         // Native -> Dart live progress (Tor bootstrap % etc.), always
         // posted on the main thread as MethodChannel requires.
         EngineProgress.sink = { engine, detail ->
@@ -202,10 +212,238 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("text") ?: "",
                     result,
                 )
+            } else if (call.method == "getLaunchAction") {
+                val action = pendingLaunchAction
+                pendingLaunchAction = null
+                result.success(action)
+            } else if (call.method == "getExtrasState") {
+                result.success(extrasState())
+            } else if (call.method == "setLanShare") {
+                val on = call.argument<Boolean>("on") ?: false
+                ExtrasStore.setLanShare(applicationContext, on)
+                if (on) LanShare.start() else LanShare.stop()
+                // Apply/remove LAN route exclusion on the live TUN.
+                TipsVpnService.instance?.rebuildTunForSplitChange()
+                result.success(extrasState())
+            } else if (call.method == "setTrackerBlock") {
+                val on = call.argument<Boolean>("on") ?: false
+                ExtrasStore.setTrackerBlock(applicationContext, on)
+                result.success(extrasState())
+            } else if (call.method == "setBootConnect") {
+                val on = call.argument<Boolean>("on") ?: false
+                ExtrasStore.setBootConnect(applicationContext, on)
+                result.success(extrasState())
+            } else if (call.method == "gpsStart") {
+                val lat = call.argument<Double>("lat") ?: 0.0
+                val lng = call.argument<Double>("lng") ?: 0.0
+                if (!hasLocationPermission()) {
+                    requestPermissions(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                        7276,
+                    )
+                    result.success(
+                        mapOf("ok" to false, "error" to "permission"),
+                    )
+                } else {
+                    val error = GpsSpoof.start(applicationContext, lat, lng)
+                    result.success(
+                        mapOf("ok" to (error == null), "error" to error),
+                    )
+                }
+            } else if (call.method == "gpsStop") {
+                GpsSpoof.stop(applicationContext)
+                result.success(extrasState())
+            } else if (call.method == "openDeveloperSettings") {
+                result.success(openDeveloperSettings())
+            } else if (call.method == "pauseVpn") {
+                val minutes = call.argument<Int>("minutes") ?: 15
+                result.success(
+                    TipsVpnService.instance?.pauseTun(minutes) ?: false,
+                )
+            } else if (call.method == "resumeVpn") {
+                result.success(TipsVpnService.instance?.resumeTun() ?: false)
+            } else if (call.method == "trafficStats") {
+                result.success(TrafficLedger.record(applicationContext))
+            } else if (call.method == "setEchCache") {
+                @Suppress("UNCHECKED_CAST")
+                val entries = call.argument<Map<String, String>>("entries")
+                    ?: emptyMap()
+                result.success(
+                    ExtrasStore.setEchCache(applicationContext, entries),
+                )
+            } else if (call.method == "importProfilesFile") {
+                importProfilesFile(result)
+            } else if (call.method == "exportProfilesFile") {
+                exportProfilesFile(call.argument<String>("text") ?: "", result)
+            } else if (call.method == "shareProfiles") {
+                shareProfiles(call.argument<String>("text") ?: "", result)
+            } else if (call.method == "scanQr") {
+                scanQr(result)
+            } else if (call.method == "qrBitmap") {
+                qrBitmap(call.argument<String>("text") ?: "", result)
             } else {
                 handler.onMethodCall(call, result)
             }
         }
+    }
+
+    /** Full extras state for the Settings extras card. */
+    private fun extrasState(): Map<String, Any?> = mapOf(
+        "lanShare" to ExtrasStore.lanShare(applicationContext),
+        "lan" to LanShare.status(),
+        "trackerBlock" to ExtrasStore.trackerBlock(applicationContext),
+        "trackerDomains" to TrackerBlocklist.domains.size,
+        "bootConnect" to ExtrasStore.bootConnect(applicationContext),
+        "gps" to GpsSpoof.status(applicationContext),
+        "paused" to (TipsVpnService.instance?.isPaused == true),
+        "pauseDeadlineMs" to ExtrasStore.pauseDeadlineMs(applicationContext),
+        "traffic" to TrafficLedger.snapshot(applicationContext),
+    )
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun openDeveloperSettings(): Boolean {
+        val candidates = listOf(
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    // -- profile file / QR / share -------------------------------------
+
+    private var fileResult: MethodChannel.Result? = null
+    private var exportText: String = ""
+
+    /** SAF picker: user chooses a .txt/.json profile file to import. */
+    private fun importProfilesFile(result: MethodChannel.Result) {
+        fileResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("text/plain", "application/json", "*/*"),
+            )
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, IMPORT_FILE_REQUEST)
+        } catch (e: Exception) {
+            fileResult = null
+            result.error("IMPORT_FAILED", e.message, null)
+        }
+    }
+
+    /** SAF create: user chooses where the profile file is saved. */
+    private fun exportProfilesFile(text: String, result: MethodChannel.Result) {
+        fileResult = result
+        exportText = text
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "tipfree-xray-profiles.txt")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, EXPORT_FILE_REQUEST)
+        } catch (e: Exception) {
+            fileResult = null
+            result.error("EXPORT_FAILED", e.message, null)
+        }
+    }
+
+    /** Share profiles as a .txt file through the system share sheet. */
+    private fun shareProfiles(text: String, result: MethodChannel.Result) {
+        try {
+            val dir = File(cacheDir, "profiles").apply { mkdirs() }
+            val file = File(dir, "tipfree-xray-profiles.txt")
+            file.writeText(text, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file,
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, text)
+                putExtra(Intent.EXTRA_SUBJECT, "TipFree Xray profiles")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "TipFree Xray profiles"))
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("SHARE_FAILED", e.message, null)
+        }
+    }
+
+    private fun scanQr(result: MethodChannel.Result) {
+        fileResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(this, QrScanActivity::class.java), QR_SCAN_REQUEST,
+            )
+        } catch (e: Exception) {
+            fileResult = null
+            result.error("QR_FAILED", e.message, null)
+        }
+    }
+
+    /** Render [text] as a QR PNG (base64) for profile sharing. */
+    private fun qrBitmap(text: String, result: MethodChannel.Result) {
+        Thread {
+            val encoded = runCatching {
+                val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+                    text, com.google.zxing.BarcodeFormat.QR_CODE, 720, 720,
+                )
+                val bitmap = Bitmap.createBitmap(
+                    matrix.width, matrix.height, Bitmap.Config.ARGB_8888,
+                )
+                for (x in 0 until matrix.width) {
+                    for (y in 0 until matrix.height) {
+                        bitmap.setPixel(
+                            x, y,
+                            if (matrix[x, y]) Color.BLACK else Color.WHITE,
+                        )
+                    }
+                }
+                val baos = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            }.getOrNull()
+            runOnUiThread {
+                if (encoded == null) {
+                    result.error("QR_FAILED", "could not render QR", null)
+                } else {
+                    result.success(encoded)
+                }
+            }
+        }.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val action = intent.action?.takeIf {
+            it == LaunchActions.ACTION_CONNECT ||
+                it == LaunchActions.ACTION_TOGGLE
+        } ?: return
+        pendingLaunchAction = action
+        runOnUiThread { channel?.invokeMethod("launchAction", action) }
     }
 
     /** Launchable apps with real name + icon for the split picker. */
@@ -343,6 +581,51 @@ class MainActivity : FlutterActivity() {
             consentResult?.success(resultCode == RESULT_OK)
             consentResult = null
         }
+        if (requestCode == IMPORT_FILE_REQUEST) {
+            val pending = fileResult
+            fileResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                pending?.success(null)
+            } else {
+                Thread {
+                    val text = runCatching {
+                        contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.readText()
+                    }.getOrNull()
+                    runOnUiThread { pending?.success(text) }
+                }.start()
+            }
+        }
+        if (requestCode == EXPORT_FILE_REQUEST) {
+            val pending = fileResult
+            fileResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                pending?.success(false)
+            } else {
+                Thread {
+                    val ok = runCatching {
+                        contentResolver.openOutputStream(uri)?.use {
+                            it.write(exportText.toByteArray(Charsets.UTF_8))
+                        }
+                        true
+                    }.getOrDefault(false)
+                    runOnUiThread { pending?.success(ok) }
+                }.start()
+            }
+        }
+        if (requestCode == QR_SCAN_REQUEST) {
+            val pending = fileResult
+            fileResult = null
+            pending?.success(
+                if (resultCode == RESULT_OK) {
+                    data?.getStringExtra(QrScanActivity.EXTRA_RESULT)
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -358,5 +641,8 @@ class MainActivity : FlutterActivity() {
         /** Must match the Dart side and the Windows runner exactly. */
         const val ENGINE_CHANNEL = "tipstopnetwork/engine"
         private const val VPN_CONSENT_REQUEST = 7271
+        private const val IMPORT_FILE_REQUEST = 7277
+        private const val EXPORT_FILE_REQUEST = 7278
+        private const val QR_SCAN_REQUEST = 7279
     }
 }

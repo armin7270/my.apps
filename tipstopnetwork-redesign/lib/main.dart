@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'core/adapters.dart';
 import 'core/engine_contract.dart';
+import 'core/extras.dart';
 import 'core/log_export.dart';
 import 'core/memory_store.dart';
 import 'core/native_bridge.dart';
@@ -775,6 +776,21 @@ class _HomePageState extends State<HomePage>
   }
 
   String? lock;
+
+  // 3.0.25 extras state (native truth, re-read on open/resume).
+  Map<String, dynamic> extras = {};
+  bool paused = false;
+  int pauseDeadlineMs = 0;
+  final List<double> downSamples = [];
+  final List<double> upSamples = [];
+  double downRate = 0;
+  double upRate = 0;
+  int? _lastUidRx;
+  int? _lastUidTx;
+  DateTime? _lastTrafficAt;
+  Timer? _trafficTimer;
+  bool speedTesting = false;
+  String speedResult = '';
   bool killSwitch = false;
   bool killBlocking = false;
   Set<String> splitSelection = {};
@@ -831,19 +847,134 @@ class _HomePageState extends State<HomePage>
       setState(() => steps.add(step));
     };
     bridge.attachProgressHandler();
+    bridge.onLaunchAction = _handleLaunchAction;
     // Restore real state from the native VPN service: the widget tree /
     // Activity may be recreated while the tunnel stays up.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _showLastCrash();
       _loadSplitKill();
+      _loadExtras();
       _syncNativeState();
       _autoCheckUpdate();
+      _consumeLaunchAction();
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _syncNativeState();
+    if (state == AppLifecycleState.resumed) {
+      _syncNativeState();
+      _loadExtras();
+    }
+  }
+
+  /// Tile/widget/boot asked us to connect (or toggle). Runs the
+  /// same real connect path as the disc — never a shortcut.
+  Future<void> _consumeLaunchAction() async {
+    try {
+      final action =
+          await _logChannel.invokeMethod<String>('getLaunchAction');
+      if (action != null) _handleLaunchAction(action);
+    } catch (_) {
+      // No native launch actions on this platform.
+    }
+  }
+
+  void _handleLaunchAction(String action) {
+    if (!mounted || busy) return;
+    _log('launch action: $action');
+    if (action.endsWith('LAUNCH_CONNECT')) {
+      if (!connected) connect();
+    } else if (action.endsWith('LAUNCH_TOGGLE')) {
+      if (connected) {
+        disconnect();
+      } else {
+        connect();
+      }
+    }
+  }
+
+  Future<void> _loadExtras() async {
+    try {
+      final raw =
+          await _logChannel.invokeMethod<Map<dynamic, dynamic>>(
+              'getExtrasState');
+      if (!mounted || raw == null) return;
+      setState(() {
+        extras = raw.map((k, v) => MapEntry(k.toString(), v));
+        paused = extras['paused'] == true;
+        pauseDeadlineMs =
+            (extras['pauseDeadlineMs'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {
+      // Platform without extras channel; card stays hidden-safe.
+    }
+  }
+
+  Future<void> _setExtra(String method, bool on) async {
+    try {
+      final raw = await _logChannel.invokeMethod<Map<dynamic, dynamic>>(
+          method, {'on': on});
+      if (!mounted) return;
+      if (raw != null) {
+        setState(() =>
+            extras = raw.map((k, v) => MapEntry(k.toString(), v)));
+      }
+      _log('extra $method -> $on');
+    } catch (e) {
+      _log('extra $method failed: $e');
+      _snack('انجام نشد؛ جزئیات در تب فعالیت',
+          'Failed; details in Activity');
+    }
+  }
+
+  /// Live traffic sampling (1s) while connected: real UID counter
+  /// deltas feed the home graph + rate cards and the monthly
+  /// ledger. Stops with the tunnel; never fabricates a rate.
+  void _startTrafficSampling() {
+    _trafficTimer?.cancel();
+    _lastUidRx = null;
+    _lastUidTx = null;
+    _lastTrafficAt = null;
+    _trafficTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (!mounted || !connected || paused) return;
+      try {
+        final raw = await _logChannel
+            .invokeMethod<Map<dynamic, dynamic>>('trafficStats');
+        if (!mounted || raw == null) return;
+        final rx = (raw['uidRx'] as num?)?.toInt() ?? -1;
+        final tx = (raw['uidTx'] as num?)?.toInt() ?? -1;
+        final now = DateTime.now();
+        if (_lastUidRx != null && _lastTrafficAt != null) {
+          final seconds =
+              now.difference(_lastTrafficAt!).inMilliseconds / 1000;
+          if (seconds > 0) {
+            final dRx = counterDelta(_lastUidRx!, rx) / seconds;
+            final dTx = counterDelta(_lastUidTx!, tx) / seconds;
+            setState(() {
+              downRate = dRx;
+              upRate = dTx;
+              downSamples.add(dRx);
+              upSamples.add(dTx);
+              if (downSamples.length > 90) downSamples.removeAt(0);
+              if (upSamples.length > 90) upSamples.removeAt(0);
+            });
+          }
+        }
+        _lastUidRx = rx;
+        _lastUidTx = tx;
+        _lastTrafficAt = now;
+      } catch (_) {
+        // Counter unavailable; graph simply stays flat.
+      }
+    });
+  }
+
+  void _stopTrafficSampling() {
+    _trafficTimer?.cancel();
+    _trafficTimer = null;
+    downRate = 0;
+    upRate = 0;
   }
 
   static const _engineDisplay = {
@@ -878,6 +1009,19 @@ class _HomePageState extends State<HomePage>
     final s = await bridge.connectionStatus();
     if (!mounted || s == null || busy) return;
     final nativeConnected = s['connected'] == true;
+    final nativePaused = s['paused'] == true;
+    if (mounted && (nativePaused != paused)) {
+      setState(() {
+        paused = nativePaused;
+        pauseDeadlineMs =
+            (s['pauseDeadlineMs'] as num?)?.toInt() ?? pauseDeadlineMs;
+      });
+      if (nativePaused) {
+        _stopTrafficSampling();
+      } else if (nativeConnected) {
+        _startTrafficSampling();
+      }
+    }
     if (nativeConnected) {
       final atMs = (s['connectedAtMs'] as num?)?.toInt();
       final at = atMs == null || atMs <= 0
@@ -895,9 +1039,11 @@ class _HomePageState extends State<HomePage>
             'Connected — ${exitCountry ?? ''} ${exitIp ?? ''}');
       });
       _startTicker(from: at);
+      if (!nativePaused) _startTrafficSampling();
     } else if (connected) {
       // Native truth wins (e.g. VPN revoked while away).
       _stopTicker();
+      _stopTrafficSampling();
       _engageKillSwitch('native state lost');
       setState(() {
         connected = false;
@@ -917,6 +1063,7 @@ class _HomePageState extends State<HomePage>
     _breathe.dispose();
     _ticker?.cancel();
     _connectTicker?.cancel();
+    _trafficTimer?.cancel();
     super.dispose();
   }
 
@@ -1075,6 +1222,8 @@ class _HomePageState extends State<HomePage>
     if (result.connected) {
       setState(() => killBlocking = false);
       _startTicker();
+      _startTrafficSampling();
+      _loadExtras();
     } else {
       // Failure AND cancel both return to the sealed state when
       // Kill Switch is on: cancelling a connect must not silently
@@ -1138,6 +1287,7 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> disconnect() async {
+    _stopTrafficSampling();
     setState(() => busy = true);
     // stop() is idempotent on every adapter; stopping all is safe.
     await Future.wait([for (final a in adapters) a.stop()]);
@@ -1851,8 +2001,10 @@ class _HomePageState extends State<HomePage>
                 key: const ValueKey('power-disc'), child: _powerDisc(disc))),
         const SizedBox(height: 8),
         Text(
-          connected
-              ? t('VPN متصل است', 'VPN is connected')
+          paused
+              ? t('VPN در مکث است', 'VPN is paused')
+              : connected
+                  ? t('VPN متصل است', 'VPN is connected')
               : busy
                   ? t('در حال اتصال…', 'Connecting…')
                   : t('وصل نیست', 'Not connected'),
@@ -1899,6 +2051,45 @@ class _HomePageState extends State<HomePage>
                 ),
               ),
             ])),
+        if (connected || paused) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+            if (!paused)
+              FilledButton.tonalIcon(
+                key: const ValueKey('pause-vpn'),
+                onPressed: _pauseDialog,
+                icon: const Icon(Icons.pause_circle_outline, size: 18),
+                label: Text(t('مکث', 'Pause')),
+              )
+            else
+              FilledButton.icon(
+                key: const ValueKey('resume-vpn'),
+                onPressed: _resumeVpn,
+                icon: const Icon(Icons.play_circle_outline, size: 18),
+                label: Text(t(
+                    'ادامه (${pauseRemaining(pauseDeadlineMs, DateTime.now()).inMinutes + 1} دقیقه مانده)',
+                    'Resume (${pauseRemaining(pauseDeadlineMs, DateTime.now()).inMinutes + 1} min left)')),
+              ),
+            FilledButton.tonalIcon(
+              key: const ValueKey('speed-test'),
+              onPressed: speedTesting ? null : _runSpeedTest,
+              icon: const Icon(Icons.speed, size: 18),
+              label: Text(speedTesting
+                  ? t('در حال تست سرعت…', 'Testing speed…')
+                  : t('تست سرعت مسیر', 'Route speed test')),
+            ),
+          ]),
+          if (speedResult.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(speedResult,
+                key: const ValueKey('speed-result'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: tk.accent)),
+          ],
+        ],
         if (status.isNotEmpty && !connected && !busy) ...[
           const SizedBox(height: 6),
           Text(status,
@@ -2354,22 +2545,62 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _trafficRow() {
-    // No real traffic counters are wired yet — show «—», never a
-    // fabricated speed. Wired counters will fill these in.
-    return Row(
-      children: [
-        Expanded(
-            child: _trafficCard(
-                Icons.arrow_downward, tk.cyan, t('دریافت', 'Download'))),
-        const SizedBox(width: 10),
-        Expanded(
-            child: _trafficCard(
-                Icons.arrow_upward, tk.amber, t('ارسال', 'Upload'))),
-      ],
+    // Real UID counter deltas sampled every second while connected
+    // (see _startTrafficSampling); «—» until the first real sample.
+    return Column(children: [
+      Row(
+        children: [
+          Expanded(
+              child: _trafficCard(Icons.arrow_downward, tk.cyan,
+                  t('دریافت', 'Download'), downRate)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: _trafficCard(Icons.arrow_upward, tk.amber,
+                  t('ارسال', 'Upload'), upRate)),
+        ],
+      ),
+      if (downSamples.length > 1) _liveGraph(),
+    ]);
+  }
+
+  /// Live traffic graph (گراف زنده): download + upload series from
+  /// the same real samples as the rate cards.
+  Widget _liveGraph() {
+    return Container(
+      key: const ValueKey('live-graph'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      decoration: _cardDeco(tk.cyan, radius: 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(t('گراف زنده ترافیک', 'Live traffic graph'),
+            style: TextStyle(fontSize: 11.5, color: tk.muted)),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 64,
+          width: double.infinity,
+          child: CustomPaint(
+            painter: _TrafficGraphPainter(
+              down: graphPoints(downSamples),
+              up: graphPoints(upSamples),
+              downColor: tk.cyan,
+              upColor: tk.amber,
+            ),
+          ),
+        ),
+        Row(children: [
+          Icon(Icons.arrow_downward, size: 12, color: tk.cyan),
+          Text(' ${formatRate(downRate)}  ',
+              style: TextStyle(fontSize: 11, color: tk.muted)),
+          Icon(Icons.arrow_upward, size: 12, color: tk.amber),
+          Text(' ${formatRate(upRate)}',
+              style: TextStyle(fontSize: 11, color: tk.muted)),
+        ]),
+      ]),
     );
   }
 
-  Widget _trafficCard(IconData icon, Color color, String label) {
+  Widget _trafficCard(
+      IconData icon, Color color, String label, double rate) {
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(14),
@@ -2392,7 +2623,8 @@ class _HomePageState extends State<HomePage>
             child: FittedBox(
               fit: BoxFit.scaleDown,
               alignment: AlignmentDirectional.centerStart,
-              child: Text('—',
+              child: Text(
+                  connected && !paused ? formatRate(rate) : '—',
                   style: TextStyle(
                       fontSize: 21,
                       fontWeight: FontWeight.w800,
@@ -3264,6 +3496,117 @@ class _HomePageState extends State<HomePage>
                 border: OutlineInputBorder(),
               ),
             ),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-scan-qr'),
+                onPressed: () async {
+                  try {
+                    final text = await _logChannel
+                        .invokeMethod<String>('scanQr');
+                    if (text != null && text.isNotEmpty) {
+                      await _importXrayText(text, 'qr');
+                      final fresh = await _logChannel
+                          .invokeMethod<String>('getXrayProfiles');
+                      if (fresh != null) controller.text = fresh;
+                    }
+                  } catch (e) {
+                    _log('qr scan failed: $e');
+                    _snack('اسکن QR ناموفق بود', 'QR scan failed');
+                  }
+                },
+                icon: const Icon(Icons.qr_code_scanner, size: 18),
+                label: Text(t('اسکن QR', 'Scan QR')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-import-file'),
+                onPressed: () async {
+                  try {
+                    final text = await _logChannel
+                        .invokeMethod<String>('importProfilesFile');
+                    if (text != null && text.isNotEmpty) {
+                      await _importXrayText(text, 'file');
+                      final fresh = await _logChannel
+                          .invokeMethod<String>('getXrayProfiles');
+                      if (fresh != null) controller.text = fresh;
+                    }
+                  } catch (e) {
+                    _log('file import failed: $e');
+                    _snack('واردکردن فایل ناموفق بود',
+                        'File import failed');
+                  }
+                },
+                icon: const Icon(Icons.folder_open_outlined, size: 18),
+                label: Text(t('واردکردن فایل', 'Import file')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-paste'),
+                onPressed: () async {
+                  final data =
+                      await Clipboard.getData(Clipboard.kTextPlain);
+                  final text = data?.text ?? '';
+                  if (text.isNotEmpty) {
+                    await _importXrayText(text, 'clipboard');
+                    final fresh = await _logChannel
+                        .invokeMethod<String>('getXrayProfiles');
+                    if (fresh != null) controller.text = fresh;
+                  } else {
+                    _snack('کلیپ‌بورد خالی است', 'Clipboard is empty');
+                  }
+                },
+                icon: const Icon(Icons.content_paste, size: 18),
+                label: Text(t('چسباندن', 'Paste')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-auto-fetch'),
+                onPressed: () async {
+                  await _autoFetchConfigs();
+                  final fresh = await _logChannel
+                      .invokeMethod<String>('getXrayProfiles');
+                  if (fresh != null) controller.text = fresh;
+                },
+                icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                label: Text(t('دریافت خودکار', 'Auto-fetch')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-builder'),
+                onPressed: () async {
+                  await _openConfigBuilder();
+                  final fresh = await _logChannel
+                      .invokeMethod<String>('getXrayProfiles');
+                  if (fresh != null) controller.text = fresh;
+                },
+                icon: const Icon(Icons.construction_outlined, size: 18),
+                label: Text(t('سازنده کانفیگ', 'Config builder')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-share-qr'),
+                onPressed: _shareXrayQr,
+                icon: const Icon(Icons.qr_code_2, size: 18),
+                label: Text(t('QR اشتراک‌گذاری', 'Share QR')),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('xray-export-file'),
+                onPressed: () async {
+                  try {
+                    final ok = await _logChannel.invokeMethod<bool>(
+                        'exportProfilesFile',
+                        {'text': controller.text});
+                    _snack(
+                        ok == true
+                            ? 'فایل کانفیگ ذخیره شد'
+                            : 'ذخیره فایل انجام نشد',
+                        ok == true
+                            ? 'Profile file saved'
+                            : 'File export cancelled');
+                  } catch (e) {
+                    _log('file export failed: $e');
+                  }
+                },
+                icon: const Icon(Icons.save_alt_outlined, size: 18),
+                label: Text(t('خروجی فایل', 'Export file')),
+              ),
+            ]),
           ]),
         ),
         actions: [
@@ -3292,6 +3635,652 @@ class _HomePageState extends State<HomePage>
           ),
         ],
       ),
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // 3.0.25 extras: Xray import/share/auto-fetch/builder, speed test,
+  // pause, GPS, LAN/tracker/boot toggles, monthly ledger.
+  // -------------------------------------------------------------------
+
+  /// Merge imported config text (QR/file/clipboard/auto-fetch) into
+  /// the saved profiles and report how many were genuinely new.
+  Future<int> _importXrayText(String text, String source) async {
+    final configs = extractXrayConfigs(text);
+    if (configs.isEmpty) {
+      _log('xray import from $source: no valid config found');
+      _snack('کانفیگ معتبری پیدا نشد', 'No valid config found');
+      return 0;
+    }
+    var current = '';
+    try {
+      current =
+          await _logChannel.invokeMethod<String>('getXrayProfiles') ?? '';
+    } catch (_) {}
+    final merged = mergeXrayProfiles(current, configs);
+    final ok = await _logChannel.invokeMethod<bool>(
+        'setXrayProfiles', {'profiles': merged.text});
+    _log('xray import from $source: found=${configs.length} '
+        'added=${merged.added} saved=$ok');
+    _snack(
+        ok == true
+            ? '${merged.added} کانفیگ تازه اضافه شد'
+            : 'ذخیره کانفیگ ناموفق بود',
+        ok == true
+            ? '${merged.added} new configs added'
+            : 'Saving configs failed');
+    return merged.added;
+  }
+
+  /// Automatic config fetch (دریافت خودکار کانفیگ): public list from
+  /// GitHub raw, jsDelivr mirror fallback, then ECH keys for TLS
+  /// configs resolved via DoH HTTPS records and cached natively.
+  Future<void> _autoFetchConfigs() async {
+    _snack('در حال دریافت خودکار کانفیگ…', 'Fetching configs…');
+    String? body;
+    String? usedSource;
+    for (final source in autoConfigSources) {
+      try {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 15);
+        final request = await client.getUrl(Uri.parse(source));
+        request.headers.set('User-Agent', 'TipsTopNetwork');
+        final response = await request.close();
+        if (response.statusCode == 200) {
+          body = await response.transform(utf8.decoder).join();
+          usedSource = source;
+        }
+        client.close();
+        if (body != null && body.isNotEmpty) break;
+      } catch (e) {
+        _log('auto config fetch failed $source: $e');
+      }
+    }
+    if (body == null || body.isEmpty) {
+      _log('auto config fetch: all sources failed');
+      _snack('دریافت خودکار کانفیگ ناموفق بود؛ اینترنت را چک کن',
+          'Automatic config fetch failed; check your connection');
+      return;
+    }
+    final configs = parseAutoConfigBody(body);
+    _log('auto config fetch from $usedSource: ${configs.length} configs');
+    if (configs.isEmpty) {
+      _snack('در لیست دریافتی کانفیگ معتبری نبود',
+          'Fetched list had no valid config');
+      return;
+    }
+    await _importXrayText(configs.join('\n'), 'auto-fetch');
+    await _resolveEchKeys(configs);
+  }
+
+  /// Resolve ECH keys (HTTPS/SVCB records) for TLS config hosts via
+  /// Cloudflare DoH JSON, cache them natively for the Xray engine.
+  Future<void> _resolveEchKeys(List<String> configs) async {
+    final hosts = echHostsNeeded(configs).take(40).toList();
+    if (hosts.isEmpty) return;
+    final found = <String, String>{};
+    for (final host in hosts) {
+      try {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 8);
+        final uri = Uri.parse(
+            'https://cloudflare-dns.com/dns-query?name=$host&type=HTTPS');
+        final request = await client.getUrl(uri);
+        request.headers.set('Accept', 'application/dns-json');
+        final response = await request.close();
+        if (response.statusCode == 200) {
+          final text = await response.transform(utf8.decoder).join();
+          final ech = echFromDohJson(text);
+          if (ech.isNotEmpty) found[host] = ech;
+        }
+        client.close();
+      } catch (e) {
+        _log('ech resolve failed $host: $e');
+      }
+    }
+    if (found.isNotEmpty) {
+      try {
+        await _logChannel
+            .invokeMethod<bool>('setEchCache', {'entries': found});
+      } catch (_) {}
+    }
+    _log('ech keys resolved ${found.length}/${hosts.length} hosts');
+  }
+
+  /// Config builder (سازنده کانفیگ): form -> validated share link ->
+  /// saved profiles.
+  Future<void> _openConfigBuilder() async {
+    var protocol = 'vless';
+    var network = 'ws';
+    var security = 'tls';
+    final host = TextEditingController();
+    final port = TextEditingController(text: '443');
+    final credential = TextEditingController();
+    final label = TextEditingController(text: 'TipFree');
+    final sni = TextEditingController();
+    final path = TextEditingController(text: '/');
+    final hostHeader = TextEditingController();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          key: const ValueKey('config-builder-dialog'),
+          title: Text(t('سازنده کانفیگ', 'Config builder')),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Wrap(spacing: 8, children: [
+                  for (final p in ['vless', 'vmess', 'trojan', 'ss'])
+                    ChoiceChip(
+                      label: Text(p),
+                      selected: protocol == p,
+                      onSelected: (_) => setLocal(() => protocol = p),
+                    ),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                    key: const ValueKey('builder-host'),
+                    controller: host,
+                    decoration: InputDecoration(
+                        labelText: t('آدرس سرور', 'Server host'))),
+                TextField(
+                    key: const ValueKey('builder-port'),
+                    controller: port,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        InputDecoration(labelText: t('پورت', 'Port'))),
+                TextField(
+                    key: const ValueKey('builder-credential'),
+                    controller: credential,
+                    decoration: InputDecoration(
+                        labelText: protocol == 'vless' ||
+                                protocol == 'vmess'
+                            ? 'UUID'
+                            : t('رمز', 'Password'))),
+                TextField(
+                    controller: label,
+                    decoration:
+                        InputDecoration(labelText: t('نام', 'Name'))),
+                Wrap(spacing: 8, children: [
+                  for (final n in ['tcp', 'ws', 'grpc', 'xhttp'])
+                    ChoiceChip(
+                      label: Text(n),
+                      selected: network == n,
+                      onSelected: (_) => setLocal(() => network = n),
+                    ),
+                ]),
+                Wrap(spacing: 8, children: [
+                  for (final sec in ['tls', 'reality', 'none'])
+                    ChoiceChip(
+                      label: Text(sec),
+                      selected: security == sec,
+                      onSelected: (_) => setLocal(() => security = sec),
+                    ),
+                ]),
+                TextField(
+                    controller: sni,
+                    decoration: const InputDecoration(labelText: 'SNI')),
+                TextField(
+                    controller: hostHeader,
+                    decoration:
+                        const InputDecoration(labelText: 'Host')),
+                TextField(
+                    controller: path,
+                    decoration:
+                        const InputDecoration(labelText: 'Path')),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(t('انصراف', 'Cancel')),
+            ),
+            FilledButton(
+              key: const ValueKey('builder-save'),
+              onPressed: () async {
+                final link = buildXrayLink(
+                  protocol: protocol,
+                  host: host.text,
+                  port: int.tryParse(port.text.trim()) ?? 0,
+                  credential: credential.text,
+                  label: label.text,
+                  network: network,
+                  security: security,
+                  sni: sni.text,
+                  path: path.text,
+                  hostHeader: hostHeader.text,
+                );
+                if (link == null) {
+                  _snack('فیلدها کامل یا درست نیستند',
+                      'Fields are incomplete or invalid');
+                  return;
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _importXrayText(link, 'builder');
+              },
+              child: Text(t('ساختن و ذخیره', 'Build & save')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Show the first saved profile as a QR for sharing, plus share
+  /// sheet / file export of all profiles.
+  Future<void> _shareXrayQr() async {
+    var current = '';
+    try {
+      current =
+          await _logChannel.invokeMethod<String>('getXrayProfiles') ?? '';
+    } catch (_) {}
+    final configs = extractXrayConfigs(current);
+    if (configs.isEmpty) {
+      _snack('اول یک کانفیگ ذخیره کن', 'Save a config first');
+      return;
+    }
+    String? pngBase64;
+    try {
+      pngBase64 = await _logChannel
+          .invokeMethod<String>('qrBitmap', {'text': configs.first});
+    } catch (e) {
+      _log('qr render failed: $e');
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('xray-qr-dialog'),
+        title: Text(t('اشتراک‌گذاری کانفیگ', 'Share config')),
+        content: SizedBox(
+          width: 320,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (pngBase64 != null)
+              Image.memory(base64Decode(pngBase64),
+                  width: 260, height: 260)
+            else
+              Text(t('ساخت QR ناموفق بود', 'QR rendering failed')),
+            const SizedBox(height: 8),
+            Text(
+              parseXrayLink(configs.first)?.label ?? configs.first,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: tk.muted),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: configs.first));
+              _snack('کانفیگ کپی شد', 'Config copied');
+            },
+            child: Text(t('کپی', 'Copy')),
+          ),
+          TextButton(
+            onPressed: () async {
+              try {
+                await _logChannel.invokeMethod<bool>(
+                    'shareProfiles', {'text': current});
+              } catch (e) {
+                _log('share profiles failed: $e');
+              }
+            },
+            child: Text(t('اشتراک‌گذاری فایل', 'Share file')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(t('بستن', 'Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Route speed test (تست سرعت مسیر): timed download through the
+  /// current route (VPN when connected, direct otherwise — labelled
+  /// honestly) plus a latency probe.
+  Future<void> _runSpeedTest() async {
+    if (speedTesting) return;
+    setState(() {
+      speedTesting = true;
+      speedResult = t('در حال تست سرعت مسیر…', 'Testing route speed…');
+    });
+    final viaVpn = connected && !paused;
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15);
+      final pingWatch = Stopwatch()..start();
+      final pingReq = await client
+          .getUrl(Uri.parse('https://www.cloudflare.com/cdn-cgi/trace'));
+      final pingRes = await pingReq.close();
+      await pingRes.drain<void>();
+      pingWatch.stop();
+      const bytes = 10000000;
+      final watch = Stopwatch()..start();
+      final request = await client.getUrl(Uri.parse(
+          'https://speed.cloudflare.com/__down?bytes=$bytes'));
+      final response = await request.close();
+      var received = 0;
+      await for (final chunk in response) {
+        received += chunk.length;
+        if (watch.elapsed > const Duration(seconds: 20)) break;
+      }
+      watch.stop();
+      client.close(force: true);
+      final speed = mbps(received, watch.elapsed);
+      final text = t(
+          '${viaVpn ? 'از مسیر VPN' : 'مستقیم (VPN وصل نیست)'}: '
+              '${speed.toStringAsFixed(1)} Mbps · پینگ ${pingWatch.elapsedMilliseconds}ms · '
+              '${formatBytes(received)} در ${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} ثانیه',
+          '${viaVpn ? 'Via VPN' : 'Direct (VPN off)'}: '
+              '${speed.toStringAsFixed(1)} Mbps · ping ${pingWatch.elapsedMilliseconds}ms · '
+              '${formatBytes(received)} in ${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s');
+      _log('route speed test: $text');
+      if (mounted) setState(() => speedResult = text);
+    } catch (e) {
+      _log('route speed test failed: $e');
+      if (mounted) {
+        setState(() => speedResult =
+            t('تست سرعت ناموفق بود', 'Speed test failed'));
+      }
+    } finally {
+      if (mounted) setState(() => speedTesting = false);
+    }
+  }
+
+  Future<void> _pauseDialog() async {
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('pause-dialog'),
+        title: Text(t('مکث VPN', 'Pause VPN')),
+        content: Text(t(
+            'در مدت مکث اینترنت مستقیم می‌رود و بعدش VPN خودش ادامه پیدا می‌کند.',
+            'During the pause traffic goes direct; the VPN resumes by itself afterwards.')),
+        actions: [
+          for (final m in pauseMinuteOptions)
+            TextButton(
+              key: ValueKey('pause-$m'),
+              onPressed: () => Navigator.pop(ctx, m),
+              child: Text(t('$m دقیقه', '$m min')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(t('انصراف', 'Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (minutes == null) return;
+    try {
+      final ok = await _logChannel
+          .invokeMethod<bool>('pauseVpn', {'minutes': minutes});
+      _log('pause vpn $minutes min -> $ok');
+      if (ok == true && mounted) {
+        setState(() {
+          paused = true;
+          pauseDeadlineMs = DateTime.now().millisecondsSinceEpoch +
+              minutes * 60000;
+        });
+        _stopTrafficSampling();
+        _snack('VPN برای $minutes دقیقه مکث شد',
+            'VPN paused for $minutes minutes');
+      } else {
+        _snack('مکث ممکن نشد', 'Pause was not possible');
+      }
+    } catch (e) {
+      _log('pause failed: $e');
+    }
+  }
+
+  Future<void> _resumeVpn() async {
+    try {
+      final ok = await _logChannel.invokeMethod<bool>('resumeVpn');
+      _log('resume vpn -> $ok');
+      if (ok == true && mounted) {
+        setState(() => paused = false);
+        _startTrafficSampling();
+        _snack('VPN ادامه پیدا کرد', 'VPN resumed');
+      } else {
+        _snack('ادامه ممکن نشد؛ دوباره وصل شو',
+            'Resume failed; reconnect instead');
+        _syncNativeState();
+      }
+    } catch (e) {
+      _log('resume failed: $e');
+    }
+  }
+
+  /// GPS spoof dialog: presets + manual coordinates, honest
+  /// mock-app/permission guidance.
+  Future<void> _openGpsDialog() async {
+    final gps = (extras['gps'] as Map?) ?? const {};
+    final lat = TextEditingController(
+        text: (gps['lat'] as num?)?.toDouble().toString() ?? '');
+    final lng = TextEditingController(
+        text: (gps['lng'] as num?)?.toDouble().toString() ?? '');
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          key: const ValueKey('gps-dialog'),
+          title: Text(t('جعل GPS', 'GPS spoofing')),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                  t('برای کارکردن، در گزینه‌های توسعه‌دهنده TipFree را «برنامه مکان ساختگی» انتخاب کن و اجازه مکان بده. بعد بقیه برنامه‌ها همین مختصات را می‌بینند.',
+                      'Select TipFree as the mock-location app in Developer options and grant location permission; other apps will then see these coordinates.'),
+                  style: TextStyle(fontSize: 12.5, color: tk.muted),
+                ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final preset in gpsPresets)
+                    ActionChip(
+                      label: Text(widget.fa ? preset.nameFa : preset.nameEn),
+                      onPressed: () => setLocal(() {
+                        lat.text = preset.lat.toString();
+                        lng.text = preset.lng.toString();
+                      }),
+                    ),
+                ]),
+                TextField(
+                    key: const ValueKey('gps-lat'),
+                    controller: lat,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true, signed: true),
+                    decoration: InputDecoration(
+                        labelText: t('عرض جغرافیایی', 'Latitude'))),
+                TextField(
+                    key: const ValueKey('gps-lng'),
+                    controller: lng,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true, signed: true),
+                    decoration: InputDecoration(
+                        labelText: t('طول جغرافیایی', 'Longitude'))),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await _logChannel.invokeMethod<bool>(
+                    'openDeveloperSettings');
+              },
+              child: Text(t('تنظیمات توسعه‌دهنده', 'Developer settings')),
+            ),
+            if (gps['active'] == true)
+              TextButton(
+                key: const ValueKey('gps-stop'),
+                onPressed: () async {
+                  await _logChannel
+                      .invokeMethod<Map<dynamic, dynamic>>('gpsStop');
+                  await _loadExtras();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _snack('جعل GPS خاموش شد', 'GPS spoofing off');
+                },
+                child: Text(t('خاموش‌کردن', 'Turn off')),
+              ),
+            FilledButton(
+              key: const ValueKey('gps-start'),
+              onPressed: () async {
+                final la = double.tryParse(lat.text.trim());
+                final ln = double.tryParse(lng.text.trim());
+                if (!validCoordinates(la, ln)) {
+                  _snack('مختصات درست نیست', 'Invalid coordinates');
+                  return;
+                }
+                final raw = await _logChannel
+                    .invokeMethod<Map<dynamic, dynamic>>(
+                        'gpsStart', {'lat': la, 'lng': ln});
+                final ok = raw?['ok'] == true;
+                final error = raw?['error']?.toString();
+                _log('gps spoof start $la,$ln ok=$ok error=$error');
+                await _loadExtras();
+                if (!ctx.mounted) return;
+                if (ok) {
+                  Navigator.pop(ctx);
+                  _snack('جعل GPS فعال شد', 'GPS spoofing active');
+                } else {
+                  _snack(
+                      error == 'mock-app-not-selected'
+                          ? 'اول TipFree را برنامه مکان ساختگی انتخاب کن'
+                          : error == 'permission'
+                              ? 'اجازه مکان لازم است'
+                              : 'جعل GPS فعال نشد',
+                      error == 'mock-app-not-selected'
+                          ? 'Select TipFree as mock-location app first'
+                          : error == 'permission'
+                              ? 'Location permission needed'
+                              : 'GPS spoofing failed');
+                }
+              },
+              child: Text(t('فعال‌کردن', 'Activate')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Settings extras card: LAN share, tracker blocklist, boot
+  /// auto-connect, GPS, speed test, monthly ledger.
+  Widget _extrasCard() {
+    final lan = (extras['lan'] as Map?) ?? const {};
+    final gps = (extras['gps'] as Map?) ?? const {};
+    final traffic = (extras['traffic'] as Map?) ?? const {};
+    final monthRx = (traffic['monthRx'] as num?)?.toInt() ?? 0;
+    final monthTx = (traffic['monthTx'] as num?)?.toInt() ?? 0;
+    final months = (traffic['months'] as List?) ?? const [];
+    return Container(
+      key: const ValueKey('extras-card'),
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDeco(tk.accent),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _groupTitle(Icons.extension_outlined,
+            t('امکانات بیشتر', 'More features')),
+        SwitchListTile(
+          key: const ValueKey('lan-share-toggle'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('اشتراک LAN', 'LAN sharing'),
+              style:
+                  TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
+          subtitle: Text(
+            extras['lanShare'] == true
+                ? t('دستگاه‌های همین وای‌فای با پروکسی ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} از VPN تو استفاده می‌کنند (SOCKS5 یا HTTP). هرکس در این شبکه آدرس را بداند می‌تواند وصل شود.',
+                    'Devices on this Wi-Fi can use your VPN via proxy ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} (SOCKS5 or HTTP). Anyone on the network who knows the address can connect.')
+                : t('VPN را با بقیه دستگاه‌های وای‌فای به اشتراک بگذار.',
+                    'Share the VPN with other Wi-Fi devices.'),
+            style: TextStyle(fontSize: 12.5, color: tk.muted),
+          ),
+          value: extras['lanShare'] == true,
+          onChanged: (v) => _setExtra('setLanShare', v),
+        ),
+        SwitchListTile(
+          key: const ValueKey('tracker-toggle'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('بلاک‌لیست ردیاب', 'Tracker blocklist'),
+              style:
+                  TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
+          subtitle: Text(
+            t('${extras['trackerDomains'] ?? ''} دامنه ردیاب و تبلیغاتی در موتور Xray بسته می‌شود.',
+                '${extras['trackerDomains'] ?? ''} tracker/ad domains are blocked on the Xray engine.'),
+            style: TextStyle(fontSize: 12.5, color: tk.muted),
+          ),
+          value: extras['trackerBlock'] == true,
+          onChanged: (v) => _setExtra('setTrackerBlock', v),
+        ),
+        SwitchListTile(
+          key: const ValueKey('boot-toggle'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('اتصال خودکار بعد از بوت', 'Auto-connect on boot'),
+              style:
+                  TextStyle(fontWeight: FontWeight.w700, color: tk.text)),
+          subtitle: Text(
+            t('بعد از روشن‌شدن گوشی، اتصال خودکار شروع می‌شود یا اعلان اتصال می‌آید.',
+                'After the phone boots, connecting starts automatically or a connect notification appears.'),
+            style: TextStyle(fontSize: 12.5, color: tk.muted),
+          ),
+          value: extras['bootConnect'] == true,
+          onChanged: (v) => _setExtra('setBootConnect', v),
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.tonalIcon(
+            key: const ValueKey('gps-open'),
+            onPressed: _openGpsDialog,
+            icon: const Icon(Icons.gps_fixed, size: 18),
+            label: Text(gps['active'] == true
+                ? t('جعل GPS فعال است', 'GPS spoofing on')
+                : t('جعل GPS', 'GPS spoofing')),
+          ),
+          FilledButton.tonalIcon(
+            key: const ValueKey('speed-test-settings'),
+            onPressed: speedTesting ? null : _runSpeedTest,
+            icon: const Icon(Icons.speed, size: 18),
+            label: Text(t('تست سرعت مسیر', 'Route speed test')),
+          ),
+          FilledButton.tonalIcon(
+            key: const ValueKey('auto-config'),
+            onPressed: _autoFetchConfigs,
+            icon: const Icon(Icons.cloud_download_outlined, size: 18),
+            label: Text(t('دریافت خودکار کانفیگ', 'Auto-fetch configs')),
+          ),
+        ]),
+        if (speedResult.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(speedResult,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: tk.accent)),
+        ],
+        const SizedBox(height: 16),
+        _groupTitle(Icons.receipt_long_outlined,
+            t('دفتر ترافیک ماهانه', 'Monthly traffic ledger')),
+        Text(
+          t('این ماه (${traffic['month'] ?? ''}): دریافت ${formatBytes(monthRx)} · ارسال ${formatBytes(monthTx)}',
+              'This month (${traffic['month'] ?? ''}): down ${formatBytes(monthRx)} · up ${formatBytes(monthTx)}'),
+          key: const ValueKey('traffic-ledger'),
+          style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w700, color: tk.text),
+        ),
+        for (final m in months.skip(1))
+          Text(
+            '${(m as Map)['month']}: ↓ ${formatBytes((m['rx'] as num?)?.toInt() ?? 0)} · ↑ ${formatBytes((m['tx'] as num?)?.toInt() ?? 0)}',
+            style: TextStyle(fontSize: 12.5, color: tk.muted),
+          ),
+        Text(
+          t('تایل تنظیمات سریع و ویجت صفحه اصلی هم از همین وضعیت واقعی خوانده می‌شوند؛ تایل را از ویرایش تایل‌های اندروید اضافه کن.',
+              'The Quick Settings tile and home widget read this same real state; add the tile from Android tile editing.'),
+          style: TextStyle(fontSize: 12.5, color: tk.muted),
+        ),
+      ]),
     );
   }
 
@@ -3655,6 +4644,8 @@ class _HomePageState extends State<HomePage>
         ),
       ),
       const SizedBox(height: 12),
+      _extrasCard(),
+      const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.all(16),
         decoration: _cardDeco(tk.accent),
@@ -3751,7 +4742,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.25: همه امکانات باقی‌مانده اضافه شد: واردکردن کانفیگ Xray با QR و فایل و اشتراک‌گذاری، دریافت خودکار کانفیگ با کلید ECH، سازنده کانفیگ، تست سرعت مسیر و گراف زنده ترافیک، جعل GPS، اشتراک LAN، تایل تنظیمات سریع، ویجت، دفتر ترافیک ماهانه، بلاک‌لیست ردیاب، اتصال خودکار بعد از بوت و مکث/ادامه.\nنسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز به‌روز شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -3766,7 +4757,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.25: every remaining feature added: Xray profile QR/file import and sharing, automatic config fetch with ECH keys, config builder, route speed test and live traffic graph, GPS spoofing, LAN sharing, Quick Settings tile, home widget, monthly traffic ledger, tracker blocklist, boot auto-connect and pause/resume.\nVersion 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy updated: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
@@ -3959,6 +4950,57 @@ class _HomePageState extends State<HomePage>
 /// One real connection step, entering with a staggered rise.
 /// Colors follow state honestly: done green, testing amber with a
 /// pulsing dot, rejected red, queued/skipped muted.
+class _TrafficGraphPainter extends CustomPainter {
+  const _TrafficGraphPainter({
+    required this.down,
+    required this.up,
+    required this.downColor,
+    required this.upColor,
+  });
+  final List<double> down;
+  final List<double> up;
+  final Color downColor;
+  final Color upColor;
+
+  void _line(Canvas canvas, Size size, List<double> points, Color color) {
+    if (points.length < 2) return;
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final x = size.width * i / (points.length - 1);
+      final y = size.height - points[i] * (size.height - 4) - 2;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    final fill = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+        fill, Paint()..color = color.withValues(alpha: 0.14));
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _line(canvas, size, down, downColor);
+    _line(canvas, size, up, upColor);
+  }
+
+  @override
+  bool shouldRepaint(_TrafficGraphPainter old) =>
+      old.down != down || old.up != up;
+}
+
 class _StepTile extends StatefulWidget {
   const _StepTile(
       {super.key,

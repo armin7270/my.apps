@@ -300,6 +300,24 @@ class XrayEngine(private val context: Context) : NativeEngine {
                     .put(
                         "rules",
                         JSONArray()
+                            .apply {
+                                // Tracker blocklist (toggle in
+                                // Settings): known tracker domains
+                                // go to the blackhole outbound.
+                                if (ExtrasStore.trackerBlock(context)) {
+                                    put(
+                                        JSONObject().put("type", "field")
+                                            .put(
+                                                "domain",
+                                                JSONArray(
+                                                    TrackerBlocklist.domains
+                                                        .map { "domain:$it" },
+                                                ),
+                                            )
+                                            .put("outboundTag", "block"),
+                                    )
+                                }
+                            }
                             // Iranian domains direct (original app
                             // behaviour): faster and no exit change
                             // for domestic services.
@@ -352,6 +370,21 @@ class XrayEngine(private val context: Context) : NativeEngine {
                 .put("fingerprint", params["fp"] ?: "chrome")
             params["alpn"]?.let {
                 tls.put("alpn", JSONArray(it.split(",")))
+            }
+            if (security == "tls") {
+                // ECH: the link's own ech= config list wins; else
+                // the key resolved via DoH HTTPS records and cached
+                // by the auto-config fetch (ExtrasStore). Without a
+                // key the field is omitted, never faked.
+                val ech = params["ech"]?.takeIf {
+                    it.isNotBlank() && it != "none"
+                } ?: ExtrasStore.echFor(
+                    context,
+                    (params["sni"] ?: params["host"] ?: host).lowercase(),
+                )
+                if (!ech.isNullOrBlank()) {
+                    tls.put("echConfigList", ech)
+                }
             }
             if (security == "reality") {
                 tls.put("publicKey", params["pbk"] ?: "")

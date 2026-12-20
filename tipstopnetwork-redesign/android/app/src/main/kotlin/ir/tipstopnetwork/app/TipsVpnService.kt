@@ -10,7 +10,11 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.net.IpPrefix
+import java.net.InetAddress
 import android.system.OsConstants
 import com.uacspoofer.mobile.engine.tor.HevSocks5Tunnel
 import java.io.File
@@ -50,10 +54,23 @@ class TipsVpnService : VpnService() {
 
     private var tunFd: ParcelFileDescriptor? = null
     @Volatile private var hevRunning: Boolean = false
-    @Volatile private var tunSocksPort = -1
+    @Volatile var tunSocksPort: Int = -1
+        private set
     @Volatile private var tunDisallowOwnPackage = false
     @Volatile private var tunUdpBlocked = false
     @Volatile private var tunMtu = 1400
+
+    /**
+     * Pause/resume (مکث/ادامه): pausing tears the TUN down so traffic
+     * goes direct for a bounded time while the engine SOCKS stays
+     * alive; resuming re-establishes the same TUN route. The
+     * auto-resume timer lives here, not in the UI, so closing the
+     * app cannot strand the user unprotected past the deadline.
+     */
+    @Volatile var isPaused: Boolean = false
+        private set
+    private val pauseHandler = Handler(Looper.getMainLooper())
+    private var pauseResumeTask: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,6 +83,7 @@ class TipsVpnService : VpnService() {
             // Only the in-app button or this notification action may
             // disconnect; swiping the app from Recents must not.
             CrashLog.breadcrumb(this, "disconnect from notification")
+            clearPause()
             Thread { EngineRegistry.stopAll() }.start()
             ConnectionState.markDisconnected(this)
             if (SplitKill.killSwitch(this)) {
@@ -74,6 +92,10 @@ class TipsVpnService : VpnService() {
             } else {
                 stopTun()
             }
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_RESUME) {
+            resumeTun()
             return START_STICKY
         }
         if (intent?.action == ACTION_KILL_OFF) {
@@ -139,6 +161,7 @@ class TipsVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        clearPause()
         stopTun(sealIfKillSwitch = false)
         if (instance === this) instance = null
         super.onDestroy()
@@ -246,6 +269,24 @@ class TipsVpnService : VpnService() {
         if (disallowOwnPackage) {
             runCatching { builder.addDisallowedApplication(packageName) }
         }
+        // LAN sharing: keep private ranges out of the TUN so LAN
+        // devices can reach the share proxy (and the phone can
+        // reach them) while the VPN is up. excludeRoute is API 33+;
+        // older Android keeps the full route and the proxy still
+        // listens on the LAN address.
+        if (ExtrasStore.lanShare(this) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            for ((addr, prefix) in listOf(
+                "10.0.0.0" to 8, "172.16.0.0" to 12, "192.168.0.0" to 16,
+            )) {
+                runCatching {
+                    builder.excludeRoute(
+                        IpPrefix(InetAddress.getByName(addr), prefix),
+                    )
+                }
+            }
+        }
         // Split tunneling: user-selected apps stay out of the TUN.
         for (pkg in SplitKill.splitPackages(this)) {
             if (pkg != packageName) {
@@ -299,7 +340,10 @@ class TipsVpnService : VpnService() {
         tunDisallowOwnPackage = disallowOwnPackage
         tunUdpBlocked = udpBlocked
         tunMtu = relayMtu
+        clearPause()
+        TrafficLedger.record(this)
         startForegroundCompat()
+        LaunchActions.refreshSurfaces(this)
     }
 
     /**
@@ -313,6 +357,8 @@ class TipsVpnService : VpnService() {
      */
     @Synchronized
     fun stopTun(sealIfKillSwitch: Boolean = true) {
+        clearPause()
+        TrafficLedger.record(this)
         val wasSealed = killMode != KillMode.NONE
         killMode = KillMode.NONE
         ownPackageDisallowed = false
@@ -335,6 +381,78 @@ class TipsVpnService : VpnService() {
     }
 
     val isTunUp: Boolean get() = tunFd != null && hevRunning
+
+    /**
+     * Pause the tunnel for [minutes]: TUN down (traffic direct),
+     * engine stays alive, auto-resume at the deadline. Refuses when
+     * no real tunnel is up. Kill Switch sealing is intentionally
+     * overridden by an explicit user pause; the deadline and the
+     * notification keep it bounded and visible.
+     */
+    @Synchronized
+    fun pauseTun(minutes: Int): Boolean {
+        if (!isTunUp || killMode != KillMode.NONE) return false
+        if (hevRunning) {
+            hevRunning = false
+            if (HevSocks5Tunnel.isLoaded()) {
+                runCatching { HevSocks5Tunnel.TProxyStopService() }
+            }
+        }
+        try { tunFd?.close() } catch (_: Exception) {}
+        tunFd = null
+        isPaused = true
+        val deadline = System.currentTimeMillis() +
+            minutes.coerceIn(1, 24 * 60) * 60_000L
+        ExtrasStore.setPauseDeadlineMs(this, deadline)
+        pauseResumeTask?.let { pauseHandler.removeCallbacks(it) }
+        val task = Runnable { resumeTun() }
+        pauseResumeTask = task
+        pauseHandler.postDelayed(task, deadline - System.currentTimeMillis())
+        CrashLog.breadcrumb(this, "VPN paused for $minutes min")
+        TrafficLedger.record(this)
+        startForegroundCompat()
+        LaunchActions.refreshSurfaces(this)
+        return true
+    }
+
+    /** Resume a paused tunnel on the same engine SOCKS route. */
+    @Synchronized
+    fun resumeTun(): Boolean {
+        if (!isPaused) return isTunUp
+        val port = tunSocksPort
+        val disallow = tunDisallowOwnPackage
+        val udp = tunUdpBlocked
+        val mtu = tunMtu
+        isPaused = false
+        ExtrasStore.setPauseDeadlineMs(this, 0L)
+        pauseResumeTask?.let { pauseHandler.removeCallbacks(it) }
+        pauseResumeTask = null
+        if (port <= 0) {
+            CrashLog.note(this, "resume failed: no engine SOCKS route kept")
+            if (SplitKill.killSwitch(this)) engageKillSwitch()
+            LaunchActions.refreshSurfaces(this)
+            return false
+        }
+        return try {
+            startTun(mtu, emptyList(), port, disallow, udp)
+            CrashLog.breadcrumb(this, "VPN resumed from pause")
+            true
+        } catch (e: Exception) {
+            CrashLog.note(this, "resume failed: ${e.message}")
+            if (SplitKill.killSwitch(this)) engageKillSwitch()
+            LaunchActions.refreshSurfaces(this)
+            false
+        }
+    }
+
+    private fun clearPause() {
+        isPaused = false
+        pauseResumeTask?.let { pauseHandler.removeCallbacks(it) }
+        pauseResumeTask = null
+        if (ExtrasStore.pauseDeadlineMs(this) != 0L) {
+            ExtrasStore.setPauseDeadlineMs(this, 0L)
+        }
+    }
 
     /**
      * Kill Switch phases. CONNECTING and BLOCKING share one sealed
@@ -581,7 +699,9 @@ class TipsVpnService : VpnService() {
             }
                 .setContentTitle("TipFree")
                 .setContentText(
-                    if (killSwitchConnecting) {
+                    if (isPaused) {
+                        "مکث · Paused — برای ادامه بزن"
+                    } else if (killSwitchConnecting) {
                         "Kill Switch: در حال اتصال؛ اینترنت بقیه برنامه‌ها بسته است"
                     } else if (killSwitchBlocking) {
                         "Kill Switch: اینترنت بسته است تا اتصال دوباره"
@@ -594,12 +714,16 @@ class TipsVpnService : VpnService() {
                 .setContentIntent(openAppIntent())
                 .addAction(
                     android.R.drawable.ic_menu_close_clear_cancel,
-                    if (killMode != KillMode.NONE) {
-                        "خاموش‌کردن Kill Switch"
-                    } else {
-                        "قطع · Disconnect"
+                    when {
+                        isPaused -> "ادامه · Resume"
+                        killMode != KillMode.NONE -> "خاموش‌کردن Kill Switch"
+                        else -> "قطع · Disconnect"
                     },
-                    if (killMode != KillMode.NONE) killOffIntent() else disconnectIntent(),
+                    when {
+                        isPaused -> resumeIntent()
+                        killMode != KillMode.NONE -> killOffIntent()
+                        else -> disconnectIntent()
+                    },
                 )
                 .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -634,6 +758,16 @@ class TipsVpnService : VpnService() {
         )
     }
 
+    private fun resumeIntent(): PendingIntent {
+        val intent = Intent(this, TipsVpnService::class.java).apply {
+            action = ACTION_RESUME
+        }
+        return PendingIntent.getService(
+            this, 4, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun killOffIntent(): PendingIntent {
         val intent = Intent(this, TipsVpnService::class.java).apply {
             action = ACTION_KILL_OFF
@@ -649,6 +783,7 @@ class TipsVpnService : VpnService() {
         const val ACTION_KILL_OFF = "ir.tipstopnetwork.app.KILL_OFF"
         const val ACTION_KILL_ENGAGE = "ir.tipstopnetwork.app.KILL_ENGAGE"
         const val ACTION_KILL_CONNECTING = "ir.tipstopnetwork.app.KILL_CONNECTING"
+        const val ACTION_RESUME = "ir.tipstopnetwork.app.RESUME"
         private const val CHANNEL_ID = "tipstopnetwork_vpn"
         private const val NOTIFICATION_ID = 7270
         private const val TUN_ADDRESS = "198.18.0.1"

@@ -144,4 +144,8 @@ dependencies {
     // workflow and NOTICE.md. Empty locally = no dependency, and
     // PowPsiphonService then fails honestly at runtime packaging.
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    // QR scan/generate for Xray profile import/share. ZXing core is
+    // pure Java, Apache-2.0 (see NOTICE.md) — the minimal credible
+    // dependency; no ML Kit / Play services needed.
+    implementation("com.google.zxing:core:3.5.3")
 }

@@ -194,9 +194,16 @@ class NativeBridge {
   /// phase runs. Detail is a real measured fact, never fake progress.
   void Function(String engine, String detail)? onProgress;
 
+  /// Tile/widget/boot launch action delivered while the app is
+  /// already running (MainActivity onNewIntent).
+  void Function(String action)? onLaunchAction;
+
   /// Start receiving [onProgress] events. Safe to call once at startup.
   void attachProgressHandler() {
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'launchAction') {
+        onLaunchAction?.call(call.arguments?.toString() ?? '');
+      }
       if (call.method == 'engineProgress' && call.arguments is Map) {
         final args = call.arguments as Map;
         onProgress?.call(

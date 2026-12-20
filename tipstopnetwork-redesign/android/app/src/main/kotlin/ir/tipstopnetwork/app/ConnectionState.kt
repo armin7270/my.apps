@@ -46,6 +46,7 @@ object ConnectionState {
         if (connectedAtMs <= 0L) connectedAtMs = System.currentTimeMillis()
         tunUp = true
         persist(context)
+        LaunchActions.refreshSurfaces(context)
     }
 
     @Synchronized
@@ -67,18 +68,22 @@ object ConnectionState {
         connectedAtMs = 0L
         tunUp = false
         persist(context)
+        LaunchActions.refreshSurfaces(context)
     }
 
     fun snapshot(context: Context): Map<String, Any?> {
         // TUN truth comes from the live service; persisted state alone
         // (e.g. after process death) must never claim "connected".
         val liveTun = TipsVpnService.instance?.isTunUp == true
-        if (!liveTun && tunUp) {
+        val paused = TipsVpnService.instance?.isPaused == true
+        if (!liveTun && tunUp && !paused) {
             // Service died without a clean stop: reconcile honestly.
             markDisconnected(context)
         }
         if (engine == null) restore(context)
-        val isConnected = liveTun && engine != null
+        // Paused still counts as an active session (engine alive,
+        // TUN intentionally down until the deadline).
+        val isConnected = (liveTun || paused) && engine != null
         return mapOf(
             "connected" to isConnected,
             "tunUp" to liveTun,
@@ -87,6 +92,8 @@ object ConnectionState {
             "exitCountry" to if (isConnected) exitCountry else null,
             "pingMs" to if (isConnected) pingMs else 0,
             "connectedAtMs" to if (isConnected) connectedAtMs else 0L,
+            "paused" to (TipsVpnService.instance?.isPaused == true),
+            "pauseDeadlineMs" to ExtrasStore.pauseDeadlineMs(context),
         )
     }
 
