@@ -79,6 +79,8 @@ def test_signing_scripts_gate_on_subject_and_thumbprint():
     for field in ("CompanyName", "ProductName", "FileDescription",
                   "FileVersion", "ProductVersion", "LegalCopyright"):
         assert field in signing, field
+    # Inno pads version-resource strings with spaces; the gate trims.
+    assert "([string]$info.$field).Trim()" in signing
     # Secret material never flows through the shared helpers.
     assert "WINDOWS_SIGNING_KEY" not in signing
     assert "WINDOWS_SIGNING_PASSWORD" not in signing

@@ -170,7 +170,7 @@ function Assert-TipFreeSignedFile {
             $checks["FileDescription"] = $ExpectedDescription
         }
         foreach ($field in $checks.Keys) {
-            $value = [string]$info.$field
+            $value = ([string]$info.$field).Trim()
             if ($value -ne $checks[$field]) {
                 throw ("release gate: $name metadata $field is " +
                     "'$value', expected '$($checks[$field])'")
@@ -178,7 +178,7 @@ function Assert-TipFreeSignedFile {
         }
         if ($ExpectedVersion) {
             foreach ($field in @("FileVersion", "ProductVersion")) {
-                $value = [string]$info.$field
+                $value = ([string]$info.$field).Trim()
                 if ($value -ne $ExpectedVersion -and
                         $value -ne "$ExpectedVersion.0") {
                     throw ("release gate: $name metadata $field is " +
@@ -186,9 +186,12 @@ function Assert-TipFreeSignedFile {
                 }
             }
         }
-        Write-Host ("metadata OK: {0} company={1} product={2} " +
-            "fileVersion={3} productVersion={4} description={5}" -f `
-            $name, $info.CompanyName, $info.ProductName,
-            $info.FileVersion, $info.ProductVersion, $info.FileDescription)
+        Write-Host (("metadata OK: {0} company={1} product={2} " +
+            "fileVersion={3} productVersion={4} description={5}") -f `
+            $name, ([string]$info.CompanyName).Trim(),
+            ([string]$info.ProductName).Trim(),
+            ([string]$info.FileVersion).Trim(),
+            ([string]$info.ProductVersion).Trim(),
+            ([string]$info.FileDescription).Trim())
     }
 }
