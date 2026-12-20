@@ -1,5 +1,6 @@
 // 3.0.25 extras UI: the Settings extras card renders with its
 // real toggles/actions (native state mocked at the channel).
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
