@@ -171,9 +171,9 @@ jobs:
           out=build/app/outputs/flutter-apk
           flutter build apk --release
           cp "$out/app-release.apk" "$out/TipFree-Android-universal.apk"
-          flutter build apk --release --target-platform android-arm64
+          TIPFREE_ABI_FILTER=arm64-v8a flutter build apk --release --target-platform android-arm64
           cp "$out/app-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
-          flutter build apk --release --target-platform android-arm
+          TIPFREE_ABI_FILTER=armeabi-v7a flutter build apk --release --target-platform android-arm
           cp "$out/app-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
           ls -la "$out"/TipFree-Android-*.apk
       - name: Verify APKs are installable (signature, alignment, manifest, ABI libs)
