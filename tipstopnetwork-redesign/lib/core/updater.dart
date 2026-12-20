@@ -26,6 +26,11 @@ const currentVersion = '3.0.24';
 // (2026-12-20 device). 2025 > every previously shipped code.
 const currentVersionCode = 2025;
 
+/// Windows keeps its own code line (3.2.4 = 29); comparing a Windows
+/// manifest code against the Android install code would hide every
+/// Windows update after the Android code jumped to 2025.
+const currentWindowsVersionCode = 29;
+
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
 const _manifestFileId = '1Qe-lbUQw531CfzkQKGUOfERHfYylW-CJ';
@@ -171,7 +176,11 @@ class UpdateInfo {
           ? 'TipFree-$version-Setup.exe'
           : 'TipFree-$version.apk';
 
-  bool get isNewer => code > currentVersionCode;
+  bool get isNewer =>
+      code >
+      (platform == UpdatePlatform.windows
+          ? currentWindowsVersionCode
+          : currentVersionCode);
 
   /// Manifest v2 (backward compatible): top-level apkFileId/sha256/size
   /// stay the Android universal APK so old Android clients keep
