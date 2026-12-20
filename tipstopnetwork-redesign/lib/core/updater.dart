@@ -15,8 +15,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.21';
-const currentVersionCode = 22;
+// MUST match pubspec.yaml version (contract-tested): the log header
+// and update check read these constants, and 3.0.22 shipped with the
+// stale 3.0.21+22 pair, making device logs ambiguous.
+const currentVersion = '3.0.23';
+const currentVersionCode = 24;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).

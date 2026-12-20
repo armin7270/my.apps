@@ -247,12 +247,12 @@ class TorEngine(private val context: Context) : NativeEngine {
         private const val KEY_LAST_GOOD = "last_good_bridge"
         private const val KEY_PT_PROXY_UNSUPPORTED = "pt_proxy_unsupported"
         private const val MAX_PROBE = 48
-        private const val SCAN_WORKERS = 8
-        private const val SCAN_BUDGET_MS = 6_000L
-        private const val PROBE_TIMEOUT_MS = 3_000
+        private const val SCAN_WORKERS = 16
+        private const val SCAN_BUDGET_MS = 5_000L
+        private const val PROBE_TIMEOUT_MS = 2_500
         private const val BATCH = 8
         private const val MAX_BATCHES = 3
-        private const val BATCH_BOOTSTRAP_MS = 90_000L
+        private const val BATCH_BOOTSTRAP_MS = 60_000L
 
         private val FINGERPRINT = Regex("[0-9A-Fa-f]{40}")
         private val BOOTSTRAP = Regex("""Bootstrapped (\d+)%""")
@@ -307,8 +307,11 @@ class TorEngine(private val context: Context) : NativeEngine {
         val deadline = System.currentTimeMillis() + timeoutMs
         val fragmentFirst = !prefs.getBoolean(KEY_PT_PROXY_UNSUPPORTED, false)
         var lastError: EngineException? = null
+        // Fastest measured bridges only in batch 1: 8 live bridges
+        // let Tor pick a slow guard and batch 1 stalled at 60% for
+        // the full stall budget (device 2026-12-20, ~89s bootstrap).
         val firstBatchSize =
-            if (liveBridgeCount >= 3) minOf(BATCH, liveBridgeCount) else BATCH
+            if (liveBridgeCount >= 3) minOf(4, liveBridgeCount) else BATCH
         val batches = listOf(ranked.take(firstBatchSize)) +
             ranked.drop(firstBatchSize).chunked(BATCH).take(MAX_BATCHES - 1)
         for ((index, batch) in batches.withIndex()) {
@@ -471,7 +474,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             appendLine("StrictNodes 1")
         }
         appendLine("ConfluxEnabled 1")
-        appendLine("CircuitBuildTimeout 30")
+        appendLine("CircuitBuildTimeout 15")
         appendLine("LearnCircuitBuildTimeout 1")
         appendLine("NewCircuitPeriod 30")
         appendLine("MaxCircuitDirtiness 600")
@@ -554,8 +557,12 @@ class TorEngine(private val context: Context) : NativeEngine {
             }
             if (percent >= 100) return
             val now = System.currentTimeMillis()
-            // Stall budget: no bootstrap progress for 45s = dead batch.
-            if (now - lastProgressAt > 45_000 && percent >= 0) {
+            // Stall budget: batch 1 sat at 60% for 45s on device
+            // (2026-12-20) before batch 2 bootstrapped in ~35s.
+            // Below 90% a 20s silence is a dead batch; near the end
+            // directory fetches legitimately pause longer.
+            val stallMs = if (percent >= 90) 45_000 else 20_000
+            if (now - lastProgressAt > stallMs && percent >= 0) {
                 throw EngineException(
                     "START_FAILED",
                     "Tor bootstrap stalled at $percent%" +

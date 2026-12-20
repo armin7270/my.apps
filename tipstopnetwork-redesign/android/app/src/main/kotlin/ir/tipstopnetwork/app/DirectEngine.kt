@@ -211,9 +211,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // visible scan inside the same start, never a full failure
         // on the first route.
         val alternateSni = if (selectedSni == "chatgpt.com") "chess.com" else "chatgpt.com"
-        val routes = (listOfNotNull(selectedPeer?.let { it to selectedSni },
-            selectedPeer?.let { it to alternateSni }) +
-            acceptedRoutes).distinct().take(4)
+        // Device 2026-12-20: 11 accepted peers but only 3 distinct
+        // peers were tried — route 2 wasted its budget on the same
+        // peer with the alternate SNI. Distinct peers first (the
+        // scan proved each reachable), alternate SNI last.
+        val distinctPeers = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
+            acceptedRoutes).distinctBy { it.first }
+        val routes = (distinctPeers.take(5) +
+            listOfNotNull(selectedPeer?.let { it to alternateSni }))
+            .distinct().take(6)
             .ifEmpty { listOf(null to selectedSni) }
         var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
@@ -304,6 +310,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 "could not create Direct identity directory at ${directory.absolutePath}",
             )
         }
+        // Seed the core's clean-H2 hint list with the peers our own
+        // TLS scan just proved reachable, so the carrier search
+        // starts from clean edges instead of seeds the filter
+        // answers 400 to (Windows 3.2.4 fix; Android lacked it and
+        // every route died with the core up but no traffic,
+        // device 2026-12-20).
+        seedCleanHints(directory)
         val loopback = InetAddress.getByName("127.0.0.1")
         val port = ServerSocket(0, 1, loopback).use { it.localPort }
         // Same config shape as the current app's DirectWireGuard.
@@ -315,10 +328,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .put("protocol", "masque")
             .put("masque_transport", "h2")
             .put("direct_h2_sni", selectedSni)
-            // turbo: the visible 48-candidate scan already ran in scan();
-            // balanced made the core re-run its internal range scan
-            // (28s validation budget — the 26s start on device).
-            .put("scan_mode", "turbo")
+            .put("pow_h2_sni", selectedSni)
+            // balanced + clean hints + obfuscation retry: the exact
+            // carrier config Windows 3.2.4 proved; turbo without
+            // hints left the core listening but passing no traffic
+            // on every route (device 2026-12-20).
+            .put("scan_mode", "balanced")
+            .put("endpoint_cache_path", File(directory, "endpoint-cache.json").absolutePath)
+            .put("obfuscation_profile", "balanced")
+            .put("retry_obfuscation_profiles", true)
             .put("direct_preferred_peer", selectedPeer)
             .put("listen", "127.0.0.1:$port")
             .put("h2_fragmentation", true)
@@ -360,7 +378,21 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         CONNECT_PROBE_MS,
                         (deadline - System.currentTimeMillis()).coerceAtLeast(1_000),
                     )
-                    val reply = socksConnectProbe(port, probeBudget)
+                    // The core announces ready before the MASQUE
+                    // carrier finishes establishing; a single CONNECT
+                    // shot got reply -1 on routes that might have
+                    // come up seconds later (device 2026-12-20).
+                    // Retry inside the probe budget.
+                    var reply = -1
+                    val probeDeadline = System.currentTimeMillis() + probeBudget
+                    while (reply != 0 && System.currentTimeMillis() < probeDeadline) {
+                        if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
+                        reply = socksConnectProbe(
+                            port,
+                            minOf(3_000L, (probeDeadline - System.currentTimeMillis()).coerceAtLeast(500)),
+                        )
+                        if (reply != 0) Thread.sleep(500)
+                    }
                     if (reply != 0) {
                         throw EngineException(
                             "START_FAILED",
@@ -427,6 +459,25 @@ class DirectEngine(private val context: Context) : NativeEngine {
         } catch (e: InterruptedException) {
             stopCore(task)
             throw EngineException("CANCELLED", "direct start interrupted")
+        }
+    }
+
+    /** Merge scan-proven peers into the core's clean-H2 hint file. */
+    private fun seedCleanHints(directory: File) {
+        val peers = (listOfNotNull(selectedPeer) +
+            acceptedRoutes.map { it.first }).distinct()
+        if (peers.isEmpty()) return
+        runCatching {
+            val hintsFile = File(directory, "uac-pow-clean-h2.json")
+            val existing = runCatching {
+                val arr = JSONObject(hintsFile.readText()).optJSONArray("peers")
+                List(arr?.length() ?: 0) { arr!!.optString(it) }
+            }.getOrDefault(emptyList())
+            val merged = (peers + existing).filter { it.isNotBlank() }
+                .distinct().take(16)
+            hintsFile.writeText(
+                JSONObject().put("peers", org.json.JSONArray(merged)).toString(),
+            )
         }
     }
 
@@ -660,8 +711,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val SERVICE_WAIT_MS = 5_000L
         /** Realistic per-route readiness floor: core start + CONNECT
          *  probe + TLS trace cannot honestly fit in ~5s. */
-        const val MIN_ROUTE_BUDGET_MS = 20_000L
-        const val CONNECT_PROBE_MS = 6_000L
-        const val TLS_PROBE_MS = 9_000L
+        const val MIN_ROUTE_BUDGET_MS = 25_000L
+        const val CONNECT_PROBE_MS = 12_000L
+        const val TLS_PROBE_MS = 12_000L
     }
 }
