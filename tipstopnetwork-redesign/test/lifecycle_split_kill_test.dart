@@ -134,4 +134,69 @@ void main() {
     final ui = read('lib/main.dart');
     expect(ui, contains('Geph رایگان خروجی'));
   });
+  killSwitchSplitWizardContracts();
+}
+
+void killSwitchSplitWizardContracts() {
+  const svc =
+      'android/app/src/main/kotlin/ir/tipstopnetwork/app/TipsVpnService.kt';
+  test('KS connecting seal: engines bypass, user sealed, real DNS', () {
+    final s = read(svc);
+    // Connecting phase exists and is engaged before engines race.
+    expect(s, contains('engageKillConnecting'));
+    expect(s, contains('KillMode.CONNECTING'));
+    expect(s, contains('ACTION_KILL_CONNECTING'));
+    // Sealed TUN DNS is the underlying network's real resolvers,
+    // never the fake mapdns that black-holed engine DNS while our
+    // package was disallowed (3.0.24 KS-on Auto: PoW never ready).
+    expect(s, contains('underlyingDnsServers'));
+    final killBuilder = s.substring(s.indexOf('establishKillTun'));
+    expect(killBuilder, isNot(contains('addDnsServer(MAP_DNS)')));
+    // IPv6 sealed too; own package + split apps are the only bypass.
+    expect(killBuilder, contains('addRoute("::", 0)'));
+    expect(killBuilder, contains('addDisallowedApplication(packageName)'));
+    // protect() false on an excluded uid must not kill the core.
+    expect(s, contains('if (ownPackageDisallowed) return true'));
+    final pow = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt');
+    expect(pow, contains('service.ownPackageDisallowed -> true'));
+    // Dart seals before the orchestrator and re-seals on
+    // failure AND cancel.
+    final ui = read('lib/main.dart');
+    expect(ui, contains('_engageKillConnecting'));
+    expect(ui.indexOf('_engageKillConnecting'),
+        lessThan(ui.indexOf('orchestrator.connect')));
+    expect(ui, contains("'connect cancelled'"));
+  });
+
+  test('split selection persists durably and applies live', () {
+    final split = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/SplitKill.kt');
+    // commit(), not apply(): closing the app after Save must not
+    // lose the selection. Defensive copies both ways.
+    expect(split, contains('.commit()'));
+    expect(split, isNot(contains('.apply()')));
+    expect(split, contains('HashSet(packages)'));
+    final main = read(
+        'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt');
+    expect(main, contains('rebuildTunForSplitChange'));
+    expect(main, contains('readBack == pkgs'));
+    final ui = read('lib/main.dart');
+    // Save is verified by read-back before claiming success, and
+    // the picker re-reads saved state when reopened.
+    expect(ui, contains('verified'));
+    expect(ui, contains('await _loadSplitKill();'));
+  });
+
+  test('wizard probes DNS+trace+HTTPS once, recommends from facts', () {
+    final ui = read('lib/main.dart');
+    expect(ui, contains('InternetAddress.lookup'));
+    expect(ui, contains('wizardRecommend'));
+    expect(ui, contains('probeStarted'));
+    expect(ui, contains('ctx.mounted'));
+    final wiz = read('lib/core/wizard.dart');
+    expect(wiz, contains('WizardVerdict.networkBlocked'));
+    expect(wiz, contains('WizardVerdict.dnsBroken'));
+    expect(wiz, contains('WizardVerdict.alreadyConnected'));
+  });
 }

@@ -9,7 +9,7 @@ import 'package:flutter/material.dart' hide StepState;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpClient;
+import 'dart:io' show HttpClient, InternetAddress;
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 
@@ -20,6 +20,7 @@ import 'core/memory_store.dart';
 import 'core/native_bridge.dart';
 import 'core/orchestrator.dart';
 import 'core/updater.dart';
+import 'core/wizard.dart';
 
 /// TipsTopNetwork redesign shell — UI v3, approved by Armin
 /// («اینو خیلی دوست دارم این طراحی رو همینو قرار بده و شروع کن»).
@@ -964,6 +965,16 @@ class _HomePageState extends State<HomePage>
       });
       return;
     }
+    // Kill Switch: seal user traffic BEFORE the engines race.
+    // Only our own package (scan/Direct-WARP/Psiphon/Tor/Geph)
+    // and split-selected apps bypass the sealed TUN; everyone
+    // else stays blocked until the real TUN replaces the seal
+    // or the attempt fails/cancels back into the sealed state.
+    if (killSwitch) {
+      final sealed = await _engageKillConnecting();
+      if (gen != _connectGen) return;
+      _log('kill switch connecting seal -> $sealed');
+    }
     await memory.hydrate('default', lock);
     final orchestrator = Orchestrator(
       adapters,
@@ -1030,8 +1041,12 @@ class _HomePageState extends State<HomePage>
     if (result.connected) {
       setState(() => killBlocking = false);
       _startTicker();
-    } else if (result.reason != 'cancelled') {
-      await _engageKillSwitch('connect failed');
+    } else {
+      // Failure AND cancel both return to the sealed state when
+      // Kill Switch is on: cancelling a connect must not silently
+      // unseal user traffic (Armin, 2026-12-20).
+      await _engageKillSwitch(
+          result.reason == 'cancelled' ? 'connect cancelled' : 'connect failed');
     }
   }
 
@@ -1060,7 +1075,11 @@ class _HomePageState extends State<HomePage>
       status = t('اتصال لغو شد', 'Connection cancelled');
     });
     if (thenEngine == null) {
-      unawaited(stopping);
+      // Seal first, then let engines finish stopping behind it.
+      unawaited(() async {
+        await _engageKillSwitch('connect cancelled');
+        await stopping;
+      }());
       return;
     }
     // Let the shared Psiphon service process finish dying before the
@@ -2957,10 +2976,46 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  Future<String> _killSwitchState() async {
+    try {
+      return await _logChannel.invokeMethod<String>('killSwitchState') ??
+          'none';
+    } catch (_) {
+      return 'none';
+    }
+  }
+
+  /// Engage the sealed connecting TUN and wait (bounded) until
+  /// native confirms it, so engines never race unsealed and never
+  /// race against a half-established seal.
+  Future<bool> _engageKillConnecting() async {
+    try {
+      final ok =
+          await _logChannel.invokeMethod<bool>('killSwitchConnecting');
+      if (ok == true) return true;
+      for (var i = 0; i < 40; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (await _killSwitchState() == 'connecting') return true;
+      }
+      return false;
+    } catch (e) {
+      _log('kill switch connecting failed: $e');
+      return false;
+    }
+  }
+
   Future<void> _engageKillSwitch(String why) async {
     if (!killSwitch) return;
     try {
-      final ok = await _logChannel.invokeMethod<bool>('killSwitchEngage');
+      var ok = await _logChannel.invokeMethod<bool>('killSwitchEngage');
+      if (ok != true) {
+        // Service was still starting; confirm the real state
+        // instead of assuming the seal landed.
+        for (var i = 0; i < 40 && ok != true; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          ok = await _killSwitchState() == 'blocking';
+        }
+      }
       if (!mounted) return;
       setState(() {
         killBlocking = ok ?? false;
@@ -2976,71 +3031,108 @@ class _HomePageState extends State<HomePage>
   }
 
 
-  /// Quick-start wizard (UAC-inspired, our design/engines): real
-  /// direct probes only — Cloudflare trace for current IP/country and
-  /// a timed HTTPS check to classify filtering. No invented numbers:
-  /// every shown value comes from the probe or says "unknown".
-  /// Recommendation is Auto (race picks lowest proven ping) with an
-  /// optional country lock; one button connects through the normal
-  /// orchestrator so scan/steps/proof stay identical to manual use.
+  /// Quick-start wizard: real direct probes only — DNS lookup,
+  /// Cloudflare trace (current IP/country) and a timed foreign
+  /// HTTPS check. The recommendation comes from the pure,
+  /// unit-tested [wizardRecommend] over those measured facts:
+  /// already-connected, fully blocked, DNS-broken, filtered,
+  /// already-foreign and healthy networks each get a different,
+  /// honest answer (Armin, 2026-12-20: the old wizard always said
+  /// "Auto, lock if you want" whatever the probe showed, re-ran
+  /// the probe on every rebuild, and could setState after close).
   Future<void> _openWizard() async {
     var probing = true;
+    var probeStarted = false;
+    var userTouchedLock = false;
     var probeText = t('در حال تست واقعی اینترنت…', 'Probing your connection…');
     String? chosenLock = lock;
-    Future<void> probe(StateSetter setLocal) async {
-      final sw = Stopwatch()..start();
-      String ip = '?', loc = '?', filter;
+    WizardRecommendation? recommendation;
+
+    Future<void> probe(StateSetter setLocal, BuildContext ctx) async {
+      // DNS first: a broken resolver is its own verdict, and the
+      // engines that scan IP literals do not depend on it.
+      var dnsOk = false;
+      var dnsMs = 0;
       try {
-        final client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 8);
+        final sw = Stopwatch()..start();
+        final addrs = await InternetAddress.lookup('www.cloudflare.com')
+            .timeout(const Duration(seconds: 6));
+        dnsOk = addrs.isNotEmpty;
+        dnsMs = sw.elapsedMilliseconds;
+      } catch (_) {}
+      String? ip;
+      String? loc;
+      var traceOk = false;
+      var traceMs = 0;
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 8);
+      try {
+        final sw = Stopwatch()..start();
         final req = await client
             .getUrl(Uri.parse('https://www.cloudflare.com/cdn-cgi/trace'))
             .timeout(const Duration(seconds: 10));
         final resp = await req.close().timeout(const Duration(seconds: 10));
         final body = await resp.transform(utf8.decoder).join();
-        for (final line in body.split('\n')) {
-          if (line.startsWith('ip=')) ip = line.substring(3).trim();
-          if (line.startsWith('loc=')) loc = line.substring(4).trim();
+        traceMs = sw.elapsedMilliseconds;
+        if (resp.statusCode == 200) {
+          for (final line in body.split('\n')) {
+            if (line.startsWith('ip=')) ip = line.substring(3).trim();
+            if (line.startsWith('loc=')) loc = line.substring(4).trim();
+          }
+          traceOk = ip != null && ip.isNotEmpty;
         }
-        client.close(force: true);
       } catch (_) {}
-      final traceMs = sw.elapsedMilliseconds;
       var httpsOk = false;
       var httpsMs = 0;
       try {
-        final sw2 = Stopwatch()..start();
-        final client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 8);
+        final sw = Stopwatch()..start();
         final req = await client
             .getUrl(Uri.parse('https://www.google.com/generate_204'))
             .timeout(const Duration(seconds: 10));
         final resp = await req.close().timeout(const Duration(seconds: 10));
+        await resp.drain<void>();
         httpsOk = resp.statusCode == 204 || resp.statusCode == 200;
-        httpsMs = sw2.elapsedMilliseconds;
-        client.close(force: true);
+        httpsMs = sw.elapsedMilliseconds;
       } catch (_) {}
-      filter = !httpsOk
-          ? t('HTTPS خارجی مسدود/مختل است؛ موتورهای مقاوم (PoW/Geph/Tor) در مسابقه Auto تست می‌شوند.',
-              'Foreign HTTPS looks blocked/disrupted; resilient engines race in Auto.')
-          : httpsMs > 3000
-              ? t('HTTPS خارجی کند است ($httpsMs ms)؛ Auto سریع‌ترین اثبات‌شده را انتخاب می‌کند.',
-                  'Foreign HTTPS is slow ($httpsMs ms); Auto picks the fastest proven engine.')
-              : t('HTTPS خارجی پاسخ می‌دهد ($httpsMs ms).',
-                  'Foreign HTTPS responds ($httpsMs ms).');
-      _log('wizard probe ip=$ip loc=$loc traceMs=$traceMs httpsOk=$httpsOk httpsMs=$httpsMs');
+      client.close(force: true);
+      final rec = wizardRecommend(WizardProbe(
+        dnsOk: dnsOk,
+        dnsMs: dnsMs,
+        traceOk: traceOk,
+        traceMs: traceMs,
+        ip: ip,
+        loc: loc,
+        httpsOk: httpsOk,
+        httpsMs: httpsMs,
+        vpnConnected: connected,
+        killSwitchBlocking: killBlocking,
+      ));
+      _log('wizard probe dnsOk=$dnsOk dnsMs=$dnsMs ip=${ip ?? '?'} '
+          'loc=${loc ?? '?'} traceMs=$traceMs httpsOk=$httpsOk '
+          'httpsMs=$httpsMs verdict=${rec.verdict.name} '
+          'suggestedLock=${rec.suggestedLock ?? 'none'}');
+      if (!mounted || !ctx.mounted) return;
       setLocal(() {
         probing = false;
+        recommendation = rec;
+        if (!userTouchedLock) chosenLock = rec.suggestedLock;
         probeText =
-            '${t('آی‌پی فعلی', 'Current IP')}: $ip · ${t('کشور', 'Country')}: $loc · ${t('تست', 'probe')} $traceMs ms\n$filter\n${t('پیشنهاد: Auto با اسکن تمیز و مسابقه پینگ واقعی؛ کشور را اگر خواستی قفل کن.', 'Recommendation: Auto with clean scan and real-ping race; lock a country if you want.')}';
+            '${t('آی‌پی فعلی', 'Current IP')}: ${ip ?? t('نامشخص', 'unknown')} · '
+            '${t('کشور', 'Country')}: ${loc ?? t('نامشخص', 'unknown')} · '
+            'DNS ${dnsOk ? '$dnsMs ms' : t('جواب نداد', 'no answer')} · '
+            'trace ${traceOk ? '$traceMs ms' : t('جواب نداد', 'no answer')} · '
+            'HTTPS ${httpsOk ? '$httpsMs ms' : t('جواب نداد', 'no answer')}\n'
+            '${t(rec.reasonFa, rec.reasonEn)}';
       });
     }
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) {
-        if (probing && probeText.startsWith(t('در حال', 'Probing'))) {
+        if (!probeStarted) {
+          probeStarted = true;
           WidgetsBinding.instance
-              .addPostFrameCallback((_) => probe(setLocal));
+              .addPostFrameCallback((_) => probe(setLocal, ctx));
         }
         return AlertDialog(
           key: const ValueKey('wizard-dialog'),
@@ -3059,7 +3151,10 @@ class _HomePageState extends State<HomePage>
                     ChoiceChip(
                       label: Text(c ?? t('بدون قفل', 'No lock')),
                       selected: chosenLock == c,
-                      onSelected: (_) => setLocal(() => chosenLock = c),
+                      onSelected: (_) => setLocal(() {
+                        userTouchedLock = true;
+                        chosenLock = c;
+                      }),
                     ),
                 ]),
               ],
@@ -3072,7 +3167,10 @@ class _HomePageState extends State<HomePage>
             ),
             FilledButton(
               key: const ValueKey('wizard-connect'),
-              onPressed: probing || busy
+              onPressed: probing ||
+                      busy ||
+                      connected ||
+                      recommendation?.canConnect == false
                   ? null
                   : () {
                       Navigator.pop(ctx);
@@ -3091,6 +3189,11 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _pickSplitApps() async {
+    // Always re-read the saved selection from native storage:
+    // after closing/reopening the app the picker must show what
+    // was actually persisted, not a stale in-memory copy.
+    await _loadSplitKill();
+    if (!mounted) return;
     List<dynamic> apps = [];
     try {
       apps = await _logChannel
@@ -3169,14 +3272,32 @@ class _HomePageState extends State<HomePage>
               FilledButton(
                 key: const ValueKey('split-save'),
                 onPressed: () async {
-                  await _logChannel.invokeMethod<void>('setSplitSelection',
+                  final ok = await _logChannel.invokeMethod<bool>(
+                      'setSplitSelection',
                       {'packages': selected.toList()});
+                  // Read back from durable storage and only claim
+                  // saved when it matches exactly (Armin,
+                  // 2026-12-20: selection did not persist).
+                  final back = await _logChannel
+                      .invokeMethod<List<dynamic>>('getSplitSelection');
+                  final backSet =
+                      (back ?? []).map((e) => e.toString()).toSet();
                   if (!mounted) return;
-                  setState(() => splitSelection = selected);
-                  _log('split selection saved: ${selected.length} apps');
+                  final verified = ok == true &&
+                      backSet.length == selected.length &&
+                      backSet.containsAll(selected);
+                  setState(() => splitSelection = backSet);
+                  _log('split selection save ok=$ok verified=$verified '
+                      'apps=${backSet.length}');
                   if (ctx.mounted) Navigator.pop(ctx);
-                  _snack('ذخیره شد؛ برای اعمال روی اتصال فعلی قطع و وصل کن',
-                      'Saved; reconnect to apply to the current connection');
+                  if (verified) {
+                    _snack(
+                        'ذخیره شد و روی اتصال فعلی هم اعمال شد؛ بعد بستن و باز کردن برنامه هم می‌ماند',
+                        'Saved and applied to the current connection; it survives closing the app');
+                  } else {
+                    _snack('ذخیره انتخاب برنامه‌ها ناموفق بود؛ دوباره تلاش کن',
+                        'Saving the app selection failed; please retry');
+                  }
                 },
                 child: Text(t('ذخیره', 'Save')),
               ),
@@ -3382,7 +3503,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.25: سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز از UAC SNI Spoofer گرفته شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -3397,7 +3518,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.25: three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy now follows UAC SNI Spoofer: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',

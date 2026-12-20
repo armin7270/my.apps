@@ -704,6 +704,11 @@ class PowEngine(
                 // No TUN up yet (connecting phase): dials leave on the
                 // real network anyway; protect() needs the service.
                 service == null -> true
+                // Kill Switch sealed/connecting TUN disallows our
+                // package: Psiphon dials already bypass it, and a
+                // protect() false on an excluded uid must not fail
+                // the dial (3.0.24 KS-on Auto: PoW never won).
+                service.ownPackageDisallowed -> true
                 else -> service.protect(pfd.fd)
             }
         } catch (_: Throwable) {

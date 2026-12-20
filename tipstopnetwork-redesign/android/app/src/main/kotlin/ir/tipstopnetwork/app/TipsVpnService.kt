@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -51,6 +53,7 @@ class TipsVpnService : VpnService() {
     @Volatile private var tunSocksPort = -1
     @Volatile private var tunDisallowOwnPackage = false
     @Volatile private var tunUdpBlocked = false
+    @Volatile private var tunMtu = 1400
 
     override fun onCreate() {
         super.onCreate()
@@ -81,6 +84,10 @@ class TipsVpnService : VpnService() {
         }
         if (intent?.action == ACTION_KILL_ENGAGE) {
             engageKillSwitch()
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_KILL_CONNECTING) {
+            engageKillConnecting()
             return START_STICKY
         }
         if (intent == null && !isTunUp && ConnectionState.persistedConnected(this)) {
@@ -126,12 +133,13 @@ class TipsVpnService : VpnService() {
 
     override fun onRevoke() {
         ConnectionState.markDisconnected(this)
-        stopTun()
+        // User/system revoked the VPN: never re-establish a seal.
+        stopTun(sealIfKillSwitch = false)
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopTun()
+        stopTun(sealIfKillSwitch = false)
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -142,7 +150,23 @@ class TipsVpnService : VpnService() {
      * (core/direct/android/jni.cpp) at attach time — renaming it breaks
      * Direct silently (core sockets would loop into the TUN). Keep it.
      */
-    fun protectSocket(fd: Int): Boolean = protect(fd)
+    fun protectSocket(fd: Int): Boolean {
+        // Kill Switch connecting/blocking TUN (and Tor/Geph TUNs)
+        // disallow our own package, so every engine socket already
+        // bypasses the TUN by package exclusion. protect() on an
+        // excluded uid is not the mechanism that frees it and a
+        // false from it must not kill the Direct/WARP core: on
+        // device 2026-12-20 (3.0.24, KS on, Auto DE) the WARP leg
+        // under PoW never became ready in 25s while Tor — a child
+        // process that never calls protect() — won. Report the
+        // socket as protected because it provably is: excluded.
+        if (ownPackageDisallowed) return true
+        return protect(fd)
+    }
+
+    /** True while the live TUN excludes our own package. */
+    @Volatile var ownPackageDisallowed: Boolean = false
+        private set
 
     /**
      * Establish the TUN and forward it into the SOCKS5 at
@@ -171,16 +195,22 @@ class TipsVpnService : VpnService() {
             // to the old SOCKS port (Auto fallback rebuilds here).
             if (tunSocksPort == socksPort &&
                 tunDisallowOwnPackage == disallowOwnPackage &&
-                tunUdpBlocked == udpBlocked
+                tunUdpBlocked == udpBlocked &&
+                killMode == KillMode.NONE
             ) return
-            stopTun()
+            // Different route: stop forwarding only. stopTun()
+            // would also stopSelf() the service mid-rebuild.
+            hevRunning = false
+            if (HevSocks5Tunnel.isLoaded()) {
+                runCatching { HevSocks5Tunnel.TProxyStopService() }
+            }
         }
-        if (killSwitchBlocking) {
-            // Reconnect: block TUN is replaced by the real tunnel.
-            killSwitchBlocking = false
-            try { tunFd?.close() } catch (_: Exception) {}
-            tunFd = null
-        }
+        // Reconnect/fallback: the previous TUN (Kill Switch
+        // connecting/blocking or a stale engine route) is replaced
+        // by the real tunnel below. The old fd stays open until
+        // the new interface is established so user traffic never
+        // leaks through the transition gap.
+        val replacedFd = tunFd
         if (!HevSocks5Tunnel.isLoaded()) {
             throw EngineException(
                 "TUN_FAILED",
@@ -248,23 +278,44 @@ class TipsVpnService : VpnService() {
             // Never leave a black-hole TUN behind a failed relay.
             runCatching { HevSocks5Tunnel.TProxyStopService() }
             runCatching { fd.close() }
+            tunFd = null
+            killMode = KillMode.NONE
+            // The failed establish replaced the sealed TUN; put
+            // the seal back so Auto fallback never leaks.
+            if (SplitKill.killSwitch(this)) engageKillConnecting()
             throw EngineException(
                 "TUN_FAILED",
                 "hev-socks5-tunnel failed to forward TUN to SOCKS 127.0.0.1:$socksPort: ${e.message}",
             )
         }
+        if (replacedFd != null && replacedFd !== fd) {
+            try { replacedFd.close() } catch (_: Exception) {}
+        }
         tunFd = fd
         hevRunning = true
+        killMode = KillMode.NONE
+        ownPackageDisallowed = disallowOwnPackage
         tunSocksPort = socksPort
         tunDisallowOwnPackage = disallowOwnPackage
         tunUdpBlocked = udpBlocked
+        tunMtu = relayMtu
         startForegroundCompat()
     }
 
-    /** Idempotent: safe when never started, safe twice. */
+    /**
+     * Idempotent: safe when never started, safe twice.
+     * With Kill Switch on, tearing the real TUN down re-seals
+     * immediately (connecting phase) instead of leaking until
+     * Dart notices: Auto fallback, engine death and manual
+     * disconnect all pass through here. Dart then relabels the
+     * seal BLOCKING on failure/cancel/disconnect. Only revoke,
+     * destroy and explicit Kill Switch off pass false.
+     */
     @Synchronized
-    fun stopTun() {
-        killSwitchBlocking = false
+    fun stopTun(sealIfKillSwitch: Boolean = true) {
+        val wasSealed = killMode != KillMode.NONE
+        killMode = KillMode.NONE
+        ownPackageDisallowed = false
         if (hevRunning) {
             hevRunning = false
             if (HevSocks5Tunnel.isLoaded()) {
@@ -273,66 +324,205 @@ class TipsVpnService : VpnService() {
         }
         try { tunFd?.close() } catch (_: Exception) {}
         tunFd = null
+        if (sealIfKillSwitch && !wasSealed && SplitKill.killSwitch(this) &&
+            prepare(this) == null
+        ) {
+            engageKillConnecting()
+            return
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     val isTunUp: Boolean get() = tunFd != null && hevRunning
 
-    @Volatile var killSwitchBlocking: Boolean = false
+    /**
+     * Kill Switch phases. CONNECTING and BLOCKING share one sealed
+     * TUN shape: every app except our own package (the engines) and
+     * the user's split-selected apps is routed into a fd nobody
+     * forwards, so user traffic dies instead of leaking — during
+     * the Auto race as well as after a disconnect/failure/cancel.
+     * The difference is only the label/notification and what the
+     * UI reports; the seal is identical.
+     */
+    enum class KillMode { NONE, CONNECTING, BLOCKING }
+
+    @Volatile var killMode: KillMode = KillMode.NONE
         private set
 
+    val killSwitchBlocking: Boolean get() = killMode == KillMode.BLOCKING
+    val killSwitchConnecting: Boolean get() = killMode == KillMode.CONNECTING
+
+    /** Sealed after disconnect / engine death / failure / cancel. */
+    @Synchronized
+    fun engageKillSwitch() = engageKill(KillMode.BLOCKING)
+
     /**
-     * Blocking TUN: routes everything into a fd nobody forwards, so
-     * traffic dies instead of leaking direct. Split-selected apps and
-     * our own package stay out (app must reconnect; split preserved).
+     * Sealed while connecting: user apps stay blocked, only our
+     * own package (scan, Direct/WARP core, Psiphon, Tor/Geph child
+     * processes) and split-selected apps bypass. Called BEFORE
+     * the engines start so the race never runs with user traffic
+     * leaking direct (Armin, 2026-12-20).
      */
     @Synchronized
-    fun engageKillSwitch() {
-        if (killSwitchBlocking) { startForegroundCompat(); return }
+    fun engageKillConnecting() = engageKill(KillMode.CONNECTING)
+
+    private fun engageKill(mode: KillMode) {
+        if (killMode == mode && tunFd != null) { startForegroundCompat(); return }
+        if (killMode != KillMode.NONE && tunFd != null && !hevRunning) {
+            // Already sealed (connecting <-> blocking): same TUN,
+            // just relabel. No establish gap, no leak window.
+            killMode = mode
+            CrashLog.breadcrumb(this, "kill switch phase -> $mode (seal kept)")
+            startForegroundCompat()
+            return
+        }
         if (prepare(this) != null) {
             CrashLog.note(this, "kill switch could not engage: VPN consent missing")
             return
         }
-        // Tear down forwarding first; the block replaces it.
+        // Tear down forwarding first; the seal replaces it. The old
+        // fd stays open until the sealed interface is established.
         if (hevRunning) {
             hevRunning = false
             if (HevSocks5Tunnel.isLoaded()) {
                 runCatching { HevSocks5Tunnel.TProxyStopService() }
             }
         }
-        try { tunFd?.close() } catch (_: Exception) {}
-        tunFd = null
+        val oldFd = tunFd
+        val fd = establishKillTun()
+        if (fd == null) {
+            CrashLog.note(this, "kill switch TUN establish returned null")
+            return
+        }
+        if (oldFd != null && oldFd !== fd) {
+            try { oldFd.close() } catch (_: Exception) {}
+        }
+        tunFd = fd
+        killMode = mode
+        ownPackageDisallowed = true
+        CrashLog.breadcrumb(this, "kill switch sealed TUN up phase=$mode")
+        startForegroundCompat()
+    }
+
+    /**
+     * The sealed TUN builder. Two root-cause fixes vs 3.0.24:
+     *  - DNS servers are the UNDERLYING network's real resolvers,
+     *    never the fake mapdns 198.18.0.2. The old builder
+     *    advertised mapdns while our package was disallowed, so
+     *    engine DNS (WARP/MASQUE endpoint + Psiphon hostnames)
+     *    was sent to a fake address that bypassed the TUN and
+     *    black-holed on the real network; Tor bridges are IP
+     *    literals and never noticed. User apps' DNS packets still
+     *    enter the sealed TUN and die there — no DNS leak.
+     *  - IPv6 is routed into the seal too (::/0); the old
+     *    AF_INET-only builder let IPv6 leak direct while sealed.
+     */
+    private fun establishKillTun(): ParcelFileDescriptor? {
         val builder = Builder()
             .setSession("TipFree Kill Switch")
             .setBlocking(false)
             .setMtu(1500)
             .addAddress(TUN_ADDRESS, 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer(MAP_DNS)
+            .addAddress(TUN_ADDRESS_V6, 128)
+            .addRoute("::", 0)
             .allowFamily(OsConstants.AF_INET)
+            .allowFamily(OsConstants.AF_INET6)
+        for (dns in underlyingDnsServers()) {
+            runCatching { builder.addDnsServer(dns) }
+        }
         runCatching { builder.addDisallowedApplication(packageName) }
         for (pkg in SplitKill.splitPackages(this)) {
             if (pkg != packageName) {
                 runCatching { builder.addDisallowedApplication(pkg) }
             }
         }
-        val fd = builder.establish()
-        if (fd == null) {
-            CrashLog.note(this, "kill switch TUN establish returned null")
-            return
+        return builder.establish()
+    }
+
+    /** Real resolvers of the non-VPN network, for engine DNS. */
+    private fun underlyingDnsServers(): List<String> {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val found = mutableListOf<String>()
+        if (cm != null) {
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                val props = cm.getLinkProperties(net) ?: continue
+                for (dns in props.dnsServers) {
+                    dns.hostAddress?.let { if (it !in found) found.add(it) }
+                }
+                if (found.isNotEmpty()) break
+            }
         }
-        tunFd = fd
-        killSwitchBlocking = true
-        CrashLog.breadcrumb(this, "kill switch blocking TUN up")
-        startForegroundCompat()
+        // Fallback only when the system reports none; engine DNS
+        // must never point at the fake mapdns while sealed.
+        return found.ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
     }
 
     @Synchronized
     fun disengageKillSwitch() {
-        if (!killSwitchBlocking) return
-        killSwitchBlocking = false
+        if (killMode == KillMode.NONE) return
+        killMode = KillMode.NONE
         stopTun()
+    }
+
+    /**
+     * Split selection changed: rebuild the live TUN (real or
+     * sealed) with the new disallowed set immediately, instead of
+     * silently waiting for a reconnect the user may never do.
+     * Returns true when a TUN was rebuilt or none was up.
+     */
+    @Synchronized
+    fun rebuildTunForSplitChange(): Boolean {
+        return when {
+            killMode != KillMode.NONE -> {
+                val mode = killMode
+                val oldFd = tunFd
+                val fd = establishKillTun() ?: return false
+                if (oldFd != null && oldFd !== fd) {
+                    try { oldFd.close() } catch (_: Exception) {}
+                }
+                tunFd = fd
+                killMode = mode
+                ownPackageDisallowed = true
+                CrashLog.breadcrumb(this, "kill switch TUN rebuilt for split change")
+                startForegroundCompat()
+                true
+            }
+            isTunUp -> {
+                val port = tunSocksPort
+                val disallow = tunDisallowOwnPackage
+                val udp = tunUdpBlocked
+                val mtu = tunMtu
+                // Force re-establish with the new split set:
+                // startTun's same-route idempotence would no-op.
+                if (hevRunning) {
+                    hevRunning = false
+                    if (HevSocks5Tunnel.isLoaded()) {
+                        runCatching { HevSocks5Tunnel.TProxyStopService() }
+                    }
+                }
+                val oldFd = tunFd
+                tunFd = null
+                try {
+                    startTun(mtu, emptyList(), port, disallow, udp)
+                } catch (e: Exception) {
+                    CrashLog.note(this, "split rebuild failed: ${e.message}")
+                    if (SplitKill.killSwitch(this)) engageKillSwitch()
+                    return false
+                } finally {
+                    if (oldFd != null && oldFd !== tunFd) {
+                        try { oldFd.close() } catch (_: Exception) {}
+                    }
+                }
+                CrashLog.breadcrumb(this, "TUN rebuilt for split change")
+                true
+            }
+            else -> true
+        }
     }
 
     // ------------------------------------------------------------------
@@ -391,7 +581,9 @@ class TipsVpnService : VpnService() {
             }
                 .setContentTitle("TipFree")
                 .setContentText(
-                    if (killSwitchBlocking) {
+                    if (killSwitchConnecting) {
+                        "Kill Switch: در حال اتصال؛ اینترنت بقیه برنامه‌ها بسته است"
+                    } else if (killSwitchBlocking) {
                         "Kill Switch: اینترنت بسته است تا اتصال دوباره"
                     } else {
                         "VPN متصل است · VPN connected"
@@ -402,12 +594,12 @@ class TipsVpnService : VpnService() {
                 .setContentIntent(openAppIntent())
                 .addAction(
                     android.R.drawable.ic_menu_close_clear_cancel,
-                    if (killSwitchBlocking) {
+                    if (killMode != KillMode.NONE) {
                         "خاموش‌کردن Kill Switch"
                     } else {
                         "قطع · Disconnect"
                     },
-                    if (killSwitchBlocking) killOffIntent() else disconnectIntent(),
+                    if (killMode != KillMode.NONE) killOffIntent() else disconnectIntent(),
                 )
                 .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -456,10 +648,12 @@ class TipsVpnService : VpnService() {
         const val ACTION_DISCONNECT = "ir.tipstopnetwork.app.DISCONNECT"
         const val ACTION_KILL_OFF = "ir.tipstopnetwork.app.KILL_OFF"
         const val ACTION_KILL_ENGAGE = "ir.tipstopnetwork.app.KILL_ENGAGE"
+        const val ACTION_KILL_CONNECTING = "ir.tipstopnetwork.app.KILL_CONNECTING"
         private const val CHANNEL_ID = "tipstopnetwork_vpn"
         private const val NOTIFICATION_ID = 7270
         private const val TUN_ADDRESS = "198.18.0.1"
         private const val MAP_DNS = "198.18.0.2"
+        private const val TUN_ADDRESS_V6 = "fd00:7270::1"
 
         /**
          * The live service instance, registered by the system-created

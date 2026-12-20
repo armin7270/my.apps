@@ -68,8 +68,16 @@ class MainActivity : FlutterActivity() {
                 @Suppress("UNCHECKED_CAST")
                 val pkgs = (call.argument<List<String>>("packages") ?: emptyList())
                     .filter { it.isNotBlank() }.toSet()
-                SplitKill.setSplitPackages(applicationContext, pkgs)
-                result.success(true)
+                // Durable commit + immediate TUN rebuild: the
+                // selection must survive closing the app AND apply
+                // to the live connection, not only the next one
+                // (Armin, 2026-12-20). Result is the read-back
+                // truth, never an assumed success.
+                val committed = SplitKill.setSplitPackages(applicationContext, pkgs)
+                val readBack = SplitKill.splitPackages(applicationContext)
+                val rebuilt = TipsVpnService.instance
+                    ?.rebuildTunForSplitChange() ?: true
+                result.success(committed && readBack == pkgs && rebuilt)
             } else if (call.method == "listSplitCandidates") {
                 Thread {
                     val apps = listLauncherApps()
@@ -79,22 +87,65 @@ class MainActivity : FlutterActivity() {
                 result.success(SplitKill.killSwitch(applicationContext))
             } else if (call.method == "setKillSwitch") {
                 val on = call.argument<Boolean>("on") ?: false
-                SplitKill.setKillSwitch(applicationContext, on)
+                val committed = SplitKill.setKillSwitch(applicationContext, on)
                 if (!on) TipsVpnService.instance?.disengageKillSwitch()
-                result.success(true)
+                result.success(committed)
             } else if (call.method == "killSwitchEngage") {
                 if (SplitKill.killSwitch(applicationContext)) {
-                    val svc = Intent(applicationContext, TipsVpnService::class.java)
-                        .setAction(TipsVpnService.ACTION_KILL_ENGAGE)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(svc)
+                    val live = TipsVpnService.instance
+                    if (live != null) {
+                        live.engageKillSwitch()
+                        result.success(live.killSwitchBlocking)
                     } else {
-                        startService(svc)
+                        val svc = Intent(applicationContext, TipsVpnService::class.java)
+                            .setAction(TipsVpnService.ACTION_KILL_ENGAGE)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(svc)
+                        } else {
+                            startService(svc)
+                        }
+                        // Starting; Dart polls killSwitchState.
+                        result.success(false)
                     }
-                    result.success(true)
                 } else {
                     result.success(false)
                 }
+            } else if (call.method == "killSwitchConnecting") {
+                // Seal user traffic BEFORE the engines race; only
+                // our own package (engines) + split apps bypass.
+                if (SplitKill.killSwitch(applicationContext)) {
+                    val svc = TipsVpnService.instance
+                    if (svc != null) {
+                        svc.engageKillConnecting()
+                        result.success(svc.killSwitchConnecting)
+                    } else {
+                        val intent = Intent(
+                            applicationContext, TipsVpnService::class.java,
+                        ).setAction(TipsVpnService.ACTION_KILL_CONNECTING)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        // Service is starting; Dart polls
+                        // killSwitchState until it reports
+                        // "connecting" before starting engines.
+                        result.success(false)
+                    }
+                } else {
+                    result.success(false)
+                }
+            } else if (call.method == "killSwitchState") {
+                val svc = TipsVpnService.instance
+                result.success(
+                    when {
+                        svc == null -> "none"
+                        svc.killSwitchConnecting -> "connecting"
+                        svc.killSwitchBlocking -> "blocking"
+                        svc.isTunUp -> "tun"
+                        else -> "none"
+                    },
+                )
             } else if (call.method == "killSwitchBlocking") {
                 result.success(TipsVpnService.instance?.killSwitchBlocking == true)
             } else if (call.method == "openBatterySettings") {
