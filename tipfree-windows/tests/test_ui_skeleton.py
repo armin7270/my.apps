@@ -87,7 +87,7 @@ def test_tiles_persist(window, tmp_path):
 
 def test_diagnostics_report(window):
     report = window.run_diagnostics()
-    assert "TipFree Windows 3.2.6" in report
+    assert "TipFree Windows 3.2.7" in report
     assert "data_dir" in report
 
 

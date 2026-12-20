@@ -24,15 +24,20 @@
  *         it with the connect-app permit, so sealed DNS never leaks.
  *       Replies "OK" (or "ERROR <hex>"), then reads commands:
  *         CONNECT - connecting phase: permit connect app + DNS
- *                   client, seal TUN (initial state; explicit user
- *                   retry re-enters it)
- *         SEAL    - connected: remove the connect-app and DNS
- *                   permits AND permit the TUN interface in one
- *                   transaction, so only helpers + TUN + loopback +
- *                   DHCP can egress
+ *                   client + svchost bootstrap extras (mDNS/LLMNR,
+ *                   DoT, NCSI/CRL HTTP), seal TUN (initial state;
+ *                   explicit user retry re-enters it)
+ *         SEAL    - connected: remove the connect-app and svchost
+ *                   bootstrap permits AND permit the TUN interface
+ *                   in one transaction; the DNS-client permit stays
+ *                   only while TUN is permitted (the query routes
+ *                   into the TUN and is hijacked, helpers keep
+ *                   re-resolving), so only helpers + TUN + loopback
+ *                   + DHCP + NDP + TUN-routed DNS can egress
  *         TUN     - legacy spelling of SEAL
- *         BLOCK   - remove the TUN permit, connect app stays sealed
- *                   (engine/output died: no leak, no bootstrap)
+ *         BLOCK   - remove the TUN and DNS permits, connect app
+ *                   stays sealed (engine/output died: no leak, no
+ *                   bootstrap, no DNS-name leak)
  *         PING    - liveness, replies OK
  *       EOF on stdin (clean quit, crash of the parent via the
  *       kill-on-close job, or this process dying) closes the dynamic
@@ -160,12 +165,18 @@ static DWORD add_app_permit(HANDLE engine, const GUID *key,
     return result;
 }
 
-/* Windows DNS Client (svchost) resolving for the bootstrap:
- * UDP+TCP to remote port 53. Connecting phase only — the caller
- * removes these ids on SEAL/BLOCK in the same transaction that
- * drops the connect-app permit. */
-static DWORD add_dns_permits(HANDLE engine, const GUID *key,
-                             const GUID *layer, UINT64 ids[2])
+/* svchost-scoped permits. The Windows DNS Client resolves broker /
+ * bridge hostnames for the helpers: UDP+TCP to remote port 53 in the
+ * connecting phase AND while the TUN is permitted (sealed: the query
+ * routes into the TUN and hijack-dns answers it; BLOCK removes it so
+ * a dead tunnel never leaks DNS names). The connecting phase also
+ * permits the other svchost bootstrap paths helpers trigger through
+ * the OS: mDNS (UDP 5353), LLMNR (UDP 5355), DNS-over-TLS (TCP 853)
+ * and the NCSI / certificate-revocation HTTP check (TCP 80). All are
+ * svchost-only, so no user application gains egress. */
+static DWORD add_svchost_permit(HANDLE engine, const GUID *key,
+                                const GUID *layer, UINT8 protocol,
+                                UINT16 remote_port, UINT64 *id)
 {
     wchar_t service_path[MAX_PATH];
     const UINT length = GetSystemDirectoryW(service_path,
@@ -180,22 +191,71 @@ static DWORD add_dns_permits(HANDLE engine, const GUID *key,
     DWORD result = FwpmGetAppIdFromFileName0(service_path, &service_app);
     if (result != ERROR_SUCCESS)
         return result;
-    const UINT8 protocols[2] = {IPPROTO_UDP, IPPROTO_TCP};
-    for (size_t i = 0; i < 2 && result == ERROR_SUCCESS; ++i) {
-        FWPM_FILTER_CONDITION0 dns[3] = {0};
-        dns[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
-        dns[0].conditionValue.type = FWP_UINT8;
-        dns[0].conditionValue.uint8 = protocols[i];
-        dns[1].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
-        dns[1].conditionValue.type = FWP_UINT16;
-        dns[1].conditionValue.uint16 = 53;
-        dns[2].fieldKey = FWPM_CONDITION_ALE_APP_ID;
-        dns[2].conditionValue.type = FWP_BYTE_BLOB_TYPE;
-        dns[2].conditionValue.byteBlob = service_app;
-        result = add_filter(engine, key, layer, FWP_ACTION_PERMIT,
-                            dns, 3, &ids[i]);
-    }
+    FWPM_FILTER_CONDITION0 cond[3] = {0};
+    cond[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+    cond[0].conditionValue.type = FWP_UINT8;
+    cond[0].conditionValue.uint8 = protocol;
+    cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
+    cond[1].conditionValue.type = FWP_UINT16;
+    cond[1].conditionValue.uint16 = remote_port;
+    cond[2].fieldKey = FWPM_CONDITION_ALE_APP_ID;
+    cond[2].conditionValue.type = FWP_BYTE_BLOB_TYPE;
+    cond[2].conditionValue.byteBlob = service_app;
+    result = add_filter(engine, key, layer, FWP_ACTION_PERMIT,
+                        cond, 3, id);
     FwpmFreeMemory0((void **)&service_app);
+    return result;
+}
+
+static DWORD add_dns_permits(HANDLE engine, const GUID *key,
+                             const GUID *layer, UINT64 ids[2])
+{
+    DWORD result = add_svchost_permit(engine, key, layer, IPPROTO_UDP,
+                                      53, &ids[0]);
+    if (result == ERROR_SUCCESS)
+        result = add_svchost_permit(engine, key, layer, IPPROTO_TCP,
+                                    53, &ids[1]);
+    return result;
+}
+
+static DWORD add_svchost_bootstrap_permits(HANDLE engine,
+                                           const GUID *key,
+                                           const GUID *layer,
+                                           UINT64 ids[4])
+{
+    static const struct { UINT8 protocol; UINT16 port; } extras[4] = {
+        { IPPROTO_UDP, 5353 },  /* mDNS */
+        { IPPROTO_UDP, 5355 },  /* LLMNR */
+        { IPPROTO_TCP, 853 },   /* DNS-over-TLS */
+        { IPPROTO_TCP, 80 },    /* NCSI / CRL-OCSP HTTP check */
+    };
+    DWORD result = ERROR_SUCCESS;
+    for (size_t i = 0; i < 4 && result == ERROR_SUCCESS; ++i)
+        result = add_svchost_permit(engine, key, layer,
+                                    extras[i].protocol, extras[i].port,
+                                    &ids[i]);
+    return result;
+}
+
+/* IPv6 neighbour discovery (RS/RA/NS/NA) has no owning application;
+ * blocking it breaks the v6 stack itself under the guard. Base
+ * permit, ICMPv6 types 133-136 only — echo stays blocked. */
+static DWORD add_ndp_permits(HANDLE engine, const GUID *key)
+{
+    DWORD result = ERROR_SUCCESS;
+    for (UINT16 type = 133; type <= 136 && result == ERROR_SUCCESS;
+         ++type) {
+        FWPM_FILTER_CONDITION0 cond[2] = {0};
+        cond[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+        cond[0].conditionValue.type = FWP_UINT8;
+        cond[0].conditionValue.uint8 = IPPROTO_ICMPV6;
+        cond[1].fieldKey = FWPM_CONDITION_ICMP_TYPE;
+        cond[1].conditionValue.type = FWP_UINT16;
+        cond[1].conditionValue.uint16 = type;
+        result = add_filter(engine, key,
+                            &FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                            FWP_ACTION_PERMIT, cond, 2, NULL);
+    }
     return result;
 }
 
@@ -206,7 +266,9 @@ static DWORD add_dns_permits(HANDLE engine, const GUID *key,
 static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
                        UINT64 tun_ids[2], const wchar_t *connect_app,
                        UINT64 app_ids[2], UINT64 dns_ids[2][2],
-                       BOOL want_app, BOOL want_tun)
+                       UINT64 extra_ids[2][4],
+                       BOOL want_app, BOOL want_tun, BOOL want_dns,
+                       BOOL want_extra)
 {
     DWORD result = FwpmTransactionBegin0(engine, 0);
     if (result != ERROR_SUCCESS)
@@ -214,6 +276,7 @@ static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
     UINT64 next_tun[2] = {0};
     UINT64 next_app[2] = {0};
     UINT64 next_dns[2][2] = {{0}};
+    UINT64 next_extra[2][4] = {{0}};
     for (size_t i = 0; i < ARRAYSIZE(layers) && result == ERROR_SUCCESS; ++i) {
         if (tun_ids[i])
             result = FwpmFilterDeleteById0(engine, tun_ids[i]);
@@ -222,6 +285,9 @@ static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
         for (size_t j = 0; j < 2 && result == ERROR_SUCCESS; ++j)
             if (dns_ids[i][j])
                 result = FwpmFilterDeleteById0(engine, dns_ids[i][j]);
+        for (size_t j = 0; j < 4 && result == ERROR_SUCCESS; ++j)
+            if (extra_ids[i][j])
+                result = FwpmFilterDeleteById0(engine, extra_ids[i][j]);
         if (result == ERROR_SUCCESS && want_tun && luid.Value) {
             FWPM_FILTER_CONDITION0 route = {0};
             route.fieldKey = FWPM_CONDITION_IP_NEXTHOP_INTERFACE;
@@ -233,9 +299,16 @@ static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
         if (result == ERROR_SUCCESS && want_app && connect_app)
             result = add_app_permit(engine, key, layers[i], connect_app,
                                     &next_app[i]);
-        /* DNS bootstrap permit rides with the connecting phase. */
-        if (result == ERROR_SUCCESS && want_app)
+        /* DNS client: connecting, and sealed while TUN is up (the
+           query routes into the TUN and is hijacked). BLOCK drops
+           it, so a dead tunnel never leaks DNS names. */
+        if (result == ERROR_SUCCESS && want_dns)
             result = add_dns_permits(engine, key, layers[i], next_dns[i]);
+        /* svchost bootstrap extras: connecting phase only. */
+        if (result == ERROR_SUCCESS && want_extra)
+            result = add_svchost_bootstrap_permits(engine, key,
+                                                   layers[i],
+                                                   next_extra[i]);
     }
     if (result == ERROR_SUCCESS)
         result = FwpmTransactionCommit0(engine);
@@ -251,6 +324,9 @@ static DWORD set_phase(HANDLE engine, const GUID *key, NET_LUID luid,
     dns_ids[0][1] = next_dns[0][1];
     dns_ids[1][0] = next_dns[1][0];
     dns_ids[1][1] = next_dns[1][1];
+    for (size_t i = 0; i < 2; ++i)
+        for (size_t j = 0; j < 4; ++j)
+            extra_ids[i][j] = next_extra[i][j];
     return ERROR_SUCCESS;
 }
 
@@ -322,20 +398,33 @@ int wmain(int argc, wchar_t **argv)
     UINT64 tun_ids[2] = {0};
     UINT64 app_ids[2] = {0};
     UINT64 dns_ids[2][2] = {{0}};
+    UINT64 extra_ids[2][4] = {{0}};
     error = FwpmTransactionBegin0(engine, 0);
     if (error == ERROR_SUCCESS) {
         error = FwpmSubLayerAdd0(engine, &sublayer, NULL);
         if (error == ERROR_SUCCESS)
             error = add_base_policy(engine, &sublayer.subLayerKey, argc, argv, first);
+        if (error == ERROR_SUCCESS)
+            error = add_ndp_permits(engine, &sublayer.subLayerKey);
         /* Connecting phase from the first instant: TipFree.exe may
-         * bootstrap (scans/PoW/DNS), everything else stays blocked. */
-        for (size_t i = 0; connect_app && i < ARRAYSIZE(layers) &&
+         * bootstrap (scans/PoW/DNS) and the svchost DNS/bootstrap
+         * paths helpers trigger through the OS are permitted —
+         * even when no connect app was given (3.2.7: the DNS permit
+         * used to be skipped entirely in that case, sealing Geph/
+         * Tor name resolution). Everything else stays blocked. */
+        for (size_t i = 0; i < ARRAYSIZE(layers) &&
              error == ERROR_SUCCESS; ++i) {
-            error = add_app_permit(engine, &sublayer.subLayerKey,
-                                   layers[i], connect_app, &app_ids[i]);
+            if (connect_app)
+                error = add_app_permit(engine, &sublayer.subLayerKey,
+                                       layers[i], connect_app,
+                                       &app_ids[i]);
             if (error == ERROR_SUCCESS)
                 error = add_dns_permits(engine, &sublayer.subLayerKey,
                                         layers[i], dns_ids[i]);
+            if (error == ERROR_SUCCESS)
+                error = add_svchost_bootstrap_permits(
+                    engine, &sublayer.subLayerKey, layers[i],
+                    extra_ids[i]);
         }
         if (error == ERROR_SUCCESS && !check)
             error = FwpmTransactionCommit0(engine);
@@ -354,15 +443,18 @@ int wmain(int argc, wchar_t **argv)
                 if (error == ERROR_SUCCESS)
                     error = set_phase(engine, &sublayer.subLayerKey, luid,
                                       tun_ids, connect_app, app_ids,
-                                      dns_ids, FALSE, TRUE);
+                                      dns_ids, extra_ids,
+                                      FALSE, TRUE, TRUE, FALSE);
             } else if (strcmp(input, "CONNECT\n") == 0) {
                 error = set_phase(engine, &sublayer.subLayerKey, luid,
                                   tun_ids, connect_app, app_ids,
-                                  dns_ids, TRUE, FALSE);
+                                  dns_ids, extra_ids,
+                                  TRUE, FALSE, TRUE, TRUE);
             } else if (strcmp(input, "BLOCK\n") == 0) {
                 error = set_phase(engine, &sublayer.subLayerKey, luid,
                                   tun_ids, connect_app, app_ids,
-                                  dns_ids, FALSE, FALSE);
+                                  dns_ids, extra_ids,
+                                  FALSE, FALSE, FALSE, FALSE);
             } else if (strcmp(input, "PING\n") == 0) {
                 error = ERROR_SUCCESS;
             } else {

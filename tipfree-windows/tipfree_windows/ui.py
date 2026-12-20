@@ -21,12 +21,12 @@ from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater
+from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, system, theme as theme_mod, updater, wizard_probe
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -597,6 +597,8 @@ class MainWindow(QMainWindow):
                    normalizer) -> QFrame:
         card, lay = _card(self.t(title_key))
         lst = QListWidget()
+        if attr == "bypass_apps":
+            self.apps_list = lst
         lst.addItems(getattr(self.store.settings, attr))
         lst.setMaximumHeight(150)
         lay.addWidget(lst)
@@ -619,10 +621,13 @@ class MainWindow(QMainWindow):
                 return
             items = getattr(self.store.settings, attr)
             routing.add_unique(items, value)
+            if attr == "bypass_apps":
+                self._ensure_bypass_routing()
             lst.clear()
             lst.addItems(items)
             entry.clear()
-            self.save_settings(f"{attr} += {value}")
+            self.save_settings_verified(f"{attr} += {value}")
+            self._sync_running_checks()
             self.refresh_connect_tiles()
 
         def remove():
@@ -634,7 +639,8 @@ class MainWindow(QMainWindow):
                 items.remove(item.text())
             lst.clear()
             lst.addItems(items)
-            self.save_settings(f"{attr} -= {item.text()}")
+            self.save_settings_verified(f"{attr} -= {item.text()}")
+            self._sync_running_checks()
             self.refresh_connect_tiles()
 
         add_btn.clicked.connect(add)
@@ -661,12 +667,19 @@ class MainWindow(QMainWindow):
                                       self.t("ip_placeholder"),
                                       routing.normalize_ip_or_cidr))
         running, running_lay = _card(self.t("running_apps_title"),
-                                     self.t("running_apps_hint"), "split")
+                                     self.t("running_apps_hint2"), "split")
         self.running_list = QListWidget()
         self.running_list.setMaximumHeight(150)
         self.running_list.setLayoutDirection(
             Qt.LayoutDirection.LeftToRight)
+        self._running_refreshing = False
+        self.running_list.itemChanged.connect(
+            self._on_running_item_changed)
         running_lay.addWidget(self.running_list)
+        self.split_saved_label = QLabel(objectName="cardHint")
+        self.split_saved_label.setWordWrap(True)
+        running_lay.addWidget(self.split_saved_label)
+        self._update_split_saved_label()
         row = QHBoxLayout()
         refresh_btn = QPushButton(self.t("running_refresh"))
         refresh_btn.clicked.connect(self.refresh_running_apps)
@@ -692,28 +705,113 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
         return page
 
+    def _ensure_bypass_routing(self):
+        """Selecting a direct-bypass app while routing is "all"
+        silently did nothing at connect time (3.2.7): switch to
+        bypass mode so the selection is actually applied."""
+        s = self.store.settings
+        if s.routing_mode == "all":
+            s.routing_mode = "bypass"
+            segment = getattr(self, "routing_segment", None)
+            if segment is not None:
+                for value, btn in segment.buttons.items():
+                    btn.setChecked(value == "bypass")
+            self.log.add("routing_mode=all -> bypass "
+                         "(direct-bypass app selected)")
+
+    def _update_split_saved_label(self):
+        label = getattr(self, "split_saved_label", None)
+        if label is not None:
+            label.setText(self.t("split_saved").format(
+                count=len(self.store.settings.bypass_apps)))
+
+    def _sync_running_checks(self):
+        lst = getattr(self, "running_list", None)
+        if lst is None:
+            return
+        selected = {a.lower()
+                    for a in self.store.settings.bypass_apps}
+        self._running_refreshing = True
+        try:
+            for i in range(lst.count()):
+                item = lst.item(i)
+                item.setCheckState(
+                    Qt.CheckState.Checked
+                    if item.text().lower() in selected
+                    else Qt.CheckState.Unchecked)
+        finally:
+            self._running_refreshing = False
+        self._update_split_saved_label()
+
+    def _refresh_apps_list(self):
+        lst = getattr(self, "apps_list", None)
+        if lst is not None:
+            lst.clear()
+            lst.addItems(self.store.settings.bypass_apps)
+
     def refresh_running_apps(self):
         helpers = {h.lower() for h in output_mod.HELPER_PROCESSES}
         names = [n for n in system.running_process_names()
                  if n.lower() not in helpers]
-        self.running_list.clear()
-        self.running_list.addItems(names)
+        selected = {a.lower()
+                    for a in self.store.settings.bypass_apps}
+        # Saved selections stay visible/checkable even when the app
+        # is not running right now, so persistence is obvious.
+        for name in self.store.settings.bypass_apps:
+            if name.lower() not in {n.lower() for n in names}:
+                names.append(name)
+        names.sort(key=str.lower)
+        self._running_refreshing = True
+        try:
+            self.running_list.clear()
+            for name in names:
+                item = QListWidgetItem(name)
+                item.setFlags(item.flags()
+                              | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Checked
+                    if name.lower() in selected
+                    else Qt.CheckState.Unchecked)
+                self.running_list.addItem(item)
+        finally:
+            self._running_refreshing = False
+        self._update_split_saved_label()
         self.log.add(f"running apps listed: {len(names)}")
         return names
 
-    def add_running_app(self):
-        item = self.running_list.currentItem()
-        if item is None:
+    def _on_running_item_changed(self, item):
+        """Checking an app saves it immediately (3.2.7): selection
+        alone used to save nothing until a separate add button, and
+        the rebuild after adding hid whether it had saved."""
+        if getattr(self, "_running_refreshing", False):
             return
         try:
             value = routing.normalize_process(item.text())
         except ValueError:
             return
-        routing.add_unique(self.store.settings.bypass_apps, value)
-        self.save_settings(f"bypass_apps += {value} (running)")
-        self._build_ui()
-        self.refresh_all()
-        self.show_page("routing")
+        apps = self.store.settings.bypass_apps
+        if item.checkState() == Qt.CheckState.Checked:
+            routing.add_unique(apps, value)
+            self._ensure_bypass_routing()
+            note = f"bypass_apps += {value} (checked)"
+        else:
+            for existing in list(apps):
+                if existing.lower() == value.lower():
+                    apps.remove(existing)
+            note = f"bypass_apps -= {value} (unchecked)"
+        self.save_settings_verified(note)
+        self._refresh_apps_list()
+        self._update_split_saved_label()
+        self.refresh_connect_tiles()
+
+    def add_running_app(self):
+        item = self.running_list.currentItem()
+        if item is None:
+            return
+        if item.checkState() != Qt.CheckState.Checked:
+            item.setCheckState(Qt.CheckState.Checked)  # saves via handler
+        else:
+            self._on_running_item_changed(item)
 
     # ---------- activity page ----------
     def _page_activity(self) -> QWidget:
@@ -1041,6 +1139,37 @@ class MainWindow(QMainWindow):
         if note:
             self.log.add(f"settings saved: {note}")
             self.refresh_activity()
+
+    def save_settings_verified(self, note: str = "") -> bool:
+        """Save + read back from disk; report failure honestly.
+
+        Split-tunnel selections go through here so "saved" in the UI
+        means the file on disk really carries them after a close /
+        reopen (3.2.7), not just the in-memory list.
+        """
+        try:
+            self.store.save()
+            reloaded = self.store.reload()
+        except Exception as exc:
+            self.log.add(f"settings save FAILED ({note}): {exc}",
+                         "ERROR")
+            QMessageBox.warning(self, self.t("split_save_failed"),
+                                str(exc))
+            return False
+        mine = self.store.settings
+        if (list(reloaded.bypass_apps) != list(mine.bypass_apps)
+                or reloaded.routing_mode != mine.routing_mode):
+            self.log.add(
+                f"settings save verify MISMATCH ({note}): "
+                f"disk bypass={reloaded.bypass_apps} "
+                f"routing={reloaded.routing_mode}", "ERROR")
+            QMessageBox.warning(self, self.t("split_save_failed"),
+                                note)
+            return False
+        if note:
+            self.log.add(f"settings saved+verified: {note}")
+            self.refresh_activity()
+        return True
 
     def _set_setting(self, attr: str, value):
         setattr(self.store.settings, attr, value)
@@ -1519,8 +1648,10 @@ class MainWindow(QMainWindow):
 
     # wizard (quick-start assistant, branch 8 complete)
     def open_wizard(self):
-        """Five steps: engine, mode, language/theme, safety/start,
-        finish+diagnostics. Every choice is a real setting."""
+        """Five steps: engine (with a real network probe +
+        recommendation — جادوی اتصال), mode, language/theme,
+        safety/start, finish+diagnostics. Every choice is a real
+        setting, persisted and verified on finish."""
         s = self.store.settings
         dlg = QDialog(self)
         dlg.setWindowTitle(self.t("wizard_title"))
@@ -1533,6 +1664,87 @@ class MainWindow(QMainWindow):
                 engine.label_fa if self.lang == "fa" else engine.label_en,
                 engine.key)
         engine_combo.setCurrentIndex(max(engine_combo.findData(s.engine), 0))
+        probe_title = QLabel(self.t("wizard_probe_title"),
+                             objectName="cardTitle")
+        probe_hint = QLabel(self.t("wizard_probe_hint"),
+                            objectName="cardHint")
+        probe_hint.setWordWrap(True)
+        probe_label = QLabel(self.t("wizard_probe_running"),
+                             objectName="cardHint")
+        probe_label.setWordWrap(True)
+        probe_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        probe_again_btn = QPushButton(self.t("wizard_probe_again"))
+        probe_state = {"cancel": None, "result": None, "timer": None}
+
+        def engine_label(key):
+            engine = get_engine(key)
+            return engine.label_fa if self.lang == "fa" else engine.label_en
+
+        def run_probe():
+            if self.state.phase in (Phase.CONNECTED, Phase.CONNECTING):
+                probe_label.setText(self.t("wizard_probe_connected"))
+                return
+            import threading as _threading
+            cancel = _threading.Event()
+            probe_state["cancel"] = cancel
+            probe_state["result"] = None
+            probe_label.setText(self.t("wizard_probe_running"))
+            probe_again_btn.setEnabled(False)
+
+            def work():
+                try:
+                    probes = wizard_probe.probe_all(cancel=cancel)
+                except Exception as exc:  # probe must never kill wizard
+                    probes = [wizard_probe.EngineProbe(
+                        "auto", False, detail=str(exc)[:120])]
+                probe_state["result"] = probes
+
+            _threading.Thread(target=work, name="wizard-probe",
+                              daemon=True).start()
+            timer = QTimer(dlg)
+            probe_state["timer"] = timer
+
+            def poll():
+                probes = probe_state.get("result")
+                if probes is None:
+                    if not dlg.isVisible():
+                        cancel.set()
+                        timer.stop()
+                    return
+                timer.stop()
+                probe_again_btn.setEnabled(True)
+                lines = []
+                for probe in probes:
+                    if probe.key == "auto":
+                        lines.append(probe.detail)
+                        continue
+                    lines.append(
+                        f"{engine_label(probe.key)}: "
+                        + (f"{probe.ms:.0f}ms" if probe.ok else "✗")
+                        + f" ({probe.detail})")
+                recommended = wizard_probe.recommend(
+                    [p for p in probes if p.key != "auto"])
+                if recommended == "auto":
+                    lines.append(self.t("wizard_probe_none"))
+                else:
+                    lines.append(self.t(
+                        "wizard_probe_recommend").format(
+                            engine=engine_label(recommended)))
+                probe_label.setText("\n".join(lines))
+                index = engine_combo.findData(recommended)
+                if index >= 0:
+                    engine_combo.setCurrentIndex(index)
+                self.log.add(
+                    "wizard probe: "
+                    + "; ".join(
+                        f"{p.key}={'%.0fms' % p.ms if p.ok else 'fail'}"
+                        for p in probes)
+                    + f" -> recommend {recommended}")
+
+            timer.timeout.connect(poll)
+            timer.start(200)
+
+        probe_again_btn.clicked.connect(run_probe)
         mode_combo = QComboBox()
         for value, key in (("tun", "mode_tun"), ("proxy", "mode_proxy"),
                            ("local", "mode_local")):
@@ -1548,9 +1760,18 @@ class MainWindow(QMainWindow):
         theme_combo.setCurrentIndex(max(theme_combo.findData(s.theme), 0))
 
         def check_row(label_key, checked):
-            btn = QPushButton(self.t(label_key))
+            # Visible on/off state (3.2.7): checked rows are green
+            # with a ✓; before, toggles looked identical either way.
+            btn = QPushButton(objectName="wizardCheck")
             btn.setCheckable(True)
             btn.setChecked(bool(checked))
+
+            def sync_text():
+                btn.setText(("✓ " if btn.isChecked() else "○ ")
+                            + self.t(label_key))
+
+            btn.toggled.connect(lambda _v: sync_text())
+            sync_text()
             return btn
 
         kill_check = check_row("kill_title", s.kill_switch)
@@ -1566,7 +1787,9 @@ class MainWindow(QMainWindow):
         diag_label.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
 
         pages = (
-            ("wizard_step_engine", [engine_combo]),
+            ("wizard_step_engine",
+             [probe_title, probe_hint, probe_label, probe_again_btn,
+              engine_combo]),
             ("wizard_step_mode", [mode_combo]),
             ("wizard_step_lang", [lang_combo, theme_combo]),
             ("wizard_step_safety",
@@ -1622,9 +1845,10 @@ class MainWindow(QMainWindow):
             s.auto_connect = auto_check.isChecked()
             s.start_with_windows = start_check.isChecked()
             s.first_run_done = True
-            self.save_settings("quick-start wizard")
-            if s.start_with_windows:
-                system.set_start_with_windows(True)
+            self.state.engine = s.engine
+            self.save_settings_verified("quick-start wizard")
+            # Reconcile start-with-Windows both ways, not only on.
+            system.set_start_with_windows(bool(s.start_with_windows))
             dlg.accept()
             self._build_ui()
             self.refresh_all()
@@ -1634,7 +1858,10 @@ class MainWindow(QMainWindow):
         back_btn.clicked.connect(go_back)
         next_btn.clicked.connect(go_next)
         sync()
+        run_probe()
         dlg.exec()
+        if probe_state.get("cancel") is not None:
+            probe_state["cancel"].set()
         return dlg
 
     # tray + close lifecycle (branch 3: native Windows behavior)

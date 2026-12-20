@@ -13,7 +13,9 @@ import re
 
 _DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_PROCESS_RE = re.compile(r"^[\w .()\-]+\.exe$", re.IGNORECASE)
+# Real process names carry +, @ and unicode too (3.2.7: the picker
+# silently rejected such names, so the selection never saved).
+_PROCESS_RE = re.compile(r"^[^\\/:*?\"<>|]+\.exe$", re.IGNORECASE)
 
 
 def normalize_domain(value: str) -> str:
@@ -48,6 +50,8 @@ def normalize_process(value: str) -> str:
 
 
 def add_unique(items: list, value: str) -> list:
-    if value not in items:
+    # Windows process names are case-insensitive: Chrome.exe and
+    # chrome.exe are one selection, never two rules.
+    if value.lower() not in {str(item).lower() for item in items}:
         items.append(value)
     return items

@@ -93,6 +93,11 @@ class BaseCoordinator:
         self.trace_fetcher = trace_fetcher or proof.fetch_exit_via_socks
         self.session: Session | None = None
         self._trace: proof.TraceResult | None = None
+        # False while the Kill Switch is armed (3.2.7): in-process
+        # direct legs living in TipFree.exe (Tor fragment/domestic
+        # relays) are sealed at SEAL, so engines must not depend on
+        # them for the session; helper-only egress survives sealing.
+        self.direct_legs_allowed = True
 
     # -- status / progress --
     def progress(self, message: str) -> None:
@@ -922,7 +927,12 @@ class TorCoordinator(BaseCoordinator):
                       (len(self._ranked) + batch_size - 1) // batch_size)
         fragment_first = bool(self.store.settings.get(
             "fragment_first", True)) and not self.store.memory.get(
-            "pt_proxy_unsupported")
+            "pt_proxy_unsupported") and self.direct_legs_allowed
+        if not self.direct_legs_allowed:
+            self.progress("Kill Switch armed: Tor fragment/domestic "
+                          "direct relays off (they live in TipFree.exe "
+                          "and SEAL would cut them); lyrebird egress "
+                          "is helper-only")
         deadline = time.monotonic() + self.start_timeout
         last_error = ""
         for index in range(batches):
@@ -963,9 +973,12 @@ class TorCoordinator(BaseCoordinator):
         self._used_batch = batch
         self._prove_attempts = 0
         self._trace = None
-        assert self._split is not None
-        self.session = Session(self.key, socks_port=self._split.port,
-                               detail=f"tor socks={self._split.port} "
+        # With the Kill Switch armed there is no domestic-split
+        # relay (TipFree.exe direct leg); the daemon SOCKS is the
+        # session exit and sing-box .ir rules handle domestic.
+        socks_port = self._split.port if self._split else self._daemon_port
+        self.session = Session(self.key, socks_port=socks_port,
+                               detail=f"tor socks={socks_port} "
                                       f"daemon={self._daemon_port}")
         return self.session
 
@@ -1083,11 +1096,17 @@ class TorCoordinator(BaseCoordinator):
             raise EngineError(
                 f"Tor bootstrapped but SOCKS 127.0.0.1:{daemon_port} "
                 "does not answer", code="START_FAILED")
-        split = _SocksRelay(daemon_port=daemon_port)
-        split.start()
-        self._split = split
-        self.progress("Tor directory/circuits ready; tunnel up "
-                      "(domestic split on)")
+        if self.direct_legs_allowed:
+            split = _SocksRelay(daemon_port=daemon_port)
+            split.start()
+            self._split = split
+            self.progress("Tor directory/circuits ready; tunnel up "
+                          "(domestic split on)")
+        else:
+            self._split = None
+            self.progress("Tor directory/circuits ready; tunnel up "
+                          "(Kill Switch: daemon SOCKS direct, no "
+                          "in-process split relay)")
 
     def _control(self, command: str) -> str:
         import socket as _socket
@@ -1843,6 +1862,12 @@ class EngineCoordinator:
         # itself is not sealed shut (3.2.0 device bug: scans all
         # accepted=0, Tor stuck at bootstrap 2%). Seal happens only
         # after real-traffic + exit proof and TUN output start.
+        # Engines must know before bootstrap whether SEAL will cut
+        # TipFree.exe direct legs (Tor relays) — see BaseCoordinator.
+        ks_desired = bool(settings.kill_switch
+                          and settings.connection_mode == "tun")
+        for coord in self.coordinators.values():
+            coord.direct_legs_allowed = not ks_desired
         try:
             self._arm_kill_switch(settings)
             if engine_key == "auto":

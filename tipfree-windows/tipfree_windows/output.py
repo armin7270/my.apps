@@ -65,6 +65,7 @@ class OutputRequest:
     filter_quic: bool = False
     mtu: int = 1400
     stack: str = "mixed"
+    kill_switch: bool = False            # WFP guard armed (TUN only)
     gateway_enabled: bool = False
     gateway_listen: str = ""             # LAN IP for phone explicit proxy
     gateway_port: int = 10810
@@ -95,6 +96,8 @@ class OutputRequest:
             filter_quic=settings.tun_filter_quic,
             mtu=getattr(settings, "tun_mtu", 1400),
             stack=getattr(settings, "tun_stack", "mixed"),
+            kill_switch=bool(getattr(settings, "kill_switch", False)
+                             and settings.connection_mode == "tun"),
             gateway_enabled=settings.gateway_lan,
             gateway_listen=gateway_listen,
             gateway_network=gateway_network,
@@ -256,6 +259,16 @@ def build_singbox_config(req: OutputRequest) -> dict:
                          "listen_port": int(req.gateway_port)})
 
     remote_server = "8.8.8.8" if req.dns == "google" else "1.1.1.1"
+    # Under the Kill Switch the system resolver (svchost) is sealed
+    # in BLOCK and TUN-routed in SEAL, so sing-box must resolve
+    # direct/bypass domains itself: explicit UDP DNS with detour
+    # direct, sent by sing-box.exe (an allowed helper). Without KS
+    # the real local resolver keeps LAN names working.
+    local_dns = ({"type": "udp", "tag": "local-dns",
+                  "server": remote_server, "server_port": 53,
+                  "detour": "direct"}
+                 if req.kill_switch else
+                 {"type": "local", "tag": "local-dns"})
     dns_rules: list[dict] = []
     local_suffixes = list(domains) + (["ir"] if req.iran_direct else [])
     if local_suffixes and req.dns != "system":
@@ -269,7 +282,7 @@ def build_singbox_config(req: OutputRequest) -> dict:
                  "tag": "remote-dns",
                  "server": remote_server, "server_port": 53,
                  "detour": "proxy"},
-                {"type": "local", "tag": "local-dns"},
+                local_dns,
             ],
             "rules": dns_rules,
             "final": ("local-dns" if req.dns == "system"

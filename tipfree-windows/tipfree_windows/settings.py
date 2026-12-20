@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -111,9 +112,14 @@ class Settings:
             if not isinstance(value, list):
                 value = []
             cleaned = []
+            seen: set[str] = set()
             for item in value:
-                if isinstance(item, str) and item.strip() and item.strip() not in cleaned:
-                    cleaned.append(item.strip())
+                if isinstance(item, str) and item.strip():
+                    key = (item.strip().lower() if name == "bypass_apps"
+                           else item.strip())
+                    if key not in seen:
+                        seen.add(key)
+                        cleaned.append(item.strip())
             setattr(self, name, cleaned[:500])
         for name in ("kill_switch", "iran_direct", "gateway_lan", "country_lock",
                      "auto_connect", "start_with_windows",
@@ -180,11 +186,21 @@ class SettingsStore:
     def save(self) -> Path:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.file.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(self.settings.to_dict(), ensure_ascii=False, indent=2),
-            encoding="utf-8")
+        payload = json.dumps(self.settings.to_dict(),
+                             ensure_ascii=False, indent=2)
+        # Flush + fsync before the atomic replace, so a selection the
+        # UI reported as saved is really on disk after close/reopen
+        # (3.2.7 split-tunnel persistence fix).
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
         tmp.replace(self.file)
         return self.file
+
+    def reload(self) -> Settings:
+        """Fresh settings read back from disk (save verification)."""
+        return SettingsStore(self.file).settings
 
     def export_backup(self, dest: Path) -> Path:
         """Export settings only — never secrets.

@@ -26,13 +26,24 @@ service, so without that permit Geph died with "cannot send
 request to front" and Tor stayed at bootstrap 2% under Kill Switch
 (2026-12-20 device log) even though the helper executables
 themselves were allowlisted. The DNS permit exists ONLY in the
-connecting phase and is removed with the connect-app permit on
-SEAL/BLOCK, so the sealed tunnel never leaks DNS. Everything else
-stays hard-blocked. SEALED (after real traffic + exit proof and
-TUN output start): the TipFree.exe permit is removed in the same
-transaction that permits the TUN interface, so only helpers + TUN +
-loopback + DHCP pass. Engine death keeps the seal (BLOCK); a user
-retry re-enters CONNECTING explicitly; disconnect/quit releases.
+connecting phase; on SEAL it stays only while the TUN interface is
+permitted (the query is routed into the TUN and hijack-dns answers
+it, while helpers re-resolving broker/bridge names keep working —
+removing it at SEAL broke Tor/Geph reconnects), and BLOCK (engine
+dead, no TUN) removes it so a dead tunnel never leaks DNS names.
+Connecting also permits the other svchost bootstrap paths helpers
+trigger through the OS — mDNS/LLMNR name resolution, DNS-over-TLS
+and the NCSI/certificate-revocation HTTP check — svchost-scoped and
+connecting-only, so no user app gains egress. IPv6 neighbour
+discovery (ICMPv6 133-136, no owning app) is a base permit or the
+v6 stack itself breaks under the block. Everything else stays
+hard-blocked. SEALED (after real traffic + exit proof and TUN
+output start): the TipFree.exe permit and the svchost bootstrap
+extras are removed in the same transaction that permits the TUN
+interface, so only helpers + TUN + loopback + DHCP + NDP + the
+TUN-routed DNS client pass. Engine death keeps the seal (BLOCK);
+a user retry re-enters CONNECTING explicitly; disconnect/quit
+releases.
 
 Honesty rules: the status is ``blocking``/``tunnel`` only after the
 helper itself replied OK to installing the policy. Missing helper,
@@ -119,7 +130,23 @@ class Policy:
                 rules.append({"layer": layer, "action": "permit",
                               "match": "dns-svchost", "weight": 15,
                               "protocol": proto, "remote_port": 53,
+                              "conditional": "connecting-or-tunnel"})
+            # svchost bootstrap extras, connecting phase only:
+            # mDNS/LLMNR resolution, DoT, NCSI/CRL HTTP check.
+            for proto, port in (("udp", 5353), ("udp", 5355),
+                                ("tcp", 853), ("tcp", 80)):
+                rules.append({"layer": layer, "action": "permit",
+                              "match": "svchost-connecting",
+                              "weight": 15, "protocol": proto,
+                              "remote_port": port,
                               "conditional": "connecting-phase"})
+            if layer == "v6":
+                # Neighbour discovery has no owning app; blocking it
+                # breaks the IPv6 stack under the guard.
+                rules.append({"layer": layer, "action": "permit",
+                              "match": "ndp", "weight": 15,
+                              "protocol": "icmpv6",
+                              "icmp_types": (133, 134, 135, 136)})
             rules.append({"layer": layer, "action": "permit",
                           "match": "tun-interface", "alias": self.tun_alias,
                           "weight": 15, "conditional": "tunnel-allowed"})
@@ -174,7 +201,8 @@ def decide(policy: Policy, *, app_path: str = "", interface_alias: str = "",
            loopback: bool = False, protocol: str = "tcp",
            local_port: int = 0, remote_port: int = 0,
            tunnel_allowed: bool = False,
-           connecting: bool = False) -> tuple[str, str]:
+           connecting: bool = False,
+           icmp_type: int = 0) -> tuple[str, str]:
     """Mirror of the WFP decision, for leak tests and diagnostics.
 
     Permits (weight 15) outrank the hard block (weight 0) inside our
@@ -186,9 +214,22 @@ def decide(policy: Policy, *, app_path: str = "", interface_alias: str = "",
     if (name == "svchost.exe" and protocol.lower() == "udp"
             and (local_port, remote_port) in ((68, 67), (546, 547))):
         return "permit", "dhcp"
-    if (connecting and name == "svchost.exe" and remote_port == 53
-            and protocol.lower() in ("udp", "tcp")):
-        return "permit", "dns-connecting"
+    if (protocol.lower() == "icmpv6"
+            and icmp_type in (133, 134, 135, 136)):
+        return "permit", "ndp"
+    if (name == "svchost.exe" and remote_port == 53
+            and protocol.lower() in ("udp", "tcp")
+            and (connecting or (tunnel_allowed and interface_alias
+                                in ("", policy.tun_alias)))):
+        # Connecting: helpers resolve through the DNS client.
+        # Sealed: the query routes into the TUN and is hijacked;
+        # BLOCK (no TUN) removes it, so no DNS-name leak.
+        return "permit", "dns-svchost"
+    if (connecting and name == "svchost.exe"
+            and (protocol.lower(), remote_port) in (
+                ("udp", 5353), ("udp", 5355),
+                ("tcp", 853), ("tcp", 80))):
+        return "permit", "svchost-connecting"
     allowed = {_norm_path(p) for p in policy.allowed_paths}
     if app_path and _norm_path(app_path) in allowed:
         return "permit", "helper"

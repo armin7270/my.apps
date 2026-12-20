@@ -116,6 +116,9 @@ QPushButton {{ background: {t['surface2']};
     padding: 9px 16px; font-weight: 600; }}
 QPushButton:hover {{ border-color: rgba(33,150,243,0.45); }}
 QPushButton:pressed {{ background: {t['track']}; }}
+QPushButton#wizardCheck:checked {{ color: white; font-weight: 700;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #16A34A, stop:1 #15803D); border: none; }}
 QPushButton#primary {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
     stop:0 #2196F3, stop:1 #1B7FD4); color: white; border: none;
     border-radius: 13px; padding: 10px 18px; font-weight: 600; }}

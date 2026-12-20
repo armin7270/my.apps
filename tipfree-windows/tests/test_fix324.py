@@ -5,9 +5,10 @@
    fragmentation on, scan-proven peers seed the clean-H2 hints.
 2. Tor exit proof: one provider's loc=T1 must not kill a healthy
    tunnel; multi-provider proof, wrong country still rejects.
-3. Kill Switch: Windows DNS Client (svchost 53) permitted only in
-   the connecting phase so Geph/Tor can resolve broker/bridge
-   hostnames; sealed phase blocks it again.
+3. Kill Switch: Windows DNS Client (svchost 53) permitted in the
+   connecting phase so Geph/Tor can resolve broker/bridge
+   hostnames; 3.2.7 keeps it while TUN is up (query routes into
+   the TUN and is hijacked) and BLOCK removes it (no name leak).
 """
 import json
 
@@ -79,17 +80,22 @@ def test_dns_permit_connecting_only():
     dns_rules = [r for r in policy.rules()
                  if r["match"] == "dns-svchost"]
     assert len(dns_rules) == 4  # v4+v6 x udp+tcp
-    assert all(r["conditional"] == "connecting-phase"
+    assert all(r["conditional"] == "connecting-or-tunnel"
                and r["remote_port"] == 53 for r in dns_rules)
     svc = r"C:\Windows\System32\svchost.exe"
     for proto in ("udp", "tcp"):
         assert ks.decide(policy, app_path=svc, protocol=proto,
                          remote_port=53,
                          connecting=True)[0] == "permit"
-        # Sealed: DNS client blocked again (no DNS leak).
+        # BLOCK (engine dead): DNS client blocked (no name leak).
         assert ks.decide(policy, app_path=svc, protocol=proto,
                          remote_port=53,
                          connecting=False)[0] == "block"
+        # Sealed + TUN-routed: permitted (hijack-dns answers it);
+        # sealed + physical egress: blocked.
+        assert ks.decide(policy, app_path=svc, protocol=proto,
+                         remote_port=53, tunnel_allowed=True,
+                         interface_alias="TipFree")[0] == "permit"
         assert ks.decide(policy, app_path=svc, protocol=proto,
                          remote_port=53, tunnel_allowed=True,
                          interface_alias="Ethernet")[0] == "block"
@@ -107,7 +113,7 @@ def test_guard_c_has_dns_phase_permits():
          / "tipfree-wfp-guard.c").read_text(encoding="utf-8")
     assert "add_dns_permits" in c
     assert "dns_ids" in c
-    assert "IPPROTO_UDP, IPPROTO_TCP" in c
+    assert "IPPROTO_UDP" in c and "IPPROTO_TCP" in c
 
 
 # ---- 1. PoW outer config --------------------------------------------
