@@ -31,6 +31,18 @@ body.light .stepRow{background:#fff}.stepRow b{color:var(--text)}.stepRow .state
 label.check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;color:var(--muted);font-size:14px}
 label.check input{width:auto;margin-top:3px}
 .err{color:var(--err)} .ok{color:var(--ok)}
+/* TipCloud 1.1.1 light brand touch (panel v2 family) */
+.chip{border:1px solid rgba(56,189,248,.5);box-shadow:0 14px 30px -10px rgba(56,189,248,.6),inset 0 1px 0 rgba(255,255,255,.35);border-radius:18px;padding:8px}
+.word .wm-a{color:#fff}body.light .word .wm-a{color:#0B2A5B}
+.word .wm-b{background:linear-gradient(90deg,#38BDF8,#2196F3);-webkit-background-clip:text;background-clip:text;color:transparent}
+.word .wm-i{position:relative}.word .wm-i::after{content:"";position:absolute;left:50%;top:.02em;transform:translateX(-50%);width:.3em;height:.26em;background:#FF3344;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.product{margin:14px 0 0}.tc-pill{display:inline-block;padding:7px 26px;border-radius:999px;color:#fff;font-size:19px;font-weight:900;letter-spacing:.3px;background:linear-gradient(180deg,#FFB03A,#FF8A1E 55%,#F97316);border:1px solid rgba(255,255,255,.45);box-shadow:0 14px 30px -10px rgba(249,115,22,.75),inset 0 1px 0 rgba(255,255,255,.55)}
+.card{border-radius:26px;box-shadow:0 24px 48px -18px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.12)}
+body.light .card{box-shadow:0 24px 48px -20px rgba(14,26,43,.22),inset 0 1px 0 #fff}
+a.btn,button.btn{border-radius:999px;background:linear-gradient(180deg,#3FA9F5,#2196F3 55%,#1778CE);box-shadow:0 14px 30px -12px rgba(33,150,243,.8),inset 0 1px 0 rgba(255,255,255,.5)}
+button.ghost{background:transparent;box-shadow:none}
+.step i{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 18px -8px rgba(0,0,0,.5)}
+input,select{border-radius:999px;padding-inline:18px}
 </style></head><body>
 <button class="popup" id="pop" aria-label="theme language">◐</button>
 <div class="popmenu" id="popmenu">
@@ -38,8 +50,8 @@ label.check input{width:auto;margin-top:3px}
 <button data-l="fa">فا — فارسی</button><button data-l="en">EN — English</button></div>
 <div class="wrap">
 <div class="brand"><span class="chip"><svg width="40" height="40" viewBox="0 0 512 512"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient></defs><polygon points="83.5,406 187,226 269.8,406" fill="url(#s)"/><polygon points="200.8,406 283.6,106 428.5,406" fill="url(#b)"/></svg></span>
-<span class="word">TipsTopNetwork</span></div>
-<p class="product">TipCloud</p>
+<span class="word"><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span></div>
+<p class="product"><span class="tc-pill">TipCloud</span></p>
 <p class="sub" data-fa="نصب خودکار TipCloud روی اکانت کلودفلر خودت — پنل رایگان TipsTopNetwork" data-en="Automatic TipCloud install on your own Cloudflare account — free TipsTopNetwork panel">نصب خودکار TipCloud روی اکانت کلودفلر خودت — پنل رایگان TipsTopNetwork</p>
 <div class="card">
 <div class="steps" id="steps"><div class="step done"><i>✓</i>اکانت</div><div class="step on"><i>2</i>توکن</div><div class="step"><i>3</i>نصب</div><div class="step"><i>4</i>پایان</div></div>
@@ -68,7 +80,7 @@ label.check input{width:auto;margin-top:3px}
 <p data-fa="اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن." data-en="First login: use your account email and set the panel password.">اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن.</p>
 </div>
 </div>
-<p class="sub" style="font-size:12px">TipCloud by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
+<p class="sub" style="font-size:12px">TipCloud Wizard v1.1.1 · Panel v1.0.2 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
 </div>
 <script>
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
