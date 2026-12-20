@@ -87,8 +87,12 @@ def test_ci_stages_verifies_and_installs_virtually():
     assert "unins" in ci
     # artifact only: no release publishing, no manifest/Drive writes
     assert "upload-artifact" in ci
-    for forbidden in ("gh release", "softprops", "action-gh-release",
-                      "manifest.json", "rclone", "gdrive"):
+    # Downloading the published previous Setup for the cross-version
+    # upgrade check is read-only; publishing from CI stays forbidden.
+    assert "gh release download" in ci
+    for forbidden in ("gh release upload", "softprops",
+                      "action-gh-release", "manifest.json", "rclone",
+                      "gdrive"):
         assert forbidden not in ci.lower(), forbidden
     # only TipFree Windows paths trigger it
     assert '"tipfree-windows/**"' in ci

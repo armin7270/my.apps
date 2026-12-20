@@ -8,10 +8,14 @@
 ; system proxy, TUN, WFP Kill Switch or helper is left behind.
 ; Shortcuts: Start menu always, desktop via task (checked once).
 ;
-; Build (CI): ISCC.exe /DDistDir="dist\TipFree" /DAppVersion=3.2.4 installer\TipFree.iss
+; Build (CI): ISCC.exe /DDistDir="dist\TipFree" /DAppVersion=3.2.5 /DSignSetup
+;   "/Stipfree=<signtool command with $f>" installer\TipFree.iss
+; SignSetup (CI only) Authenticode-signs Setup and the embedded
+; uninstaller with the TipsTopNetwork certificate; a plain local
+; build without it stays unsigned and must never be published.
 
 #ifndef AppVersion
-  #define AppVersion "3.2.4"
+  #define AppVersion "3.2.5"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist\TipFree"
@@ -53,9 +57,16 @@ RestartApplications=no
 UsePreviousAppDir=yes
 UsePreviousTasks=yes
 DisableDirPage=auto
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductVersion={#AppVersion}.0
 VersionInfoCompany={#AppPublisher}
+VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} Setup
+VersionInfoCopyright={#AppPublisher}
+#ifdef SignSetup
+SignTool=tipfree
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

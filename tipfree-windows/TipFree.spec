@@ -36,6 +36,7 @@ exe = EXE(
     upx=False,
     console=False,
     icon=str(ROOT / "assets" / "icon.ico"),
+    version=str(ROOT / "version_info.txt"),
 )
 coll = COLLECT(
     exe,
