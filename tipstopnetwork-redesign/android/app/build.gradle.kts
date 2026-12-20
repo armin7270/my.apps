@@ -41,9 +41,14 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // No ndk abiFilters here: they conflict with --split-per-abi
-        // (64/32-bit variants). Universal packages every jniLibs ABI
-        // (arm64-v8a, armeabi-v7a, x86_64); splits filter per target.
+        // Per-ABI builds (CI sets TIPFREE_ABI_FILTER) package only
+        // that ABI's jniLibs; universal (no env) packages every ABI
+        // (arm64-v8a, armeabi-v7a, x86_64). --split-per-abi is never
+        // used: it offsets versionCodes and broke installs.
+        val abiFilter = providers.environmentVariable("TIPFREE_ABI_FILTER").orNull
+        if (abiFilter != null) {
+            ndk { abiFilters += abiFilter }
+        }
     }
 
     // Native cores live in src/main/jniLibs/<abi>/ and are packaged by
