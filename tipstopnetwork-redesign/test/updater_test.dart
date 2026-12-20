@@ -111,10 +111,10 @@ void main() {
     expect(stale.code > 21, isFalse,
         reason: 'Android-only 3.0.21 must not look like a Windows update');
     // A genuinely newer Windows section IS an update.
-    final fresh = UpdateInfo.fromJson(manifest(25, '3.0.24'),
+    final fresh = UpdateInfo.fromJson(manifest(30, '3.2.5'),
         platform: UpdatePlatform.windows);
-    expect(fresh.version, '3.0.24');
-    expect(fresh.code, 25);
+    expect(fresh.version, '3.2.5');
+    expect(fresh.code, 30);
     expect(fresh.isNewer, isTrue);
     // Android reads its own section too.
     final and = UpdateInfo.fromJson(manifest(21, '3.0.20'),
