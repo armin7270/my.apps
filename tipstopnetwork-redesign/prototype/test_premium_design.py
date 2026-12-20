@@ -1,8 +1,9 @@
-"""Contract tests for the approved premium Android design (2026-12-19).
+"""Contract tests for the approved preview Android design (3.0.26,
+preview approved 2026-12-20, implemented after Armin device report).
 
 Visual layer only: tokens, raised disc, round buttons, FA/EN, and the
 behaviours that must survive (cancel while connecting, engine switch,
-rail, four tabs, floating nav).
+engine grid, four tabs, floating nav).
 """
 import pathlib
 import unittest
@@ -12,14 +13,15 @@ MAIN = (pathlib.Path(__file__).resolve().parent.parent / "lib" / "main.dart").re
 
 class PremiumDesignContract(unittest.TestCase):
     def test_light_and_dark_tokens(self):
-        for token in ("0xFFEEF5FF", "0xFFDCEBFF", "0xFF0A1F44", "0xFF071733",
-                      "alpha: 0.84", "alpha: 0.64"):
+        for token in ("0xFFF7FAFF", "0xFFEAF1FF", "0xFFE3ECFF",
+                      "0xFF0D1530", "0xFF0A0F24", "0xFF120B2E",
+                      "alpha: 0.72", "alpha: 0.06"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
-        for token in ("0xFFB7E0FF", "0xFF7FC4FF", "0xFF2F7FE0", "0xFF174A9E",
-                      "0xFFFFE7B8", "0xFFF5B544", "0xFFD97706",
-                      "0xFF9BF3BC", "0xFF2FCB6B", "0xFF128A43", "tk.red"):
+        # Fixed blue preview disc in every state; only halo recolours.
+        for token in ("0xFF7DD3FC", "0xFF2563EB", "0xFF1E3A8A",
+                      "_discTitle", "_discSubtitle", "وصل شو"):
             self.assertIn(token, MAIN)
 
     def test_round_lang_and_theme_buttons(self):
@@ -37,9 +39,11 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("connect cancelled by user", MAIN)
 
     def test_structure_survives(self):
-        for token in ("engine-rail-top", "power-disc", "disc-sheen",
-                      "_liveStepsCard", "_locationCard", "_trafficRow",
-                      "_tiles", "_navBar", "DoublePeakPainter"):
+        for token in ("engine-grid", "power-disc", "disc-sheen",
+                      "_connectChecklist", "_enginesCard", "_magicCard",
+                      "_countryLockCard", "_homeLogCard", "_locationCard",
+                      "_trafficRow", "_navBar", "DoublePeakPainter",
+                      "BackdropFilter"):
             self.assertIn(token, MAIN)
 
     def test_state_halo_three_states(self):
@@ -50,13 +54,14 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("connected ? tk.green : (busy ? tk.amber : tk.red)", MAIN)
         self.assertIn("0xFFFF3344", MAIN)  # clean red
         self.assertIn("0xFFF59E0B", MAIN)  # amber
-        self.assertIn("scale: connected ? 1 + 0.05 * _breathe.value : 1.0", MAIN)
+        self.assertIn("scale: connected ? 1 + 0.04 * _breathe.value : 1.0", MAIN)
         # Spinning particle halo only while connecting.
         self.assertIn("if (busy)\n                CustomPaint(", MAIN)
         # Expanding pulse rings only once connected.
         self.assertIn("if (connected)\n                for (final phase", MAIN)
-        # Halo alpha differs for light vs dark so it shows in both.
-        self.assertIn("connected ? 0.55 : (busy ? 0.48 : 0.46)", MAIN)
+        # Preview halo ring: 10px ring at 16% + soft coloured glow.
+        self.assertIn("alpha: 0.32), width: 10", MAIN)
+        self.assertIn("blurRadius: 42", MAIN)
 
     def test_brand_header_tipfree_vivid(self):
         # Armin 2026-12-20: TipFree under TipsTopNetwork must be
@@ -65,8 +70,9 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("ValueKey('brand-subheader')", MAIN)
         self.assertIn("text: 'TipsTop'", MAIN)
         self.assertIn("text: 'Network'", MAIN)
-        self.assertIn("0xFFFFB020", MAIN)
-        self.assertIn("0xFFFF7A00", MAIN)
+        # Preview TipFree pill: orange -> rose gradient, one row.
+        self.assertIn("0xFFFB923C", MAIN)
+        self.assertIn("0xFFF43F5E", MAIN)
         self.assertNotIn("'AUTO ENGINE'", MAIN)
 
     def test_no_icon_font(self):

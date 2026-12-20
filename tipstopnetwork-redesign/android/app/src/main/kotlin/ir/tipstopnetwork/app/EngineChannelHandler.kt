@@ -68,6 +68,21 @@ class EngineChannelHandler(
                     result.error("INVALID_ARGUMENT", "unknown theme mode", null)
                 }
             }
+            // UI language: null = no saved choice, Dart defaults
+            // to Persian. Saved choice survives restarts (3.0.26).
+            "getLanguage" -> result.success(
+                context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                    .getString("language", null))
+            "setLanguage" -> {
+                val lang = call.argument<String>("lang")
+                if (lang in setOf("fa", "en")) {
+                    context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                        .edit().putString("language", lang).apply()
+                    result.success(true)
+                } else {
+                    result.error("INVALID_ARGUMENT", "unknown language", null)
+                }
+            }
             else -> result.notImplemented()
         }
     }
