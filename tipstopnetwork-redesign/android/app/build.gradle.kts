@@ -51,6 +51,7 @@ android {
         }
     }
 
+
     // Native cores live in src/main/jniLibs/<abi>/ and are packaged by
     // CI — never vendored by hand, never copied from an old APK:
     //   libDirect.so            core/direct Rust cdylib (AGPL-3.0-only)
@@ -70,6 +71,15 @@ android {
             // Same as the current app: the prebuilt cores expect legacy
             // extraction to the native library directory.
             useLegacyPackaging = true
+            // abiFilters alone did not drop manual jniLibs of other
+            // ABIs (3.0.24 first build: splits still 96MB, all ABIs),
+            // so exclude them explicitly for per-ABI builds.
+            val abiFilter = providers.environmentVariable("TIPFREE_ABI_FILTER").orNull
+            if (abiFilter != null) {
+                for (other in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
+                    if (other != abiFilter) excludes += "lib/$other/**"
+                }
+            }
         }
     }
 
