@@ -55,3 +55,8 @@
 -keep class ir.tipstopnetwork.app.SplitKill { *; }
 -keep class ir.tipstopnetwork.app.CleanIpEngine { *; }
 -keep class ir.tipstopnetwork.app.GameDnsEngine { *; }
+-keep class ir.tipstopnetwork.app.XrayEngine { *; }
+-keep class ir.tipstopnetwork.app.SniScanner { *; }
+-keep class ir.tipstopnetwork.app.EngineSettings { *; }
+-keep class ir.tipstopnetwork.app.DirectEngine { *; }
+-keep class libv2ray.** { *; }

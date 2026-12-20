@@ -124,6 +124,18 @@ jobs:
           test -s android/app/libs/psiphontunnel-isolated.aar
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
+          # Xray core (libv2ray) from the repo's own native app;
+          # provides the single gomobile go.* + libgojni.so.
+          cp ../app/libs/libv2ray-native-tun.aar android/app/libs/libv2ray-native-tun.aar
+          test -s android/app/libs/libv2ray-native-tun.aar
+          mkdir -p android/app/src/main/assets/licenses
+          cp ../third_party/xray-LICENSE.txt android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          test -s android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            cp "../app/src/main/jniLibs/$abi/libxray.so" "android/app/src/main/jniLibs/$abi/libxray.so"
+            test -s "android/app/src/main/jniLibs/$abi/libxray.so"
+          done
           # Tor+WebTunnel: bundled bridges + geoip from the repo's own
           # assets, Tor BSD-3-Clause licence text beside the others.
           mkdir -p android/app/src/main/assets/tor
@@ -207,7 +219,7 @@ jobs:
             ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
             unzip -l "$apk" > /tmp/apk-list.txt
             for abi in $abis; do
-              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so libxray.so; do
                 grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
               done
             done
@@ -255,14 +267,19 @@ jobs:
                 echo "Class definition missing from release dex: $cls"; exit 1; }
               echo "Class defined: $cls"
             done
-            # Clean release (Armin 2026-12-19): removed engines must
-            # not be defined in the release dex at all.
-            for cls in 'Lir/tipstopnetwork/app/CleanIpEngine;' \
-                'Lir/tipstopnetwork/app/GameDnsEngine;'; do
-              grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt && {
-                echo "Removed engine class still in release dex: $cls"; exit 1; }
-              echo "Removed engine absent: $cls"
+            # Full engine set restored (Armin 2026-12-20 22:47):
+            # Direct/Clean IP/GameDNS/Xray classes must be defined.
+            for cls in 'Lir/tipstopnetwork/app/DirectEngine;' \
+                'Lir/tipstopnetwork/app/CleanIpEngine;' \
+                'Lir/tipstopnetwork/app/GameDnsEngine;' \
+                'Lir/tipstopnetwork/app/XrayEngine;' \
+                'Lir/tipstopnetwork/app/SniScanner;' \
+                'Llibv2ray/Libv2ray;'; do
+              grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
+                echo "Engine class definition missing from release dex: $cls"; exit 1; }
+              echo "Engine class defined: $cls"
             done
+            grep -q "assets/licenses/xray-MPL-2.0.txt" /tmp/apk-list.txt || { echo "APK missing Xray MPL-2.0 licence"; exit 1; }
             grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
             # Per-ABI APKs must not carry other ABIs' native libs.
             case "$apk" in

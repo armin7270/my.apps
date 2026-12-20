@@ -240,21 +240,25 @@ void main() {
       });
     });
 
-    test('clean release set: no removed/prototype engines, all Auto-eligible', () {
+    test('full engine set restored, prototypes still gone', () {
       final bridge = fakeBridge([]);
       final adapters = buildAdapters(bridge: bridge);
+      expect(adapters.map((a) => a.name),
+          containsAll(['Xray', 'TIP PoW', 'TIP Direct', 'Tor+WebTunnel',
+              'Geph', 'Clean IP', 'GameDNS']));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Front')));
       expect(adapters.map((a) => a.name), isNot(contains('TIP Conduit')));
-      expect(adapters.map((a) => a.name), isNot(contains('TIP Front CDN')));
-      expect(adapters.map((a) => a.name), isNot(contains('TIP Direct')));
-      expect(adapters.map((a) => a.name), isNot(contains('Clean IP')));
-      expect(adapters.map((a) => a.name), isNot(contains('GameDNS')));
       expect(adapters.whereType<NativeEngineAdapter>().map((a) => a.engineId),
-          isNot(contains(anyOf('tip_front', 'tip_conduit', 'tip_front_cdn',
-              'tip_direct', 'clean_ip', 'game_dns'))));
+          containsAll(['xray', 'tip_pow', 'tip_direct', 'tor_webtunnel',
+              'geph', 'clean_ip', 'game_dns']));
       for (final a in adapters) {
         expect(a.autoEligible, isTrue, reason: a.name);
       }
+      // Lock honesty: Direct/Clean deliver IR only, GameDNS none.
+      final byName = {for (final a in adapters) a.name: a};
+      expect(byName['TIP Direct']!.deliverableCountries, {'IR'});
+      expect(byName['Clean IP']!.deliverableCountries, {'IR'});
+      expect(byName['GameDNS']!.deliverableCountries, isEmpty);
     });
 
     // Device 2026-12-19 hang: cancelling while an engine is

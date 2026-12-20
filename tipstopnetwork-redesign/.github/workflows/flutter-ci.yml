@@ -124,6 +124,18 @@ jobs:
           test -s android/app/libs/psiphontunnel-isolated.aar
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
+          # Xray core (libv2ray) from the repo's own native app;
+          # provides the single gomobile go.* + libgojni.so.
+          cp ../app/libs/libv2ray-native-tun.aar android/app/libs/libv2ray-native-tun.aar
+          test -s android/app/libs/libv2ray-native-tun.aar
+          mkdir -p android/app/src/main/assets/licenses
+          cp ../third_party/xray-LICENSE.txt android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          test -s android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            cp "../app/src/main/jniLibs/$abi/libxray.so" "android/app/src/main/jniLibs/$abi/libxray.so"
+            test -s "android/app/src/main/jniLibs/$abi/libxray.so"
+          done
           # Tor+WebTunnel: bundled bridges + geoip from the repo's own
           # assets, Tor BSD-3-Clause licence text beside the others.
           mkdir -p android/app/src/main/assets/tor
@@ -162,17 +174,36 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          flutter build apk --release
-          flutter build apk --release --split-per-abi \
-            --target-platform android-arm64,android-arm
+          # NEVER --split-per-abi: Flutter adds +1000/+2000 to the
+          # split versionCodes, so the universal APK (Drive update)
+          # became a downgrade over an installed arm64 build and
+          # Android refused to install it (2026-12-20 device).
+          # Build each ABI separately so all three APKs carry the
+          # exact same versionCode from pubspec.
           out=build/app/outputs/flutter-apk
+          flutter build apk --release
           cp "$out/app-release.apk" "$out/TipFree-Android-universal.apk"
-          cp "$out/app-arm64-v8a-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
-          cp "$out/app-armeabi-v7a-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
+          flutter build apk --release --target-platform android-arm64
+          cp "$out/app-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
+          flutter build apk --release --target-platform android-arm
+          cp "$out/app-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
           ls -la "$out"/TipFree-Android-*.apk
       - name: Verify APKs are installable (signature, alignment, manifest, ABI libs)
         run: |
           set -euo pipefail
+          # One identical versionCode across all variants, above every
+          # code shipped before the unified scheme (max was 2024).
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          codes=""
+          for apk in build/app/outputs/flutter-apk/TipFree-Android-*.apk; do
+            c=$("$bt/aapt" dump badging "$apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n1)
+            echo "$apk versionCode=$c"
+            codes="$codes $c"
+          done
+          uniq=$(echo $codes | tr ' ' '\n' | sort -u | wc -l)
+          test "$uniq" -eq 1 || { echo "APK versionCodes differ:$codes"; exit 1; }
+          code=$(echo $codes | awk '{print $1}')
+          test "$code" -gt 2024 || { echo "versionCode $code not above legacy 2024"; exit 1; }
           for apk in build/app/outputs/flutter-apk/TipFree-Android-*.apk; do
             echo "== $apk"
             case "$apk" in
@@ -188,7 +219,7 @@ jobs:
             ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
             unzip -l "$apk" > /tmp/apk-list.txt
             for abi in $abis; do
-              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so libxray.so; do
                 grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
               done
             done

@@ -1,9 +1,6 @@
-"""Regression: redesign Psiphon isolate must KEEP gomobile go.*.
-
-2026-12-18 device failure: "Failed resolution of: Lgo/Seq;" — the
-original app strips go.* because libv2ray provides it; the redesign
-has no libv2ray, so stripping left psi.Psi unloadable.
-"""
+"""Xray/libv2ray is back (2026-12-20): it provides the single
+gomobile go.* + libgojni.so, so the Psiphon AAR must strip its
+duplicates (like the original app) while keeping psi.* classes."""
 import io
 import os
 import pathlib
@@ -29,7 +26,7 @@ def make_aar(path: pathlib.Path) -> None:
 
 
 class IsolatePsiphonTest(unittest.TestCase):
-    def test_keeps_go_classes_and_renames_lib(self) -> None:
+    def test_strips_go_duplicates_for_libv2ray(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "in.aar"
             dst = pathlib.Path(tmp) / "out.aar"
@@ -40,10 +37,10 @@ class IsolatePsiphonTest(unittest.TestCase):
                            check=True, capture_output=True, text=True)
             with zipfile.ZipFile(dst) as aar:
                 names = aar.namelist()
-                self.assertIn("jni/arm64-v8a/libgojni.so", names)
-                self.assertNotIn("jni/arm64-v8a/libgopsi.so", names)
+                self.assertNotIn("jni/arm64-v8a/libgojni.so", names)
                 jar = zipfile.ZipFile(io.BytesIO(aar.read("classes.jar")))
-                self.assertIn("go/Seq.class", jar.namelist())
+                self.assertNotIn("go/Seq.class", jar.namelist())
+                self.assertIn("psi/Psi.class", jar.namelist())
 
 
 if __name__ == "__main__":

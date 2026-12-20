@@ -254,20 +254,85 @@ class GephAdapter extends NativeEngineAdapter {
   Duration? get startTimeout => const Duration(seconds: 150);
 }
 
-/// The full real adapter set wired into main.dart. Only this app's
-/// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
-/// TIP SSH and subscriptions are config/user-server engines and
-/// belong to TipClient only — do not bring them back without an
-/// explicit order.
+/// TIP Direct (MASQUE/WARP): selectable engine again (Armin,
+/// 2026-12-20 22:47 — clean-version decision revoked). Exit is
+/// network-decided (IR from Iran), so a foreign lock rejects it
+/// up front instead of occupying the shared outer core.
+class DirectAdapter extends NativeEngineAdapter {
+  DirectAdapter(super.bridge);
+  @override
+  String get name => 'TIP Direct';
+  @override
+  String get engineId => 'tip_direct';
+  @override
+  bool get networkDecidedExit => true;
+  @override
+  Set<String>? get deliverableCountries => const {'IR'};
+  @override
+  String? get resourceGroup => 'warp-outer';
+  @override
+  Duration? get startTimeout => const Duration(seconds: 120);
+}
+
+/// Clean IP: wide clean-edge scan, then the shared WARP core
+/// through the selected clean peer. Network-decided exit.
+class CleanIpAdapter extends NativeEngineAdapter {
+  CleanIpAdapter(super.bridge);
+  @override
+  String get name => 'Clean IP';
+  @override
+  String get engineId => 'clean_ip';
+  @override
+  bool get networkDecidedExit => true;
+  @override
+  Set<String>? get deliverableCountries => const {'IR'};
+  @override
+  String? get resourceGroup => 'warp-outer';
+  @override
+  Duration? get startTimeout => const Duration(seconds: 120);
+}
+
+/// GameDNS: DNS-level routing only; exit country does not change,
+/// so it delivers no locked country and is skipped under a lock.
+class GameDnsAdapter extends NativeEngineAdapter {
+  GameDnsAdapter(super.bridge);
+  @override
+  String get name => 'GameDNS';
+  @override
+  String get engineId => 'game_dns';
+  @override
+  Set<String>? get deliverableCountries => const {};
+}
+
+/// Xray: user profiles (vless/vmess/trojan/ss) or subscription,
+/// saved in Settings. Without a profile its scan honestly
+/// returns accepted=0 and Auto skips it; with one it races on
+/// real TCP-probed latency and proves exit through its own SOCKS.
+class XrayAdapter extends NativeEngineAdapter {
+  XrayAdapter(super.bridge);
+  @override
+  String get name => 'Xray';
+  @override
+  String get engineId => 'xray';
+  @override
+  Duration? get scanTimeout => const Duration(seconds: 90);
+  @override
+  Duration? get startTimeout => const Duration(seconds: 60);
+}
+
+/// The full real adapter set wired into main.dart. Full engine
+/// set restored by Armin's explicit order (2026-12-20 22:47):
+/// Xray, TIP PoW, TIP Direct, Tor+WebTunnel, Geph, Clean IP and
+/// GameDNS. The earlier clean-version removal is revoked.
 List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
   final b = bridge ?? NativeBridge();
-  // Clean release set (Armin, 2026-12-19): Auto races exactly
-  // TIP PoW / Tor+WebTunnel / Geph. TIP Direct, Clean IP and
-  // GameDNS were removed completely; the internal Direct/WARP
-  // layer under PoW is not an engine and stays native-side.
   return [
+    XrayAdapter(b),
     PowAdapter(b),
+    DirectAdapter(b),
     TorAdapter(b),
     GephAdapter(b),
+    CleanIpAdapter(b),
+    GameDnsAdapter(b),
   ];
 }

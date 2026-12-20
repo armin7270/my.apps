@@ -22,6 +22,9 @@ import java.security.MessageDigest
 
 /**
  * TIP Direct (MASQUE/WARP) engine — real core wiring.
+ * Restored as a selectable engine 2026-12-20 (Armin: clean-version
+ * decision revoked, all original engines return). Also the shared
+ * outer leg under TIP PoW / Clean IP (ownership-counted).
  *
  * scan: 48 candidates over 162.159.198.0/24 probed in parallel with a
  * TLS handshake (SNI chatgpt.com); fastest accepted wins and is passed
@@ -46,7 +49,7 @@ import java.security.MessageDigest
  * hev-socks5-tunnel into this engine's SOCKS.
  */
 class DirectEngine(private val context: Context) : NativeEngine {
-    override val name: String = "warp_outer"
+    override val name: String = "tip_direct"
 
     @Volatile private var selectedPeer: String? = null
     @Volatile private var worker: Thread? = null
@@ -78,50 +81,75 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
-        // UAC 2.1.7 ideas, adapted (not copied): parallel IP+SNI race with
-        // SNI priority chatgpt.com (original app DEFAULT_MASQUE_SNI) -> chess.com, remembered healthy route
-        // per hashed network first, short priority list only (no 106-domain
-        // catalog per connect). Visible scan stays 48 candidates.
+        // Wide MASQUE edge scan, adapted from the original app's
+        // Cloudflare edge discovery (AGPL-3.0, Floxu1 — see
+        // NOTICE.md): hundreds of candidates sampled across the
+        // WARP edge subnets instead of 48 addresses in one /24,
+        // subnet-diverse selection, and the finalists re-probed
+        // for a 3-sample median RTT before ranking. The old
+        // 48-in-one-subnet scan is why PoW routes kept dying
+        // together on device (2026-12-20): one filtered subnet
+        // killed every route. Remembered healthy route first;
+        // user-selected SNI (SNI Scanner) leads the SNI priority.
         val remembered = rememberedRoute()
-        val pool = (0 until 48).map { "162.159.198.${2 + it * 5}" }
-        val candidates = (listOfNotNull(remembered?.first) + pool).distinct().take(48)
-        val sniPriority = listOf("chatgpt.com", "chess.com")
+        val subnets = listOf(192, 193, 194, 195, 196, 197, 198, 199, 204, 205)
+        val pool = mutableListOf<String>()
+        for (round in 0 until 29) {
+            for (subnet in subnets) {
+                // Deterministic spread inside each /24, different
+                // host offsets per round so sampling covers the
+                // subnet instead of clustering on low addresses.
+                val host = 2 + ((round * 37 + subnet * 11) % 250)
+                pool.add("162.159.$subnet.$host")
+            }
+        }
+        val candidates = (listOfNotNull(remembered?.first) + pool)
+            .distinct().take(288)
+        val storedSni = EngineSettings.powSni(context)
+        val sniPriority = listOfNotNull(
+            storedSni, remembered?.second, "chatgpt.com", "chess.com",
+        ).distinct()
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
-        // Root cause of 96/48 (3.0.19 device): sniPriority listed
-        // "chatgpt.com" TWICE and counting compared VALUES
-        // (sni == first), so both passes counted every candidate.
-        // Count by pass INDEX and clamp; checked can never exceed total.
+        val scanDeadline = System.currentTimeMillis() + timeoutMs
+        fun probe(ip: String, sni: String, budgetMs: Int): Long? {
+            if (cancelled()) return null
+            val t0 = System.nanoTime()
+            return try {
+                val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
+                socket.use {
+                    it.connect(InetSocketAddress(ip, 443), budgetMs)
+                    val params: SSLParameters = it.sslParameters
+                    params.serverNames = listOf(SNIHostName(sni))
+                    it.sslParameters = params
+                    it.soTimeout = budgetMs
+                    it.startHandshake()
+                }
+                (System.nanoTime() - t0) / 1_000_000
+            } catch (_: Exception) {
+                null
+            }
+        }
         for ((sniIndex, sni) in sniPriority.withIndex()) {
-            if (accepted.size >= 3 && sniIndex > 0) break
+            if (accepted.size >= 12 && sniIndex > 0) break
+            if (System.currentTimeMillis() > scanDeadline) break
             val targets = if (sniIndex == 0) candidates
                 else candidates.filter { ip -> accepted.none { it.first == ip } }
             if (targets.isEmpty()) break
-            val exec = Executors.newFixedThreadPool(12)
+            val exec = Executors.newFixedThreadPool(24)
             try {
                 val futures = targets.map { ip ->
                     exec.submit(Callable<Triple<String, Long, String>?> {
-                        if (cancelled()) return@Callable null
-                        val t0 = System.nanoTime()
-                        try {
-                            val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
-                            socket.use {
-                                it.connect(InetSocketAddress(ip, 443), 2500)
-                                val params: SSLParameters = it.sslParameters
-                                params.serverNames = listOf(SNIHostName(sni))
-                                it.sslParameters = params
-                                it.soTimeout = 2500
-                                it.startHandshake()
-                            }
-                            Triple(ip, (System.nanoTime() - t0) / 1_000_000, sni)
-                        } catch (_: Exception) {
-                            null
-                        }
+                        probe(ip, sni, 1_800)?.let { Triple(ip, it, sni) }
                     })
                 }
                 for (f in futures) {
                     if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
-                    val r = try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
+                    val left = scanDeadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    val r = try {
+                        f.get(left, TimeUnit.MILLISECONDS)
+                    } catch (_: Exception) { null }
                     if (sniIndex == 0) checked = minOf(checked + 1, candidates.size)
                     if (r != null) accepted.add(r)
                 }
@@ -129,23 +157,59 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 exec.shutdownNow()
             }
         }
-        // Remembered healthy route wins ties; otherwise fastest, SNI priority.
-        accepted.sortWith(compareBy(
+        // 3-sample median RTT for the finalists: one lucky fast
+        // handshake must not outrank a consistently fast edge.
+        val finalists = accepted
+            .sortedBy { it.second }
+            .distinctBy { it.first }
+            .take(12)
+        val ranked = finalists.map { cand ->
+            val samples = mutableListOf(cand.second)
+            repeat(2) {
+                if (System.currentTimeMillis() < scanDeadline) {
+                    probe(cand.first, cand.third, 1_800)?.let { samples.add(it) }
+                }
+            }
+            val median = samples.sorted()[samples.size / 2]
+            Triple(cand.first, median, cand.third)
+        }.sortedWith(compareBy(
             { if (remembered != null && it.first == remembered.first) 0 else 1 },
             { it.second },
             { sniPriority.indexOf(it.third) },
         ))
-        val winner = accepted.firstOrNull()
+        // Subnet diversity for the route list: interleave ranked
+        // peers so consecutive routes never share a /24.
+        val diverse = mutableListOf<Triple<String, Long, String>>()
+        val bySubnet = ranked.groupBy { it.first.substringBeforeLast(".") }
+            .values.map { it.toMutableList() }
+        var round = 0
+        while (diverse.size < ranked.size) {
+            var added = false
+            for (bucket in bySubnet) {
+                if (round < bucket.size) {
+                    diverse.add(bucket[round]); added = true
+                }
+            }
+            if (!added) break
+            round++
+        }
+        val winner = diverse.firstOrNull()
         selectedPeer = winner?.let { "${it.first}:443" }
         selectedSni = winner?.third ?: remembered?.second ?: "chatgpt.com"
-        acceptedRoutes = accepted.map { "${it.first}:443" to it.third }
+        acceptedRoutes = diverse.map { "${it.first}:443" to it.third }
+        EngineProgress.emit(
+            name,
+            "MASQUE edge scan ${candidates.size} candidates, " +
+                "accepted=${accepted.size}, ranked=${diverse.size} " +
+                "selected=${selectedPeer ?: "none"} sni=$selectedSni",
+        )
         return mapOf(
             "checked" to checked.coerceIn(0, candidates.size),
             "total" to candidates.size,
             "accepted" to accepted.size.coerceIn(0, candidates.size),
             "selected" to selectedPeer,
             "selectedSni" to selectedSni,
-            "acceptedPeers" to accepted.take(12).map {
+            "acceptedPeers" to diverse.take(12).map {
                 mapOf("peer" to "${it.first}:443", "pingMs" to it.second.toInt(), "sni" to it.third)
             },
         )

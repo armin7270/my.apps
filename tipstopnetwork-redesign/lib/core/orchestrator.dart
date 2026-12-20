@@ -62,8 +62,9 @@ class Orchestrator {
   static double classFactor(String engine) {
     final e = engine.toLowerCase();
     if (e.contains('tor')) return 4.0;
+    if (e.contains('gamedns')) return 3.0; // DNS-only, no exit change
     if (e.contains('geph')) return 1.6;
-    return 1.0; // TIP PoW and anything else: full-throughput class
+    return 1.0; // Xray/PoW/Direct/Clean IP: full-throughput class
   }
 
   static double qualityScore(String engine, int? pingMs) =>

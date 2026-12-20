@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
 import java.io.File
 import android.net.VpnService
+import android.telephony.TelephonyManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -35,15 +36,19 @@ class MainActivity : FlutterActivity() {
         // replaced the live engine (worker/TUN up, new instance idle) and
         // desynced the UI from the real VPN state.
         if (EngineRegistry.get("tip_pow") == null) {
-            // Internal Direct/WARP outer layer for PoW only — NOT a
-            // selectable engine (TIP Direct/Clean IP/GameDNS removed,
-            // Armin 2026-12-19). It is never registered by name.
+            // Full engine set restored (Armin, 2026-12-20 22:47:
+            // clean-version decision revoked; Direct, Clean IP,
+            // GameDNS and Xray return alongside PoW/Tor/Geph).
+            // Direct/Clean/PoW share one outer core instance,
+            // ownership-counted so Auto race losers cannot kill it.
             val direct = DirectEngine(applicationContext)
-            // TIP PoW chains Psiphon over the same outer core instance
-            // (ownership-counted so Auto race losers cannot kill it).
+            EngineRegistry.register(direct)
             EngineRegistry.register(PowEngine(applicationContext, direct))
             EngineRegistry.register(TorEngine(applicationContext))
             EngineRegistry.register(GephEngine(applicationContext))
+            EngineRegistry.register(CleanIpEngine(applicationContext, direct))
+            EngineRegistry.register(GameDnsEngine(applicationContext))
+            EngineRegistry.register(XrayEngine(applicationContext))
         }
         val handler = EngineChannelHandler(applicationContext)
         engineHandler = handler
@@ -148,6 +153,34 @@ class MainActivity : FlutterActivity() {
                 )
             } else if (call.method == "killSwitchBlocking") {
                 result.success(TipsVpnService.instance?.killSwitchBlocking == true)
+            } else if (call.method == "getOperator") {
+                // Operator detection (original app wizard/connect
+                // steps): SIM/network operator name, honest empty
+                // when the system reports none.
+                val tm = getSystemService(TelephonyManager::class.java)
+                val operator = listOfNotNull(
+                    tm?.simOperatorName, tm?.networkOperatorName,
+                ).firstOrNull { it.isNotBlank() } ?: ""
+                result.success(operator)
+            } else if (call.method == "sniScan") {
+                Thread {
+                    val results = SniScanner.scan(45_000)
+                    runOnUiThread { result.success(results) }
+                }.start()
+            } else if (call.method == "getPowSni") {
+                result.success(EngineSettings.powSni(applicationContext))
+            } else if (call.method == "setPowSni") {
+                val sni = call.argument<String>("sni")
+                val ok = EngineSettings.setPowSni(applicationContext, sni)
+                result.success(ok && EngineSettings.powSni(applicationContext) == sni)
+            } else if (call.method == "getXrayProfiles") {
+                result.success(EngineSettings.xrayProfiles(applicationContext))
+            } else if (call.method == "setXrayProfiles") {
+                val raw = call.argument<String>("profiles") ?: ""
+                val ok = EngineSettings.setXrayProfiles(applicationContext, raw)
+                result.success(
+                    ok && EngineSettings.xrayProfiles(applicationContext) == raw,
+                )
             } else if (call.method == "openBatterySettings") {
                 result.success(openBatterySettings())
             } else if (call.method == "requestNotificationPermission") {

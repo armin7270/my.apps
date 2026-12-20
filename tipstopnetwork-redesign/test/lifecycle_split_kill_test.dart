@@ -118,21 +118,24 @@ void main() {
     expect(tor, contains('Semaphore(256)'));
   });
 
-  test('clean release registers only PoW, Tor and Geph engines', () {
+  test('full engine set registers incl. Direct/Clean/Game/Xray', () {
     final main = read(
         'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt');
     expect(main, contains('EngineRegistry.register(PowEngine('));
     expect(main, contains('EngineRegistry.register(TorEngine('));
     expect(main, contains('EngineRegistry.register(GephEngine('));
-    expect(main, isNot(contains('CleanIpEngine')));
-    expect(main, isNot(contains('GameDnsEngine')));
+    expect(main, contains('CleanIpEngine'));
+    expect(main, contains('GameDnsEngine'));
+    expect(main, contains('XrayEngine'));
     expect(
         File('android/app/src/main/kotlin/ir/tipstopnetwork/app/'
                 'CleanGameEngines.kt')
             .existsSync(),
-        isFalse);
+        isTrue);
     final ui = read('lib/main.dart');
     expect(ui, contains('Geph رایگان خروجی'));
+    expect(ui, contains('اسکنر SNI'));
+    expect(ui, contains('کانفیگ‌های Xray'));
   });
   killSwitchSplitWizardContracts();
 }

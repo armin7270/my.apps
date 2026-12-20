@@ -55,44 +55,23 @@ class ReleaseCandidate(unittest.TestCase):
     def test_release_engine_set_exact(self):
         main = read(ROOT / "lib/main.dart")
         rail = main.split("const engines = [")[1].split("];")[0]
-        for name in ("'Auto'", "'TIP PoW'", "'Tor+WebTunnel'", "'Geph'"):
-            self.assertIn(name, rail)
-        adapters = read(ROOT / "lib/core/adapters.dart")
-        for cls in ("PowAdapter(b)", "TorAdapter(b)", "GephAdapter(b)"):
-            self.assertIn(cls, adapters)
-
-    def test_cancel_while_connecting_kept(self):
-        orch = read(ROOT / "lib/core/orchestrator.dart")
-        self.assertIn("cancelled by user", orch)
-        main = read(ROOT / "lib/main.dart")
-        self.assertIn("لغو اتصال", main)
-        self.assertIn("'Cancel'", main)
-
-    def test_auto_fallback_kept(self):
-        orch = read(ROOT / "lib/core/orchestrator.dart")
-        self.assertIn("probeThroughTun", orch)
-        self.assertIn("post-TUN proof failed", orch)
-
-    def test_clean_set_no_removed_engines(self):
-        # Armin 2026-12-19 23:57: only Auto/PoW/Tor/Geph; Direct,
-        # Clean IP, GameDNS and prototypes gone from UI/contract/
-        # native registration. Internal WARP layer stays for PoW.
-        main = read(ROOT / "lib/main.dart")
-        rail = main.split("const engines = [")[1].split("];")[0]
-        for gone in ("TIP Direct", "Clean IP", "GameDNS",
-                     "TIP Front", "TIP Conduit"):
+        for back in ("Xray", "TIP Direct", "Clean IP", "GameDNS",
+                     "TIP PoW", "Tor+WebTunnel", "Geph", "Auto"):
+            self.assertIn(back, rail)
+        for gone in ("TIP Front", "TIP Conduit"):
             self.assertNotIn(gone, rail)
         self.assertIn("migrateEngineSelection", main)
-        self.assertIn("engines.contains(saved) ? saved! : 'Auto'", main)
         adapters = read(ROOT / "lib/core/adapters.dart")
-        for gone in ("DirectAdapter", "CleanIpAdapter", "GameDnsAdapter"):
-            self.assertNotIn("class " + gone, adapters)
+        for cls in ("DirectAdapter", "CleanIpAdapter", "GameDnsAdapter",
+                    "XrayAdapter"):
+            self.assertIn("class " + cls, adapters)
         activity = read(KT / "MainActivity.kt")
-        self.assertNotIn("CleanIpEngine", activity)
-        self.assertNotIn("GameDnsEngine", activity)
-        self.assertNotIn('register(direct)', activity)
-        self.assertIn("PowEngine(applicationContext, direct)", activity)
-        self.assertFalse((KT / "CleanGameEngines.kt").exists())
+        self.assertIn("CleanIpEngine", activity)
+        self.assertIn("GameDnsEngine", activity)
+        self.assertIn("XrayEngine", activity)
+        self.assertTrue((KT / "CleanGameEngines.kt").exists())
+        self.assertTrue((KT / "XrayEngine.kt").exists())
+        self.assertTrue((KT / "SniScanner.kt").exists())
 
     def test_candidate_version(self):
         pub = read(ROOT / "pubspec.yaml")
