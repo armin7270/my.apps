@@ -162,9 +162,14 @@ def main(argv: list[str] | None = None) -> int:
         if window is not None:
             window.engine_died.emit(message)
 
+    def on_heal(event: dict) -> None:
+        window = window_holder.get("window")
+        if window is not None:
+            window.engine_healing.emit(event)
+
     coordinator = EngineCoordinator(
         log=lambda m: log.add(m), output_manager=output_manager,
-        detail=detail, on_death=on_death)
+        detail=detail, on_death=on_death, on_heal=on_heal)
     window = MainWindow(log_buffer=log, adapter=EngineAdapter(coordinator),
                         output_manager=output_manager,
                         connect_after_start=connect_after)

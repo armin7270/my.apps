@@ -24,8 +24,8 @@ def read(path: Path) -> str:
 
 
 def test_version_is_325_code_30():
-    assert VERSION == "3.2.5"
-    assert VERSION_CODE == 30
+    assert VERSION == "3.2.6"
+    assert VERSION_CODE == 31
 
 
 def test_exe_version_resource_matches_release():
@@ -102,7 +102,7 @@ def test_ci_signs_everything_and_gates_release():
     ci = read(REPO / ".github" / "workflows" /
               "tipfree-windows-desktop-ci.yml")
     assert f'TIPFREE_VERSION: "{VERSION}"' in ci
-    assert 'TIPFREE_PREVIOUS_VERSION: "3.2.4"' in ci
+    assert 'TIPFREE_PREVIOUS_VERSION: "3.2.5"' in ci
     for secret in ("WINDOWS_SIGNING_KEY", "WINDOWS_SIGNING_PASSWORD",
                    "WINDOWS_SIGNING_SHA1", "WINDOWS_SIGNING_PUBLISHER"):
         assert f"secrets.{secret}" in ci, secret
@@ -118,8 +118,8 @@ def test_ci_signs_everything_and_gates_release():
     assert ci.count("Assert-TipFreeSignedFile") >= 6
     assert "Verify Setup signature and metadata (release gate)" in ci
     assert "unins" in ci
-    # Cross-version upgrade over the published 3.2.4 Setup.
-    assert "Upgrade from published previous Setup (3.2.4)" in ci
+    # Cross-version upgrade over the published 3.2.5 Setup.
+    assert "Upgrade from published previous Setup (3.2.5)" in ci
     assert "gh release download" in ci
     assert "gh release upload" not in ci
     # Certificate removed from the runner store afterwards.

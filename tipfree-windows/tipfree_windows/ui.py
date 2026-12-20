@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
     connect_detail = Signal(str, str)     # engine key, live detail
     connect_done = Signal(object, str)    # ConnectResult|None, error
     engine_died = Signal(str)
+    engine_healing = Signal(object)  # self-heal event dict
 
     def __init__(self, store: SettingsStore | None = None,
                  adapter: EngineAdapter | None = None,
@@ -157,6 +158,7 @@ class MainWindow(QMainWindow):
         self.connect_detail.connect(self._on_connect_detail)
         self.connect_done.connect(self._on_connect_done)
         self.engine_died.connect(self._on_engine_died)
+        self.engine_healing.connect(self._on_engine_healing)
         self._connect_detail_text = ""
         # Elevation gate (3.1.1): injectable for tests; production
         # checks real admin rights and relaunches via UAC "runas".
@@ -1343,8 +1345,26 @@ class MainWindow(QMainWindow):
                          f"{result.exit_ip} ping={result.ping_ms:.0f}ms")
         self.refresh_all()
 
+    def _on_engine_healing(self, event):
+        # Self-healing after a connected engine died: honest
+        # reconnecting state (amber halo), never fake-connected.
+        phase = (event or {}).get("phase")
+        if phase == "reconnecting":
+            self.state.begin_connect(event.get("engine")
+                                     or self.state.engine)
+            self._connect_detail_text = self.t("state_reconnecting")
+            self.log.add(
+                f"self-heal: {self.t('state_reconnecting')} "
+                f"({event.get('attempt')}/{event.get('max_attempts')})",
+                "WARN")
+            self.refresh_all()
+        elif phase == "reconnected":
+            self._on_connect_done(event.get("result"), "")
+        elif phase == "failed":
+            self._on_engine_died(event.get("message") or "")
+
     def _on_engine_died(self, message: str):
-        if self.state.phase is Phase.CONNECTED:
+        if self.state.phase in (Phase.CONNECTED, Phase.CONNECTING):
             self.state.mark_error(message)
             self.log.add(message, "ERROR")
             self.refresh_all()

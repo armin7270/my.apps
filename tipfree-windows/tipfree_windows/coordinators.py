@@ -150,6 +150,21 @@ class BaseCoordinator:
     def running(self) -> bool:
         return self.session is not None
 
+    def death_detail(self) -> str:
+        """Helper exit evidence for the death log (codes, last lines)."""
+        parts = []
+        for name in ("_proc",):
+            proc = getattr(self, name, None)
+            if proc is not None:
+                parts.append(f"{name} exit={proc.returncode}")
+                tail = proc.tail(2)
+                if tail:
+                    parts.append(f"tail={tail}")
+        diag = getattr(self, "_diagnostic", "")
+        if diag:
+            parts.append(f"diagnostic={diag}")
+        return "; ".join(parts)
+
 
 def _wait_until(predicate, deadline: float, cancel: threading.Event,
                 what: str) -> None:
@@ -182,6 +197,12 @@ class OuterCore:
         self._socks_port = 0
         self._selected_peer = ""
         self._last_failure = ""
+        # H3 diagnostic lines arrive every few seconds for the whole
+        # session (hundreds of lines in the 3.2.4 device log); keep
+        # the latest for death diagnosis, log at most once a minute.
+        self._diag_last_logged = 0.0
+        self._diag_latest = ""
+        self._diag_suppressed = 0
 
     @property
     def socks_port(self) -> int:
@@ -213,7 +234,21 @@ class OuterCore:
             if match:
                 self._selected_peer = match.group(1)
             if message:
-                self.log(f"[pow-outer] {helpers.sanitize_line(message)}")
+                clean = helpers.sanitize_line(message)
+                if clean.startswith("H3 diagnostic"):
+                    self._diag_latest = clean
+                    now = time.monotonic()
+                    if now - self._diag_last_logged < 60.0:
+                        self._diag_suppressed += 1
+                        return
+                    suffix = (f" (+{self._diag_suppressed} similar "
+                              "suppressed)"
+                              if self._diag_suppressed else "")
+                    self._diag_suppressed = 0
+                    self._diag_last_logged = now
+                    self.log(f"[pow-outer] {clean}{suffix}")
+                    return
+                self.log(f"[pow-outer] {clean}")
 
     def acquire(self, owner: str, sni: str, cancel: threading.Event,
                 timeout: float = 90.0,
@@ -363,6 +398,19 @@ class OuterCore:
             raise EngineError(
                 f"PoW outer helper contract mismatch: {out[:120]!r}",
                 code="START_FAILED")
+
+    def death_detail(self) -> str:
+        parts = []
+        if self._proc is not None:
+            parts.append(f"outer exit={self._proc.returncode}")
+            tail = self._proc.tail(2)
+            if tail:
+                parts.append(f"outer tail={tail}")
+        if self._diag_latest:
+            parts.append(f"last {self._diag_latest}")
+        if self._last_failure:
+            parts.append(f"last failure={self._last_failure}")
+        return "; ".join(parts)
 
     def release(self, owner: str) -> None:
         with self._lock:
@@ -617,6 +665,16 @@ class PowCoordinator(BaseCoordinator):
     def running(self) -> bool:
         return (self.session is not None and self._proc is not None
                 and self._proc.running and self.outer.running)
+
+    def death_detail(self) -> str:
+        parts = [f"psiphon exit="
+                 f"{self._proc.returncode if self._proc else None}"]
+        if self._diagnostic:
+            parts.append(f"psiphon diagnostic={self._diagnostic}")
+        outer = self.outer.death_detail()
+        if outer:
+            parts.append(outer)
+        return "; ".join(parts)
 
 
 # ---------------------------------------------------------------------
@@ -1651,7 +1709,9 @@ class EngineCoordinator:
                  app_dir: Path | None = None,
                  coordinators: dict | None = None,
                  owner_store: OwnerStore | None = None,
-                 on_death: Callable[[str], None] | None = None):
+                 on_death: Callable[[str], None] | None = None,
+                 on_heal: Callable[[dict], None] | None = None,
+                 heal_backoff=(2.0, 5.0, 10.0, 20.0, 30.0)):
         self.log = log or (lambda _m: None)
         self.detail_cb = detail or (lambda _k, _m: None)
         self.app_dir = app_dir
@@ -1661,6 +1721,17 @@ class EngineCoordinator:
             log=self.log)
         self.store = owner_store or OwnerStore()
         self.on_death = on_death or (lambda _m: None)
+        # Self-healing events for the UI: {phase: reconnecting|
+        # reconnected|failed, attempt, message, result}.
+        self.on_heal = on_heal or (lambda _e: None)
+        self._heal_backoff = tuple(heal_backoff)
+        self._heal_cancel = threading.Event()
+        self._heal_thread: threading.Thread | None = None
+        self._user_stop = False
+        self._last_settings = None
+        self._last_on_step = None
+        self._connected_at = 0.0
+        self._heal_streak = 0
         outer = OuterCore(log=self.log, app_dir=app_dir,
                           detail=self.detail_cb)
         self.outer = outer
@@ -1726,12 +1797,29 @@ class EngineCoordinator:
         dying under the monitor; that stays sealed until the user
         disconnects or retries.
         """
+        self._user_stop = False
+        self._heal_cancel.set()  # a manual connect supersedes healing
         with self._lock:
             return self._connect_locked(settings, on_step)
 
-    def _connect_locked(self, settings, on_step) -> ConnectResult:
+    def _connect_locked(self, settings, on_step,
+                        heal: bool = False) -> ConnectResult:
         if self.active is not None:
-            self._disconnect_locked("engine switch")
+            if heal:
+                # Collect the dead engine/output but keep the Kill
+                # Switch guard sealed across the heal attempt.
+                self._monitor_stop.set()
+                self._stop_active_locked()
+                try:
+                    self.output.stop()
+                except Exception:
+                    pass
+                self.active_result = None
+            else:
+                self._disconnect_locked("engine switch")
+        import copy as _copy
+        self._last_settings = _copy.copy(settings)
+        self._last_on_step = on_step
         self._cancel = threading.Event()
         cancel = self._cancel
         self._kill_error = ""
@@ -1773,7 +1861,15 @@ class EngineCoordinator:
                 self.output.stop()
             except Exception:
                 pass
-            self._release_kill_switch()
+            if heal and self._kill_armed and self.kill.running:
+                # Between heal attempts the guard stays sealed: a
+                # dead tunnel must never leak while we retry.
+                try:
+                    self.kill.set_tunnel(False)
+                except Exception as exc:
+                    self.log(f"kill switch seal failed: {exc}")
+            else:
+                self._release_kill_switch()
             raise
 
     def _lock_preflight(self, engine_key, lock) -> EngineError | None:
@@ -2107,6 +2203,7 @@ class EngineCoordinator:
             engine=coord.key, exit_country=proven.trace.country,
             exit_ip=proven.trace.ip, ping_ms=proven.ping_ms,
             detail=session.detail)
+        self._connected_at = time.monotonic()
         self._start_monitor()
         return self.active_result
 
@@ -2168,6 +2265,8 @@ class EngineCoordinator:
 
     # -- disconnect / switch / death --
     def disconnect(self, reason: str = "user") -> None:
+        self._user_stop = True  # manual disconnect never self-heals
+        self._heal_cancel.set()
         self._cancel.set()  # unblock a connect in progress first
         with self._lock:
             self._disconnect_locked(reason)
@@ -2223,10 +2322,15 @@ class EngineCoordinator:
                 output_dead = not self.output.running
                 if engine_dead or output_dead:
                     what = ("engine" if engine_dead else "output")
-                    message = (f"{coord.label} {what} died; Kill Switch "
-                               "sealed, no direct leak"
-                               if self._kill_armed else
-                               f"{coord.label} {what} died")
+                    detail = ""
+                    try:
+                        detail = coord.death_detail()
+                    except Exception:
+                        detail = ""
+                    message = (f"{coord.label} {what} died"
+                               + (f" ({detail})" if detail else "")
+                               + ("; Kill Switch sealed, no direct leak"
+                                  if self._kill_armed else ""))
                     self.log(message)
                     if self._kill_armed and self.kill.running:
                         try:
@@ -2234,13 +2338,82 @@ class EngineCoordinator:
                         except Exception as exc:
                             self.log(f"kill switch seal failed: {exc}")
                     coord.set_phase("error", message)
-                    self.on_death(message)
+                    if self._user_stop or self._last_settings is None:
+                        self.on_death(message)
+                    else:
+                        self._start_heal(message)
                     return
 
         self._monitor = threading.Thread(target=watch,
                                          name="tipfree-monitor",
                                          daemon=True)
         self._monitor.start()
+
+    # -- self-healing: a connected engine dying (3.2.4 device log:
+    # PoW died after ~35 min of real traffic and nothing reconnected)
+    # reconnects with the same engine/lock/mode, bounded backoff,
+    # Kill Switch sealed throughout, user cancel always possible.
+    def _start_heal(self, death_message: str) -> None:
+        stable = time.monotonic() - self._connected_at
+        self._heal_streak = 0 if stable >= 120.0 else self._heal_streak + 1
+        self._heal_cancel = threading.Event()
+        cancel = self._heal_cancel
+        settings = self._last_settings
+        on_step = self._last_on_step or (lambda _s: None)
+        max_attempts = len(self._heal_backoff)
+        if self._heal_streak >= max_attempts:
+            self.log("self-heal: too many unstable deaths; giving up")
+            self.on_death(death_message)
+            return
+
+        def heal() -> None:
+            last_error = death_message
+            for attempt, delay in enumerate(self._heal_backoff, 1):
+                if cancel.wait(delay) or self._user_stop:
+                    self.log("self-heal cancelled by user")
+                    return
+                self.log(f"self-heal attempt {attempt}/{max_attempts} "
+                         f"engine={settings.engine} "
+                         f"mode={settings.connection_mode} "
+                         f"country={settings.country} "
+                         f"lock={settings.country_lock}")
+                self.on_heal({"phase": "reconnecting",
+                              "attempt": attempt,
+                              "max_attempts": max_attempts,
+                              "engine": settings.engine,
+                              "message": death_message})
+                try:
+                    with self._lock:
+                        if self._user_stop or cancel.is_set():
+                            self.log("self-heal cancelled by user")
+                            return
+                        result = self._connect_locked(
+                            settings, on_step, heal=True)
+                except BaseException as exc:  # retry with backoff
+                    last_error = str(exc)
+                    self.log(f"self-heal attempt {attempt} failed: "
+                             f"{last_error}")
+                    if self._user_stop or cancel.is_set():
+                        return
+                    continue
+                self.log(f"self-heal reconnected via {result.engine} "
+                         f"{result.exit_country} {result.exit_ip}")
+                self.on_heal({"phase": "reconnected",
+                              "attempt": attempt,
+                              "engine": result.engine,
+                              "result": result,
+                              "message": ""})
+                return
+            self.log("self-heal exhausted; staying sealed until the "
+                     "user disconnects or retries")
+            self.on_heal({"phase": "failed", "attempt": max_attempts,
+                          "engine": settings.engine,
+                          "message": last_error})
+            self.on_death(last_error)
+
+        self._heal_thread = threading.Thread(
+            target=heal, name="tipfree-self-heal", daemon=True)
+        self._heal_thread.start()
 
 
 class _LinkedEvent(threading.Event):

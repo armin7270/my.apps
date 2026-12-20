@@ -28,8 +28,8 @@ jobs:
         working-directory: tipfree-windows
     env:
       QT_QPA_PLATFORM: offscreen
-      TIPFREE_VERSION: "3.2.5"
-      TIPFREE_PREVIOUS_VERSION: "3.2.4"
+      TIPFREE_VERSION: "3.2.6"
+      TIPFREE_PREVIOUS_VERSION: "3.2.5"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -214,7 +214,7 @@ jobs:
             -ExpectedVersion $env:TIPFREE_VERSION `
             -ExpectedProduct "TipFree" `
             -ExpectedDescription "TipFree Setup"
-      - name: Upgrade from published previous Setup (3.2.4)
+      - name: Upgrade from published previous Setup (3.2.5)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -367,7 +367,7 @@ jobs:
           # --- update worker dry-run with a test pending record ---
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           $size = (Get-Item $setup).Length
-          $pending = @{ version = "3.2.5"; code = 30; setup_path = $setup;
+          $pending = @{ version = "3.2.6"; code = 31; setup_path = $setup;
                         sha256 = $hash; size = $size; created_at = 0 } |
             ConvertTo-Json
           $pendingPath = Join-Path $env:TEMP "tipfree-pending-test.json"
@@ -378,12 +378,12 @@ jobs:
             "--update-worker", $pendingPath, "--dry-run", "--out", `
             $planPath -Wait | Out-Null
           $plan = Get-Content $planPath -Raw | ConvertFrom-Json
-          if ($plan.version -ne "3.2.5" -or $plan.size -ne $size) {
+          if ($plan.version -ne "3.2.6" -or $plan.size -ne $size) {
             throw "worker dry-run plan mismatch"
           }
           Write-Host "update worker dry-run OK: v$($plan.version) $($plan.size) bytes"
           # wrong SHA must be refused by the worker (exit 3)
-          $bad = @{ version = "3.2.5"; code = 30; setup_path = $setup;
+          $bad = @{ version = "3.2.6"; code = 31; setup_path = $setup;
                     sha256 = ("0" * 64); size = $size; created_at = 0 } |
             ConvertTo-Json
           $bad | Set-Content $pendingPath
@@ -431,8 +431,8 @@ jobs:
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:
-          name: tipfree-windows-desktop-3.2.5-test
+          name: tipfree-windows-desktop-3.2.6-test
           path: |
-            tipfree-windows/installer/Output/TipFree-3.2.5-Setup.exe
+            tipfree-windows/installer/Output/TipFree-3.2.6-Setup.exe
             tipfree-windows/qa/*.png
           if-no-files-found: error

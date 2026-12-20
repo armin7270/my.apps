@@ -394,7 +394,8 @@ _counter = [0]
 
 
 def make_facade(tmp_path, monkeypatch, specs=None, output_fake=None,
-                kill_fake=None, on_death=None):
+                kill_fake=None, on_death=None, on_heal=None,
+                heal_backoff=(0.05, 0.05, 0.05)):
     _counter[0] += 1
     root = tmp_path / f"case{_counter[0]}"
     root.mkdir(parents=True)
@@ -425,7 +426,8 @@ def make_facade(tmp_path, monkeypatch, specs=None, output_fake=None,
         kill_manager=kill_fake or FakeKill(events),
         coordinators=coordinators, app_dir=root,
         owner_store=OwnerStore(root / "owner.json"),
-        on_death=on_death)
+        on_death=on_death, on_heal=on_heal,
+        heal_backoff=heal_backoff)
     return facade, events, coordinators
 
 
@@ -555,19 +557,96 @@ def test_engine_switch_collects_previous(tmp_path, monkeypatch):
 
 
 def test_death_monitor_seals_kill_switch(tmp_path, monkeypatch):
+    # Death with no heal possible (engine keeps failing): guard
+    # seals immediately and stays sealed after heal exhaustion.
     deaths = []
     facade, _events, coords = make_facade(
-        tmp_path, monkeypatch, on_death=deaths.append)
+        tmp_path, monkeypatch, on_death=deaths.append,
+        specs={"tor": dict(fail="scan")})
+    # first connect must succeed: clear the failure, then re-arm it
+    coords["tor"].fail = None
     facade.connect(settings_for("tor"), lambda step: None)
     assert facade.kill_switch_status() == "tunnel"
+    coords["tor"].fail = "scan"
     coords["tor"].alive = False
-    deadline = time.monotonic() + 4
+    deadline = time.monotonic() + 6
     while not deaths and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert deaths and "sealed" in deaths[0]
+    assert deaths
     assert facade.kill_switch_status() == "blocking"
     facade.disconnect()
     assert facade.kill_switch_status() == "off"
+
+
+def test_self_heal_reconnects_same_engine_lock_mode(tmp_path,
+                                                    monkeypatch):
+    heals = []
+    facade, events, coords = make_facade(
+        tmp_path, monkeypatch, on_heal=heals.append,
+        specs={"pow": dict(country="US")})
+    facade.connect(settings_for("pow", country="US",
+                                country_lock=True),
+                   lambda step: None)
+    assert facade.active.key == "pow"
+    coords["pow"].alive = False  # engine dies while connected
+    deadline = time.monotonic() + 6
+    while not any(h["phase"] == "reconnected" for h in heals) \
+            and time.monotonic() < deadline:
+        time.sleep(0.05)
+    phases = [h["phase"] for h in heals]
+    assert phases[0] == "reconnecting"
+    assert "reconnected" in phases
+    assert facade.active is not None and facade.active.key == "pow"
+    assert facade.kill_switch_status() == "tunnel"
+    # Kill Switch never fully stopped during healing (no leak window)
+    assert ("kill", "stop") not in event_names(events)
+    facade.disconnect()
+    assert facade.kill_switch_status() == "off"
+
+
+def test_manual_disconnect_never_self_heals(tmp_path, monkeypatch):
+    heals = []
+    facade, _events, coords = make_facade(
+        tmp_path, monkeypatch, on_heal=heals.append)
+    facade.connect(settings_for("tor"), lambda step: None)
+    facade.disconnect()
+    coords["tor"].alive = False
+    time.sleep(0.4)
+    assert heals == []
+    assert facade.active is None
+
+
+def test_self_heal_cancelled_by_user_disconnect(tmp_path,
+                                                monkeypatch):
+    heals = []
+    facade, _events, coords = make_facade(
+        tmp_path, monkeypatch, on_heal=heals.append,
+        heal_backoff=(30.0, 30.0))
+    facade.connect(settings_for("tor"), lambda step: None)
+    coords["tor"].alive = False
+    time.sleep(1.3)  # monitor notices, heal waits in backoff
+    facade.disconnect()
+    time.sleep(0.3)
+    assert not any(h["phase"] == "reconnected" for h in heals)
+    assert facade.active is None
+    assert facade.kill_switch_status() == "off"
+
+
+def test_h3_diagnostic_log_throttled(tmp_path):
+    lines = []
+    outer = coord_mod.OuterCore(log=lines.append, app_dir=tmp_path)
+    for i in range(50):
+        outer._on_line(json.dumps(
+            {"type": "log",
+             "message": f"H3 diagnostic: peer carrier H2 tx={i}"}))
+    diag = [l for l in lines if "H3 diagnostic" in l]
+    assert len(diag) == 1  # first only; rest suppressed for 60s
+    assert "tx=49" in outer._diag_latest  # latest kept for diagnosis
+    outer._diag_last_logged = 0.0
+    outer._on_line(json.dumps(
+        {"type": "log", "message": "H3 diagnostic: peer tx=99"}))
+    diag = [l for l in lines if "H3 diagnostic" in l]
+    assert len(diag) == 2 and "suppressed" in diag[1]
 
 
 def test_tun_repair_ladder_and_no_retry_on_missing_helper(
@@ -744,17 +823,20 @@ def test_cancel_during_connect_releases_kill_switch(tmp_path, monkeypatch):
 
 def test_death_seal_survives_until_disconnect_or_retry(
         tmp_path, monkeypatch):
-    """Connected engine death stays sealed (no leak); an impossible
-    retry releases it instead of trapping the machine offline."""
-    deaths = []
+    """Connected engine death self-heals under the seal (no leak);
+    an impossible manual retry releases it instead of trapping the
+    machine offline."""
+    heals = []
     facade, _e, coords = make_facade(
-        tmp_path, monkeypatch, on_death=deaths.append)
+        tmp_path, monkeypatch, on_heal=heals.append)
     facade.connect(settings_for("tor"), lambda step: None)
     coords["tor"].alive = False
-    deadline = time.monotonic() + 4
-    while not deaths and time.monotonic() < deadline:
+    deadline = time.monotonic() + 6
+    while not any(h["phase"] == "reconnected" for h in heals) \
+            and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert facade.kill_switch_status() == "blocking"
+    assert any(h["phase"] == "reconnected" for h in heals)
+    assert facade.kill_switch_status() == "tunnel"
     with pytest.raises(EngineError) as exc:
         facade.connect(settings_for("pow", country="TR",
                                     country_lock=True),
