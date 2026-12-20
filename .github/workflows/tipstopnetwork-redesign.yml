@@ -264,6 +264,11 @@ jobs:
               echo "Removed engine absent: $cls"
             done
             grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
+            # Per-ABI APKs must not carry other ABIs' native libs.
+            case "$apk" in
+              *arm64-v8a*) ! grep -qE "lib/(armeabi-v7a|x86_64)/" /tmp/apk-list.txt || { echo "arm64 APK carries foreign ABI libs"; exit 1; } ;;
+              *armeabi-v7a*) ! grep -qE "lib/(arm64-v8a|x86_64)/" /tmp/apk-list.txt || { echo "armeabi APK carries foreign ABI libs"; exit 1; } ;;
+            esac
           done
       - uses: actions/upload-artifact@v4
         with:
