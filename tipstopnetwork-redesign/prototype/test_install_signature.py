@@ -25,7 +25,10 @@ class InstallSignatureContract(unittest.TestCase):
         self.assertIn(f"const currentVersionCode = {m.group(2)};", upd)
 
     def test_no_split_per_abi_version_offset(self):
-        wf = (ROOT / ".github/workflows/flutter-ci.yml").read_text()
+        wf_path = ROOT.parent / ".github/workflows/tipstopnetwork-redesign.yml"
+        if not wf_path.exists():
+            wf_path = ROOT / ".github/workflows/flutter-ci.yml"
+        wf = wf_path.read_text()
         build_lines = [
             ln for ln in wf.splitlines()
             if "flutter build apk" in ln and not ln.strip().startswith("#")
