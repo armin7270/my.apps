@@ -37,6 +37,8 @@ class InstallSignatureContract(unittest.TestCase):
         for ln in build_lines:
             self.assertNotIn("--split-per-abi", ln)
         self.assertIn("APK versionCodes differ", wf)
+        self.assertIn("TIPFREE_ABI_FILTER=arm64-v8a", wf)
+        self.assertIn("TIPFREE_ABI_FILTER=armeabi-v7a", wf)
 
     def test_fixed_signing_and_application_id(self):
         gradle = (ROOT / "android/app/build.gradle.kts").read_text()
