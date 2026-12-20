@@ -391,3 +391,4 @@ void themeModeTests() {
       'GameDNS',
     ]);
   });
+}
