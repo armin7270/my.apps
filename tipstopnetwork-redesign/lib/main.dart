@@ -413,6 +413,7 @@ const _countries = <(String, String, String)>[
   ('UA', 'اوکراین', 'Ukraine'),
   ('SG', 'سنگاپور', 'Singapore'),
   ('JP', 'ژاپن', 'Japan'),
+  ('HK', 'هنگ‌کنگ', 'Hong Kong'),
   ('AU', 'استرالیا', 'Australia'),
   ('TR', 'ترکیه', 'Turkey'),
   ('AE', 'امارات', 'UAE'),
@@ -431,7 +432,9 @@ const _countries = <(String, String, String)>[
   ('ZA', 'آفریقای جنوبی', 'South Africa'),
   ('NZ', 'نیوزیلند', 'New Zealand'),
 ];
-const _suggestedCountries = ['US', 'DE', 'NL', 'GB', 'FR', 'CH', 'SE', 'CA'];
+const _suggestedCountries = [
+  'US', 'DE', 'NL', 'GB', 'FR', 'CH', 'SE', 'CA', 'JP', 'HK'
+];
 
 const engines = [
   'Auto',
@@ -1617,6 +1620,7 @@ class _HomePageState extends State<HomePage>
       'SE': 'سوئد',
       'CA': 'کانادا',
       'JP': 'ژاپن',
+      'HK': 'هنگ‌کنگ',
     };
     const enNames = {
       'US': 'United States',
@@ -2878,6 +2882,12 @@ class _HomePageState extends State<HomePage>
       ('US', t('US آمریکا', 'US United States')),
       ('NL', t('NL هلند', 'NL Netherlands')),
       ('FR', t('FR فرانسه', 'FR France')),
+      // JP/HK (Armin, 2026-12-21): JP is deliverable by TIP PoW
+      // (Psiphon egress JP) and Tor; HK has no Psiphon egress
+      // region, so under an HK lock PoW is honestly skipped and
+      // Tor (ExitNodes {hk} + exit proof) carries it.
+      ('JP', t('JP ژاپن', 'JP Japan')),
+      ('HK', t('HK هنگ‌کنگ', 'HK Hong Kong')),
     ];
     return _glassCard(
       key: const ValueKey('country-lock-card'),

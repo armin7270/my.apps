@@ -226,6 +226,29 @@ void main() {
       expect(PowAdapter(bridge).resourceGroup, 'warp-outer');
     });
 
+    test('JP/HK locks: PoW delivers JP not HK, Tor exits via ExitNodes',
+        () async {
+      // Armin 2026-12-21: Japan + Hong Kong locations. Psiphon has
+      // a JP egress region but no HK region (checked 2026-12-21),
+      // so PoW must claim JP and honestly skip HK; Tor carries HK
+      // via ExitNodes {hk} + StrictNodes + exit-country proof.
+      final bridge = fakeBridge([]);
+      final pow = PowAdapter(bridge);
+      expect(pow.deliverableCountries, contains('JP'));
+      expect(pow.deliverableCountries, isNot(contains('HK')));
+      for (final lock in ['JP', 'HK']) {
+        final log = <(String, Map<String, dynamic>)>[];
+        final tor = TorAdapter(fakeBridge(log));
+        final scan = await tor.scan(lock: lock);
+        await tor.start(scan);
+        final startParams = log
+            .firstWhere((e) => e.$1 == 'start')
+            .$2['params'] as Map<String, dynamic>;
+        expect(startParams['exitNodes'], '{$lock}');
+        expect(startParams['lock'], lock);
+      }
+    });
+
     test('Tor start timeout covers slow bootstrap + fragment retry', () {
       expect(TorAdapter(fakeBridge([])).startTimeout,
           const Duration(seconds: 240));

@@ -92,7 +92,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.26'), findsOneWidget);
+    expect(find.text('v3.0.27'), findsOneWidget);
     expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
@@ -294,7 +294,7 @@ void previewLayoutTests() {
     }
     expect(find.text('موتورها'), findsOneWidget);
     // Country-lock inline chips (preview) + full picker button.
-    for (final code in ['none', 'DE', 'US', 'NL', 'FR']) {
+    for (final code in ['none', 'DE', 'US', 'NL', 'FR', 'JP', 'HK']) {
       expect(find.byKey(ValueKey('lock-chip-$code')), findsOneWidget,
           reason: 'lock chip $code');
     }
