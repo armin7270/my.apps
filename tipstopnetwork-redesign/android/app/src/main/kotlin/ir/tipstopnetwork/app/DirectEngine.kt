@@ -329,7 +329,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             EngineProgress.emit(
                 name,
                 "Direct/WARP stage: preparing outer leg route " +
-                    ${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
+                    "${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
                     "sni=$sni budgetMs=$attemptBudget",
             )
             try {
@@ -349,7 +349,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 peer?.let { pruneCleanHint(it) }
                 EngineProgress.emit(
                     name,
-                    Direct/WARP stage: route ${index + 1}/${routeList.size} " +
+                    "Direct/WARP stage: route ${index + 1}/${routeList.size} " +
                         "failed (${e.message}); " +
                         if (index < routeList.lastIndex) {
                             "trying next scan endpoint"
