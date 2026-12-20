@@ -457,14 +457,15 @@ class Orchestrator {
       }
       proven.add(first.result);
       final ping = first.result.pingMs;
+      final firstEngine = first.result.engine;
       final pendingNames = [
         for (final e in groups.entries)
           if (pending.containsKey(e.key))
             for (final a in e.value) a.name,
       ];
       final fasterPending = pendingNames.any((n) =>
-          classFactor(n) < classFactor(first.result.engine));
-      final window = windowFor(first.result.engine, ping,
+          classFactor(n) < classFactor(firstEngine));
+      final window = windowFor(firstEngine, ping,
           fasterClassPending: fasterPending);
       onStep?.call(ConnectionStep(first.result.engine, StepPhase.traffic,
           StepState.done,

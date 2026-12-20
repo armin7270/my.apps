@@ -352,6 +352,7 @@ void main() {
     expect(a.tun, isFalse);
     expect(b.tun, isFalse);
   });
+  qualityRaceContracts();
 }
 
 class _TimingOut extends EngineAdapter {
@@ -392,7 +393,6 @@ class _Unconfigured extends EngineAdapter {
   Future<void> startTun() async {}
   @override
   Future<void> stop() async {}
-  qualityRaceContracts();
 }
 
 void qualityRaceContracts() {
