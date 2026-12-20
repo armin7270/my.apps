@@ -29,6 +29,99 @@ object SocksTrace {
         engineLabel: String,
         domainConnect: Boolean = false,
     ): Map<String, String> {
+        if (domainConnect) {
+            return fetchDomainProof(
+                socksPort, timeoutMs, cancelled, notRunningCode, engineLabel,
+            )
+        }
+        return fetchOnce(
+            socksPort, timeoutMs, cancelled, notRunningCode, engineLabel,
+            domainConnect = false, host = "one.one.one.one",
+        )
+    }
+
+    /**
+     * Post-TUN domain proof with retry across independent hosts.
+     * Device 2026-12-20 22:37: PoW manual DE had real traffic
+     * ping=621ms and proven DE exit, then the single domain
+     * CONNECT to one.one.one.one got SOCKS reply code 1 and the
+     * whole healthy connection was rejected. One transient
+     * domain-resolution failure at the exit must not kill it:
+     * retry the same domain, then a second trace host, inside
+     * the same budget. Every attempt is still a real domain
+     * CONNECT + verified TLS + trace body; connected is never
+     * declared without one succeeding.
+     */
+    private fun fetchDomainProof(
+        socksPort: Int,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+        notRunningCode: String,
+        engineLabel: String,
+    ): Map<String, String> {
+        val hosts = listOf(
+            "one.one.one.one", "one.one.one.one", "www.cloudflare.com",
+        )
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastError: Exception? = null
+        for ((index, host) in hosts.withIndex()) {
+            if (cancelled()) {
+                throw EngineException("CANCELLED", "$engineLabel probe cancelled")
+            }
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 1_000) break
+            // Reserve budget for the remaining hosts.
+            val budget = maxOf(4_000L, left / (hosts.size - index))
+            try {
+                val trace = fetchOnce(
+                    socksPort, minOf(budget, left), cancelled,
+                    notRunningCode, engineLabel,
+                    domainConnect = true, host = host,
+                )
+                if (!trace["ip"].isNullOrBlank()) {
+                    return trace + ("_proofHost" to host) +
+                        ("_proofAttempt" to "${index + 1}")
+                }
+                lastError = EngineException(
+                    notRunningCode,
+                    "$engineLabel domain proof via $host carried no ip=",
+                )
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                lastError = e
+            } catch (e: Exception) {
+                lastError = e
+            }
+            if (index < hosts.lastIndex) {
+                // Brief settle: exit DNS/tunnel state that just
+                // refused one CONNECT often answers the next.
+                val settleUntil = System.currentTimeMillis() + 1_500
+                while (System.currentTimeMillis() < settleUntil) {
+                    if (cancelled()) {
+                        throw EngineException(
+                            "CANCELLED", "$engineLabel probe cancelled",
+                        )
+                    }
+                    Thread.sleep(100)
+                }
+            }
+        }
+        throw EngineException(
+            notRunningCode,
+            "$engineLabel post-TUN domain proof failed on " +
+                "${hosts.size} attempts: ${lastError?.message}",
+        )
+    }
+
+    private fun fetchOnce(
+        socksPort: Int,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+        notRunningCode: String,
+        engineLabel: String,
+        domainConnect: Boolean,
+        host: String,
+    ): Map<String, String> {
         if (socksPort <= 0) {
             throw EngineException(notRunningCode, "$engineLabel core is not running")
         }
@@ -60,9 +153,9 @@ object SocksTrace {
                 // entirely — that gap let Auto declare a winner whose
                 // apps never opened (2026-12-18) and made GameDNS
                 // probe the filtered direct path (TLS parse error).
-                val host = "one.one.one.one".toByteArray(Charsets.US_ASCII)
+                val hostBytes = host.toByteArray(Charsets.US_ASCII)
                 out.write(
-                    byteArrayOf(5, 1, 0, 3, host.size.toByte()) + host +
+                    byteArrayOf(5, 1, 0, 3, hostBytes.size.toByte()) + hostBytes +
                         byteArrayOf(1, 0xBB.toByte()),
                 ); out.flush()
             } else {
@@ -83,9 +176,9 @@ object SocksTrace {
 
             // TLS over the SOCKS tunnel, verified for one.one.one.one.
             val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(socket, "one.one.one.one", 443, true) as SSLSocket
+                .createSocket(socket, host, 443, true) as SSLSocket
             ssl.sslParameters = SSLParameters().apply {
-                serverNames = listOf(SNIHostName("one.one.one.one"))
+                serverNames = listOf(SNIHostName(host))
                 endpointIdentificationAlgorithm = "HTTPS"
             }
             ssl.soTimeout = remaining()
@@ -93,7 +186,7 @@ object SocksTrace {
             val tlsOut = ssl.outputStream
             tlsOut.write(
                 ("GET /cdn-cgi/trace HTTP/1.1\r\n" +
-                    "Host: one.one.one.one\r\n" +
+                    "Host: $host\r\n" +
                     "User-Agent: TipsTopNetwork\r\n" +
                     "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
             )

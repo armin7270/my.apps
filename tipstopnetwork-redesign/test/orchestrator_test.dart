@@ -392,4 +392,52 @@ class _Unconfigured extends EngineAdapter {
   Future<void> startTun() async {}
   @override
   Future<void> stop() async {}
+  qualityRaceContracts();
+}
+
+void qualityRaceContracts() {
+  test('Auto DE 22:36: fast Tor proof does not cancel healthy PoW',
+      () async {
+    // Device 2026-12-20: Tor proved ~14s, window was 0s, PoW
+    // (manual ping=621ms) was cancelled. Scaled timings, same
+    // pings: Tor ping is even fast here, quality must still win.
+    final tor = Fake('Tor+WebTunnel', 'DE',
+        ping: 800, startDelay: const Duration(milliseconds: 10));
+    final pow = Fake('TIP PoW', 'DE',
+        ping: 621, startDelay: const Duration(milliseconds: 150));
+    final r = await Orchestrator([tor, pow],
+            raceWindow: const Duration(seconds: 2))
+        .connect(lock: 'DE');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    expect(tor.tun, isFalse);
+    expect(tor.stopped, isTrue);
+  });
+
+  test('Auto quality: Tor lower ping still loses on throughput class',
+      () async {
+    final tor = Fake('Tor+WebTunnel', 'DE',
+        ping: 300, startDelay: const Duration(milliseconds: 10));
+    final pow = Fake('TIP PoW', 'DE',
+        ping: 900, startDelay: const Duration(milliseconds: 120));
+    final r = await Orchestrator([tor, pow],
+            raceWindow: const Duration(seconds: 2))
+        .connect(lock: 'DE');
+    expect(r.engine, 'TIP PoW',
+        reason: 'score Tor 300x4=1200 > PoW 900x1=900');
+  });
+
+  test('Auto quality window closes early when PoW fails', () async {
+    final tor = Fake('Tor+WebTunnel', 'DE',
+        ping: 800, startDelay: const Duration(milliseconds: 10));
+    final pow = Fake('TIP PoW', 'FR',
+        ping: 621, startDelay: const Duration(milliseconds: 60));
+    final sw = Stopwatch()..start();
+    final r = await Orchestrator([tor, pow],
+            raceWindow: const Duration(seconds: 30))
+        .connect(lock: 'DE');
+    expect(r.engine, 'Tor+WebTunnel');
+    expect(sw.elapsed, lessThan(const Duration(seconds: 5)),
+        reason: 'never hold the user for a dead racer');
+  });
 }

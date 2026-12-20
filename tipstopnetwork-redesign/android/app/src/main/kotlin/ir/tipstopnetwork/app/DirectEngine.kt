@@ -175,7 +175,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
         return peer.substringBefore(":") to sni
     }
 
-    private fun rememberHealthyRoute() {
+    /** PoW's healthy outer peer must be remembered too: only the
+     *  Direct TUN path used to record it, so every PoW connect
+     *  re-raced from scratch (device 2026-12-20). */
+    fun rememberHealthyRoute() {
         val peer = selectedPeer ?: return
         context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
             .edit()
@@ -211,19 +214,29 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // visible scan inside the same start, never a full failure
         // on the first route.
         val alternateSni = if (selectedSni == "chatgpt.com") "chess.com" else "chatgpt.com"
-        // Device 2026-12-20: 11 accepted peers but only 3 distinct
-        // peers were tried — route 2 wasted its budget on the same
-        // peer with the alternate SNI. Distinct peers first (the
-        // scan proved each reachable), alternate SNI last.
+        // Device 2026-12-20 22:37: all 6 routes died with
+        // "masque candidate stopped before accepting CONNECT-IP",
+        // then a fresh attempt's route 3 worked. Route order must
+        // diversify BOTH peer and SNI early: if one SNI is being
+        // filtered, six same-SNI routes all die the same way, and
+        // if one peer's MASQUE candidate is dead, its alternate
+        // SNI is worthless. Interleave: peer1/SNI-A, peer2/SNI-A,
+        // peer1/SNI-B, peer3/SNI-A, peer2/SNI-B, ... over up to
+        // 8 distinct scan-proven peers.
         val distinctPeers = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
-            acceptedRoutes).distinctBy { it.first }
-        val routes = (distinctPeers.take(5) +
-            listOfNotNull(selectedPeer?.let { it to alternateSni }))
-            .distinct().take(6)
+            acceptedRoutes).distinctBy { it.first }.take(8)
+        val routes = mutableListOf<Pair<String?, String>>()
+        for ((i, peerRoute) in distinctPeers.withIndex()) {
+            routes.add(peerRoute.first to selectedSni)
+            if (i >= 1) {
+                routes.add(distinctPeers[i - 1].first to alternateSni)
+            }
+        }
+        val routeList = routes.distinct().take(10)
             .ifEmpty { listOf(null to selectedSni) }
         var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
-        for ((index, route) in routes.withIndex()) {
+        for ((index, route) in routeList.withIndex()) {
             val (peer, sni) = route
             if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
             var remaining = deadline - System.currentTimeMillis()
@@ -240,8 +253,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // Reserve budget for later routes: one dead peer must not
             // eat the whole start deadline, and no route gets less
             // than the realistic minimum while routes remain.
-            val routesLeft = routes.size - index
-            val attemptBudget = if (index < routes.lastIndex) {
+            val routesLeft = routeList.size - index
+            val attemptBudget = if (index < routeList.lastIndex) {
                 maxOf(
                     MIN_ROUTE_BUDGET_MS,
                     minOf(remaining, remaining / routesLeft),
@@ -252,7 +265,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             EngineProgress.emit(
                 name,
                 "Direct/WARP stage: preparing outer leg route " +
-                    "${index + 1}/${routes.size} peer=${peer ?: "auto"} " +
+                    ${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
                     "sni=$sni budgetMs=$attemptBudget",
             )
             try {
@@ -260,17 +273,21 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 EngineProgress.emit(
                     name,
                     "Direct/WARP stage: outer leg ready route " +
-                        "${index + 1}/${routes.size} peer=${peer ?: "auto"} sni=$sni",
+                        "${index + 1}/${routeList.size} peer=${peer ?: "auto"} sni=$sni",
                 )
                 return
             } catch (e: EngineException) {
                 if (e.code == "CANCELLED") throw e
                 lastError = e
+                // A peer whose MASQUE candidate just died must not
+                // stay in the clean-hint seed list poisoning the
+                // next attempt's carrier search.
+                peer?.let { pruneCleanHint(it) }
                 EngineProgress.emit(
                     name,
-                    "Direct/WARP stage: route ${index + 1}/${routes.size} " +
+                    Direct/WARP stage: route ${index + 1}/${routeList.size} " +
                         "failed (${e.message}); " +
-                        if (index < routes.lastIndex) {
+                        if (index < routeList.lastIndex) {
                             "trying next scan endpoint"
                         } else {
                             "no routes left"
@@ -360,6 +377,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
         }
 
         val deadline = System.currentTimeMillis() + timeoutMs
+        val routeStartedAt = System.currentTimeMillis()
+        val initialCoreError = runCatching { DirectNative.lastError() }
+            .getOrDefault("")
+        var deadCandidateSince = 0L
         try {
             while (true) {
                 if (cancelled() || Thread.currentThread().isInterrupted) {
@@ -443,6 +464,40 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     owners.add(owner)
                     return
                 }
+                // Fail fast on a dead MASQUE candidate: the core
+                // already told us this route stopped before
+                // accepting CONNECT-IP; waiting out the whole
+                // 25s floor per route burned ~2.5 minutes across
+                // 6 routes on device (2026-12-20 22:37) before
+                // the attempt was rejected. A changed error
+                // naming the dead candidate, sustained 3s past an
+                // 8s grace, ends this route and the next peer/SNI
+                // gets its chance inside the same start.
+                val coreError = runCatching { DirectNative.lastError() }
+                    .getOrDefault("")
+                val deadCandidate = coreError.isNotBlank() &&
+                    coreError != initialCoreError &&
+                    (coreError.contains("candidate stopped", ignoreCase = true) ||
+                        coreError.contains(
+                            "stopped before accepting", ignoreCase = true,
+                        ))
+                if (deadCandidate &&
+                    System.currentTimeMillis() - routeStartedAt > 8_000
+                ) {
+                    if (deadCandidateSince == 0L) {
+                        deadCandidateSince = System.currentTimeMillis()
+                    } else if (
+                        System.currentTimeMillis() - deadCandidateSince > 3_000
+                    ) {
+                        throw EngineException(
+                            "START_FAILED",
+                            "Direct MASQUE candidate dead for peer " +
+                                "${selectedPeer ?: "auto"} sni=$selectedSni: $coreError",
+                        )
+                    }
+                } else {
+                    deadCandidateSince = 0L
+                }
                 if (System.currentTimeMillis() >= deadline) {
                     val reason = DirectNative.lastError()
                     throw EngineException(
@@ -477,6 +532,21 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 .distinct().take(16)
             hintsFile.writeText(
                 JSONObject().put("peers", org.json.JSONArray(merged)).toString(),
+            )
+        }
+    }
+
+    /** Drop one dead peer from the clean-H2 hint seed file. */
+    private fun pruneCleanHint(peer: String) {
+        runCatching {
+            val directory = File(context.filesDir, "direct-wireguard")
+            val hintsFile = File(directory, "uac-pow-clean-h2.json")
+            if (!hintsFile.isFile) return
+            val arr = JSONObject(hintsFile.readText()).optJSONArray("peers")
+            val kept = List(arr?.length() ?: 0) { arr!!.optString(it) }
+                .filter { it.isNotBlank() && it != peer }
+            hintsFile.writeText(
+                JSONObject().put("peers", org.json.JSONArray(kept)).toString(),
             )
         }
     }

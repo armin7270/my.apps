@@ -172,7 +172,29 @@ class PowEngine(
                 "budgetMs=${minOf(remaining(), OUTER_BUDGET_MS)}",
         )
         val outerStartedAt = System.currentTimeMillis()
-        outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
+        try {
+            outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
+        } catch (e: EngineException) {
+            if (e.code == "CANCELLED") throw e
+            // WARP leg instability (device 2026-12-20 22:37): the
+            // first manual attempt lost all routes, the identical
+            // second attempt connected. Do that retry inside one
+            // connect: fresh visible scan (new peers/SNI order),
+            // then acquire again, while budget remains. Never a
+            // silent loop — one rescan, logged.
+            if (remaining() < 60_000) throw e
+            EngineProgress.emit(
+                name,
+                "TIP PoW stage: outer WARP leg failed (${e.message}); " +
+                    "rescanning clean peers and retrying once",
+            )
+            val rescan = outer.scan(lock, 30_000, cancelled)
+            val reselected = rescan["selected"] as? String
+            outer.acquire(
+                name, reselected,
+                minOf(remaining(), OUTER_BUDGET_MS), cancelled,
+            )
+        }
         EngineProgress.emit(
             name,
             "TIP PoW stage: Direct/WARP outer leg ready in " +
@@ -499,6 +521,7 @@ class PowEngine(
         val service = ensureVpnService(timeoutMs, cancelled)
         service.startTun(mtu, dns, socksPort)
         outer.markTunOwner(name)
+        outer.rememberHealthyRoute()
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
     }
 

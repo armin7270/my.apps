@@ -30,9 +30,9 @@ class Orchestrator {
       {ConnectionMemory? memory,
       this.maxExitRetries = 2,
       this.onStep,
-      this.fastPingMs = 1800,
-      this.raceWindow = const Duration(seconds: 25),
-      this.raceWindowMid = const Duration(seconds: 10)})
+      this.fastPingMs = 2500,
+      this.raceWindow = const Duration(seconds: 40),
+      this.raceWindowMid = const Duration(seconds: 20)})
       : memory = memory ?? ConnectionMemory();
 
   final List<EngineAdapter> adapters;
@@ -40,21 +40,49 @@ class Orchestrator {
   final int maxExitRetries;
   final void Function(ConnectionStep step)? onStep;
 
-  /// Auto race (device 2026-12-18): Tor proved US at ping=5973ms and
-  /// won instantly while PoW (manual US, ping=1456ms, ~17s total) was
-  /// still coming. A proven ping at/below [fastPingMs] wins at once;
-  /// a slower first proof opens a LIMITED window ([raceWindow] for
-  /// very slow, [raceWindowMid] otherwise) and the lowest proven ping
-  /// inside it wins. TUN is deferred until the winner is chosen, so
-  /// no loser ever raises the TUN. The window never extends.
+  /// Auto race quality law (device 2026-12-20 22:36, DE lock, no
+  /// Kill Switch): Tor proved in ~14s with a fast ping and won
+  /// instantly (window 0s), cancelling a healthy PoW that manual
+  /// test showed at ping=621ms with far better throughput. First
+  /// to prove is NOT best: Tor throughput is inherently a fraction
+  /// of PoW/Geph whatever its ping says. So the winner is the
+  /// lowest QUALITY SCORE (ping x throughput-class factor: PoW 1,
+  /// Geph 1.6, Tor 4) among engines proven inside a bounded
+  /// window, and a Tor/Geph first proof always opens that window
+  /// while a faster-class engine is still racing — even on a fast
+  /// Tor ping. A fast PoW proof (ping <= [fastPingMs]) still wins
+  /// at once: no pointless waiting. The window never extends, and
+  /// it closes early when the faster engines fail, so the user is
+  /// never held for a dead racer. TUN is deferred until the
+  /// winner is chosen; no loser ever raises the TUN.
   final int fastPingMs;
   final Duration raceWindow;
   final Duration raceWindowMid;
 
-  Duration windowForPing(int? pingMs) {
-    if (pingMs == null || pingMs <= fastPingMs) return Duration.zero;
-    return pingMs > 4000 ? raceWindow : raceWindowMid;
+  static double classFactor(String engine) {
+    final e = engine.toLowerCase();
+    if (e.contains('tor')) return 4.0;
+    if (e.contains('geph')) return 1.6;
+    return 1.0; // TIP PoW and anything else: full-throughput class
   }
+
+  static double qualityScore(String engine, int? pingMs) =>
+      (pingMs ?? 1 << 30) * classFactor(engine);
+
+  /// Bounded wait for a better engine after the first proof.
+  Duration windowFor(String engine, int? pingMs,
+      {required bool fasterClassPending}) {
+    if (!fasterClassPending) return Duration.zero;
+    final factor = classFactor(engine);
+    if (factor >= 4.0) return raceWindow; // Tor first: PoW/Geph may beat it
+    if (factor > 1.0) return raceWindowMid; // Geph first: PoW may beat it
+    // PoW first: only a slow ping leaves room for a better score.
+    if (pingMs != null && pingMs <= fastPingMs) return Duration.zero;
+    return raceWindowMid;
+  }
+
+  Duration windowForPing(int? pingMs) =>
+      windowFor('Tor+WebTunnel', pingMs, fasterClassPending: true);
 
   void _emit(List<ConnectionStep> steps, ConnectionStep step) {
     steps.add(step);
@@ -429,15 +457,24 @@ class Orchestrator {
       }
       proven.add(first.result);
       final ping = first.result.pingMs;
+      final pendingNames = [
+        for (final e in groups.entries)
+          if (pending.containsKey(e.key))
+            for (final a in e.value) a.name,
+      ];
+      final fasterPending = pendingNames.any((n) =>
+          classFactor(n) < classFactor(first.result.engine));
+      final window = windowFor(first.result.engine, ping,
+          fasterClassPending: fasterPending);
       onStep?.call(ConnectionStep(first.result.engine, StepPhase.traffic,
           StepState.done,
           detail:
-              'race: proven ping=${ping}ms${pending.isEmpty ? '' : '; window ${windowForPing(ping).inSeconds}s for a faster engine'}',
+              'race: proven ping=${ping}ms score=${qualityScore(first.result.engine, ping).round()}${pending.isEmpty || window == Duration.zero ? '' : '; quality window ${window.inSeconds}s for a faster-class engine (pending: ${pendingNames.join(', ')})'}',
           pingMs: ping));
-      if (pending.isEmpty || windowForPing(ping) == Duration.zero) break;
-      // First slow proof opens the limited window; it never extends,
-      // even if another slow engine proves inside it.
-      windowEndsAt ??= DateTime.now().add(windowForPing(ping));
+      if (pending.isEmpty || window == Duration.zero) break;
+      // First proof opens the bounded quality window; it never
+      // extends, even if another engine proves inside it.
+      windowEndsAt ??= DateTime.now().add(window);
     }
 
     // Verdict with post-TUN proof + fallback: candidates are tried
@@ -449,8 +486,8 @@ class Orchestrator {
     final byName = {for (final a in pool) a.name: a};
     EngineResult? winner;
     while (winner == null) {
-      proven.sort((x, y) =>
-          (x.pingMs ?? 1 << 30).compareTo(y.pingMs ?? 1 << 30));
+      proven.sort((x, y) => qualityScore(x.engine, x.pingMs)
+          .compareTo(qualityScore(y.engine, y.pingMs)));
       while (proven.isNotEmpty && winner == null) {
         final candidate = proven.removeAt(0);
         final adapter = byName[candidate.engine];
