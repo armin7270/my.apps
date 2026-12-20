@@ -11,9 +11,9 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.21+22', () {
-    expect(currentVersion, '3.0.21');
-    expect(currentVersionCode, 22);
+  test('current version is 3.0.23+24', () {
+    expect(currentVersion, '3.0.23');
+    expect(currentVersionCode, 24);
   });
 
   test('update APK lives under the FileProvider cache root', () {
@@ -111,10 +111,10 @@ void main() {
     expect(stale.code > 21, isFalse,
         reason: 'Android-only 3.0.21 must not look like a Windows update');
     // A genuinely newer Windows section IS an update.
-    final fresh = UpdateInfo.fromJson(manifest(23, '3.0.22'),
+    final fresh = UpdateInfo.fromJson(manifest(25, '3.0.24'),
         platform: UpdatePlatform.windows);
-    expect(fresh.version, '3.0.22');
-    expect(fresh.code, 23);
+    expect(fresh.version, '3.0.24');
+    expect(fresh.code, 25);
     expect(fresh.isNewer, isTrue);
     // Android reads its own section too.
     final and = UpdateInfo.fromJson(manifest(21, '3.0.20'),
