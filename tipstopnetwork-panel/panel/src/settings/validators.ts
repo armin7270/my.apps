@@ -15,6 +15,7 @@ const validators = [
     validateLocalDNS,
     validateWarpDNS,
     validateCleanIPs,
+    validateCleanScan,
     validateProxyIPs,
     validateNAT64Prefixes,
     validateWarpEndpoints,
@@ -193,6 +194,21 @@ function validateCleanIPs(form: PanelSettings, errors: ValidationError[]) {
                 ...invalids.map(ip => `+ ${ip}`)
             ]
         });
+    }
+}
+
+function validateCleanScan(form: PanelSettings, errors: ValidationError[]) {
+    const modes = ['auto', 'country', 'sni'];
+    const countries = ['DE', 'NL', 'FI', 'GB', 'US', 'TR', 'AE', 'SG'];
+    if (form.cleanScanMode !== undefined && !modes.includes(form.cleanScanMode)) {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid scan mode.'] });
+    }
+    if (form.cleanScanCountry !== undefined && !countries.includes(form.cleanScanCountry)) {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid scan country.'] });
+    }
+    if (form.cleanScanLastAt !== undefined &&
+        (!Number.isFinite(Number(form.cleanScanLastAt)) || Number(form.cleanScanLastAt) < 0)) {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid last scan time.'] });
     }
 }
 

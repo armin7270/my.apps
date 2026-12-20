@@ -165,6 +165,7 @@ function renderPanel(proxySettings, tgSettings, subscriptions, clients) {
         });
     });
 
+    initCleanScan(proxySettings);
     renderPorts(ports.map(Number));
     renderNoises(xrayUdpNoises);
     renderSubscriptions(subscriptions);
@@ -1619,4 +1620,367 @@ async function importBackupUi() {
         const name = document.getElementById('backup-file-name');
         if (name) name.textContent = event.target.files[0]?.name || '';
     });
+})();
+
+/* TipCloud clean-IP scan (1.0.3) — clean-room browser scanner.
+   All probes run in the user's browser on their own internet (VPN must be OFF).
+   Auto: fastest clean IPs overall. Country: seeded subranges target that
+   country's Cloudflare entry (target, not a guaranteed exit). SNI: ready
+   list for Windows SNI Spoofer; spoofing itself is tested in the Windows app. */
+const CLEAN_COUNTRIES = [
+    { code: 'AUTO', fa: 'خودکار', en: 'Auto', colo: 'AUTO' },
+    { code: 'DE', fa: 'آلمان', en: 'Germany', colo: 'FRA' },
+    { code: 'NL', fa: 'هلند', en: 'Netherlands', colo: 'AMS' },
+    { code: 'FI', fa: 'فنلاند', en: 'Finland', colo: 'HEL' },
+    { code: 'GB', fa: 'انگلیس', en: 'United Kingdom', colo: 'LHR' },
+    { code: 'US', fa: 'آمریکا', en: 'United States', colo: 'IAD' },
+    { code: 'TR', fa: 'ترکیه', en: 'Turkey', colo: 'IST' },
+    { code: 'AE', fa: 'امارات', en: 'UAE', colo: 'DXB' },
+    { code: 'SG', fa: 'سنگاپور', en: 'Singapore', colo: 'SIN' }
+];
+const CLEAN_RANGES = [
+    '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '104.16.0.0/13',
+    '104.24.0.0/14', '108.162.192.0/18', '131.0.72.0/22', '141.101.64.0/18',
+    '162.158.0.0/15', '172.64.0.0/13', '173.245.48.0/20', '188.114.96.0/20',
+    '190.93.240.0/20', '197.234.240.0/22', '198.41.128.0/17'
+];
+/* Heuristic seed prefixes per target country (anycast: entry target only). */
+const CLEAN_SEEDS = {
+    DE: ['104.18', '172.67', '188.114.97', '162.159', '104.21'],
+    NL: ['104.19', '172.66', '188.114.98', '162.158', '104.20'],
+    FI: ['104.17', '172.65', '188.114.99', '141.101.65', '104.22'],
+    GB: ['104.16', '172.64', '188.114.96', '162.159', '104.23'],
+    US: ['104.24', '172.68', '198.41.129', '162.158', '104.25'],
+    TR: ['104.26', '172.69', '188.114.100', '141.101.66', '104.27'],
+    AE: ['104.28', '172.70', '188.114.101', '162.159', '104.29'],
+    SG: ['104.30', '172.71', '103.21.245', '162.158', '104.31']
+};
+const cleanState = { mode: 'auto', country: 'DE', lastAt: 0, running: false, abort: null, sniBest: [] };
+const cleanFa = () => document.documentElement.lang !== 'en';
+const cleanT = (fa, en) => cleanFa() ? fa : en;
+
+function cleanCandidates(mode, country, count) {
+    const seen = new Set();
+    const out = [];
+    const rnd = (n) => Math.floor(Math.random() * n);
+    const push = (ip) => { if (!seen.has(ip)) { seen.add(ip); out.push(ip); } };
+    let guard = 0;
+    while (out.length < count && guard++ < count * 30) {
+        if (mode === 'country' && CLEAN_SEEDS[country]) {
+            const seed = CLEAN_SEEDS[country][rnd(CLEAN_SEEDS[country].length)];
+            const parts = seed.split('.');
+            while (parts.length < 3) parts.push(String(rnd(256)));
+            push(`${parts[0]}.${parts[1]}.${parts[2]}.${1 + rnd(254)}`);
+        } else {
+            const [base, bits] = CLEAN_RANGES[rnd(CLEAN_RANGES.length)].split('/');
+            const size = 2 ** (32 - Number(bits));
+            const start = base.split('.').reduce((a, o) => a * 256 + Number(o), 0);
+            const n = start + 1 + rnd(Math.min(size - 2, 65534));
+            push([24, 16, 8, 0].map(s => Math.floor(n / 2 ** s) % 256).join('.'));
+        }
+    }
+    return out;
+}
+
+async function cleanProbe(ip, signal) {
+    const started = performance.now();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort('timeout'), 2500);
+    const onAbort = () => ctl.abort('cancel');
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+        await fetch(`https://${ip}/cdn-cgi/trace`, {
+            mode: 'no-cors', cache: 'no-store', signal: ctl.signal
+        });
+        return { ip, ms: Math.round(performance.now() - started), ok: true };
+    } catch (e) {
+        const ms = Math.round(performance.now() - started);
+        /* A fast TLS/cert rejection still proves the edge answered on this
+           network; only a timeout (or user cancel) counts as unreachable. */
+        if (ctl.signal.reason === 'timeout' || ctl.signal.reason === 'cancel') {
+            return { ip, ms, ok: false };
+        }
+        return { ip, ms, ok: ms < 2400 };
+    } finally {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+    }
+}
+
+function cleanScore(results) {
+    return results.filter(r => r.ok).sort((a, b) => a.ms - b.ms);
+}
+
+function cleanBest(results, limit = 5) {
+    const sorted = cleanScore(results);
+    const picked = [];
+    const used24 = new Set();
+    for (const r of sorted) {
+        const key = r.ip.split('.').slice(0, 3).join('.');
+        if (used24.has(key) && picked.length < limit - 1) continue;
+        used24.add(key);
+        picked.push(r);
+        if (picked.length >= limit) break;
+    }
+    if (picked.length < Math.min(limit, sorted.length)) {
+        for (const r of sorted) {
+            if (!picked.includes(r)) picked.push(r);
+            if (picked.length >= limit) break;
+        }
+    }
+    return picked;
+}
+
+async function runCleanScan(mode, country, onProgress) {
+    const count = mode === 'auto' ? 320 : 240;
+    const candidates = cleanCandidates(mode, country, count);
+    const results = [];
+    let done = 0;
+    let idx = 0;
+    const ctl = new AbortController();
+    cleanState.abort = ctl;
+    const worker = async () => {
+        while (idx < candidates.length && !ctl.signal.aborted) {
+            const ip = candidates[idx++];
+            results.push(await cleanProbe(ip, ctl.signal));
+            done++;
+            if (onProgress) onProgress(done, candidates.length, cleanScore(results).length);
+        }
+    };
+    await Promise.all(Array.from({ length: 40 }, worker));
+    return { results, cancelled: ctl.signal.aborted, total: candidates.length };
+}
+
+function cleanCountryName(code) {
+    const c = CLEAN_COUNTRIES.find(x => x.code === code);
+    return c ? (cleanFa() ? c.fa : c.en) : code;
+}
+
+function renderCleanChips() {
+    const box = document.getElementById('cleanCountries');
+    if (!box) return;
+    box.replaceChildren(...CLEAN_COUNTRIES.map(c => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const active = c.code === 'AUTO' ? cleanState.mode === 'auto'
+            : cleanState.mode === 'country' && cleanState.country === c.code;
+        btn.className = 'country' + (active ? ' active' : '');
+        const code = document.createElement('span');
+        code.className = 'code';
+        code.textContent = c.code;
+        btn.append(code, document.createTextNode(cleanFa() ? c.fa : c.en));
+        btn.onclick = () => {
+            if (cleanState.running) return;
+            if (c.code === 'AUTO') cleanState.mode = 'auto';
+            else { cleanState.mode = 'country'; cleanState.country = c.code; }
+            renderCleanChips();
+            renderCleanHead();
+        };
+        return btn;
+    }));
+}
+
+function renderCleanHead() {
+    const pill = document.getElementById('cleanLockPillText');
+    const btn = document.getElementById('cleanScanBtn');
+    const state = document.getElementById('cleanScanState');
+    if (!pill || !btn || !state) return;
+    if (cleanState.mode === 'auto') {
+        pill.textContent = cleanT('حالت خودکار', 'Auto mode');
+        btn.textContent = cleanT('اسکن خودکار IP تمیز', 'Scan clean IPs automatically');
+    } else {
+        const name = cleanCountryName(cleanState.country);
+        pill.textContent = cleanT(`هدف: ${name}`, `Target: ${name}`);
+        btn.textContent = cleanT(`اسکن آنلاین IP تمیز ${name}`, `Scan clean IPs for ${name} now`);
+    }
+    if (!cleanState.running) {
+        state.textContent = cleanState.lastAt
+            ? cleanT(`آخرین اسکن: ${new Date(cleanState.lastAt).toLocaleString('fa-IR')}`,
+                     `Last scan: ${new Date(cleanState.lastAt).toLocaleString()}`)
+            : cleanT('هنوز اسکنی انجام نشده', 'No scan yet');
+    }
+}
+
+function renderCleanResults(best, colo) {
+    const list = document.getElementById('cleanIpList');
+    if (!list) return;
+    list.replaceChildren(...best.map((r, i) => {
+        const row = document.createElement('div');
+        row.className = 'iprow' + (i === 0 ? ' best' : '');
+        const ip = document.createElement('span');
+        ip.className = 'ip';
+        ip.textContent = r.ip;
+        const coloPill = document.createElement('span');
+        coloPill.className = 'colopill';
+        coloPill.textContent = colo;
+        const ping = document.createElement('span');
+        ping.className = 'pingpill' + (r.ms > 450 ? ' mid' : '');
+        ping.textContent = `${r.ms} ms`;
+        row.append(ip, coloPill, ping);
+        if (i === 0) {
+            const tag = document.createElement('span');
+            tag.className = 'besttag';
+            tag.textContent = cleanT('بهترین', 'Best');
+            row.append(tag);
+        }
+        return row;
+    }));
+}
+
+function applyCleanSettings(ips, mode, country) {
+    const form = validateSettings();
+    if (!form) return false;
+    form.cleanIPs = ips;
+    form.cleanScanMode = mode;
+    form.cleanScanCountry = country;
+    form.cleanScanLastAt = Date.now();
+    cleanState.lastAt = form.cleanScanLastAt;
+    const ta = document.getElementById('cleanIPs');
+    if (ta) { ta.value = ips.join('\r\n'); ta.rows = Math.max(1, ips.length); }
+    updateSettings({ preventDefault() { }, stopPropagation() { } }, form);
+    return true;
+}
+
+async function startCleanScan(kind) {
+    if (cleanState.running) return;
+    const ok = await notify('confirm',
+        cleanT('قبل از اسکن', 'Before scanning'),
+        [cleanT('VPN حتماً خاموش باشد؛ اسکن با اینترنت ایران خودت و بدون VPN انجام می‌شود. ادامه می‌دهی؟',
+                'Your VPN must be OFF; the scan runs on your own Iranian internet with no VPN. Continue?')]);
+    if (!ok) return;
+    const mode = kind === 'sni' ? 'auto' : cleanState.mode;
+    const country = cleanState.country;
+    cleanState.running = true;
+    const btn = document.getElementById('cleanScanBtn');
+    const sniBtn = document.getElementById('cleanSniScanBtn');
+    const cancel = document.getElementById('cleanScanCancel');
+    const progress = document.getElementById('cleanProgress');
+    const fill = document.getElementById('cleanProgressFill');
+    const state = document.getElementById('cleanScanState');
+    const applied = document.getElementById('cleanApplied');
+    btn.disabled = true;
+    if (sniBtn) sniBtn.disabled = true;
+    cancel.hidden = false;
+    progress.hidden = false;
+    applied.hidden = true;
+    fill.style.width = '0%';
+    try {
+        const { results, cancelled, total } = await runCleanScan(mode, country, (done, all, found) => {
+            fill.style.width = `${Math.round(done / all * 100)}%`;
+            state.textContent = cleanT(
+                `در حال اسکن از شبکه تو… ${done} از ${all} IP تست شد، ${found} تمیز پیدا شد`,
+                `Scanning from your network… ${done}/${all} tested, ${found} clean found`);
+        });
+        const best = cleanBest(results, 5);
+        if (cancelled) {
+            state.textContent = cleanT('اسکن لغو شد؛ تنظیم قبلی دست نخورد.',
+                'Scan cancelled; previous settings kept.');
+            return;
+        }
+        if (!best.length) {
+            state.textContent = cleanT(
+                'هیچ IP تمیزی پیدا نشد؛ تنظیم قبلی دست نخورد. VPN خاموش باشد و دوباره اسکن کن.',
+                'No clean IP found; previous settings kept. Make sure the VPN is off and scan again.');
+            renderCleanResults([], '—');
+            return;
+        }
+        const colo = mode === 'country'
+            ? (CLEAN_COUNTRIES.find(c => c.code === country)?.colo || country) : 'AUTO';
+        renderCleanResults(best, colo);
+        if (kind === 'sni') {
+            cleanState.sniBest = best;
+            const host = window.location.hostname;
+            const lines = [
+                '# TipCloud — Windows SNI Spoofer clean IPs',
+                '# Scanned in your browser on your own internet (VPN OFF).',
+                '# The browser cannot test actual SNI spoofing; test in the Windows app.',
+                `connect_ip = ${best[0].ip}`,
+                `clean_ips = ${best.map(r => r.ip).join(', ')}`,
+                `host = ${host}`,
+                'port = 443',
+                ...best.map(r => `${r.ip}  # ${r.ms} ms`)
+            ];
+            document.getElementById('cleanSniOut').value = lines.join('\n');
+            document.getElementById('cleanSniCopy').disabled = false;
+            document.getElementById('cleanSniDownload').disabled = false;
+            state.textContent = cleanT(
+                `اسکن SNI تموم شد — ${best.length} IP آماده کپی و دانلود است.`,
+                `SNI scan done — ${best.length} IPs ready to copy or download.`);
+            return;
+        }
+        if (applyCleanSettings(best.map(r => r.ip), mode, country)) {
+            const text = document.getElementById('cleanAppliedText');
+            text.replaceChildren(
+                document.createTextNode(cleanT(
+                    'بهترین IPها روی همه کانفیگ‌ها و لینک اشتراک اعمال شدند: ',
+                    'Best IPs applied to all configs and the subscription link: ')),
+                Object.assign(document.createElement('code'), { textContent: best[0].ip }),
+                document.createTextNode(cleanT(
+                    ' — اشتراک رو توی برنامه‌ت تازه کن تا کانفیگ‌های جدید بیان.',
+                    ' — refresh the subscription in your app to get the new configs.')));
+            applied.hidden = false;
+            state.textContent = cleanT(
+                `اسکن تموم شد — ${cleanScore(results).length} IP تمیز از ${total} پیدا شد، بهترین‌ها اعمال شدند.`,
+                `Scan done — ${cleanScore(results).length} clean IPs of ${total} found, best ones applied.`);
+        }
+    } finally {
+        cleanState.running = false;
+        cleanState.abort = null;
+        btn.disabled = false;
+        if (sniBtn) sniBtn.disabled = false;
+        cancel.hidden = true;
+        progress.hidden = true;
+        renderCleanHead();
+    }
+}
+
+function initCleanScan(settings) {
+    if (!document.getElementById('cleanCountries')) return;
+    if (settings) {
+        if (['auto', 'country', 'sni'].includes(settings.cleanScanMode)) {
+            cleanState.mode = settings.cleanScanMode === 'sni' ? 'auto' : settings.cleanScanMode;
+        }
+        if (CLEAN_SEEDS[settings.cleanScanCountry]) cleanState.country = settings.cleanScanCountry;
+        cleanState.lastAt = Number(settings.cleanScanLastAt) || 0;
+    }
+    renderCleanChips();
+    renderCleanHead();
+}
+
+(function wireCleanScan() {
+    const on = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', fn);
+    };
+    on('cleanScanBtn', () => startCleanScan('panel'));
+    on('cleanSniScanBtn', () => startCleanScan('sni'));
+    on('cleanScanCancel', () => { if (cleanState.abort) cleanState.abort.abort(); });
+    on('cleanScanReset', async () => {
+        if (cleanState.running) return;
+        const ok = await notify('confirm',
+            cleanT('برگشت به پیش‌فرض', 'Reset to default'),
+            [cleanT('IP تمیز به www.speedtest.net برگردد؟',
+                    'Reset clean IPs to www.speedtest.net?')]);
+        if (!ok) return;
+        cleanState.mode = 'auto';
+        if (applyCleanSettings(['www.speedtest.net'], 'auto', cleanState.country)) {
+            renderCleanResults([], '—');
+            document.getElementById('cleanApplied').hidden = true;
+            renderCleanChips();
+            renderCleanHead();
+        }
+    });
+    on('cleanSniCopy', () => copyToClipboard(document.getElementById('cleanSniOut').value));
+    on('cleanSniDownload', () => {
+        const blob = new Blob([document.getElementById('cleanSniOut').value],
+            { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'tipcloud-sni-spoofer.txt';
+        a.click();
+        URL.revokeObjectURL(a.href);
+    });
+    new MutationObserver(() => { renderCleanChips(); renderCleanHead(); })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    initCleanScan(null);
 })();

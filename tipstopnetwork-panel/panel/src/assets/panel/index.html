@@ -115,12 +115,55 @@
         <a href="#sec-users"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/></svg>Users</a>
         <a href="#sec-admins" id="nav-admins" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Managers</a>
         <a href="#sec-api" id="nav-api" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h4M12 21h3"/></svg>Sales API</a>
+        <a href="#sec-cleanip"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 21s-6.5-5.3-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.7 12 21 12 21z"/><circle cx="12" cy="10.6" r="2.4"/></svg>Clean-IP Scan</a>
         <a href="#sec-proxy"><svg class="ttn-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Proxy Settings</a>
         <a href="#subscriptions"><svg class="ttn-icon" data-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Subscriptions</a>
         <a href="#sec-doh"><svg class="ttn-icon" data-icon="dns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>DNS over HTTPS</a>
         <a href="#sec-myip"><svg class="ttn-icon" data-icon="fingerprint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5.5 10a7 7 0 0 1 13 0c0 3-.5 5-1.5 7M8.5 10a3.5 3.5 0 0 1 7 0c0 4-.8 6.5-2 9M12 10v5c0 2-.3 3.5-1 5"/></svg>My IP</a>
         <a href="#sec-clients"><svg class="ttn-icon" data-icon="verified" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l2.2 2 2.9-.4 1 2.8 2.7 1.2-1.1 2.7 1.1 2.7-2.7 1.2-1 2.8-2.9-.4L12 20l-2.2-2-2.9.4-1-2.8L3.2 14l1.1-2.7L3.2 8.6 5.9 7.4l1-2.8 2.9.4z"/><path d="m9 12 2 2 4-4"/></svg>Supported Clients</a>
     </nav>
+
+    <section class="container form-container cleanip-card" id="sec-cleanip" aria-label="Clean-IP scan">
+        <div class="lockhead">
+            <div class="lockicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.3-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.7 12 21 12 21z"/><circle cx="12" cy="10.6" r="2.4"/></svg></div>
+            <div class="lockmeta">
+                <h2>Location lock &amp; clean-IP scan</h2>
+                <p class="locksub">Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick a country and the panel scans clean IPs for it right now, from your network, and puts the best ones into your configs. You never type an IP.</p>
+            </div>
+            <span class="lockpill" id="cleanLockPill"><i></i><span id="cleanLockPillText">Auto mode</span></span>
+        </div>
+        <div class="vpnoff" role="alert">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r="1.1" fill="currentColor"/></svg>
+            <span><strong>Turn your VPN OFF before scanning.</strong> Every scan runs in your browser on your own Iranian internet, with no VPN — otherwise the results fit the VPN network, not yours.</span>
+        </div>
+        <div class="countries" id="cleanCountries" role="group" aria-label="Scan mode and country"></div>
+        <div class="scanrow">
+            <button type="button" class="button scanbtn" id="cleanScanBtn">Scan clean IPs automatically</button>
+            <button type="button" class="button scan-cancel" id="cleanScanCancel" hidden>Cancel scan</button>
+            <button type="button" class="button scan-reset" id="cleanScanReset">Reset to default</button>
+            <span class="scanstate" id="cleanScanState">No scan yet</span>
+        </div>
+        <div class="clean-progress" id="cleanProgress" hidden><i id="cleanProgressFill"></i></div>
+        <div class="iplist" id="cleanIpList"></div>
+        <div class="applied" id="cleanApplied" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>
+            <span id="cleanAppliedText"></span>
+        </div>
+        <div class="sni-box" id="cleanSniBox">
+            <h3>Windows SNI Spoofer</h3>
+            <p class="locksub">For Windows users: scan clean IPs here, then copy or download the ready list and paste the values into your SNI Spoofer app. The browser cannot test the actual SNI spoofing — the final test happens in the Windows app.</p>
+            <div class="scanrow">
+                <button type="button" class="button" id="cleanSniScanBtn">Scan IPs for SNI Spoofer</button>
+                <button type="button" class="button scan-reset" id="cleanSniCopy" disabled>Copy SNI list</button>
+                <button type="button" class="button scan-reset" id="cleanSniDownload" disabled>Download SNI list</button>
+            </div>
+            <textarea id="cleanSniOut" rows="4" readonly dir="ltr" placeholder="SNI Spoofer values will appear here after the scan"></textarea>
+        </div>
+        <div class="honest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor"/></svg>
+            <span>Honest note: a country lock steers your Cloudflare entry toward the chosen country and greatly raises the chance of exiting there, but Cloudflare picks the actual exit — it is a target, not a 100% guarantee.</span>
+        </div>
+    </section>
     <div class="container form-container" id="sec-admin">
 
         <h2><svg class="ttn-icon" data-icon="dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Admin</h2>
@@ -1463,7 +1506,24 @@
             "Panel status": "وضعیت پنل",
             "Online": "آنلاین",
             "Panel active": "پنل فعاله",
-            "Subscription types": "نوع اشتراک"
+            "Subscription types": "نوع اشتراک",
+            "Clean-IP Scan": "اسکن IP تمیز",
+            "Location lock & clean-IP scan": "قفل لوکیشن و اسکن IP تمیز",
+            "Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick a country and the panel scans clean IPs for it right now, from your network, and puts the best ones into your configs. You never type an IP.": "حالت خودکار سریع‌ترین IPهای تمیز کلودفلر رو روی اینترنت خودت پیدا می‌کنه. یا کشور رو انتخاب کن؛ پنل همون لحظه از شبکه خودت IPهای تمیز اون کشور رو اسکن می‌کنه و بهترین‌ها رو می‌ذاره توی کانفیگ‌ها. هیچ IPای دستی وارد نمی‌کنی.",
+            "Auto mode": "حالت خودکار",
+            "Turn your VPN OFF before scanning.": "قبل از اسکن، VPN رو حتماً خاموش کن.",
+            "Every scan runs in your browser on your own Iranian internet, with no VPN — otherwise the results fit the VPN network, not yours.": "همه اسکن‌ها توی مرورگر خودت و با اینترنت ایران خودت و بدون VPN انجام می‌شن؛ وگرنه نتیجه برای شبکه VPN تمیز درمیاد، نه برای خودت.",
+            "Scan clean IPs automatically": "اسکن خودکار IP تمیز",
+            "Cancel scan": "لغو اسکن",
+            "Reset to default": "برگشت به پیش‌فرض",
+            "No scan yet": "هنوز اسکنی انجام نشده",
+            "Windows SNI Spoofer": "SNI Spoofer ویندوز",
+            "For Windows users: scan clean IPs here, then copy or download the ready list and paste the values into your SNI Spoofer app. The browser cannot test the actual SNI spoofing — the final test happens in the Windows app.": "برای ویندوزی‌ها: اینجا IP تمیز اسکن کن، بعد لیست آماده رو کپی یا دانلود کن و مقادیر رو ببر توی برنامه SNI Spoofer. مرورگر نمی‌تونه خودِ اسپوف کردن SNI رو تست کنه؛ تست نهایی توی برنامه ویندوز انجام می‌شه.",
+            "Scan IPs for SNI Spoofer": "اسکن IP برای SNI Spoofer",
+            "Copy SNI list": "کپی لیست SNI",
+            "Download SNI list": "دانلود لیست SNI",
+            "SNI Spoofer values will appear here after the scan": "مقادیر SNI Spoofer بعد از اسکن اینجا میان",
+            "Honest note: a country lock steers your Cloudflare entry toward the chosen country and greatly raises the chance of exiting there, but Cloudflare picks the actual exit — it is a target, not a 100% guarantee.": "صادقانه: قفل کشور ورودی کلودفلر رو به کشور انتخابی نزدیک می‌کنه و شانس خروجی اون کشور رو خیلی بالا می‌بره، ولی کشور خروجی رو خود کلودفلر انتخاب می‌کنه؛ این یه هدفه، نه تضمین صددرصدی.",
 };
         var prefs = { theme: 'dark', lang: 'fa' };
         try {

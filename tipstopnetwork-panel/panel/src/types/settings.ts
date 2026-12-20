@@ -13,6 +13,9 @@ export interface KvSettings {
     chainProxy: string;
     chainProxyParams: any;
     cleanIPs: string[];
+    cleanScanMode: string;
+    cleanScanCountry: string;
+    cleanScanLastAt: number;
     customCdnAddrs: string[];
     customCdnHost: string;
     customCdnSni: string;
