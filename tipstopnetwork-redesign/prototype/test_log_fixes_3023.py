@@ -32,9 +32,15 @@ class LogFixes3023(unittest.TestCase):
         self.assertNotIn('"forced_peer"', d)
 
     def test_routes_distinct_peers_first(self):
+        # 3.0.25: up to 8 distinct peers, peer/SNI interleaved so
+        # one filtered SNI or dead MASQUE candidate cannot kill
+        # every route the same way (device 2026-12-20 22:37).
         d = read(KT / "DirectEngine.kt")
         self.assertIn("distinctBy { it.first }", d)
-        self.assertIn("distinctPeers.take(5)", d)
+        self.assertIn(".take(8)", d)
+        self.assertIn("routeList", d)
+        self.assertIn("candidate stopped", d)
+        self.assertIn("pruneCleanHint", d)
 
     def test_connect_probe_retries(self):
         d = read(KT / "DirectEngine.kt")
