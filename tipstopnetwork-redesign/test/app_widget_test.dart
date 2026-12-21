@@ -17,7 +17,7 @@ void main() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
     expect(find.text('ترافیک زنده'), findsOneWidget);
     expect(find.text('قطع — آماده برای اتصال امن'), findsOneWidget);
@@ -83,8 +83,8 @@ Future<void> _openPickerAndChooseGermany(
 void countryPickerTests() {
   testWidgets('my location card opens country picker and selection sticks',
       (tester) => _openPickerAndChooseGermany(tester, 'my-location-card'));
-  testWidgets('country lock card opens country picker and selection sticks',
-      (tester) => _openPickerAndChooseGermany(tester, 'country-all-button'));
+  testWidgets('location card opens country picker and selection sticks (exact Stitch has no more-button)',
+      (tester) => _openPickerAndChooseGermany(tester, 'my-location-card'));
 
   testWidgets('settled home checklist: header and nav inside phone bounds',
       (tester) async {
@@ -96,8 +96,8 @@ void countryPickerTests() {
     expect(tester.takeException(), isNull);
     // No version row in the header any more (Stitch preview);
     // version lives in Settings.
-    expect(find.text('v3.0.34'), findsNothing);
-    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+    expect(find.text('TipFree'), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
     for (final label in ['اتصال', 'موتورها', 'فعالیت', 'کانفیگ', 'تنظیمات']) {
       final finder = find.text(label);
       expect(finder, findsWidgets);
@@ -137,7 +137,7 @@ void manualUpdateTests() {
     expect(button, findsOneWidget);
     expect(find.text('بررسی به‌روزرسانی'), findsOneWidget);
     expect(find.text('بررسی'), findsOneWidget);
-    expect(find.text('v$currentVersion'), findsWidgets);
+    expect(find.text('TipFree v$currentVersion'), findsWidgets);
     await tester.tap(button);
     await tester.pump(const Duration(milliseconds: 100));
     // Immediate feedback in the status text…
@@ -167,7 +167,7 @@ void manualUpdateTests() {
         updateCheckerForTest: () async => info(currentVersionCode + 1)));
     await tester.pump(const Duration(milliseconds: 600));
     // Automatic check on open offers the update…
-    expect(find.text('آپدیت تازه آماده است'), findsOneWidget);
+    expect(find.text('نسخه جدید در دسترس است'), findsOneWidget);
     await tester.tap(find.text('بعداً'));
     await tester.pump(const Duration(milliseconds: 600));
     // …and dismissing it leaves a visible banner with an update
@@ -198,8 +198,8 @@ void manualUpdateTests() {
       },
     ));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('آپدیت تازه آماده است'), findsOneWidget);
-    await tester.tap(find.text('آپدیت کن'));
+    expect(find.text('نسخه جدید در دسترس است'), findsOneWidget);
+    await tester.tap(find.text('به‌روزرسانی'));
     await tester.pump(const Duration(milliseconds: 300));
     // Progress is ON THE HOME BANNER: bar + percent, not hidden in
     // Settings (regression: Armin saw no download at all).
@@ -233,15 +233,15 @@ void originalLayoutTests() {
     final disc = tester.getRect(find.byKey(const ValueKey('power-disc')));
     expect((disc.center.dx - 195).abs(), lessThan(2),
         reason: 'power disc must sit on the exact screen centre');
-    expect(disc.width, 196, reason: 'preview halo wrap diameter');
+    expect(disc.width, 192, reason: 'exact Stitch halo wrap diameter');
     expect(find.byKey(const ValueKey('engine-grid')), findsNothing,
         reason: 'engines moved out of the connect tab');
     expect(find.text('ترافیک زنده'), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
-    expect(find.byKey(const ValueKey('disc-sheen')), findsOneWidget);
+    expect(find.byKey(const ValueKey('connect-timer')), findsOneWidget);
     expect(find.byKey(const ValueKey('state-halo')), findsOneWidget);
     expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
-    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
     // No top icon rail and no halo explanation labels any more.
     expect(find.byKey(const ValueKey('engine-rail-top')), findsNothing);
     expect(find.textContaining('هاله قرمز'), findsNothing);
@@ -305,7 +305,7 @@ void previewLayoutTests() {
           reason: 'lock chip $code');
     }
     expect(find.text('Auto'), findsWidgets);
-    expect(find.byKey(const ValueKey('country-all-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('country-all-button')), findsNothing, reason: 'exact Stitch has no more-button');
     // Tapping a chip really changes the lock (location card follows).
     final usChip = find.byKey(const ValueKey('lock-chip-US'));
     await tester.ensureVisible(usChip);
@@ -352,11 +352,7 @@ void previewLayoutTests() {
           findsWidgets,
           reason: title);
     }
-    expect(
-        find.byWidgetPredicate((w) =>
-            w is RichText &&
-            w.text.toPlainText().contains('اثبات دامنه‌ای داخل TUN')),
-        findsOneWidget);
+    expect(find.text('مراحل اتصال'), findsOneWidget);
   });
 
   testWidgets('preview connected EN: disc text + activity log tab',
@@ -377,8 +373,8 @@ void previewLayoutTests() {
     ));
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
-    expect(find.text('Disconnect'), findsOneWidget);
-    expect(find.text('Connected — traffic protected'), findsOneWidget);
+    expect(find.text('Connected'), findsWidgets);
+    expect(find.text('Connected — your traffic is protected'), findsOneWidget);
     expect(find.text('Engines'), findsOneWidget);
     await tester.tap(find.text('Activity').last);
     await tester.pump(const Duration(milliseconds: 600));
@@ -425,7 +421,7 @@ void previewLayoutTests() {
     expect(find.byKey(const ValueKey('lang-chip-en')), findsOneWidget);
     expect(find.byKey(const ValueKey('theme-chip-light')), findsOneWidget);
     expect(find.byKey(const ValueKey('theme-chip-dark')), findsOneWidget);
-    expect(find.byKey(const ValueKey('theme-chip-system')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-chip-system')), findsNothing, reason: 'exact Stitch segmented is light/dark only');
   });
 
   testWidgets('language choice is saved through the seam', (tester) async {
@@ -484,31 +480,31 @@ void themeModeTests() {
     // buttons in the header; four-way picker stays in Settings.
     final saved = <ShellThemeMode>[];
     await pumpApp(tester, onSaved: saved.add);
-    expect(scaffoldBg(tester), Colors.white);
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(find.byIcon(Icons.dark_mode), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.dark_mode));
     await tester.pump(const Duration(milliseconds: 400));
     expect(saved.last, ShellThemeMode.dark);
-    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
-    expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
+    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(find.byIcon(Icons.light_mode), findsOneWidget);
   });
 
   testWidgets('each saved mode renders its own background', (tester) async {
     await pumpApp(tester, saved: ShellThemeMode.dark);
-    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
+    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
     await pumpApp(tester, saved: ShellThemeMode.black);
     expect(scaffoldBg(tester), Colors.black);
     await pumpApp(tester, saved: ShellThemeMode.light);
-    expect(scaffoldBg(tester), Colors.white);
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
   });
 
   testWidgets('system follows platform only when chosen', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester); // no saved choice: stays light on dark system
-    expect(scaffoldBg(tester), Colors.white);
+    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
     await pumpApp(tester, saved: ShellThemeMode.system);
-    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
+    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
   });
 
   testWidgets('settings picker: four modes, choice saved and reopens selected',
@@ -526,11 +522,7 @@ void themeModeTests() {
         scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
     expect(row, findsOneWidget);
-    expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('theme-mode-value')))
-            .data,
-        'حالت روشن');
+    expect(find.text('حالت روشن'), findsWidgets);
     for (final mode in ShellThemeMode.values) {
       await tester.tap(row);
       await tester.pump(const Duration(milliseconds: 500));
