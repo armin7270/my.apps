@@ -13,7 +13,7 @@
         document.documentElement.dir = _l === 'fa' ? 'rtl' : 'ltr'; } catch (e) { }
     </script>
     <title>TipCloud — TipsTopNetwork Panel v__VERSION__</title>
-    <link id="favicon" rel="icon" type="image/x-icon" href="data:image/x-icon;base64,__ICON__">
+    <link id="favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='15,85 40,35 58,85' fill='%2335B6E9'/%3E%3Cpolygon points='38,85 58,15 88,85' fill='%23C9EFFF'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -323,6 +323,8 @@
             </div>
             <pre id="tcLogView" dir="ltr" aria-label="Live log"></pre>
             <div class="scanrow">
+                <button type="button" class="button" id="tcDiagCopy">گزارش تشخیصی برای آنا</button>
+                <button type="button" class="button" id="tcDiagSave">Save diagnostic report</button>
                 <button type="button" class="button" id="tcLogCopy">Copy log</button>
                 <button type="button" class="button" id="tcLogSave">Save log</button>
                 <button type="button" class="button scan-reset" id="tcLogClear">Clear log</button>
@@ -1427,6 +1429,7 @@
             "Safe diagnostic log for troubleshooting — token, password, UUID, secure path and configs are always masked. Copy it or save it and send it to Ana.": "لاگ امن برای عیب‌یابی — توکن و رمز و UUID و مسیر امن و کانفیگ‌ها همیشه پوشیده‌اند. کپی یا ذخیره‌اش کن و برای آنا بفرست.",
             "Live stream": "پخش زنده",
             "New lines arrive here as they happen.": "خط‌های تازه همان لحظه اینجا می‌آیند.",
+            "Save diagnostic report": "ذخیره گزارش تشخیصی",
             "Copy log": "کپی لاگ",
             "Save log": "ذخیره لاگ",
             "Clear log": "پاک کردن لاگ",
@@ -1638,6 +1641,10 @@
             "Password changed successfully. Please log in again.": "رمز با موفقیت عوض شد. دوباره وارد شو.",
             "Please enter a new password.": "یه رمز جدید وارد کن.",
             "Could not save. Please try again.": "ذخیره نشد. دوباره تلاش کن.",
+            "Could not save password (ERR_KV_WRITE). Please try again.": "ذخیره رمز نشد (ERR_KV_WRITE). دوباره تلاش کن.",
+            "Could not save password (ERR_HASH). Please try again.": "ذخیره رمز نشد (ERR_HASH). دوباره تلاش کن.",
+            "Could not save password (ERR_SETUP). Please try again.": "ذخیره رمز نشد (ERR_SETUP). دوباره تلاش کن.",
+            "Setup was partly saved with a different password. Enter that same password to finish, or reinstall the panel.": "راه‌اندازی با رمز دیگری نیمه‌کاره ذخیره شده. همان رمز را وارد کن تا کامل شود، یا پنل را دوباره نصب کن.",
             "Only the panel owner can reset the password.": "فقط مالک پنل می‌تونه رمز رو بازنشانی کنه.",
             "Unauthorized.": "دسترسی نداری؛ دوباره وارد شو.",
 };

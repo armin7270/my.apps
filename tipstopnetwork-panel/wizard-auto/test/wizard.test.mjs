@@ -21,7 +21,11 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.endsWith('/pages/projects') && init.method === 'POST') { const name = JSON.parse(init.body).name; return ok({ name, subdomain: name + '.pages.dev' }); }
   if (u.includes('/workers/scripts/') && init.method === 'PUT') { uploads.push(init); return ok({}); }
   if (u.endsWith('/subdomain') && init.method === 'POST') return ok({});
-  if (u.includes('tipstopnetwork-panel/deploy/worker.js')) return new Response('x'.repeat(100001));
+  if (/tipstopnetwork-panel\/deploy\/(main|panel-app|page-app|sub-app|ws-app|misc-app)\/modules\.json/.test(u)) return new Response(JSON.stringify({main:'worker.js',modules:['worker.js','chunk-a.js']}));
+  if (/tipstopnetwork-panel\/deploy\/(main|panel-app|page-app|sub-app|ws-app|misc-app)\/worker\.js/.test(u)) return new Response('x'.repeat(30001));
+  if (/tipstopnetwork-panel\/deploy\/(main|panel-app|page-app|sub-app|ws-app|misc-app)\/chunk-a\.js/.test(u)) return new Response('y'.repeat(30001));
+  if (u.includes('tipstopnetwork-panel/deploy/worker-single.js')) return new Response('x'.repeat(100001));
+  if (/\/panel\/reset-password$/.test(new URL(u).pathname)) return new Response(JSON.stringify({success:false,status:400,message:'Enter a valid email address.',body:{code:'ERR_EMAIL'}}),{status:400,headers:{'content-type':'application/json'}});
   if (/\/panel$/.test(new URL(u).pathname)) return new Response('<title>TipsTopNetwork Panel</title>');
   if (u.includes('/sub/raw?app=xray')) { const host = new URL(u).host; const configs = [`vless://11111111-2222-4333-8444-555555555555@${host}:443?encryption=none&host=${host}&type=ws&security=tls&path=%2Fvl%2Ftest&sni=${host}#VLESS`, `trojan://secret@${host}:443?host=${host}&type=ws&security=tls&path=%2Ftr%2Ftest&sni=${host}#Trojan`].join('\n'); return new Response(Buffer.from(configs).toString('base64')); }
   throw new Error('unexpected fetch ' + u);
@@ -31,7 +35,7 @@ const req = (path, body) => new Request('https://wizard.example' + path, { metho
 test('homepage renders branded wizard', async () => {
   const r = await worker.fetch(new Request('https://wizard.example/'));
   const t = await r.text();
-  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.2\.1 · Panel v1\.1\.1/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
+  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.2\.2 · Panel v1\.1\.2/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
 });
 test('verify returns accounts, no token echo', async () => {
   const r = await worker.fetch(req('/api/verify', { token: TOKEN }));

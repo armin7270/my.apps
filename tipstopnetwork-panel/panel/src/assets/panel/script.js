@@ -890,15 +890,27 @@ async function resetPassword(event) {
     if (saveBtn) saveBtn.disabled = true;
     setPasswordFeedback('Saving…', true);
     try {
-        const response = await fetch('./panel/reset-password', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify(firstRun ? { username, password } : { password })
-        });
-        const { success, message } = await response.json().catch(() => ({}));
+        // v1.1.2: retry once on transient 5xx/network, show safe code.
+        let response, success, message, body;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                response = await fetch('./panel/reset-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify(firstRun ? { username, password } : { password })
+                });
+                ({ success, message, body } = await response.json().catch(() => ({})));
+            } catch (networkError) {
+                if (attempt === 0) { await new Promise(r => setTimeout(r, 2000)); continue; }
+                throw networkError;
+            }
+            if (success || response.status < 500 || attempt === 1) break;
+            await new Promise(r => setTimeout(r, 2000));
+        }
         if (!success) {
-            setPasswordFeedback(message || 'Could not save. Please try again.', false);
+            const code = body && body.code ? ` (${body.code})` : (response ? ` (HTTP ${response.status})` : '');
+            setPasswordFeedback((message || 'Could not save. Please try again.') + code, false);
             if (saveBtn) saveBtn.disabled = false;
             return false;
         }
@@ -2554,6 +2566,8 @@ function tcInitLog() {
         if (live?.checked) tcLogTimer = setInterval(() => { if (tcCurrentView === 'settings') tcRefreshLog(); }, 5000);
     };
     live?.addEventListener('change', arm); arm();
+    document.getElementById('tcDiagCopy')?.addEventListener('click', () => tcDiagnosticReportAction(false));
+    document.getElementById('tcDiagSave')?.addEventListener('click', () => tcDiagnosticReportAction(true));
     document.getElementById('tcLogCopy')?.addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(tcLogText()); tcLogState('Log copied.'); }
         catch { tcLogState('Copy failed — select the text manually.'); }
@@ -2572,6 +2586,155 @@ function tcInitLog() {
         tcRefreshLog(); tcLogState('Log cleared.');
     });
 }
+
+// --- Diagnostic report for Ana (v1.1.2) ---
+// One-tap safe report: versions, device/browser/OS, last actions and
+// stuck point, error code/text, network + exit IP + ping, settings
+// with secrets masked, self-test results, config count/protocols
+// without secrets, exact timestamps. The Cloudflare token input is
+// NEVER read here; password/UUID/secure path/Trojan password and
+// subscription links are masked by tcRedactDiagnostic.
+const tcActions = [];
+function tcRecordAction(action) {
+    tcActions.push({ ts: new Date().toISOString(), action: String(action).slice(0, 160) });
+    if (tcActions.length > 30) tcActions.shift();
+}
+document.addEventListener('click', e => {
+    const el = e.target?.closest?.('button, a, [data-view]');
+    if (el) tcRecordAction('click: ' + (el.id || el.dataset?.view || el.textContent?.trim().slice(0, 60) || el.tagName));
+}, true);
+window.addEventListener('error', e => tcRecordAction('error: ' + (e.message || 'unknown')));
+window.addEventListener('unhandledrejection', e => tcRecordAction('rejection: ' + (e.reason?.message || e.reason || 'unknown')));
+function tcRedactDiagnostic(value, key = '') {
+    const secretKey = /(token|password|passwd|pwd|secret|uuid|securepath|trpass|trojan|apikey|api_key|authorization|cookie|subtoken|private)/i;
+    if (secretKey.test(key)) return '[masked]';
+    if (Array.isArray(value)) return value.map(v => tcRedactDiagnostic(v, key));
+    if (value && typeof value === 'object') {
+        const out = {};
+        for (const [k, v] of Object.entries(value)) out[k] = tcRedactDiagnostic(v, k);
+        return out;
+    }
+    if (typeof value === 'string') {
+        return value
+            .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '[masked-uuid]')
+            .replace(/\b(vless|vmess|trojan|ss):\/\/\S+/gi, '[masked-config]')
+            .replace(/\/[A-Za-z0-9_-]{12,}\/(panel|login|sub)\b/g, '/[masked-path]/$1')
+            .replace(/Bearer\s+[A-Za-z0-9_-]+/gi, 'Bearer [masked]');
+    }
+    return value;
+}
+async function tcTimedFetch(url, options) {
+    const start = performance.now();
+    try {
+        const res = await fetch(url, { cache: 'no-store', ...options });
+        return { res, ms: Math.round(performance.now() - start) };
+    } catch (e) {
+        return { res: null, ms: Math.round(performance.now() - start), error: e?.message || String(e) };
+    }
+}
+async function tcBuildDiagnosticReport() {
+    const now = new Date();
+    const lines = [];
+    const push = (k, v) => lines.push(k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v)));
+    lines.push('TipCloud diagnostic report for Ana');
+    push('generatedAt', now.toISOString());
+    push('generatedAtLocal', now.toString());
+    push('panelVersion', document.querySelector('.panel-version')?.textContent?.trim() || 'unknown');
+    const selfTest = {};
+    let settings = null, wizardVersion = 'unknown', latestVersion = 'unknown';
+    const settingsProbe = await tcTimedFetch('./panel/settings');
+    selfTest.settings = settingsProbe.res ? settingsProbe.res.status : ('error: ' + settingsProbe.error);
+    selfTest.settingsPingMs = settingsProbe.ms;
+    if (settingsProbe.res) {
+        const data = await settingsProbe.res.json().catch(() => null);
+        settings = data?.body?.proxySettings ?? null;
+        if (settings?.panelVersion) push('panelVersionFromSettings', settings.panelVersion);
+    }
+    const updateProbe = await tcTimedFetch('./panel/update-check');
+    selfTest.updateCheck = updateProbe.res ? updateProbe.res.status : ('error: ' + updateProbe.error);
+    if (updateProbe.res) {
+        const data = await updateProbe.res.json().catch(() => null);
+        wizardVersion = data?.body?.wizardVersion || wizardVersion;
+        latestVersion = data?.body?.latest || latestVersion;
+    }
+    push('wizardVersion', wizardVersion);
+    push('latestPanelVersion', latestVersion);
+    push('userAgent', navigator.userAgent);
+    push('platform', navigator.userAgentData?.platform || navigator.platform || 'unknown');
+    push('language', navigator.language);
+    push('screen', screen.width + 'x' + screen.height + ' @' + (window.devicePixelRatio || 1));
+    push('online', navigator.onLine);
+    push('connection', navigator.connection ? {
+        effectiveType: navigator.connection.effectiveType,
+        downlink: navigator.connection.downlink,
+        rtt: navigator.connection.rtt
+    } : 'unknown');
+    const ipProbe = await tcTimedFetch('./panel/my-ip');
+    selfTest.myIp = ipProbe.res ? ipProbe.res.status : ('error: ' + ipProbe.error);
+    selfTest.myIpPingMs = ipProbe.ms;
+    if (ipProbe.res) {
+        const data = await ipProbe.res.json().catch(() => null);
+        push('exitIp', data?.body?.ip || data?.body || 'unknown');
+        push('exitCountry', data?.body?.country || 'unknown');
+    }
+    const logProbe = await tcTimedFetch('./panel/logs');
+    selfTest.logs = logProbe.res ? logProbe.res.status : ('error: ' + logProbe.error);
+    let logEntries = [];
+    if (logProbe.res) {
+        const data = await logProbe.res.json().catch(() => null);
+        logEntries = data?.body?.entries ?? [];
+    }
+    const subProbe = await tcTimedFetch('./sub/raw?app=xray');
+    selfTest.subscription = subProbe.res ? subProbe.res.status : ('error: ' + subProbe.error);
+    selfTest.subscriptionPingMs = subProbe.ms;
+    let configCount = 0; const protocols = {};
+    if (subProbe.res?.ok) {
+        const encoded = (await subProbe.res.text()).trim();
+        let decoded = '';
+        try { decoded = atob(encoded); } catch {}
+        for (const line of decoded.split(/\r?\n/).map(x => x.trim()).filter(Boolean)) {
+            configCount++;
+            const proto = line.split('://')[0] || 'unknown';
+            protocols[proto] = (protocols[proto] || 0) + 1;
+        }
+    }
+    push('configCount', configCount);
+    push('configProtocols', protocols);
+    push('selfTest', selfTest);
+    push('currentView', typeof tcCurrentView !== 'undefined' ? tcCurrentView : location.hash || 'unknown');
+    push('lastActions', tcActions.slice(-15));
+    const errors = logEntries.filter(e => /error|warn/i.test(e.level || '')).slice(-10)
+        .map(e => ({ ts: new Date(e.ts).toISOString(), level: e.level, msg: e.msg }));
+    push('recentErrors', errors);
+    push('stuckPoint', errors.length ? errors[errors.length - 1] : (tcActions[tcActions.length - 1] || 'none recorded'));
+    lines.push('settingsMasked: ' + JSON.stringify(tcRedactDiagnostic(settings || {}), null, 2));
+    lines.push('liveLogTail:');
+    lines.push(logEntries.slice(-30).map(e =>
+        '[' + new Date(e.ts).toISOString() + '] ' + String(e.level || 'INFO').toUpperCase() + '  ' + e.msg).join('\n') || 'No log lines yet.');
+    return tcRedactDiagnostic(lines.join('\n'));
+}
+window.tcBuildDiagnosticReport = tcBuildDiagnosticReport;
+window.tcRedactDiagnostic = tcRedactDiagnostic;
+async function tcDiagnosticReportAction(save) {
+    tcRecordAction(save ? 'diagnostic report save' : 'diagnostic report copy');
+    tcLogState('Building diagnostic report…');
+    try {
+        const report = await tcBuildDiagnosticReport();
+        if (save) {
+            const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'tipcloud-diagnostic-report.txt';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            tcLogState('Diagnostic report saved.');
+        } else {
+            await navigator.clipboard.writeText(report);
+            tcLogState('Diagnostic report copied.');
+        }
+    } catch { tcLogState('Diagnostic report failed.'); }
+}
+
 function tcLogState(msg) { const el = document.getElementById('tcLogState'); if (el) el.textContent = msg; }
 window.tcClientLog = (level, msg) => {
     fetch('./panel/logs/client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level, msg: String(msg).slice(0, 300) }) }).catch(() => {});

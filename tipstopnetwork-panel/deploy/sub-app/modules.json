@@ -1,0 +1,9 @@
+{
+  "main": "worker.js",
+  "modules": [
+    "chunk-2RVQCK27.js",
+    "error-K4OW47HD.js",
+    "ttn_error-html-5NX74JMH.js",
+    "worker.js"
+  ]
+}

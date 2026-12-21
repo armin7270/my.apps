@@ -8,6 +8,11 @@ declare global {
         readonly TR_PASS?: string;
         readonly SECURE_PATH?: string;
         readonly PANEL_EMAIL?: string;
+        readonly PANEL_APP?: Fetcher;
+        readonly PAGE_APP?: Fetcher;
+        readonly SUB_APP?: Fetcher;
+        readonly WS_APP?: Fetcher;
+        readonly MISC_APP?: Fetcher;
     }
 
     const SOURCE_CONTENT: string;

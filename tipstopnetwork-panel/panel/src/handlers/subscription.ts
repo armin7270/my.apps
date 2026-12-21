@@ -9,7 +9,33 @@ import { getWireguardConfigs } from '@cores/wireguard';
 import { HttpStatus, respond } from '@common';
 import { SharedSettings } from '#types/settings';
 
+const subCache = new Map<string, { at: number; status: number; headers: [string, string][]; body: string }>();
 export async function handleSubscriptions(request: Request, env: Env): Promise<Response> {
+    // v1.1.2: cache generated subscriptions per isolate for 60s and
+    // return JSON on error instead of an HTML 1101 page. Config
+    // generation is the heaviest read path on the free CPU budget.
+    const cacheKey = request.url;
+    const cached = subCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 60000) {
+        return new Response(cached.body, { status: cached.status, headers: cached.headers });
+    }
+    try {
+        const response = await handleSubscriptionsInner(request, env);
+        if (response.status === 200) {
+            const body = await response.clone().text();
+            subCache.set(cacheKey, {
+                at: Date.now(), status: response.status,
+                headers: [...response.headers.entries()], body
+            });
+        }
+        return response;
+    } catch (error) {
+        console.error('subscription failed code=ERR_SUB');
+        return respond(false, HttpStatus.INTERNAL_SERVER_ERROR,
+            'Subscription error (ERR_SUB). Please try again.', { code: 'ERR_SUB' });
+    }
+}
+async function handleSubscriptionsInner(request: Request, env: Env): Promise<Response> {
     const { pathname, client: requestedClient, searchParams } = getGlobals();
     const path = pathname.split('/')[3];
     const client = requestedClient || 'xray';

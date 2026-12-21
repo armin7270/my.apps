@@ -1,0 +1,1 @@
+var A="H4sIAAAAAAAAAwtJLUktLskvLSpWqgUAAAD//w==";export{A as PANEL_HTML_CONTENT};

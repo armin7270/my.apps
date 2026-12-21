@@ -1,7 +1,7 @@
 import { deployPages } from '@api/pages';
-import { deployWorkers } from '@api/workers';
+import { deployWorkersSplit } from '@api/workers';
 import { respond, HttpStatus, safeError } from '@common';
-import { buildScript } from '@main';
+import { buildScript, fetchPanelBundles, fetchPanelSingle, PanelBundles, PANEL_BUNDLES } from '@main';
 import { getGlobals } from '@settings';
 import { appendLog, redact, requireOwner } from './logs';
 
@@ -28,7 +28,7 @@ import { appendLog, redact, requireOwner } from './logs';
 const MANIFEST_URL =
     'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/version.json';
 const BUNDLE_URL =
-    'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/worker.js';
+    'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/worker-single.js';
 const CF_API = 'https://api.cloudflare.com/client/v4';
 const COMPATIBILITY_DATE = '2026-12-11';
 const MIN_BUNDLE_BYTES = 100_000;
@@ -172,7 +172,8 @@ async function deployBundleWithToken(
     token: string,
     deployType: 'workers' | 'pages',
     name: string,
-    script: string
+    script: string,
+    bundles?: PanelBundles
 ): Promise<void> {
     const accountIds = await listAccountIds(token);
     const accountId = await findAccount(token, accountIds, deployType, name);
@@ -209,30 +210,37 @@ async function deployBundleWithToken(
         return;
     }
 
-    const metadata = {
-        main_module: 'worker.js',
-        compatibility_date: COMPATIBILITY_DATE,
-        compatibility_flags: ['nodejs_compat'],
-        bindings: [],
-        // Preserve the install's secrets, plain vars and KV binding:
-        // the downloaded bundle is env-mode and reads its identity
-        // (PANEL_EMAIL / SECURE_PATH / UUID / TR_PASS) from them.
-        keep_bindings: ['secret_text', 'kv_namespace', 'plain_text']
+    // Split workers (v1.1.2): update app workers first, main last,
+    // preserving secrets/KV/service bindings on every script.
+    const upload = async (scriptName: string, modules: { name: string; content: string }[]) => {
+        const metadata = {
+            main_module: 'worker.js',
+            compatibility_date: COMPATIBILITY_DATE,
+            compatibility_flags: ['nodejs_compat'],
+            bindings: [],
+            keep_bindings: ['secret_text', 'kv_namespace', 'plain_text', 'service']
+        };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        for (const m of modules) {
+            form.append(m.name, new Blob([m.content], { type: 'application/javascript+module' }), m.name);
+        }
+        const res = await cfFetch(
+            token,
+            `/accounts/${accountId}/workers/scripts/${scriptName}`,
+            { method: 'PUT', body: form }
+        );
+        if (!res.ok) {
+            throw new Error(`Worker update failed for ${scriptName}: ${res.message}`);
+        }
     };
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    form.append(
-        'worker.js',
-        new Blob([script], { type: 'application/javascript+module' }),
-        'worker.js'
-    );
-    const res = await cfFetch(
-        token,
-        `/accounts/${accountId}/workers/scripts/${name}`,
-        { method: 'PUT', body: form }
-    );
-    if (!res.ok) {
-        throw new Error(`Worker update failed: ${res.message} The current panel was left untouched.`);
+    if (bundles) {
+        for (const bundle of ['panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app']) {
+            await upload(`${name}-${bundle}`, bundles[bundle]);
+        }
+        await upload(name, bundles.main);
+    } else {
+        await upload(name, [{ name: 'worker.js', content: script }]);
     }
 }
 
@@ -316,11 +324,10 @@ export async function handleUpdatePanel(request: Request, env: Env): Promise<Res
             }
             // Legacy embedded-token install: redeploy the embedded
             // source exactly as before (same version).
-            const script = await buildScript(true);
             if (deployType === 'pages') {
-                await deployPages(script);
+                await deployPages(await fetchPanelSingle());
             } else {
-                await deployWorkers(script);
+                await deployWorkersSplit(await buildScript(true));
             }
             await appendLog(
                 env,
@@ -352,7 +359,16 @@ export async function handleUpdatePanel(request: Request, env: Env): Promise<Res
         // running panel.
         const manifest = await fetchManifest();
         const latest = manifest.panelVersion;
-        let script = await fetchBundle(latest);
+        let script = deployType === 'pages' ? await fetchBundle(latest) : '';
+        let bundles: PanelBundles | undefined;
+        if (deployType === 'workers') {
+            bundles = await fetchPanelBundles();
+            const all = PANEL_BUNDLES.flatMap(bundle => bundles![bundle]);
+            const total = all.reduce((sum, m) => sum + m.content.length, 0);
+            if (total <= MIN_BUNDLE_BYTES || !all.some(m => m.content.includes(latest))) {
+                throw new Error('Update bundles are invalid; refusing to deploy.');
+            }
+        }
 
         if (embeddedToken) {
             // Embedded install upgrading through the token flow: keep
@@ -373,10 +389,16 @@ export async function handleUpdatePanel(request: Request, env: Env): Promise<Res
                 dohUrl: globals.dohUrl,
                 mainDomain: globals.mainDomain
             };
-            script = `Object.assign(globalThis, ${JSON.stringify({ EMBEDED_SETTINGS: embeddedSettings })});\n${script}`;
+            const prefix = `Object.assign(globalThis, ${JSON.stringify({ EMBEDED_SETTINGS: embeddedSettings })});\n`;
+            script = prefix + script;
+            if (bundles) {
+                for (const bundle of PANEL_BUNDLES) {
+                    bundles[bundle] = bundles[bundle].map(m => m.name === 'worker.js' ? { ...m, content: prefix + m.content } : m);
+                }
+            }
         }
 
-        await deployBundleWithToken(bodyToken, deployType, name, script);
+        await deployBundleWithToken(bodyToken, deployType, name, script, bundles);
 
         await appendLog(
             env,

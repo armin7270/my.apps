@@ -3,20 +3,52 @@
 import { INDEX_HTML } from './frontend.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
-const PANEL_SOURCES = [
-  'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/worker.js',
-  'https://cdn.jsdelivr.net/gh/armin7270/my.apps@main/tipstopnetwork-panel/deploy/worker.js',
+const PANEL_BASES = [
+  'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/',
+  'https://cdn.jsdelivr.net/gh/armin7270/my.apps@main/tipstopnetwork-panel/deploy/',
 ];
+async function fetchPanelFile(base, name) {
+  const r = await fetch(base + name, { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`${new URL(base).host}/${name}: HTTP ${r.status}`);
+  return await r.text();
+}
+// v1.2.2: Workers target installs five split panel workers (main
+// light auth/pages + panel-app + sub-app + ws-app + misc-app bound by
+// service bindings). One bundle with every handler+contents module
+// died at isolate startup on Workers Free (1101 before fetch), so
+// set-password never answered. Pages keeps the single-file bundle.
+const PANEL_BUNDLES = ['main', 'panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app'];
+async function fetchPanelModules() {
+  const failures = [];
+  for (const base of PANEL_BASES) {
+    try {
+      const bundles = {};
+      let bytes = 0, modules = 0;
+      for (const bundle of PANEL_BUNDLES) {
+        const manifest = JSON.parse(await fetchPanelFile(base, bundle + '/modules.json'));
+        const list = [];
+        for (const name of manifest.modules) {
+          const content = await fetchPanelFile(base, bundle + '/' + name);
+          list.push({ name, content });
+          bytes += content.length; modules++;
+        }
+        if (!list.some(m => m.name === 'worker.js')) throw new Error(bundle + ' bundle has no worker.js');
+        bundles[bundle] = list;
+      }
+      if (bytes > 100000) return { bundles, modules, source: new URL(base).host, bytes };
+      failures.push(`${new URL(base).host}: bundles too small (${bytes} bytes)`);
+    } catch (e) { failures.push(e.message); }
+  }
+  throw new Error('Panel bundles download failed: ' + failures.join('; '));
+}
 async function fetchPanelScript() {
   const failures = [];
-  for (const src of PANEL_SOURCES) {
+  for (const base of PANEL_BASES) {
     try {
-      const r = await fetch(src, { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) { failures.push(`${new URL(src).host}: HTTP ${r.status}`); continue; }
-      const t = await r.text();
-      if (t.length > 100000) return { script: t, source: new URL(src).host, bytes: t.length };
-      failures.push(`${new URL(src).host}: script too small (${t.length} bytes)`);
-    } catch (e) { failures.push(`${new URL(src).host}: ${e.message}`); }
+      const t = await fetchPanelFile(base, 'worker-single.js');
+      if (t.length > 100000) return { script: t, source: new URL(base).host, bytes: t.length };
+      failures.push(`${new URL(base).host}: script too small (${t.length} bytes)`);
+    } catch (e) { failures.push(e.message); }
   }
   throw new Error('Panel script download failed: ' + failures.join('; '));
 }
@@ -33,6 +65,11 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts =
       const panel = await fetch(panelUrl, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
       const panelText = await panel.text();
       if (!panel.ok || !panelText.includes('TipsTopNetwork')) throw new Error(`Panel page check failed (HTTP ${panel.status})`);
+      // v1.2.2: prove set-password endpoint answers JSON, not HTML 1101.
+      const resetUrl = panelUrl.replace(/\/panel$/, '/panel/reset-password');
+      const probe = await fetch(resetUrl, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15000) });
+      const probeBody = await probe.json().catch(() => null);
+      if (!probeBody || typeof probeBody.success !== 'boolean') throw new Error(`Set-password endpoint check failed (HTTP ${probe.status})`);
       const sub = await fetch(subUrl, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const encoded = (await sub.text()).trim();
       if (!sub.ok) throw new Error(`Config subscription check failed (HTTP ${sub.status})`);
@@ -141,14 +178,27 @@ async function deploy(token, accountId, emit, target = 'workers') {
     throw new Error('Could not find a free worker name');
   }, value => `Panel Worker name ready: ${value}`);
   const kv = await step('kv', 'Creating KV namespace', () => cf(token, `/accounts/${accountId}/storage/kv/namespaces`, { method: 'POST', body: JSON.stringify({ title: `${name}-kv-${new Date().toISOString()}` }) }), 'KV namespace created');
-  const panelScript = await step('panel-script', 'Downloading TipsTopNetwork Panel script', fetchPanelScript, value => `Panel script downloaded from ${value.source} (${value.bytes} bytes)`);
+  const panelScript = await step('panel-script', 'Downloading TipsTopNetwork Panel script', fetchPanelModules, value => `Panel bundles downloaded from ${value.source} (${value.modules} modules, ${value.bytes} bytes)`);
   const securePath = randStr(16), uuid = crypto.randomUUID(), trPass = randStr(20); secrets.push(securePath, uuid, trPass);
-  await step('upload-panel', 'Uploading panel and secret bindings', async () => {
-    const metadata = { main_module: 'worker.js', compatibility_date: '2026-12-11', compatibility_flags: ['nodejs_compat'], bindings: [ { type: 'kv_namespace', name: 'kv', namespace_id: kv.id }, { type: 'secret_text', name: 'PANEL_EMAIL', text: email }, { type: 'secret_text', name: 'SECURE_PATH', text: securePath }, { type: 'secret_text', name: 'UUID', text: uuid }, { type: 'secret_text', name: 'TR_PASS', text: trPass } ] };
-    const form = new FormData(); form.append('metadata', JSON.stringify(metadata)); form.append('worker.js', new Blob([panelScript.script], { type: 'application/javascript+module' }), 'worker.js');
-    const up = await fetch(`${CF}/accounts/${accountId}/workers/scripts/${name}`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: form });
-    if (!up.ok) { let m = `Upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(m); }
-  }, 'Panel uploaded with KV and secret bindings');
+  await step('upload-panel', 'Uploading panel workers and secret bindings', async () => {
+    const baseBindings = [ { type: 'kv_namespace', name: 'kv', namespace_id: kv.id }, { type: 'secret_text', name: 'PANEL_EMAIL', text: email }, { type: 'secret_text', name: 'SECURE_PATH', text: securePath }, { type: 'secret_text', name: 'UUID', text: uuid }, { type: 'secret_text', name: 'TR_PASS', text: trPass } ];
+    const upload = async (scriptName, modules, bindings) => {
+      const metadata = { main_module: 'worker.js', compatibility_date: '2026-12-11', compatibility_flags: ['nodejs_compat'], bindings };
+      const form = new FormData(); form.append('metadata', JSON.stringify(metadata));
+      for (const m of modules) form.append(m.name, new Blob([m.content], { type: 'application/javascript+module' }), m.name);
+      const up = await fetch(`${CF}/accounts/${accountId}/workers/scripts/${scriptName}`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: form });
+      if (!up.ok) { let m = `Upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(`${scriptName}: ${m}`); }
+    };
+    for (const bundle of ['panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app']) {
+      await upload(`${name}-${bundle}`, panelScript.bundles[bundle], baseBindings);
+    }
+    await upload(name, panelScript.bundles.main, [...baseBindings,
+      { type: 'service', name: 'PANEL_APP', service: `${name}-panel-app` },
+      { type: 'service', name: 'PAGE_APP', service: `${name}-page-app` },
+      { type: 'service', name: 'SUB_APP', service: `${name}-sub-app` },
+      { type: 'service', name: 'WS_APP', service: `${name}-ws-app` },
+      { type: 'service', name: 'MISC_APP', service: `${name}-misc-app` }]);
+  }, 'Panel workers uploaded with KV, secret and service bindings');
   const base = `https://${name}.${subdomain}.workers.dev`;
   const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, target: 'workers', email };
   try {

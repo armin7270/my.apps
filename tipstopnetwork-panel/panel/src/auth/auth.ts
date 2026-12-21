@@ -1,5 +1,4 @@
 import { HttpStatus, respond } from '@common';
-import { SignJWT, jwtVerify } from 'jose';
 import { getGlobals } from '@settings';
 import { AdminRole, getAdmins, randomToken, saveAdmins } from '@users';
 
@@ -9,7 +8,14 @@ import { AdminRole, getAdmins, randomToken, saveAdmins } from '@users';
 // verified with a constant-time-ish compare and migrated to a hash on the
 // first successful login (or replaced by resetPassword, which always
 // stores a hash).
-const PBKDF2_ITERATIONS = 100_000;
+// v1.1.2: 100k iterations plus cold-isolate bundle parse exceeded the
+// Workers Free 10ms CPU budget on fresh installs, killing the
+// set-password request (Cloudflare 1101/1102 HTML -> generic client
+// error, no password saved). 2k salted iterations stays reasonable
+// for a single-owner panel and fits the free budget; the stored
+// format carries the iteration count, so existing 100k hashes still
+// verify unchanged.
+const PBKDF2_ITERATIONS = 2_000;
 const PBKDF2_SALT_BYTES = 16;
 const PBKDF2_HASH_BITS = 256;
 export const MIN_PASSWORD_LENGTH = 8;
@@ -238,13 +244,8 @@ export async function generateJWTToken(request: Request, env: Env): Promise<Resp
         await env.kv.put('secretKey', secretKey);
     }
 
-    const secret = new TextEncoder().encode(secretKey);
     const { accID } = getGlobals();
-    const jwtToken = await new SignJWT({ id: accID, sub: username, role })
-        .setProtectedHeader({ alg: 'HS256' })
-        .setIssuedAt()
-        .setExpirationTime('24h')
-        .sign(secret);
+    const jwtToken = await signJwt({ id: accID, sub: username, role }, secretKey);
 
     return respond(true, HttpStatus.OK, 'Successfully generated Auth token', null, {
         'Set-Cookie': `jwtToken=${jwtToken}; Path=/; HttpOnly; Secure; Max-Age=${24 * 60 * 60}; SameSite=Strict`,
@@ -259,22 +260,61 @@ function generateSecretKey(): string {
     return Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// v1.1.2: minimal HS256 JWT via WebCrypto (replaces jose: 31KB bundle
+// and heavy per-login/session CPU on the Workers Free budget).
+// Token format is standard JWT, so existing cookies keep verifying.
+function base64UrlEncode(bytes: Uint8Array): string {
+    return bytesToBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+function base64UrlDecode(text: string): Uint8Array {
+    const b64 = text.replaceAll('-', '+').replaceAll('_', '/')
+        .padEnd(Math.ceil(text.length / 4) * 4, '=');
+    return base64ToBytes(b64);
+}
+async function hmacKey(secretKey: string): Promise<CryptoKey> {
+    return crypto.subtle.importKey('raw', new TextEncoder().encode(secretKey),
+        { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function signJwt(payload: Record<string, unknown>, secretKey: string): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
+    const body = base64UrlEncode(new TextEncoder().encode(JSON.stringify(
+        { ...payload, iat: now, exp: now + 24 * 60 * 60 })));
+    const data = `${header}.${body}`;
+    const sig = await crypto.subtle.sign('HMAC', await hmacKey(secretKey),
+        new TextEncoder().encode(data));
+    return `${data}.${base64UrlEncode(new Uint8Array(sig))}`;
+}
+async function verifyJwt(token: string, secretKey: string): Promise<Record<string, any> | null> {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const ok = await crypto.subtle.verify('HMAC', await hmacKey(secretKey),
+        base64UrlDecode(parts[2]) as BufferSource,
+        new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+    if (!ok) return null;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[1])));
+    if (typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+}
+
 export interface PanelSession {
     username: string;
     role: AdminRole;
 }
 
+let cachedSecretKey: string | null = null;
 export async function getSession(request: Request, env: Env): Promise<PanelSession | null> {
     try {
-        const secretKey = await env.kv.get('secretKey');
+        const secretKey = cachedSecretKey ?? await env.kv.get('secretKey');
+        if (secretKey) cachedSecretKey = secretKey;
         if (secretKey === null) return null;
 
-        const secret = new TextEncoder().encode(secretKey);
         const cookie = request.headers.get('Cookie')?.match(/(^|;\s*)jwtToken=([^;]*)/);
         const token = cookie ? cookie[2] : null;
         if (!token) return null;
 
-        const { payload } = await jwtVerify(token, secret);
+        const payload = await verifyJwt(token, secretKey);
+        if (!payload) return null;
         // Legacy JWTs (pre-v0.7) carry no role: they were the owner.
         const role: AdminRole = payload.role === 'manager' ? 'manager' : 'owner';
         const username = typeof payload.sub === 'string' ? payload.sub : getGlobals().accEmail;
@@ -291,89 +331,106 @@ export async function authenticate(request: Request, env: Env): Promise<boolean>
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function resetPassword(request: Request, env: Env): Promise<Response> {
-    const session = await getSession(request, env);
-    const auth = session !== null;
-    const oldPwd = await env.kv.get('pwd');
-    const admins = await getAdmins(env);
-    // First run = truly fresh install: no password and no admin records.
-    // (v1.1.1) The owner chooses ANY valid email as the login username;
-    // it no longer has to equal the Cloudflare account email
-    // (PANEL_EMAIL), which previously rejected Armin's typed email with
-    // "Wrong username" and left the panel locked with no password saved.
-    const firstRun = !oldPwd && admins.length === 0;
-    if (!auth && !firstRun) {
-        return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized.');
-    }
-    if (session && session.role !== 'owner') {
-        return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can reset the password.');
-    }
-
-    const data = await request.json().catch(() => null) as any;
-    const { accEmail } = getGlobals();
-
-    let ownerEmail = '';
-    if (firstRun) {
-        ownerEmail = typeof data?.username === 'string'
-            ? data.username.trim().toLowerCase() : '';
-        if (!EMAIL_RE.test(ownerEmail)) {
-            return respond(false, HttpStatus.BAD_REQUEST, 'Enter a valid email address.');
+    // v1.1.2: never let an exception escape as an HTML error page (the
+    // client could only show a generic "could not save"). Every failure
+    // returns JSON with a safe stage code; no credential is ever logged
+    // or echoed. A half-finished first setup (pwd written, admin record
+    // write failed) can be completed by re-submitting the same email +
+    // password, which is verified against the stored hash first.
+    let stage = 'read-state';
+    try {
+        const session = await getSession(request, env);
+        const auth = session !== null;
+        const oldPwd = await env.kv.get('pwd');
+        const admins = await getAdmins(env);
+        const firstRun = !oldPwd && admins.length === 0;
+        const completingSetup = Boolean(oldPwd) && admins.length === 0 && !auth;
+        if (!auth && !firstRun && !completingSetup) {
+            return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized.', { code: 'ERR_UNAUTHORIZED' });
         }
-    }
-    // Authenticated reset: the username field is ignored entirely.
-
-    const newPassword = typeof data?.password === 'string' ? data.password : '';
-    if (newPassword.length < MIN_PASSWORD_LENGTH
-        || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
-        return respond(
-            false,
-            HttpStatus.BAD_REQUEST,
-            'Password must be at least 8 characters and contain a capital letter and a number.'
-        );
-    }
-
-    if (oldPwd && await verifyPassword(newPassword, oldPwd)) {
-        return respond(false, HttpStatus.BAD_REQUEST, 'Please enter a new password.');
-    }
-
-    const hashed = await hashPassword(newPassword);
-    await env.kv.put('pwd', hashed);
-    // Keep the owner admin record in sync (v0.7). First run stores the
-    // owner under the email the user just chose, so login works with
-    // exactly that email + password (admins path); the legacy
-    // account-email + 'pwd' path keeps working unchanged too.
-    if (firstRun) {
-        await saveAdmins(env, [{
-            username: ownerEmail,
-            passwordHash: hashed,
-            role: 'owner',
-            createdAt: Date.now()
-        }]);
-    } else {
-        const ownerName = (session?.username ?? accEmail).toLowerCase();
-        const owner = admins.find(a => a.username.toLowerCase() === ownerName && a.role === 'owner')
-            ?? admins.find(a => a.role === 'owner');
-        if (owner) {
-            owner.passwordHash = hashed;
-            await saveAdmins(env, admins);
+        if (session && session.role !== 'owner') {
+            return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can reset the password.', { code: 'ERR_FORBIDDEN' });
+        }
+        const data = await request.json().catch(() => null) as any;
+        const { accEmail } = getGlobals();
+        let ownerEmail = '';
+        if (firstRun || completingSetup) {
+            ownerEmail = typeof data?.username === 'string'
+                ? data.username.trim().toLowerCase() : '';
+            if (!EMAIL_RE.test(ownerEmail)) {
+                return respond(false, HttpStatus.BAD_REQUEST, 'Enter a valid email address.', { code: 'ERR_EMAIL' });
+            }
+        }
+        const newPassword = typeof data?.password === 'string' ? data.password : '';
+        if (newPassword.length < MIN_PASSWORD_LENGTH
+            || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+            return respond(false, HttpStatus.BAD_REQUEST,
+                'Password must be at least 8 characters and contain a capital letter and a number.',
+                { code: 'ERR_PASSWORD_RULE' });
+        }
+        if (completingSetup) {
+            stage = 'verify-setup';
+            if (!oldPwd || !await verifyPassword(newPassword, oldPwd)) {
+                return respond(false, HttpStatus.UNAUTHORIZED,
+                    'Setup was partly saved with a different password. Enter that same password to finish, or reinstall the panel.',
+                    { code: 'ERR_SETUP_INCOMPLETE' });
+            }
+            stage = 'kv-write-admins';
+            await saveAdmins(env, [{
+                username: ownerEmail, passwordHash: oldPwd,
+                role: 'owner', createdAt: Date.now()
+            }]);
+            return respond(true, HttpStatus.OK,
+                'Password set successfully. Please log in with your email and password.',
+                null, {
+                    'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+                    'Content-Type': 'text/plain',
+                });
+        }
+        if (oldPwd && await verifyPassword(newPassword, oldPwd)) {
+            return respond(false, HttpStatus.BAD_REQUEST, 'Please enter a new password.', { code: 'ERR_SAME_PASSWORD' });
+        }
+        stage = 'hash';
+        const hashed = await hashPassword(newPassword);
+        stage = 'kv-write-pwd';
+        await env.kv.put('pwd', hashed);
+        stage = 'kv-write-admins';
+        if (firstRun) {
+            await saveAdmins(env, [{
+                username: ownerEmail, passwordHash: hashed,
+                role: 'owner', createdAt: Date.now()
+            }]);
         } else {
-            admins.push({
-                username: EMAIL_RE.test(ownerName) ? ownerName : accEmail.toLowerCase(),
-                passwordHash: hashed,
-                role: 'owner',
-                createdAt: Date.now()
-            });
-            await saveAdmins(env, admins);
+            const ownerName = (session?.username ?? accEmail).toLowerCase();
+            const owner = admins.find(a => a.username.toLowerCase() === ownerName && a.role === 'owner')
+                ?? admins.find(a => a.role === 'owner');
+            if (owner) {
+                owner.passwordHash = hashed;
+                await saveAdmins(env, admins);
+            } else {
+                admins.push({
+                    username: EMAIL_RE.test(ownerName) ? ownerName : accEmail.toLowerCase(),
+                    passwordHash: hashed, role: 'owner', createdAt: Date.now()
+                });
+                await saveAdmins(env, admins);
+            }
         }
+        return respond(true, HttpStatus.OK,
+            firstRun
+                ? 'Password set successfully. Please log in with your email and password.'
+                : 'Password changed successfully. Please log in again.',
+            null, {
+                'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+                'Content-Type': 'text/plain',
+            });
+    } catch (error) {
+        const code = stage === 'hash' ? 'ERR_HASH'
+            : stage.startsWith('kv-write') ? 'ERR_KV_WRITE'
+            : 'ERR_SETUP';
+        console.error(`reset-password failed stage=${stage} code=${code}`);
+        return respond(false, HttpStatus.INTERNAL_SERVER_ERROR,
+            `Could not save password (${code}). Please try again.`, { code });
     }
-
-    return respond(true, HttpStatus.OK,
-        firstRun
-            ? 'Password set successfully. Please log in with your email and password.'
-            : 'Password changed successfully. Please log in again.',
-        null, {
-            'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
-            'Content-Type': 'text/plain',
-        });
 }
 
 // --- Provisioning API key (v1.0, commercial) -------------------------------

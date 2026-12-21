@@ -1,6 +1,6 @@
 import { EmbededSettings, MainSettings, PanelSettings } from '#types/settings';
 import { deployPages, getPagesDomains, setPagesDomain } from '@api/pages';
-import { deployWorkers, getWorkerDomains, setWorkerDomain } from '@api/workers';
+import { deployWorkersSplit, getWorkerDomains, setWorkerDomain } from '@api/workers';
 import { getGlobals, getMainSettings, getSettings } from '@settings';
 import { createCNAME, listZones } from '@api/dns';
 import { decompressGzipBase64, safeError } from '@common';
@@ -41,13 +41,11 @@ export async function updateMainSettings(newSettings: PanelSettings | null, env?
     }
 
     try {
-        const script = await buildScript(false, settings);
         const { deployType } = getSettings();
-
         if (deployType === 'pages') {
-            await deployPages(script);
+            await deployPages(await fetchPanelSingle());
         } else {
-            await deployWorkers(script);
+            await deployWorkersSplit(await buildScript(false, settings));
         }
 
         return settings;
@@ -105,23 +103,44 @@ export async function setCustomDomain(customDomain: string) {
     }
 }
 
-export async function buildScript(upgradePanel: boolean, settings?: MainSettings): Promise<string> {
-    let script = '';
-
-    // TipsTopNetwork: upstream (BPB) auto-update channel is DISABLED.
-    // The panel only ever re-deploys its own embedded source, so no
-    // external release can overwrite this panel. Updates ship through
-    // the TipsTopNetwork Installer Wizard file.
+export interface PanelModule { name: string; content: string }
+export const PANEL_BUNDLES = ['main', 'panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app'] as const;
+export type PanelBundles = Record<string, PanelModule[]>;
+const MODULES_BASE = 'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/';
+export async function fetchPanelBundles(): Promise<PanelBundles> {
+    const bundles: PanelBundles = {};
+    for (const bundle of PANEL_BUNDLES) {
+        const manifestRes = await fetch(MODULES_BASE + bundle + '/modules.json', {
+            headers: { 'Cache-Control': 'no-cache' }
+        });
+        if (!manifestRes.ok) throw new Error(`Panel ${bundle} manifest failed (HTTP ${manifestRes.status})`);
+        const manifest = await manifestRes.json() as { main: string; modules: string[] };
+        const modules: PanelModule[] = [];
+        for (const name of manifest.modules) {
+            const res = await fetch(MODULES_BASE + bundle + '/' + name, { headers: { 'Cache-Control': 'no-cache' } });
+            if (!res.ok) throw new Error(`Panel module ${bundle}/${name} download failed (HTTP ${res.status})`);
+            modules.push({ name, content: await res.text() });
+        }
+        bundles[bundle] = modules;
+    }
+    return bundles;
+}
+export async function fetchPanelSingle(): Promise<string> {
+    const res = await fetch(MODULES_BASE + 'worker-single.js', {
+        headers: { 'Cache-Control': 'no-cache' }
+    });
+    if (!res.ok) throw new Error(`Panel bundle download failed (HTTP ${res.status})`);
+    const script = await res.text();
+    if (script.length < 100000) throw new Error('Panel bundle download was invalid');
+    return script;
+}
+export async function buildScript(upgradePanel: boolean, settings?: MainSettings): Promise<PanelBundles> {
     if (!settings) {
         settings = getSettings();
     }
-    script = await decompressGzipBase64(SOURCE_CONTENT);
-
     const { accID, accEmail, apiToken, mainDomain } = getGlobals();
     const embededSettings = {
-        accID,
-        accEmail,
-        apiToken,
+        accID, accEmail, apiToken,
         vlUUID: settings.vlUUID,
         trPass: settings.trPass,
         securePath: settings.securePath,
@@ -132,26 +151,11 @@ export async function buildScript(upgradePanel: boolean, settings?: MainSettings
         dohUrl: settings.dohUrl,
         mainDomain
     };
-
-    const embededContents = {
-        SOURCE_CONTENT,
-        PANEL_HTML_CONTENT,
-        LOGIN_HTML_CONTENT,
-        ERROR_HTML_CONTENT,
-        PROXY_IP_HTML_CONTENT,
-        ICON_CONTENT
-    };
-
-    // Always embed the full contents: the script is our own embedded
-    // source (see above), never an upstream download.
-    const embeded = { ...embededContents, EMBEDED_SETTINGS: embededSettings };
-
-    const buildTimestamp = new Date().toISOString();
-    const worker = [
-        `// Build: ${buildTimestamp}`,
-        '// @ts-nocheck',
-        `Object.assign(globalThis, ${JSON.stringify(embeded)});${script}`
-    ].join('\n');
-
-    return worker;
+    const prefix = `Object.assign(globalThis, ${JSON.stringify({ EMBEDED_SETTINGS: embededSettings })});\n`;
+    const bundles = await fetchPanelBundles();
+    for (const bundle of PANEL_BUNDLES) {
+        bundles[bundle] = bundles[bundle].map(m => m.name === 'worker.js'
+            ? { ...m, content: prefix + m.content } : m);
+    }
+    return bundles;
 }

@@ -3,6 +3,7 @@ import { decompressGzipBase64 } from '@common';
 import { getGlobals } from '@settings';
 import { fallback } from './utils';
 
+let cachedLoginHtml: string | null = null;
 export async function handleLogin(request: Request, env: Env): Promise<Response> {
     const { pathname } = getGlobals();
     const parts = pathname.split('/');
@@ -27,8 +28,11 @@ async function renderLogin(request: Request, env: Env): Promise<Response> {
         return Response.redirect(panelURL, 302);
     }
 
-    const str = await decompressGzipBase64(LOGIN_HTML_CONTENT);
-    const html = str.replaceAll('__ICON__', ICON_CONTENT);
+    if (!cachedLoginHtml) {
+        const str = await decompressGzipBase64((await import('ttn:login-html')).LOGIN_HTML_CONTENT);
+        cachedLoginHtml = str;
+    }
+    const html = cachedLoginHtml;
 
     return new Response(html, {
         headers: {

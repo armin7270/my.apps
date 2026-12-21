@@ -1,1 +1,6 @@
-{"bundle":"deploy/worker.js","notes":"Urgent fix: first-run Set Password accepts any valid email as owner login (no longer must equal the Cloudflare account email), clear FA/EN feedback, all password/secret fields masked by default with tap-to-reveal eye, light-theme modal contrast/frame fix, My IP table mobile scroll. Superset: full BPB feature set with TipsTopNetwork premium design, live panel log and one-click in-panel self-update.","panelVersion":"1.1.1","wizardVersion":"1.2.1"}
+{
+  "bundle": "deploy/main/modules.json",
+  "notes": "Urgent fix: fresh-install Set Password generic save failure. Workers install split into main/panel-app/page-app/sub-app/ws-app/misc-app service-bound workers (single bundle died at isolate startup on Workers Free, 1101 before fetch). PBKDF2 100k->2000 (existing hashes still verify), reset-password always JSON with safe stage code, half-saved setup completable, idempotent retry, client auto-retry + shows code, panel/login CSS+JS separate gzip assets, diagnostic report for Ana in Settings beside live log with redaction, wizard installs/verifies split workers.",
+  "panelVersion": "1.1.2",
+  "wizardVersion": "1.2.2"
+}

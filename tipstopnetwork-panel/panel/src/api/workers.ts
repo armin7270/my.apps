@@ -1,7 +1,7 @@
 import { safeError } from '@common';
 import { getGlobals } from '@settings';
 
-export async function deployWorkers(script: string) {
+export async function deployWorkers(modules: { name: string; content: string }[]) {
     const { accID, apiToken, mainDomain } = getGlobals();
     const metadata = {
         main_module: 'worker.js',
@@ -11,7 +11,9 @@ export async function deployWorkers(script: string) {
     };
     const uploadForm = new FormData();
     uploadForm.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    uploadForm.append('worker.js', new Blob([script], { type: 'application/javascript+module' }), 'worker.js');
+    for (const m of modules) {
+        uploadForm.append(m.name, new Blob([m.content], { type: 'application/javascript+module' }), m.name);
+    }
     const scriptName = mainDomain.split('.')[0];
 
     try {
@@ -83,5 +85,38 @@ export async function deleteWorker() {
         if (!data.success) throw new Error(data?.errors?.[0]?.message);
     } catch (error) {
         throw new Error(`Failed to delete worker: ${safeError(error)}`);
+    }
+}
+export async function deployWorkersSplit(bundles: Record<string, { name: string; content: string }[]>) {
+    const { mainDomain } = getGlobals();
+    const name = mainDomain.split('.')[0];
+    for (const bundle of ['panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app']) {
+        await deployWorkerModules(`${name}-${bundle}`, bundles[bundle], true);
+    }
+    await deployWorkerModules(name, bundles.main, true);
+}
+async function deployWorkerModules(scriptName: string, modules: { name: string; content: string }[], keepBindings: boolean) {
+    const { accID, apiToken } = getGlobals();
+    const metadata: any = {
+        main_module: 'worker.js',
+        compatibility_date: new Date().toISOString().split('T')[0],
+        compatibility_flags: ['nodejs_compat']
+    };
+    if (keepBindings) metadata.keep_bindings = ['kv_namespace', 'secret_text', 'plain_text', 'service'];
+    const uploadForm = new FormData();
+    uploadForm.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+    for (const m of modules) {
+        uploadForm.append(m.name, new Blob([m.content], { type: 'application/javascript+module' }), m.name);
+    }
+    try {
+        const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accID}/workers/scripts/${scriptName}`, {
+            method: 'PUT',
+            headers: { 'Authorization': `Bearer ${apiToken}` },
+            body: uploadForm
+        });
+        const data: any = await res.json();
+        if (!data.success) throw new Error(data?.errors?.[0]?.message);
+    } catch (error) {
+        throw new Error(`Failed to deploy worker ${scriptName}: ${safeError(error)}`);
     }
 }

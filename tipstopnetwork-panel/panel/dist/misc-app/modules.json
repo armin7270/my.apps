@@ -1,0 +1,10 @@
+{
+  "main": "worker.js",
+  "modules": [
+    "chunk-F27BVIBF.js",
+    "error-R4R5R6KQ.js",
+    "ttn_error-html-5NX74JMH.js",
+    "ttn_proxy-ip-html-2MUFXQ2R.js",
+    "worker.js"
+  ]
+}

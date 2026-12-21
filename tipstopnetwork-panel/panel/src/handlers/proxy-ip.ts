@@ -32,8 +32,8 @@ export async function handleProxyIPs(request: Request, env: Env): Promise<Respon
 }
 
 async function renderProxyIPs() {
-    const str = await decompressGzipBase64(PROXY_IP_HTML_CONTENT);
-    const html = str.replaceAll('__ICON__', ICON_CONTENT);
+    const str = await decompressGzipBase64((await import('ttn:proxy-ip-html')).PROXY_IP_HTML_CONTENT);
+    const html = str;
 
     return new Response(html, {
         headers: { 'Content-Type': 'text/html; charset=utf-8' }

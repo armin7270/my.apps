@@ -7,8 +7,8 @@ export async function renderError(error: any): Promise<Response> {
     // here surfaces to the user as Cloudflare Error 1101.
     try {
         if (!cachedErrorHtml) {
-            const str = await decompressGzipBase64(ERROR_HTML_CONTENT);
-            cachedErrorHtml = str.replaceAll('__ICON__', ICON_CONTENT);
+            const str = await decompressGzipBase64((await import('ttn:error-html')).ERROR_HTML_CONTENT);
+            cachedErrorHtml = str;
         }
         const html = cachedErrorHtml.replace('__ERROR_MESSAGE__', safeError(error));
         return new Response(html, {

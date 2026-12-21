@@ -111,8 +111,9 @@ async function getLiveConnectionsPanel(request: Request, env: Env): Promise<Resp
     });
 }
 
+let cachedPanelHtml: string | null = null;
 async function renderPanel(request: Request, env: Env): Promise<Response> {
-    const pwd = await env.kv.get('pwd');
+    const pwd = await env.kv.get('pwd').catch(() => null);
     if (pwd) {
         const auth = await authenticate(request, env);
         if (!auth) {
@@ -121,8 +122,11 @@ async function renderPanel(request: Request, env: Env): Promise<Response> {
         }
     }
 
-    const str = await decompressGzipBase64(PANEL_HTML_CONTENT);
-    const html = str.replaceAll('__ICON__', ICON_CONTENT);
+    if (!cachedPanelHtml) {
+        const str = await decompressGzipBase64((await import('ttn:panel-html')).PANEL_HTML_CONTENT);
+        cachedPanelHtml = str;
+    }
+    const html = cachedPanelHtml;
 
     return new Response(html, {
         headers: {
@@ -166,10 +170,10 @@ async function deletePanel(request: Request, env: Env): Promise<Response> {
 async function getPanelSettings(request: Request, env: Env): Promise<Response> {
     // First-run Set Password is offered only on a truly fresh install
     // (no password AND no admin records), matching resetPassword.
-    const isPassSet = Boolean(await env.kv.get('pwd'))
-        || (await getAdmins(env).catch(() => [])).length > 0;
-
+    let isPassSet = false;
     try {
+        isPassSet = Boolean(await env.kv.get('pwd'))
+            || (await getAdmins(env).catch(() => [])).length > 0;
         const auth = await authenticate(request, env);
         if (!auth) {
             return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.', { isPassSet });

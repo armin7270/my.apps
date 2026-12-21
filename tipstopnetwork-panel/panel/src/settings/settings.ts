@@ -71,6 +71,7 @@ function ensureKv(env: Env) {
     };
 }
 
+let mainSettingsCache: { hostname: string; at: number; override: Partial<EmbededSettings> | null } | null = null;
 export async function init(request: Request, env: Env) {
     ensureKv(env);
     credentialOverride = null;
@@ -101,7 +102,17 @@ export async function init(request: Request, env: Env) {
             dohUrl: 'https://cloudflare-dns.com/dns-query'
         };
         try {
-            const override = await env.kv.get('mainSettings', { type: 'json' }) as Partial<EmbededSettings> | null;
+            // v1.1.2: cache the KV override per isolate for 30s; init()
+            // runs on every request and free-plan CPU/KV budget is tight.
+            const now = Date.now();
+            let override: Partial<EmbededSettings> | null;
+            if (mainSettingsCache && mainSettingsCache.hostname === hostname
+                && now - mainSettingsCache.at < 30000) {
+                override = mainSettingsCache.override;
+            } else {
+                override = await env.kv.get('mainSettings', { type: 'json' }) as Partial<EmbededSettings> | null;
+                mainSettingsCache = { hostname, at: now, override };
+            }
             if (override) {
                 base = { ...base, ...override, accID: '', apiToken: '', accEmail: base.accEmail, mainDomain: hostname };
             }

@@ -1,0 +1,10 @@
+{
+  "main": "worker.js",
+  "modules": [
+    "chunk-NTQEL563.js",
+    "light-core-TMS7OIZT.js",
+    "light-login-WRFSAH54.js",
+    "light-reset-DYDU5HZF.js",
+    "worker.js"
+  ]
+}
