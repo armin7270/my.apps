@@ -94,67 +94,76 @@ class _T {
   final ShellThemeMode mode; // effective: light, dark or black
   bool get dark => mode != ShellThemeMode.light;
   bool get black => mode == ShellThemeMode.black;
-  // Approved Stitch preview tokens (2026-12-21): light white ->
-  // #F6F8FB with a radial blue glow; dark #0E2A5C -> #0A1F44.
+  // Exact raw-Stitch tokens (tipfree_design_system.md / tailwind
+  // config in every code.html): light bg #F6F8FB surface #FFFFFF
+  // variant #E9F0FA outline #C7D6EA primary #1565C0 container
+  // #D1E4FF on-container #001D36 success #0F764A warning #B45309
+  // error #C62828; dark bg #0A1F44 surface #163468 variant
+  // #1E427E outline #2C5496 primary #63B0FF container #00497D
+  // on-container #D1E4FF success #34D399 warning #FBBF24 error
+  // #FF897D. Black mode is a superset extra (not in Stitch).
   Color get bg => black
       ? Colors.black
       : dark
-          ? const Color(0xFF0E2A5C)
-          : Colors.white;
-  Color get bgMid => black
-      ? const Color(0xFF05080F)
-      : dark
-          ? const Color(0xFF0C2652)
-          : const Color(0xFFFBFCFE);
-  Color get bg2 => black
-      ? const Color(0xFF05080F)
-      : dark
           ? const Color(0xFF0A1F44)
           : const Color(0xFFF6F8FB);
-  // Frosted preview surface: white .88 light, rgba(22,52,104,.82) dark.
+  Color get bgMid => bg;
+  Color get bg2 => bg;
+  // Frosted surface: white .85 light, #163468 .80 dark.
   Color get surface => black
       ? const Color(0xFF05080F)
       : dark
-          ? const Color(0xFF163468).withValues(alpha: 0.82)
-          : Colors.white.withValues(alpha: 0.88);
+          ? const Color(0xFF163468).withValues(alpha: 0.80)
+          : Colors.white.withValues(alpha: 0.85);
   Color get solid => black
       ? const Color(0xFF05080F)
       : dark
           ? const Color(0xFF163468)
           : Colors.white;
   Color get surfaceElevated => surface;
+  Color get surfaceVariant => black
+      ? const Color(0xFF0B1220)
+      : dark
+          ? const Color(0xFF1E427E)
+          : const Color(0xFFE9F0FA);
+  Color get primary => dark ? const Color(0xFF63B0FF) : const Color(0xFF1565C0);
+  Color get onPrimary => dark ? const Color(0xFF001D36) : Colors.white;
+  Color get primaryContainer =>
+      dark ? const Color(0xFF00497D) : const Color(0xFFD1E4FF);
+  Color get onPrimaryContainer =>
+      dark ? const Color(0xFFD1E4FF) : const Color(0xFF001D36);
   Color get outline => border;
-  Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0E1A2B);
-  Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
+  Color get text => dark ? const Color(0xFFF0F6FF) : const Color(0xFF0A1F44);
+  Color get muted => dark ? const Color(0xFFB8CCE8) : const Color(0xFF3B5175);
   Color get accent => const Color(0xFF2196F3);
-  Color get cyan => const Color(0xFF22D3EE);
-  Color get amber => const Color(0xFFF59E0B);
+  Color get cyan => accent;
+  Color get amber => dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
   Color get orange => const Color(0xFFFF8A1E);
-  Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF16A34A);
-  Color get red => const Color(0xFFFF3344);
-  Color get border => dark
-      ? Colors.white.withValues(alpha: 0.11)
-      : const Color(0xFF0E1A2B).withValues(alpha: 0.09);
-  // Preview disc gradient stops (radial #BDE6FF/#7FC4FF/#2F7FE0/#174A9E).
+  Color get green => dark ? const Color(0xFF34D399) : const Color(0xFF0F764A);
+  Color get red => dark ? const Color(0xFFFF897D) : const Color(0xFFC62828);
+  Color get border => black
+      ? Colors.white.withValues(alpha: 0.14)
+      : dark
+          ? const Color(0xFF2C5496)
+          : const Color(0xFFC7D6EA);
+  // Stitch disc radial stops (#7FC4FF -> #2F7FE0 -> #174A9E).
   Color get disc1 => const Color(0xFF174A9E);
   Color get discA1 => const Color(0xFF2F7FE0);
   Color get discA2 => const Color(0xFF7FC4FF);
-  Color get discHi => const Color(0xFFBDE6FF);
-  double get shadowA => dark ? 0.55 : 0.22;
+  Color get discHi => const Color(0xFF7FC4FF);
+  double get shadowA => dark ? 0.55 : 0.11;
 
   /// Preview card shadow: layered, soft, with the top edge
   /// highlight carried by the card border/inset in _glassCard.
+  // .glass-card shadow verbatim: light 0 12px 32px -8px
+  // rgba(10,31,68,.11); dark 0 16px 36px -8px rgba(2,10,28,.55).
   List<BoxShadow> cardShadow(Color glow) => [
         BoxShadow(
             color: (dark ? const Color(0xFF020A1C) : const Color(0xFF0A1F44))
-                .withValues(alpha: dark ? 0.55 : 0.16),
-            blurRadius: 30,
-            spreadRadius: -12,
-            offset: const Offset(0, 14)),
-        BoxShadow(
-            color: glow.withValues(alpha: 0.08),
-            blurRadius: 22,
-            offset: const Offset(0, 8)),
+                .withValues(alpha: dark ? 0.55 : 0.11),
+            blurRadius: dark ? 36 : 32,
+            spreadRadius: -8,
+            offset: Offset(0, dark ? 16 : 12)),
       ];
 }
 
@@ -352,8 +361,8 @@ class _TipsTopAppState extends State<TipsTopApp> with WidgetsBindingObserver {
       // Vazirmatn (OFL, bundled in assets/fonts) for Persian;
       // Rubik for Latin — declared here, but no valid local Rubik
       // file exists in the repo yet, so it falls back until bundled.
-      fontFamily: fa ? 'Vazirmatn' : 'Rubik',
-      fontFamilyFallback: const ['Vazirmatn', 'Rubik'],
+      fontFamily: 'Vazirmatn',
+      fontFamilyFallback: const ['Vazirmatn'],
     );
   }
 
@@ -365,9 +374,13 @@ class _TipsTopAppState extends State<TipsTopApp> with WidgetsBindingObserver {
       theme: _theme(effective),
       darkTheme: _theme(effective),
       themeMode: ThemeMode.light,
-      home: Directionality(
+      // Directionality at app level so modal sheets/dialogs
+      // inherit RTL too (exact Stitch sheets are RTL in FA).
+      builder: (context, child) => Directionality(
         textDirection: fa ? TextDirection.rtl : TextDirection.ltr,
-        child: HomePage(
+        child: child!,
+      ),
+      home: HomePage(
           fa: fa,
           themeMode: themeMode,
           effectiveTheme: effective,
@@ -391,14 +404,13 @@ class _TipsTopAppState extends State<TipsTopApp> with WidgetsBindingObserver {
           initialExitCountryForTest: widget.initialExitCountryForTest,
           initialExitIpForTest: widget.initialExitIpForTest,
           initialElapsedForTest: widget.initialElapsedForTest,
-        ),
       ),
     );
   }
 }
 
 /// Country catalog for the lock picker (search + suggested + all),
-/// modelled on the UAC video Armin sent. Code is the ISO exit country
+/// modelled on the reference video Armin sent. Code is the ISO exit country
 /// that must be proven through the engine's own path before "connected".
 const _countries = <(String, String, String)>[
   ('US', 'ایالات متحده', 'United States'),
@@ -492,7 +504,7 @@ const _railMeta = <String, (String, IconData, Color, Color)>{
   ),
   'Tor+WebTunnel': (
     'Tor+WebTunnel',
-    Icons.shield_outlined,
+    Icons.security,
     Color(0xFF90CAF9),
     Color(0xFF1565C0)
   ),
@@ -950,45 +962,99 @@ class _HomePageState extends State<HomePage>
         updateStatus = t('نسخه تازه ${info.version} آماده است',
             'Version ${info.version} is ready');
       });
+      // Exact Stitch update sheet: 44 primary circle, title,
+      // mono version+size, پیشنهادی pill, glossy به‌روزرسانی /
+      // surface بعداً. No changelog bullets in the manifest, so
+      // none are faked here.
       final go = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => Dialog(
           backgroundColor: tk.solid,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(children: [
-            _tileIcon(Icons.system_update_alt, tk.accent, size: 38),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(t('آپدیت تازه آماده است', 'Update available'),
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: tk.text)),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24)),
+          insetPadding: const EdgeInsets.all(16),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle, color: tk.primary),
+                    child: Icon(Icons.system_update,
+                        size: 16, color: tk.onPrimary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            t('نسخه جدید در دسترس است',
+                                'A new version is available'),
+                            style: TextStyle(
+                                fontSize: 16,
+                                height: 24 / 16,
+                                fontWeight: FontWeight.w600,
+                                color: tk.text)),
+                        const SizedBox(height: 4),
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Align(
+                            alignment: widget.fa
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Text(
+                                'TipFree v${info.version} • ${(info.size / 1048576).toStringAsFixed(1)} MB',
+                                style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: tk.primary)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: tk.primaryContainer,
+                    ),
+                    child: Text(t('پیشنهادی', 'Recommended'),
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w500,
+                            color: tk.onPrimaryContainer)),
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Expanded(
+                    child: _gradPill(t('به‌روزرسانی', 'Update'),
+                        icon: Icons.download,
+                        expand: true,
+                        onTap: () => Navigator.pop(ctx, true)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _surfaceBtn(t('بعداً', 'Later'),
+                        onTap: () => Navigator.pop(ctx, false)),
+                  ),
+                ]),
+              ],
             ),
-          ]),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(t('نسخه جدید در دسترس است', 'A new version is available'),
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: tk.text)),
-              const SizedBox(height: 4),
-              Text(
-                  t('نسخه ${info.version} از گوگل درایو دانلود و نصب شود؟',
-                      'Download and install version ${info.version} from Google Drive?'),
-                  style: TextStyle(color: tk.muted)),
-            ],
           ),
-          actions: [
-            _surfaceBtn(t('بعداً', 'Later'),
-                onTap: () => Navigator.pop(ctx, false)),
-            _gradPill(t('آپدیت کن', 'Update'),
-                icon: Icons.download, onTap: () => Navigator.pop(ctx, true)),
-          ],
         ),
       );
       if (go != true || !mounted) {
@@ -1512,12 +1578,6 @@ class _HomePageState extends State<HomePage>
     elapsed = Duration.zero;
   }
 
-  String get _connectElapsedText {
-    final sec = connectElapsed.inSeconds;
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(sec ~/ 60)}:${two(sec % 60)}';
-  }
-
   String get _elapsedText {
     final s = elapsed.inSeconds;
     String two(int v) => v.toString().padLeft(2, '0');
@@ -1913,7 +1973,7 @@ class _HomePageState extends State<HomePage>
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                       child: _header(),
                     ),
                     Expanded(
@@ -1948,13 +2008,11 @@ class _HomePageState extends State<HomePage>
             ),
           ),
           PositionedDirectional(
-            start: 18,
-            end: 18,
-            bottom: 16,
+            start: 12,
+            end: 12,
+            bottom: 12,
             child: SafeArea(
-                top: false,
-                minimum: const EdgeInsets.only(bottom: 8),
-                child: Center(child: _navBar())),
+                top: false, child: Center(child: _navBar())),
           ),
         ],
       ),
@@ -1962,29 +2020,24 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _background() {
-    // Preview background: vertical gradient + one radial blue
-    // glow centred at 50% / 26% (light .16, dark .28).
+    // Stitch .soft-blue-ambient: radial glow at 50% / 35%,
+    // rgba(33,150,243,.14) light / .22 dark, over the flat
+    // background token. No vertical gradient in Stitch.
     return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [tk.bg, tk.bg2],
-        ),
-      ),
+      decoration: BoxDecoration(color: tk.bg),
       child: LayoutBuilder(
         builder: (context, c) => Stack(children: [
           Positioned(
-            left: c.maxWidth / 2 - 210,
-            top: c.maxHeight * 0.26 - 150,
+            left: c.maxWidth / 2 - c.maxWidth * 0.65,
+            top: c.maxHeight * 0.35 - c.maxHeight * 0.65,
             child: Container(
-              width: 420,
-              height: 300,
+              width: c.maxWidth * 1.3,
+              height: c.maxHeight * 1.3,
               decoration: BoxDecoration(
                 gradient: RadialGradient(colors: [
-                  tk.accent.withValues(alpha: tk.dark ? 0.28 : 0.16),
+                  tk.accent.withValues(alpha: tk.dark ? 0.22 : 0.14),
                   tk.accent.withValues(alpha: 0),
-                ]),
+                ], stops: const [0, 0.65]),
               ),
             ),
           ),
@@ -1994,126 +2047,51 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _header() {
-    // Approved Stitch header: ONE row — 34px navy logo tile,
-    // TipsTopNetwork wordmark (Network blue-cyan gradient),
-    // orange TipFree chip, spacer, round language + theme
-    // buttons; bottom border. Version lives in Settings.
-    return Container(
-      padding: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: tk.border)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(11),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF0B2A5B), Color(0xFF071A3A)],
-              ),
-              boxShadow: [
-                BoxShadow(
-                    color: const Color(0xFF071A3A).withValues(alpha: 0.7),
-                    blurRadius: 16,
-                    spreadRadius: -7,
-                    offset: const Offset(0, 8)),
-              ],
-            ),
-            child: const CustomPaint(painter: DoublePeakPainter()),
-          ),
-          const SizedBox(width: 7),
-          // Wordmark never truncates: it scales down as one unit
-          // on narrow screens instead of ellipsising.
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerStart,
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('TipsTop',
-                      key: const ValueKey('brand-header'),
-                      style: TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          color: tk.text,
-                          fontFamily: 'Rubik')),
-                  ShaderMask(
-                    blendMode: BlendMode.srcIn,
-                    shaderCallback: (bounds) => const LinearGradient(
-                      colors: [Color(0xFF2196F3), Color(0xFF22D3EE)],
-                    ).createShader(bounds),
-                    child: const Text('Network',
-                        style: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.3,
-                            color: Colors.white,
-                            fontFamily: 'Rubik')),
-                  ),
-                  const SizedBox(width: 7),
-                  Container(
-                    key: const ValueKey('brand-subheader'),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFFFFA040), Color(0xFFF57C00)],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFFFF8A1E).withValues(alpha: 0.8),
-                          blurRadius: 14,
-                          spreadRadius: -5,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: const Text('TipFree',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            fontFamily: 'Rubik')),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          _circleLabel(widget.fa ? 'EN' : 'فا', widget.onToggleLang),
-          const SizedBox(width: 8),
-          _circleIcon(
-              tk.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-              () => widget.onThemeModeChanged(
-                  tk.dark ? ShellThemeMode.light : ShellThemeMode.dark)),
-        ],
-      ),
+    // Exact Stitch header: 44px TipsTopNetwork emblem (C-arc +
+    // icy peaks) + "TipFree" headline-md, spacer, EN pill and
+    // round theme button (h-9, surface, outline border). No
+    // wordmark text, no orange chip, no bottom border in Stitch.
+    return Row(
+      children: [
+        SizedBox(
+          key: const ValueKey('brand-header'),
+          width: 44,
+          height: 44,
+          child: CustomPaint(painter: DoublePeakPainter(dark: tk.dark)),
+        ),
+        const SizedBox(width: 8),
+        Text('TipFree',
+            key: const ValueKey('brand-title'),
+            style: TextStyle(
+                fontSize: 18,
+                height: 26 / 18,
+                fontWeight: FontWeight.w700,
+                color: tk.text)),
+        const Spacer(),
+        _circleLabel(widget.fa ? 'EN' : 'FA', widget.onToggleLang),
+        const SizedBox(width: 8),
+        _circleIcon(
+            tk.dark ? Icons.light_mode : Icons.dark_mode,
+            () => widget.onThemeModeChanged(
+                tk.dark ? ShellThemeMode.light : ShellThemeMode.dark)),
+      ],
     );
   }
 
+  // .glossy-raised: surface + outline border + soft shadow.
   BoxDecoration get _roundDeco => BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF42A5F5), Color(0xFF1976D2)]),
-        border: Border.all(color: tk.amber.withValues(alpha: 0.55)),
+        color: tk.solid,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tk.border),
         boxShadow: [
           BoxShadow(
-              color: tk.accent.withValues(alpha: 0.65),
-              blurRadius: 18,
-              spreadRadius: -6,
-              offset: const Offset(0, 8)),
+              color: (tk.dark
+                      ? const Color(0xFF020A1C)
+                      : const Color(0xFF0A1F44))
+                  .withValues(alpha: tk.dark ? 0.55 : 0.14),
+              blurRadius: tk.dark ? 20 : 16,
+              spreadRadius: -4,
+              offset: Offset(0, tk.dark ? 8 : 6)),
         ],
       );
 
@@ -2122,17 +2100,18 @@ class _HomePageState extends State<HomePage>
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        customBorder: const CircleBorder(),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
-          width: 38,
-          height: 38,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
           decoration: _roundDeco,
           child: Text(label,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white)),
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: tk.text)),
         ),
       ),
     );
@@ -2145,11 +2124,11 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: Container(
-          width: 38,
-          height: 38,
+          width: 36,
+          height: 36,
           alignment: Alignment.center,
           decoration: _roundDeco,
-          child: Icon(icon, size: 18, color: Colors.white),
+          child: Icon(icon, size: 16, color: tk.text),
         ),
       ),
     );
@@ -2162,7 +2141,7 @@ class _HomePageState extends State<HomePage>
       builder: (context, c) {
         final wide = c.maxWidth >= 760;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
           children: [
             Center(
               child: ConstrainedBox(
@@ -2255,69 +2234,130 @@ class _HomePageState extends State<HomePage>
   // State halo law (Armin, 2026-12-20): disconnected = clean calm red
   // halo, connecting = spinning amber, connected = luminous green
   // halo with a slow pulse; visible in light and dark alike.
-  Color get _haloColor => connected ? tk.green : (busy ? tk.amber : tk.red);
-  Color get _stateColor => _haloColor;
+  Color get _haloColor => connected
+      ? const Color(0xFF10B981)
+      : (busy ? tk.orange : const Color(0xFFE53935));
+
+  // Stitch connect-states pills: قطع / در حال اتصال / متصل in a
+  // glass rounded-full p-6 grid; the real state is highlighted.
+  Widget _statePills() {
+    final states = <(String, bool)>[
+      (t('قطع', 'Disconnected'), !busy && !connected && !paused),
+      (t('در حال اتصال', 'Connecting'), busy),
+      (t('متصل', 'Connected'), connected || paused),
+    ];
+    return Container(
+      key: const ValueKey('state-pills'),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        color: tk.solid,
+        border: Border.all(color: tk.border),
+        boxShadow: tk.cardShadow(tk.accent),
+      ),
+      child: Row(children: [
+        for (final (label, active) in states)
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                gradient: active
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFF1668C4), Color(0xFF0D47A1)],
+                      )
+                    : null,
+              ),
+              child: Text(label,
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: active ? Colors.white : tk.muted)),
+            ),
+          ),
+      ]),
+    );
+  }
 
   Widget _connectMain() {
-    // Approved Stitch connect screen: disc + halo, timer, status,
-    // location card, country-lock chips, live-traffic card; real
-    // extras (checklist, pause, speed test, magic) stay reachable
-    // below in the same frame. Engines moved to their own tab.
-    final timerText = (connected || paused)
-        ? _elapsedText
-        : busy
-            ? _connectElapsedHms
-            : '00:00:00';
+    // Exact Stitch connect frame: disc (timer inside), status
+    // dot line, location card, country-lock chips, live-traffic
+    // card. Connecting switches to the exact checklist frame:
+    // state pills, disc, status, 5-step card, location card.
+    // Superset extras (pause, speed, magic) stay below the fold.
     final statusText = paused
         ? t('مکث — اینترنت مستقیم می‌رود', 'Paused — traffic goes direct')
         : connected
             ? t('متصل — ترافیک شما محافظت می‌شود',
-                'Connected — traffic protected')
+                'Connected — your traffic is protected')
             : busy
-                ? t('در حال اتصال…', 'Connecting…')
-                : t('قطع — آماده برای اتصال امن', 'Disconnected — ready');
+                ? t('برقراری تونل امن در ۵ مرحله...',
+                    'Establishing the secure tunnel in 5 steps...')
+                : t('قطع — آماده برای اتصال امن',
+                    'Disconnected — ready for a secure connection');
+    final discSection = Column(children: [
+      Center(
+          child: KeyedSubtree(
+              key: const ValueKey('power-disc'), child: _powerDisc(160))),
+      const SizedBox(height: 12),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration:
+              BoxDecoration(shape: BoxShape.circle, color: _haloColor),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(statusText,
+              key: const ValueKey('connect-status'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 14, height: 22 / 14, color: tk.muted)),
+        ),
+      ]),
+    ]);
+    if (busy || (steps.isNotEmpty && !connected && !paused)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _statePills(),
+          const SizedBox(height: 16),
+          Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: discSection),
+          const SizedBox(height: 16),
+          _glassCard(child: _connectChecklist()),
+          const SizedBox(height: 16),
+          _myLocationCard(),
+          if (status.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(status,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: tk.red)),
+          ],
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-            child: KeyedSubtree(
-                key: const ValueKey('power-disc'), child: _powerDisc(158))),
-        const SizedBox(height: 10),
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: Text(timerText,
-              key: const ValueKey('connect-timer'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1,
-                  color: tk.text)),
-        ),
-        const SizedBox(height: 4),
-        Text(statusText,
-            key: const ValueKey('connect-status'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: _stateColor)),
-        if (busy || steps.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _glassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: _connectChecklist(),
-          ),
-        ],
-        const SizedBox(height: 12),
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: discSection),
+        const SizedBox(height: 16),
         _myLocationCard(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         _countryLockCard(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         _trafficRow(),
         if (connected || paused) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Row(children: [
             Expanded(
               child: !paused
@@ -2336,28 +2376,27 @@ class _HomePageState extends State<HomePage>
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _gradPill(
+              child: _surfaceBtn(
                   speedTesting
                       ? t('در حال تست سرعت…', 'Testing speed…')
                       : t('تست سرعت مسیر', 'Route speed test'),
                   key: const ValueKey('speed-test'),
                   icon: Icons.speed,
-                  expand: true,
                   onTap: speedTesting ? null : _runSpeedTest),
             ),
           ]),
           if (speedResult.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             _speedResultCard(),
           ],
         ],
-        if (status.isNotEmpty && !connected && !busy) ...[
-          const SizedBox(height: 10),
+        if (status.isNotEmpty && !connected) ...[
+          const SizedBox(height: 12),
           Text(status,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: tk.red)),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         _magicCard(),
       ],
     );
@@ -2373,120 +2412,303 @@ class _HomePageState extends State<HomePage>
   /// measured download + ping from the route test, current real
   /// upload rate; jitter/loss are not measured, so they are not
   /// shown (never fabricated).
+  /// Exact Stitch speed-test result + live-traffic detail
+  /// cards (speed frame): سنجش کیفیت تونل, download/upload
+  /// boxes, ping/jitter/loss row, retest pill; traffic graph
+  /// card with legend, -60s/-30s/NOW, peak + session volume.
+  /// Jitter/loss/session are not measured -> —, never faked.
   Widget _speedResultCard() {
-    Widget stat(String label, String value, Color color) => Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              color: tk.accent.withValues(alpha: 0.09),
-              border: Border.all(color: tk.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(fontSize: 11.5, color: tk.muted)),
-                const SizedBox(height: 3),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(value,
-                        style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            color: color)),
-                  ),
-                ),
-              ],
-            ),
+    final failed = speedMbps == null;
+    final grade = (speedMbps ?? 0) >= 30
+        ? t('عالی', 'Excellent')
+        : (speedMbps ?? 0) >= 10
+            ? t('خوب', 'Good')
+            : t('متوسط', 'Fair');
+    String mbps(double v) => v > 0 ? v.toStringAsFixed(1) : '—';
+    Widget box(String label, IconData icon, Color iconColor, double value,
+            Color fill, Color fg) =>
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20), color: fill),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(icon, size: 16, color: iconColor),
+                const SizedBox(width: 4),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
+                        color: fg)),
+              ]),
+              const SizedBox(height: 4),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(value > 0 ? '${mbps(value)} Mbps' : '—',
+                    style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 24,
+                        height: 32 / 24,
+                        fontWeight: FontWeight.w700,
+                        color: fg)),
+              ),
+            ],
           ),
         );
-    return _glassCard(
-      key: const ValueKey('speed-result-card'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _cardTitle(t('نتیجه تست سرعت', 'Speed test result')),
-          Row(children: [
-            stat(
-                t('دانلود', 'Download'),
-                speedMbps == null
-                    ? '—'
-                    : '${speedMbps!.toStringAsFixed(1)} Mbps',
-                tk.green),
-            const SizedBox(width: 12),
-            stat(t('آپلود (فعلی)', 'Upload (current)'),
-                connected && !paused ? formatRate(upRate) : '—', tk.orange),
-          ]),
-          const SizedBox(height: 10),
-          Row(children: [
-            Text(t('پینگ', 'Ping'),
-                style: TextStyle(fontSize: 11.5, color: tk.muted)),
-            const SizedBox(width: 8),
+    Widget metric(String label, String value, Color color) => Column(
+          children: [
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    height: 16 / 12,
+                    fontWeight: FontWeight.w500,
+                    color: tk.muted)),
+            const SizedBox(height: 4),
             Directionality(
               textDirection: TextDirection.ltr,
-              child: Text(speedPingMs == null ? '—' : '$speedPingMs ms',
+              child: Text(value,
                   style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: tk.accent)),
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      height: 20 / 13,
+                      color: color)),
             ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                  speedViaVpn
-                      ? t('از مسیر VPN', 'Via VPN')
-                      : t('مستقیم (VPN وصل نیست)', 'Direct (VPN off)'),
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: tk.muted)),
+          ],
+        );
+    final peak = downSamples.isEmpty
+        ? 0.0
+        : downSamples.reduce((a, b) => a > b ? a : b) * 8 / 1000000;
+    return Column(
+      key: const ValueKey('speed-result-card'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _glassCard(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(Icons.speed, size: 16, color: tk.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(t('سنجش کیفیت تونل', 'Tunnel quality'),
+                      style: TextStyle(fontSize: 16, height: 24 / 16, fontWeight: FontWeight.w600, color: tk.text))),
+              if (!failed)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: tk.green.withValues(alpha: .15),
+                  ),
+                  child: Text(grade,
+                      style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500,
+                          color: tk.green)),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            if (failed)
+              Text(
+                  t('تست سرعت ناموفق بود؛ اتصال را بررسی کن',
+                          'Speed test failed; check the connection'),
+                  style: TextStyle(
+                      fontSize: 14, height: 22 / 14, color: tk.muted))
+            else ...[
+              Row(children: [
+                Expanded(
+                    child: box(t('دانلود', 'Download'), Icons.arrow_downward,
+                        tk.primary, speedMbps ?? 0, tk.primaryContainer,
+                        tk.onPrimaryContainer)),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: box(t('آپلود', 'Upload'), Icons.arrow_upward,
+                        tk.orange, 0, tk.surfaceVariant, tk.text)),
+              ]),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: tk.border),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                    child: metric(
+                        t('پینگ', 'Ping'),
+                        speedPingMs != null ? '$speedPingMs ms' : '—',
+                        tk.green)),
+                Expanded(child: metric(t('جیتر', 'Jitter'), '—', tk.text)),
+                Expanded(
+                    child: metric(t('اتلاف بسته', 'Packet loss'), '—', tk.text)),
+              ]),
+            ],
+            const SizedBox(height: 12),
+            _gradPill(t('تست مجدد سرعت', 'Retest speed'),
+                key: const ValueKey('speed-result-retest'),
+                icon: Icons.refresh,
+                expand: true,
+                onTap: speedTesting ? null : _runSpeedTest),
+          ],
+        )),
+        const SizedBox(height: 16),
+        _glassCard(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                  child: Text(t('نمودار ترافیک زنده', 'Live traffic chart'),
+                      style: TextStyle(fontSize: 16, height: 24 / 16, fontWeight: FontWeight.w600, color: tk.text))),
+              Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle, color: tk.accent)),
+              const SizedBox(width: 4),
+              Text(t('دانلود', 'Download'),
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: tk.muted)),
+              const SizedBox(width: 8),
+              Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle, color: tk.orange)),
+              const SizedBox(width: 4),
+              Text(t('آپلود', 'Upload'),
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: tk.muted)),
+            ]),
+            const SizedBox(height: 12),
+            Container(
+              height: 144,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                color: tk.surfaceVariant,
+              ),
+              child: CustomPaint(
+                painter: _TrafficGraphPainter(
+                    down: graphPoints(downSamples),
+                    up: graphPoints(upSamples),
+                    downColor: tk.accent,
+                    upColor: tk.orange),
+                size: Size.infinite,
+              ),
             ),
-          ]),
-          const SizedBox(height: 6),
-          Text(speedResult,
-              key: const ValueKey('speed-result'),
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: tk.muted)),
-        ],
-      ),
+            const SizedBox(height: 4),
+            const Directionality(
+              textDirection: TextDirection.ltr,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('-60s',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500)),
+                  Text('-30s',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500)),
+                  Text('NOW',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(t('بیشینه سرعت', 'Peak speed'),
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w500,
+                            color: tk.muted)),
+                    const SizedBox(height: 4),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(peak > 0 ? '${peak.toStringAsFixed(1)} Mbps' : '—',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 13,
+                              height: 20 / 13,
+                              color: tk.text)),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(t('حجم مصرفی نشست', 'Session volume'),
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w500,
+                            color: tk.muted)),
+                    const SizedBox(height: 4),
+                    Text('—',
+                        style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 13,
+                            height: 20 / 13,
+                            color: tk.text)),
+                  ],
+                ),
+              ),
+            ]),
+          ],
+        )),
+      ],
     );
-  }
-
-  /// Disc subtitle: engine + lock/exit + ping, real values only.
-  String get _discSubtitle {
-    if (connected || paused) {
-      final exit = exitCountry ?? lock ?? '—';
-      final ping = lastPingMs == null ? '—' : '$lastPingMs ms';
-      return widget.fa
-          ? '${connectedEngine ?? engine} · خروجی $exit · $ping'
-          : '${connectedEngine ?? engine} · $exit exit · $ping';
-    }
-    if (busy) {
-      final detail = steps.isEmpty ? '' : _cleanDetail(steps.last);
-      return '${connectedEngine ?? engine} · '
-          '${detail.isEmpty ? t('اسکن گسترده', 'wide scan') : detail}';
-    }
-    return '$engine · ${lock == null ? t('بدون قفل', 'no lock') : t('قفل $lock', 'lock $lock')}';
   }
 
   String get _discTitle => paused
       ? t('مکث', 'Paused')
       : connected
-          ? t('قطع', 'Disconnect')
+          ? t('متصل', 'Connected')
           : busy
-              ? t('لغو', 'Cancel')
+              ? t('در حال اتصال', 'Connecting')
               : t('اتصال', 'Connect');
 
+  String get _discSubtitle => paused
+      ? t('مکث — برای ادامه بزن', 'Paused — tap to resume')
+      : connected
+          ? t('متصل — برای قطع بزن', 'Connected — tap to disconnect')
+          : busy
+              ? t('در حال اتصال — برای لغو بزن', 'Connecting — tap to cancel')
+              : t('قطع — برای اتصال بزن', 'Disconnected — tap to connect');
+
   Widget _powerDisc(double size) {
-    // Preview disc: 158px in a 196px halo wrap. Halo law: off =
-    // calm red ring + glow, connecting = rotating amber conic
-    // arc, connected = green ring with a slow pulse. Disc is the
-    // radial blue gradient with a 3px orange border, power icon
-    // and the connect/disconnect label inside.
-    final wrap = size + 38; // 196 when size is 158
+    // Exact Stitch disc: 192 wrap, 160 disc, radial
+    // #7FC4FF/#2F7FE0/#174A9E at 32%/24%, 3px #FF8A1E ring,
+    // power icon 36, label-lg word, mono timer inside. Halo:
+    // disconnected 0 0 0 8px red.14 + 0 0 38px 10px red.30;
+    // connecting rotating amber conic ring; connected
+    // 0 0 0 10px green.16 + 0 0 44px 14px green.38, pulsing.
+    final wrap = size + 32; // 192 when size is 160
+    final timerText = (connected || paused)
+        ? _elapsedText
+        : busy
+            ? _connectElapsedHms
+            : '00:00:00';
     return Semantics(
       button: true,
       label: _discSubtitle,
@@ -2500,34 +2722,35 @@ class _HomePageState extends State<HomePage>
               alignment: Alignment.center,
               clipBehavior: Clip.none,
               children: [
-                Transform.scale(
-                  scale: connected ? 1 + 0.045 * _breathe.value : 1.0,
-                  child: Container(
-                    key: const ValueKey('state-halo'),
-                    width: wrap,
-                    height: wrap,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        stops: const [0.60, 0.74, 0.92],
-                        colors: [
-                          _haloColor.withValues(alpha: 0),
-                          _haloColor.withValues(alpha: busy ? 0 : 0.16),
-                          _haloColor.withValues(alpha: 0),
+                if (!busy)
+                  Transform.scale(
+                    scale: connected ? 1 + 0.04 * _breathe.value : 1.0,
+                    child: Container(
+                      key: const ValueKey('state-halo'),
+                      width: size,
+                      height: size,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                              color: _haloColor.withValues(
+                                  alpha: connected ? 0.16 : 0.14),
+                              spreadRadius: connected ? 10 : 8),
+                          BoxShadow(
+                              color: _haloColor.withValues(
+                                  alpha: connected ? 0.38 : 0.30),
+                              blurRadius: connected ? 36 : 30,
+                              spreadRadius: connected ? 8 : 6),
                         ],
                       ),
-                      border: busy
-                          ? null
-                          : Border.all(
-                              color: _haloColor.withValues(alpha: 0.40),
-                              width: 2),
                     ),
                   ),
-                ),
                 if (busy)
                   CustomPaint(
-                    size: Size(wrap, wrap),
-                    painter: _OrbitPainter(_orbit.value, tk.amber, thick: true),
+                    key: const ValueKey('state-halo'),
+                    size: Size(wrap - 8, wrap - 8),
+                    painter: _OrbitPainter(_orbit.value, tk.orange,
+                        thick: true),
                   ),
                 Material(
                   color: Colors.transparent,
@@ -2541,93 +2764,57 @@ class _HomePageState extends State<HomePage>
                         shape: BoxShape.circle,
                         gradient: const RadialGradient(
                           center: Alignment(-0.36, -0.52),
-                          radius: 1.05,
+                          radius: 1.0,
                           colors: [
-                            Color(0xFFBDE6FF),
                             Color(0xFF7FC4FF),
                             Color(0xFF2F7FE0),
                             Color(0xFF174A9E),
                           ],
-                          stops: [0, 0.30, 0.62, 1],
+                          stops: [0, 0.52, 1],
                         ),
                         border: Border.all(color: tk.orange, width: 3),
                         boxShadow: [
                           BoxShadow(
-                              color: const Color(0xFF174A9E)
-                                  .withValues(alpha: 0.45),
-                              blurRadius: 36,
-                              spreadRadius: -18,
-                              offset: const Offset(0, 24)),
+                              color: tk.orange.withValues(alpha: 0.45),
+                              blurRadius: 14),
                           BoxShadow(
-                              color: const Color(0xFF0A1F44)
-                                  .withValues(alpha: 0.28),
-                              blurRadius: 18,
-                              spreadRadius: -6,
-                              offset: const Offset(0, 8)),
+                              color: const Color(0xFF174A9E)
+                                  .withValues(alpha: 0.55),
+                              blurRadius: 44,
+                              spreadRadius: -10,
+                              offset: const Offset(0, 20)),
                         ],
                       ),
-                      child: ClipOval(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Positioned(
-                              top: size * 0.06,
-                              left: size * 0.14,
-                              right: size * 0.14,
-                              height: size * 0.28,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(999),
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.white.withValues(alpha: 0.38),
-                                      Colors.white.withValues(alpha: 0),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Positioned.fill(
-                              child: CustomPaint(
-                                key: const ValueKey('disc-sheen'),
-                                painter:
-                                    _DiscSheenPainter(_breathe.value, tk.dark),
-                              ),
-                            ),
-                            Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.power_settings_new,
-                                    size: 44,
-                                    color: Colors.white,
-                                    shadows: [
-                                      Shadow(
-                                          color: Color(0xFF0A1F44),
-                                          blurRadius: 6,
-                                          offset: Offset(0, 2)),
-                                    ]),
-                                const SizedBox(height: 5),
-                                Text(
-                                  _discTitle,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                      shadows: [
-                                        Shadow(
-                                            color: Color(0xFF0A1F44),
-                                            blurRadius: 4,
-                                            offset: Offset(0, 1)),
-                                      ]),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.power_settings_new,
+                              size: 36, color: Colors.white),
+                          const SizedBox(height: 4),
+                          Text(
+                            _discTitle,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            style: const TextStyle(
+                                fontSize: 14,
+                                height: 20 / 14,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white),
+                          ),
+                          const SizedBox(height: 4),
+                          Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(timerText,
+                                key: const ValueKey('connect-timer'),
+                                style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: FontWeight.w500,
+                                    color:
+                                        Colors.white.withValues(alpha: 0.9))),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -2640,23 +2827,25 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  BoxDecoration _cardDeco(Color glow, {double radius = 20}) => BoxDecoration(
+  BoxDecoration _cardDeco(Color glow, {double radius = 24}) => BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         color: tk.surface,
         border: Border.all(color: tk.border),
         boxShadow: tk.cardShadow(glow),
       );
 
-  /// Preview frosted card: translucent surface, backdrop blur,
-  /// radius 20, layered shadow, top edge highlight.
+  /// Stitch glass card: rounded-xl (24), surface/85 light or
+  /// surface/80 dark, backdrop-blur-xl, outline border, p-16.
   Widget _glassCard({
     Key? key,
     required Widget child,
     Color? glow,
-    double radius = 20,
-    EdgeInsetsGeometry padding =
-        const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    double radius = 24,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
     EdgeInsetsGeometry? margin,
+    Color? fill,
+    Color? borderColor,
+    double borderWidth = 1,
   }) {
     return Container(
       key: key,
@@ -2668,42 +2857,26 @@ class _HomePageState extends State<HomePage>
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
-              color: tk.surface,
-              border: Border.all(color: tk.border),
+              color: fill ?? tk.surface,
+              border: Border.all(
+                  color: borderColor ?? tk.border, width: borderWidth),
             ),
-            child: Stack(children: [
-              Padding(
-                padding: padding,
-                child: Material(color: Colors.transparent, child: child),
-              ),
-              // Top edge highlight (inset 0 1px white in preview).
-              Positioned(
-                top: 0,
-                left: radius,
-                right: radius,
-                height: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [
-                      Colors.white.withValues(alpha: 0),
-                      Colors.white.withValues(alpha: tk.dark ? 0.14 : 0.45),
-                      Colors.white.withValues(alpha: 0),
-                    ]),
-                  ),
-                ),
-              ),
-            ]),
+            child: Padding(
+              padding: padding,
+              child: Material(color: Colors.transparent, child: child),
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Preview gradient pill button (blue->violet, or orange->pink).
+  /// Stitch glossy-primary pill: linear #1668C4 -> #0D47A1,
+  /// rounded-full, label text. (alt = orange, superset extras.)
   Widget _gradPill(
     String label, {
     Key? key,
@@ -2718,26 +2891,28 @@ class _HomePageState extends State<HomePage>
       child: InkWell(
         key: key,
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
           height: height,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(999),
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: alt
                   ? const [Color(0xFFFFA040), Color(0xFFF57C00)]
-                  : const [Color(0xFF42A5F5), Color(0xFF1976D2)],
+                  : const [Color(0xFF1668C4), Color(0xFF0D47A1)],
             ),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
             boxShadow: [
               BoxShadow(
-                color: (alt ? const Color(0xFFFF8A1E) : const Color(0xFF2196F3))
-                    .withValues(alpha: onTap == null ? 0.12 : 0.35),
-                blurRadius: 18,
+                color: (alt
+                        ? const Color(0xFFFF8A1E)
+                        : const Color(0xFF0D47A1))
+                    .withValues(alpha: onTap == null ? 0.15 : 0.45),
+                blurRadius: 20,
+                spreadRadius: -4,
                 offset: const Offset(0, 8),
               ),
             ],
@@ -2747,8 +2922,8 @@ class _HomePageState extends State<HomePage>
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 18, color: Colors.white),
-                const SizedBox(width: 7),
+                Icon(icon, size: 16, color: Colors.white),
+                const SizedBox(width: 4),
               ],
               Flexible(
                 child: Text(label,
@@ -2756,8 +2931,9 @@ class _HomePageState extends State<HomePage>
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
                         color: Colors.white)),
               ),
             ],
@@ -2770,10 +2946,13 @@ class _HomePageState extends State<HomePage>
 
   /// Preview card title (h3).
   Widget _cardTitle(String title) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Text(title,
             style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w700, color: tk.text)),
+                fontSize: 16,
+                height: 24 / 16,
+                fontWeight: FontWeight.w600,
+                color: tk.text)),
       );
 
   /// Preview settings row: bold title + small subtitle + trailing.
@@ -2784,7 +2963,7 @@ class _HomePageState extends State<HomePage>
     bool last = false,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 11),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: tk.border)),
       ),
@@ -2796,13 +2975,15 @@ class _HomePageState extends State<HomePage>
               children: [
                 Text(title,
                     style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        height: 24 / 16,
+                        fontWeight: FontWeight.w600,
                         color: tk.text)),
                 if (subtitle != null && subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 4),
                   Text(subtitle,
-                      style: TextStyle(fontSize: 11.5, color: tk.muted)),
+                      style: TextStyle(
+                          fontSize: 14, height: 22 / 14, color: tk.muted)),
                 ],
               ],
             ),
@@ -2816,8 +2997,8 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Preview selectable chip: frosted surface + border; selected
-  /// is the blue gradient with white text.
+  /// Stitch chip: px-12 py-4 rounded-full surface + outline;
+  /// selected glossy-primary.
   Widget _previewChip(String label,
       {Key? key, required bool selected, required VoidCallback onTap}) {
     return Material(
@@ -2827,84 +3008,84 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             gradient: selected
                 ? const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xFF42A5F5), Color(0xFF1976D2)],
+                    colors: [Color(0xFF1668C4), Color(0xFF0D47A1)],
                   )
                 : null,
-            color: selected ? null : tk.surface,
-            border: Border.all(
-                color: selected
-                    ? Colors.white.withValues(alpha: 0.35)
-                    : tk.border),
+            color: selected ? null : tk.solid,
+            border: selected ? null : Border.all(color: tk.border),
             boxShadow: [
               BoxShadow(
-                  color: const Color(0xFF0A1F44)
-                      .withValues(alpha: selected ? 0.35 : 0.18),
-                  blurRadius: 14,
-                  spreadRadius: -7,
-                  offset: const Offset(0, 6)),
+                  color: (tk.dark
+                          ? const Color(0xFF020A1C)
+                          : const Color(0xFF0A1F44))
+                      .withValues(
+                          alpha: selected ? 0.45 : (tk.dark ? 0.55 : 0.14)),
+                  blurRadius: selected ? 20 : 16,
+                  spreadRadius: -4,
+                  offset: Offset(0, selected ? 8 : 6)),
             ],
           ),
           child: Text(label,
               style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
                   color: selected ? Colors.white : tk.text)),
         ),
       ),
     );
   }
 
-  /// Preview screen title (h2 19px) + optional muted subtitle.
+  /// Stitch page title headline-lg 24/32 w700 + body-md subtitle.
   Widget _screenTitle(String title, [String? subtitle]) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(title,
             style: TextStyle(
-                fontSize: 19, fontWeight: FontWeight.w800, color: tk.text)),
+                fontSize: 24,
+                height: 32 / 24,
+                fontWeight: FontWeight.w700,
+                color: tk.text)),
         if (subtitle != null) ...[
-          const SizedBox(height: 2),
+          const SizedBox(height: 4),
           Text(subtitle,
-              style: TextStyle(fontSize: 12.5, height: 1.8, color: tk.muted)),
+              style:
+                  TextStyle(fontSize: 14, height: 22 / 14, color: tk.muted)),
         ],
       ],
     );
   }
 
-  /// Preview row shell (radius 17 frosted) used by engines,
-  /// configs and settings rows.
+  /// Stitch glass shell rounded-xl (24); selected = primary
+  /// container fill + 2px accent-blue border.
   Widget _previewShell({
     Key? key,
     required Widget child,
     bool selected = false,
     VoidCallback? onTap,
-    EdgeInsetsGeometry padding =
-        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+    double radius = 24,
   }) {
     final box = Container(
       key: key,
       padding: padding,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(17),
-        color: tk.surface,
+        borderRadius: BorderRadius.circular(radius),
+        color: selected
+            ? tk.primaryContainer.withValues(alpha: tk.dark ? 0.8 : 0.9)
+            : tk.surface,
         border: Border.all(
-            color: selected ? tk.accent.withValues(alpha: 0.65) : tk.border,
-            width: selected ? 1.4 : 1),
-        boxShadow: [
-          BoxShadow(
-              color: (selected ? tk.accent : const Color(0xFF0A1F44))
-                  .withValues(alpha: selected ? 0.35 : 0.20),
-              blurRadius: 22,
-              spreadRadius: -12,
-              offset: const Offset(0, 10)),
-        ],
+            color: selected ? tk.accent : tk.border,
+            width: selected ? 2 : 1),
+        boxShadow: tk.cardShadow(tk.accent),
       ),
       child: child,
     );
@@ -2912,36 +3093,13 @@ class _HomePageState extends State<HomePage>
     return Material(
       color: Colors.transparent,
       child: InkWell(
-          onTap: onTap, borderRadius: BorderRadius.circular(17), child: box),
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius),
+          child: box),
     );
   }
 
-  /// Preview colored tile icon (42px, radius 14, gradient to navy).
-  Widget _tileIcon(IconData icon, Color c, {double size = 42}) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [c, const Color(0xFF1565C0)],
-        ),
-        boxShadow: [
-          BoxShadow(
-              color: const Color(0xFF0A1F44).withValues(alpha: 0.45),
-              blurRadius: 20,
-              spreadRadius: -8,
-              offset: const Offset(0, 10)),
-        ],
-      ),
-      child: Icon(icon, size: 20, color: Colors.white),
-    );
-  }
-
-  /// Preview mini pill button (light blue tint).
+  /// Stitch round icon: 36px surface-variant circle, primary icon.
   Widget _miniBtn(String label,
       {Key? key, IconData? icon, VoidCallback? onTap}) {
     return Material(
@@ -2951,24 +3109,24 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            color: tk.accent.withValues(alpha: 0.13),
-            border: Border.all(color: tk.accent.withValues(alpha: 0.4)),
+            color: tk.surfaceVariant,
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null) ...[
-                Icon(icon, size: 14, color: tk.accent),
-                const SizedBox(width: 5),
+                Icon(icon, size: 16, color: tk.primary),
+                const SizedBox(width: 4),
               ],
               Text(label,
                   style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: tk.accent)),
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: tk.text)),
             ]),
           ),
         ),
@@ -2980,11 +3138,10 @@ class _HomePageState extends State<HomePage>
   Widget _segmented(List<(String, bool, VoidCallback, Key?)> options,
       {bool amberSelected = false, bool expand = false}) {
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: const Color(0xFF7896BE).withValues(alpha: 0.18),
-        border: Border.all(color: tk.border),
+        color: tk.surfaceVariant,
       ),
       child: Row(
           mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -3009,7 +3166,7 @@ class _HomePageState extends State<HomePage>
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
             gradient: selected
@@ -3018,16 +3175,17 @@ class _HomePageState extends State<HomePage>
                     end: Alignment.bottomCenter,
                     colors: amberSelected
                         ? const [Color(0xFFFFB74D), Color(0xFFF59E0B)]
-                        : const [Color(0xFF42A5F5), Color(0xFF1976D2)],
+                        : const [Color(0xFF1668C4), Color(0xFF0D47A1)],
                   )
                 : null,
           ),
           child: Text(label,
               maxLines: 1,
               style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : tk.muted)),
+                  fontSize: 12,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: selected ? Colors.white : tk.text)),
         ),
       ),
     );
@@ -3039,67 +3197,142 @@ class _HomePageState extends State<HomePage>
     return String.fromCharCodes(up.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
   }
 
-  /// Preview Engines tab: title + subtitle, 8 engine rows with
-  /// colored tile, name, subtitle; selected row blue border +
-  /// check circle. Selecting works exactly as before.
+  /// Exact Stitch Engines tab: title + selected-engine badge,
+  /// 2-column grid of 8 engine cards (rounded-lg 20, p-12,
+  /// 36 round icon, check_circle when selected, title-md name,
+  /// body-md subtitle; selected primary-container + 2px accent).
   Widget _enginesTab() {
-    return _page([
-      _screenTitle(
-          t('موتورهای اتصال', 'Connection engines'),
-          t('هسته و پروتکل تونل را انتخاب کنید',
-              'Choose the tunnel core & protocol')),
-      const SizedBox(height: 14),
-      for (final name in engines) ...[
-        _previewShell(
+    Widget card(String name) {
+      final selected = engine == name;
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
           key: ValueKey('engine-tile-$name'),
-          selected: engine == name,
           onTap: () => _selectEngine(name),
-          child: Row(children: [
-            _tileIcon(_railMeta[name]!.$2, _railMeta[name]!.$3),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              color: selected
+                  ? tk.primaryContainer.withValues(alpha: tk.dark ? 0.8 : 0.9)
+                  : tk.surface,
+              border: Border.all(
+                  color: selected ? tk.accent : tk.border,
+                  width: selected ? 2 : 1),
+              boxShadow: tk.cardShadow(tk.accent),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? tk.primary : tk.surfaceVariant,
+                      ),
+                      child: Icon(_railMeta[name]!.$2,
+                          size: 16,
+                          color: selected ? tk.onPrimary : tk.primary),
+                    ),
+                    if (selected)
+                      Icon(Icons.check_circle, size: 16, color: tk.accent)
+                    else
+                      const SizedBox(width: 16, height: 16),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Align(
+                        alignment: widget.fa
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                        child: Text(name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 16,
+                                height: 24 / 16,
+                                fontWeight: FontWeight.w600,
+                                color: selected
+                                    ? tk.onPrimaryContainer
+                                    : tk.text)),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                        widget.fa
+                            ? _engineSubtitle[name]!.$1
+                            : _engineSubtitle[name]!.$2,
                         style: TextStyle(
                             fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: tk.text)),
-                  ),
-                  Text(
-                      widget.fa
-                          ? _engineSubtitle[name]!.$1
-                          : _engineSubtitle[name]!.$2,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 11.5, height: 1.45, color: tk.muted)),
-                ],
-              ),
-            ),
-            if (engine == name)
-              Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFF42A5F5), Color(0xFF1976D2)],
-                  ),
+                            height: 22 / 14,
+                            color: selected
+                                ? tk.onPrimaryContainer
+                                : tk.muted)),
+                  ],
                 ),
-                child: const Icon(Icons.check, size: 15, color: Colors.white),
-              ),
-          ]),
+              ],
+            ),
+          ),
         ),
-        const SizedBox(height: 10),
+      );
+    }
+
+    return _page([
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: _screenTitle(
+                t('موتورهای اتصال', 'Connection engines'),
+                t('هسته و پروتکل تونل را انتخاب کنید',
+                    'Choose the tunnel core & protocol')),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            key: const ValueKey('selected-engine-badge'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              color: tk.primaryContainer,
+              border: Border.all(color: tk.accent),
+            ),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(engine,
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: tk.onPrimaryContainer)),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      for (var r = 0; r < engines.length; r += 2) ...[
+        if (r > 0) const SizedBox(height: 12),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: card(engines[r])),
+              const SizedBox(width: 12),
+              Expanded(child: card(engines[r + 1])),
+            ],
+          ),
+        ),
       ],
     ]);
   }
@@ -3188,15 +3421,14 @@ class _HomePageState extends State<HomePage>
     return code;
   }
 
-  /// Preview location card: flag/code tile, country (real exit
-  /// when connected, else the lock target, else —), IP mono or
-  /// —, ping. Tapping opens the full country picker.
+  /// Stitch location card: 44 round flag, country title-md,
+  /// exit IP mono-md muted, ping label + mono success value.
+  /// Real values only: country/IP/ping or —, never invented.
   Widget _myLocationCard() {
     final code = connected ? exitCountry : lock;
-    final tileCode = (code == null || code.isEmpty) ? '—' : code;
     return _glassCard(
       key: const ValueKey('my-location-card'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.all(16),
       child: Semantics(
         button: true,
         label: t('انتخاب کشور از کارت لوکیشن من',
@@ -3205,52 +3437,19 @@ class _HomePageState extends State<HomePage>
           color: Colors.transparent,
           child: InkWell(
             onTap: _pickCountry,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(24),
             child: Row(children: [
               Container(
                 width: 44,
                 height: 44,
-                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  gradient: tileCode == 'DE'
-                      ? const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0.33, 0.34, 0.66, 0.67],
-                          colors: [
-                            Color(0xFF2B2B2B),
-                            Color(0xFFDD0000),
-                            Color(0xFFDD0000),
-                            Color(0xFFFFCC00),
-                          ],
-                        )
-                      : const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF2F7FE0), Color(0xFF174A9E)],
-                        ),
-                  boxShadow: [
-                    BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        blurRadius: 20,
-                        spreadRadius: -8,
-                        offset: const Offset(0, 10)),
-                  ],
+                  shape: BoxShape.circle,
+                  border: Border.all(color: tk.border),
+                  color: tk.surfaceVariant,
                 ),
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(tileCode,
-                      style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          shadows: [
-                            Shadow(
-                                color: Colors.black,
-                                blurRadius: 4,
-                                offset: Offset(0, 1)),
-                          ])),
+                child: ClipOval(
+                  child: CustomPaint(
+                      painter: _FlagPainter(code?.toUpperCase())),
                 ),
               ),
               const SizedBox(width: 12),
@@ -3267,41 +3466,59 @@ class _HomePageState extends State<HomePage>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          height: 24 / 16,
+                          fontWeight: FontWeight.w600,
                           color: tk.text),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Directionality(
                       textDirection: TextDirection.ltr,
-                      child: Text(
-                        connected && exitIp != null ? exitIp! : '— — —',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            color: tk.muted),
+                      child: Align(
+                        alignment: widget.fa
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Text(
+                          connected && exitIp != null ? exitIp! : '—',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 13,
+                              height: 20 / 13,
+                              fontWeight: FontWeight.w500,
+                              color: tk.muted),
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              Column(children: [
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(
-                    lastPingMs == null ? '—' : '$lastPingMs ms',
-                    style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: tk.accent),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(t('پینگ', 'Ping'),
+                      style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500,
+                          color: tk.muted)),
+                  const SizedBox(height: 4),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      lastPingMs == null ? '—' : '$lastPingMs ms',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          height: 20 / 13,
+                          fontWeight: FontWeight.w500,
+                          color: tk.green),
+                    ),
                   ),
-                ),
-                Text(t('پینگ', 'Ping'),
-                    style: TextStyle(fontSize: 11, color: tk.muted)),
-              ]),
+                ],
+              ),
             ]),
           ),
         ),
@@ -3325,8 +3542,9 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Preview country-lock card: header with the current engine,
-  /// code chips (Auto + suggested), full picker via «بیشتر».
+  /// Stitch country-lock section (no card): title row with
+  /// «قفل کشور» + «موتور: X» primary hint, wrap of 12 chips.
+  /// Full picker stays on the location card / Settings (superset).
   Widget _countryLockCard() {
     const codes = <String?>[
       null,
@@ -3342,154 +3560,130 @@ class _HomePageState extends State<HomePage>
       'AE',
       'IR'
     ];
-    return _glassCard(
+    return Column(
       key: const ValueKey('country-lock-card'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Expanded(
-              child: Wrap(
-                spacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(t('قفل کشور', 'Country lock'),
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: tk.text)),
-                  Text('· ${t('موتور:', 'Engine:')}',
-                      style: TextStyle(fontSize: 13, color: tk.muted)),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(connectedEngine ?? engine,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: tk.text)),
-                  ),
-                ],
-              ),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(t('قفل کشور', 'Country lock'),
+                style: TextStyle(
+                    fontSize: 14,
+                    height: 20 / 14,
+                    fontWeight: FontWeight.w600,
+                    color: tk.text)),
+            Directionality(
+              textDirection: widget.fa ? TextDirection.rtl : TextDirection.ltr,
+              child: Text(
+                  '${t('موتور:', 'Engine:')} ${connectedEngine ?? engine}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 16 / 12,
+                      fontWeight: FontWeight.w500,
+                      color: tk.primary)),
             ),
-            _miniBtn(t('بیشتر', 'More'),
-                key: const ValueKey('country-all-button'),
-                icon: Icons.public,
-                onTap: _pickCountry),
-          ]),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              for (final code in codes)
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: _previewChip(
-                    code ?? 'Auto',
-                    key: ValueKey('lock-chip-${code ?? 'none'}'),
-                    selected: lock == code,
-                    onTap: () {
-                      setState(() => lock = code);
-                      _log('country lock selected: ${code ?? 'auto'}');
-                    },
-                  ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final code in codes)
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: _previewChip(
+                  code ?? 'Auto',
+                  key: ValueKey('lock-chip-${code ?? 'none'}'),
+                  selected: lock == code,
+                  onTap: () {
+                    setState(() => lock = code);
+                    _log('country lock selected: ${code ?? 'auto'}');
+                  },
                 ),
-            ],
-          ),
-        ],
-      ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
   Widget _trafficRow() {
-    // Preview live-traffic card: dim + honest note while
-    // disconnected; real download/upload rates (UID counter
-    // deltas sampled every second) and the live graph when
-    // connected.
+    // Exact Stitch live-traffic card: title + down/up mono rates
+    // in the header row, h-64 graph in surface-variant/60 box.
+    // Rates/graph are the real sampled values (flat/zero while
+    // disconnected, never invented).
     final live = connected && !paused;
-    final card = _glassCard(
+    return _glassCard(
       key: const ValueKey('traffic-card'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _cardTitle(t('ترافیک زنده', 'Live traffic')),
-          if (!live)
-            Text(t('بعد از اتصال نمایش داده می‌شود', 'Shown after connecting'),
-                style: TextStyle(fontSize: 12.5, color: tk.muted))
-          else ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(children: [
-                  Icon(Icons.arrow_downward, size: 20, color: tk.green),
-                  const SizedBox(width: 8),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(formatRate(downRate),
-                        style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: tk.text)),
-                  ),
-                ]),
-                Row(children: [
-                  Icon(Icons.arrow_upward, size: 20, color: tk.orange),
-                  const SizedBox(width: 8),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(formatRate(upRate),
-                        style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: tk.text)),
-                  ),
-                ]),
-              ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(t('ترافیک زنده', 'Live traffic'),
+                  style: TextStyle(
+                      fontSize: 16,
+                      height: 24 / 16,
+                      fontWeight: FontWeight.w600,
+                      color: tk.text)),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(children: [
+                Icon(Icons.arrow_downward, size: 16, color: tk.green),
+                const SizedBox(width: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(live ? '${(downRate * 8 / 1000000).toStringAsFixed(1)} Mbps' : '—',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          height: 20 / 13,
+                          fontWeight: FontWeight.w500,
+                          color: tk.text)),
+                ),
+                const SizedBox(width: 16),
+                Icon(Icons.arrow_upward, size: 16, color: tk.orange),
+                const SizedBox(width: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(live ? '${(upRate * 8 / 1000000).toStringAsFixed(1)} Mbps' : '—',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                          height: 20 / 13,
+                          fontWeight: FontWeight.w500,
+                          color: tk.text)),
+                ),
+                  ]),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            key: const ValueKey('live-graph'),
+            height: 64,
+            width: double.infinity,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: tk.surfaceVariant.withValues(alpha: tk.dark ? 0.5 : 0.6),
             ),
-            if (downSamples.length > 1) _liveGraph(),
-          ],
-        ],
-      ),
-    );
-    return live ? card : Opacity(opacity: 0.75, child: card);
-  }
-
-  /// Live traffic graph from the same real samples as the rates.
-  Widget _liveGraph() {
-    return Container(
-      key: const ValueKey('live-graph'),
-      margin: const EdgeInsets.only(top: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text(t('گراف زنده ترافیک', 'Live traffic graph'),
-              style: TextStyle(fontSize: 11.5, color: tk.muted)),
-          const Spacer(),
-          Container(width: 14, height: 3, color: tk.accent),
-          const SizedBox(width: 5),
-          Text(t('دانلود', 'Download'),
-              style: TextStyle(fontSize: 11, color: tk.muted)),
-          const SizedBox(width: 10),
-          Container(width: 14, height: 3, color: tk.orange),
-          const SizedBox(width: 5),
-          Text(t('آپلود', 'Upload'),
-              style: TextStyle(fontSize: 11, color: tk.muted)),
-        ]),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 64,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _TrafficGraphPainter(
-              down: graphPoints(downSamples),
-              up: graphPoints(upSamples),
-              downColor: tk.accent,
-              upColor: tk.orange,
+            child: CustomPaint(
+              painter: _TrafficGraphPainter(
+                down: graphPoints(downSamples),
+                up: graphPoints(upSamples),
+                downColor: tk.accent,
+                upColor: tk.orange,
+              ),
             ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -3586,10 +3780,11 @@ class _HomePageState extends State<HomePage>
         !busy && !connected && anyPhase({StepPhase.tun}, StepState.rejected);
     final stages = <(String, String, int)>[
       (
-        t('۱. تشخیص اپراتور', '1. Detect operator'),
         operatorName.isNotEmpty
-            ? t('$operatorName شناسایی شد', '$operatorName detected')
-            : t('شناسایی اپراتور', 'Detecting operator'),
+            ? t('۱. تشخیص اپراتور ($operatorName)',
+                '1. Detect operator ($operatorName)')
+            : t('۱. تشخیص اپراتور', '1. Detect operator'),
+        operatorName.isNotEmpty ? operatorName : '--',
         stageState(
           done: operatorName.isNotEmpty || steps.isNotEmpty,
           testing: busy,
@@ -3598,7 +3793,7 @@ class _HomePageState extends State<HomePage>
       ),
       (
         t('۲. اسکن رنج شبکه', '2. Scan network range'),
-        detailFor({StepPhase.scan}, t('کاندیدهای لبه', 'Edge candidates')),
+        detailFor({StepPhase.scan}, '--'),
         stageState(
           done: anyPhase({StepPhase.scan}, StepState.testing) ||
               anyPhase({StepPhase.scan}, StepState.done) ||
@@ -3614,8 +3809,7 @@ class _HomePageState extends State<HomePage>
       ),
       (
         t('۳. انتخاب آی‌پی تمیز', '3. Pick clean IP'),
-        detailFor({StepPhase.scan},
-            t('اسکن کاندیدها، رتبه‌بندی RTT', 'Scan candidates, rank by RTT')),
+        detailFor({StepPhase.scan}, '--'),
         stageState(
           done: anyPhase({StepPhase.scan}, StepState.done) ||
               anyLater({
@@ -3630,8 +3824,7 @@ class _HomePageState extends State<HomePage>
       ),
       (
         t('۴. تست پایداری و پینگ', '4. Stability & ping test'),
-        detailFor({StepPhase.traffic, StepPhase.exit},
-            t('ترافیک واقعی و کشور خروجی', 'Real traffic and exit country')),
+        detailFor({StepPhase.traffic, StepPhase.exit}, '--'),
         stageState(
           done: anyPhase({StepPhase.exit}, StepState.done) ||
               anyLater({StepPhase.tun, StepPhase.connected}) ||
@@ -3642,9 +3835,9 @@ class _HomePageState extends State<HomePage>
         ),
       ),
       (
-        t('۵. برقراری تونل', '5. Establish tunnel'),
-        detailFor({StepPhase.tun, StepPhase.connected},
-            t('اثبات دامنه‌ای داخل TUN', 'In-TUN domain proof')),
+        t('۵. برقراری تونل ${connectedEngine ?? engine}',
+            '5. Establish ${connectedEngine ?? engine} tunnel'),
+        detailFor({StepPhase.tun, StepPhase.connected}, '--'),
         stageState(
           done: connected ||
               anyPhase({StepPhase.tun, StepPhase.connected}, StepState.done),
@@ -3654,132 +3847,114 @@ class _HomePageState extends State<HomePage>
         ),
       ),
     ];
+    final doneCount = stages.where((e) => e.$3 == 2).length;
+    final activeCount = stages.any((e) => e.$3 == 1) ? 1 : 0;
+    final shown = (doneCount + activeCount).clamp(0, 5);
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: () => setState(() => tab = 2),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(24),
         child: Container(
           key: const ValueKey('connect-checklist'),
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(children: [
-                Expanded(
-                  child: Text(
-                    busy
-                        ? t('مراحل اتصال', 'Connection steps')
-                        : connected
-                            ? t('اتصال برقرار شد', 'Connected')
-                            : t('مراحل اتصال', 'Connection steps'),
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: tk.text),
-                  ),
-                ),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(_connectElapsedText,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(t('مراحل اتصال', 'Connection steps'),
                       style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: tk.accent)),
-                ),
-              ]),
-              if (busy)
-                Text(
-                    t('برقراری تونل امن در ۵ مرحله…',
-                        'Establishing the secure tunnel in 5 steps…'),
-                    style: TextStyle(fontSize: 12.5, color: tk.muted)),
-              const SizedBox(height: 4),
-              for (var i = 0; i < stages.length; i++)
-                Padding(
+                          fontSize: 16,
+                          height: 24 / 16,
+                          fontWeight: FontWeight.w600,
+                          color: tk.text)),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text('$shown / 5',
+                        style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w500,
+                            color: tk.primary)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              for (var i = 0; i < stages.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                Row(
                   key: ValueKey('checklist-stage-$i'),
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 27,
-                        height: 27,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: switch (stages[i].$3) {
-                              2 => const [Color(0xFF34D399), Color(0xFF16A34A)],
-                              1 => const [Color(0xFFFFB74D), Color(0xFFF59E0B)],
-                              3 => const [Color(0xFFFF3344), Color(0xFFD81B3A)],
-                              _ => [
-                                  const Color(0xFF7896BE)
-                                      .withValues(alpha: 0.35),
-                                  const Color(0xFF7896BE)
-                                      .withValues(alpha: 0.35)
-                                ],
-                            },
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                                color: (stages[i].$3 == 2
-                                        ? const Color(0xFF22C55E)
-                                        : stages[i].$3 == 1
-                                            ? const Color(0xFFF59E0B)
-                                            : Colors.transparent)
-                                    .withValues(alpha: 0.40),
-                                blurRadius: 14,
-                                offset: const Offset(0, 6)),
-                          ],
-                        ),
-                        child: switch (stages[i].$3) {
-                          2 => const Icon(Icons.check,
-                              size: 15, color: Colors.white),
-                          1 => const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white)),
-                          3 => const Icon(Icons.close,
-                              size: 15, color: Colors.white),
-                          _ => Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                  shape: BoxShape.circle, color: tk.muted)),
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: switch (stages[i].$3) {
+                          2 => tk.green.withValues(alpha: 0.15),
+                          1 => tk.amber.withValues(alpha: 0.15),
+                          3 => tk.red.withValues(alpha: 0.15),
+                          _ => tk.surfaceVariant,
                         },
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: RichText(
-                          text: TextSpan(
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: tk.text,
-                                fontFamily: widget.fa ? 'Vazirmatn' : 'Rubik'),
-                            children: [
-                              TextSpan(
-                                  text: stages[i].$1,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w800)),
-                              TextSpan(
-                                  // LRI/PDI isolate keeps a Latin real-step
-                                  // detail readable inside the RTL line.
-                                  text: widget.fa
-                                      ? ' · \u2066${stages[i].$2}\u2069'
-                                      : ' · ${stages[i].$2}',
-                                  style: TextStyle(color: tk.muted)),
-                            ],
-                          ),
-                        ),
+                      child: Icon(
+                        switch (stages[i].$3) {
+                          2 => Icons.check_circle,
+                          1 => Icons.sync,
+                          3 => Icons.cancel,
+                          _ => Icons.radio_button_unchecked,
+                        },
+                        size: 16,
+                        color: switch (stages[i].$3) {
+                          2 => tk.green,
+                          1 => tk.amber,
+                          3 => tk.red,
+                          _ => tk.muted,
+                        },
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(stages[i].$1,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: stages[i].$3 == 1 ? 16 : 14,
+                              height: stages[i].$3 == 1 ? 24 / 16 : 22 / 14,
+                              fontWeight: stages[i].$3 == 1
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: stages[i].$3 == 0 ? tk.muted : tk.text)),
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text(stages[i].$3 == 0 ? '--' : stages[i].$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                height: 16 / 12,
+                                fontWeight: FontWeight.w500,
+                                color: switch (stages[i].$3) {
+                                  2 => tk.green,
+                                  1 => tk.amber,
+                                  3 => tk.red,
+                                  _ => tk.muted,
+                                })),
+                      ),
+                    ),
+                  ],
                 ),
+              ],
             ],
           ),
         ),
@@ -3811,7 +3986,7 @@ class _HomePageState extends State<HomePage>
 
   Widget _page(List<Widget> children) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       children: children,
     );
   }
@@ -3854,8 +4029,10 @@ class _HomePageState extends State<HomePage>
       l.contains('not available');
 
   Widget _activityTab() {
-    // Preview Activity: title, prominent diagnostic card, live
-    // log card with LIVE badge + copy; filters/clear/steps kept.
+    // Exact Stitch Activity: title + copy-log pill, diagnostic
+    // primary-container card, live log card (xray-core.log /
+    // LIVE). Filters, steps, save/clear are superset extras
+    // below the Stitch frame.
     final hasLog = logLines.isNotEmpty;
     final errors = logLines.where(_isErrorLine).length;
     final warns = logLines.where(_isWarnLine).length;
@@ -3864,56 +4041,168 @@ class _HomePageState extends State<HomePage>
       2 => logLines.where(_isWarnLine).toList(),
       _ => logLines,
     };
+    Color lineColor(String l) {
+      if (l.contains('[WARN]') || _isWarnLine(l)) return tk.amber;
+      if (l.contains('[OK]')) return tk.green;
+      if (_isErrorLine(l)) return tk.red;
+      return tk.text;
+    }
+
     return _page([
-      _screenTitle(t('گزارش فعالیت', 'Activity log')),
-      const SizedBox(height: 12),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(child: _screenTitle(t('گزارش فعالیت', 'Activity log'))),
+          const SizedBox(width: 8),
+          _surfaceBtn(t('کپی لاگ', 'Copy log'),
+              key: const ValueKey('activity-copy-log'),
+              icon: Icons.content_copy,
+              onTap: hasLog ? _copyLog : null),
+        ],
+      ),
+      const SizedBox(height: 16),
       _glassCard(
         key: const ValueKey('diagnostic-card'),
+        fill: tk.primaryContainer,
+        borderColor: tk.accent,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Icon(Icons.shield_outlined, size: 20, color: tk.accent),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                    t('گزارش تشخیصی برای آنا', 'Diagnostic report for Ana'),
-                    style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: tk.text)),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Text(
-                t('بسته کامل وضعیت اتصال، پینگ و خطاها آماده ارسال است.',
-                    'Full connection, ping & error bundle, ready to send.'),
-                style: TextStyle(fontSize: 12.5, height: 1.8, color: tk.muted)),
-            const SizedBox(height: 11),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          t('گزارش تشخیصی برای آنا',
+                              'Diagnostic report for Ana'),
+                          style: TextStyle(
+                              fontSize: 16,
+                              height: 24 / 16,
+                              fontWeight: FontWeight.w600,
+                              color: tk.onPrimaryContainer)),
+                      const SizedBox(height: 4),
+                      Text(
+                          t('بسته کامل وضعیت اتصال، پینگ و خطاهای Xray آماده ارسال است.',
+                              'Full connection, ping & Xray error bundle, ready to send.'),
+                          style: TextStyle(
+                              fontSize: 14,
+                              height: 22 / 14,
+                              color: tk.onPrimaryContainer)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle, color: tk.primary),
+                  child: Icon(Icons.health_and_safety,
+                      size: 16, color: tk.onPrimary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Row(children: [
               Expanded(
                 child: _gradPill(
                     diagnosticBusy
                         ? t('در حال ساختن گزارش…', 'Building report…')
-                        : t('کپی یک‌ضرب', 'Copy'),
+                        : t('کپی یک‌ضرب', 'One-tap copy'),
                     key: const ValueKey('activity-diagnostic-copy'),
-                    icon: Icons.copy,
+                    icon: Icons.content_copy,
                     expand: true,
                     onTap: diagnosticBusy ? null : _copyDiagnostic),
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 8),
               Expanded(
                 child: _surfaceBtn(t('ذخیره / اشتراک', 'Save / Share'),
                     key: const ValueKey('activity-diagnostic-save'),
-                    icon: Icons.ios_share_outlined,
+                    icon: Icons.share,
                     onTap: diagnosticBusy ? null : _saveDiagnostic),
               ),
             ]),
           ],
         ),
       ),
-      const SizedBox(height: 12),
-      Wrap(spacing: 6, runSpacing: 6, children: [
+      const SizedBox(height: 16),
+      _glassCard(
+        key: const ValueKey('live-log-card'),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('xray-core.log',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500,
+                          color: tk.muted)),
+                  Row(children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF10B981)),
+                    ),
+                    const SizedBox(width: 4),
+                    Text('LIVE',
+                        style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w500,
+                            color: tk.green)),
+                  ]),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Divider(height: 1, color: tk.border),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 220,
+                child: SingleChildScrollView(
+                  child: SelectableText.rich(
+                    TextSpan(children: [
+                      if (shownLines.isEmpty)
+                        TextSpan(
+                            text: '—',
+                            style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                height: 16 / 12,
+                                color: tk.muted))
+                      else
+                        for (var i = 0; i < shownLines.length; i++)
+                          TextSpan(
+                              text:
+                                  '${shownLines[i]}${i == shownLines.length - 1 ? '' : '\n'}',
+                              style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                  height: 1.6,
+                                  fontWeight: FontWeight.w500,
+                                  color: lineColor(shownLines[i]))),
+                    ]),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Wrap(spacing: 8, runSpacing: 8, children: [
         for (final (i, label) in [
           (0, '${t('همه', 'All')} (${logLines.length})'),
           (1, '${t('خطاها', 'Errors')} ($errors)'),
@@ -3922,84 +4211,22 @@ class _HomePageState extends State<HomePage>
           _previewChip(label,
               selected: logFilter == i,
               onTap: () => setState(() => logFilter = i)),
+        _surfaceBtn(t('ذخیره لاگ', 'Save log'),
+            key: const ValueKey('activity-save-log'),
+            icon: Icons.save_alt,
+            onTap: hasLog ? _shareLog : null),
+        _surfaceBtn(t('پاک‌کردن', 'Clear'),
+            icon: Icons.delete_outline, onTap: hasLog ? _clearLog : null),
       ]),
       if (steps.isNotEmpty) _stepsCard(),
-      const SizedBox(height: 12),
-      _glassCard(
-        key: const ValueKey('live-log-card'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              const Flexible(
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text('core.log',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  color: tk.red,
-                ),
-                child: const Text('LIVE',
-                    style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.6,
-                        color: Colors.white)),
-              ),
-              const Spacer(),
-              _miniBtn(t('کپی لاگ', 'Copy log'),
-                  key: const ValueKey('activity-copy-log'),
-                  icon: Icons.copy,
-                  onTap: hasLog ? _copyLog : null),
-            ]),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 196,
-              child: SingleChildScrollView(
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: SelectableText(
-                    shownLines.isEmpty ? '—' : shownLines.join('\n'),
-                    style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 10.6,
-                        height: 1.85,
-                        color: tk.text.withValues(alpha: 0.92)),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              _surfaceBtn(t('ذخیره لاگ', 'Save log'),
-                  key: const ValueKey('activity-save-log'),
-                  icon: Icons.save_alt_outlined,
-                  onTap: hasLog ? _shareLog : null),
-              _surfaceBtn(t('پاک‌کردن', 'Clear'),
-                  icon: Icons.delete_outline, onTap: hasLog ? _clearLog : null),
-            ]),
-          ],
-        ),
-      ),
       if (status.isNotEmpty) ...[
-        const SizedBox(height: 10),
-        Text(status, style: TextStyle(fontSize: 12.5, color: tk.muted)),
+        const SizedBox(height: 12),
+        Text(status, style: TextStyle(fontSize: 14, color: tk.muted)),
       ],
     ]);
   }
 
-  /// Preview secondary button: frosted surface, radius 14.
+  /// Stitch glossy-raised secondary pill.
   Widget _surfaceBtn(String label,
       {Key? key, IconData? icon, VoidCallback? onTap}) {
     return Material(
@@ -4007,19 +4234,22 @@ class _HomePageState extends State<HomePage>
       child: InkWell(
         key: key,
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: tk.surface,
+            borderRadius: BorderRadius.circular(999),
+            color: tk.solid,
             border: Border.all(color: tk.border),
             boxShadow: [
               BoxShadow(
-                  color: const Color(0xFF0A1F44).withValues(alpha: 0.20),
-                  blurRadius: 20,
-                  spreadRadius: -10,
-                  offset: const Offset(0, 10)),
+                  color: (tk.dark
+                          ? const Color(0xFF020A1C)
+                          : const Color(0xFF0A1F44))
+                      .withValues(alpha: tk.dark ? 0.55 : 0.14),
+                  blurRadius: tk.dark ? 20 : 16,
+                  spreadRadius: -4,
+                  offset: Offset(0, tk.dark ? 8 : 6)),
             ],
           ),
           child: FittedBox(
@@ -4029,15 +4259,16 @@ class _HomePageState extends State<HomePage>
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: 17, color: tk.text),
-                  const SizedBox(width: 7),
+                  Icon(icon, size: 16, color: tk.primary),
+                  const SizedBox(width: 4),
                 ],
                 Text(label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
                         color: tk.text)),
               ],
             ),
@@ -4047,43 +4278,46 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Preview update row: «بررسی به‌روزرسانی» + current version +
-  /// بررسی button; pending download/progress stay visible here
-  /// and on the home banner. Google Drive only.
+  /// Stitch update group: «بررسی به‌روزرسانی» + TipFree vX mono
+  /// + بررسی glossy pill. Pending/progress stay visible below.
   Widget _updateCard() {
     final pending = pendingUpdate;
-    return _previewShell(
+    return _glassCard(
       key: const ValueKey('update-row'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            _tileIcon(Icons.system_update_alt, tk.accent),
-            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(t('بررسی به‌روزرسانی', 'Check for updates'),
                       style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          height: 24 / 16,
+                          fontWeight: FontWeight.w600,
                           color: tk.text)),
+                  const SizedBox(height: 4),
                   Directionality(
                     textDirection: TextDirection.ltr,
                     child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text('v$currentVersion',
+                      alignment: widget.fa
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                      child: Text('TipFree v$currentVersion',
                           style: TextStyle(
                               fontFamily: 'monospace',
-                              fontSize: 11.5,
+                              fontSize: 12,
+                              height: 16 / 12,
+                              fontWeight: FontWeight.w500,
                               color: tk.muted)),
                     ),
                   ),
                 ],
               ),
             ),
+            const SizedBox(width: 12),
             _gradPill(
               updateBusy ? t('در حال انجام…', 'Working…') : t('بررسی', 'Check'),
               key: const ValueKey('manual-update-check'),
@@ -4095,28 +4329,27 @@ class _HomePageState extends State<HomePage>
                     },
             ),
           ]),
-          const SizedBox(height: 8),
-          Text(
-            updateStatus.isEmpty
-                ? t('نسخه فعلی: $currentVersion · آپدیت فقط از گوگل درایو و بررسی خودکار هنگام بازشدن برنامه',
-                    'Current version: $currentVersion · Google Drive only, auto-check on app open')
-                : updateStatus,
-            key: const ValueKey('update-status'),
-            style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: pending != null ? tk.green : tk.muted),
-          ),
+          if (updateStatus.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              updateStatus,
+              key: const ValueKey('update-status'),
+              style: TextStyle(
+                  fontSize: 14,
+                  height: 22 / 14,
+                  color: pending != null ? tk.green : tk.muted),
+            ),
+          ],
           if (pending != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             _gradPill(
               updateProgress != null
                   ? _updateProgressText
                   : updateError != null
                       ? t('تلاش دوباره برای نسخه ${pending.version}',
                           'Retry version ${pending.version}')
-                      : t('دانلود و نصب نسخه ${pending.version}',
-                          'Download and install ${pending.version}'),
+                      : t('به‌روزرسانی به نسخه ${pending.version}',
+                          'Update to ${pending.version}'),
               key: const ValueKey('settings-update-now'),
               icon: Icons.download,
               expand: true,
@@ -4124,7 +4357,7 @@ class _HomePageState extends State<HomePage>
             ),
           ],
           if (updateProgress != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             LinearProgressIndicator(
               key: const ValueKey('settings-update-progress'),
               value: updateProgress,
@@ -4132,12 +4365,11 @@ class _HomePageState extends State<HomePage>
               borderRadius: BorderRadius.circular(999),
               color: tk.green,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               _updateProgressText,
               key: const ValueKey('settings-update-progress-text'),
-              style: TextStyle(
-                  fontSize: 12.5, fontWeight: FontWeight.w700, color: tk.muted),
+              style: TextStyle(fontSize: 14, color: tk.muted),
             ),
           ],
         ],
@@ -4461,35 +4693,41 @@ class _HomePageState extends State<HomePage>
 
   Widget _configTileBtn(
       String label, IconData icon, Key key, VoidCallback onTap) {
+    // Stitch add tile: rounded-lg 20, surface, outline, py-8
+    // px-4, icon 16 primary, label-sm.
     return Material(
       color: Colors.transparent,
       child: InkWell(
         key: key,
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            color: tk.surface,
+            borderRadius: BorderRadius.circular(20),
+            color: tk.solid,
             border: Border.all(color: tk.border),
             boxShadow: [
               BoxShadow(
-                  color: const Color(0xFF0A1F44).withValues(alpha: 0.20),
-                  blurRadius: 20,
-                  spreadRadius: -11,
-                  offset: const Offset(0, 10)),
+                  color: (tk.dark
+                          ? const Color(0xFF020A1C)
+                          : const Color(0xFF0A1F44))
+                      .withValues(alpha: tk.dark ? 0.55 : 0.14),
+                  blurRadius: tk.dark ? 20 : 16,
+                  spreadRadius: -4,
+                  offset: Offset(0, tk.dark ? 8 : 6)),
             ],
           ),
           child: Column(children: [
-            Icon(icon, size: 22, color: tk.accent),
-            const SizedBox(height: 6),
+            Icon(icon, size: 16, color: tk.primary),
+            const SizedBox(height: 4),
             Text(label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    height: 16 / 12,
+                    fontWeight: FontWeight.w500,
                     color: tk.text)),
           ]),
         ),
@@ -4497,153 +4735,213 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Preview Configs tab: title + saved count, 4 add tiles wired
-  /// to the existing import flows, subscription card, saved
-  /// config rows (first = فعال, as the engine picks the fastest
-  /// answering server; speed mini-button runs the real route
-  /// speed test).
+  /// Exact Stitch Configs tab: title + saved count, 4 add
+  /// tiles, subscription card with sync circle, saved config
+  /// cards (active = primary-container + 2px accent + فعال
+  /// pill; real ping/speed only when measured, else —).
   Widget _configsTab() {
     final configs = _savedConfigs;
     final subs = _subscriptionLines;
     return _page([
-      _screenTitle(
-          t('کانفیگ‌های Xray', 'Xray configs'),
-          t('${configs.length} سرور ذخیره شده',
-              '${configs.length} saved servers')),
-      const SizedBox(height: 14),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+              child: _screenTitle(t('کانفیگ‌های Xray', 'Xray configs'))),
+          const SizedBox(width: 8),
+          Text(
+              t('${configs.length} سرور ذخیره شده',
+                  '${configs.length} saved servers'),
+              style: TextStyle(
+                  fontSize: 12,
+                  height: 16 / 12,
+                  fontWeight: FontWeight.w500,
+                  color: tk.muted)),
+        ],
+      ),
+      const SizedBox(height: 16),
       Row(children: [
         Expanded(
             child: _configTileBtn('QR', Icons.qr_code_scanner,
                 const ValueKey('config-add-qr'), _openQrScanner)),
-        const SizedBox(width: 9),
+        const SizedBox(width: 8),
         Expanded(
             child: _configTileBtn(
                 t('کلیپ‌بورد', 'Clipboard'),
-                Icons.content_paste_outlined,
+                Icons.content_paste,
                 const ValueKey('config-add-clipboard'),
                 _configFromClipboard)),
-        const SizedBox(width: 9),
+        const SizedBox(width: 8),
         Expanded(
-            child: _configTileBtn(t('فایل', 'File'), Icons.folder_open_outlined,
+            child: _configTileBtn(t('فایل', 'File'), Icons.upload_file,
                 const ValueKey('config-add-file'), _configFromFile)),
-        const SizedBox(width: 9),
+        const SizedBox(width: 8),
         Expanded(
-            child: _configTileBtn(t('دستی', 'Manual'), Icons.edit_outlined,
+            child: _configTileBtn(t('دستی', 'Manual'), Icons.edit_note,
                 const ValueKey('config-add-manual'), _openXrayProfiles)),
       ]),
-      const SizedBox(height: 12),
+      const SizedBox(height: 16),
       _glassCard(
         key: const ValueKey('subscription-card'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Expanded(
-                child: Text(
-                    t('اشتراک TipsTopNetwork', 'TipsTopNetwork subscription'),
+        padding: const EdgeInsets.all(12),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t('اشتراک TipsTopNetwork', 'TipsTopNetwork subscription'),
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        height: 24 / 16,
+                        fontWeight: FontWeight.w600,
                         color: tk.text)),
-              ),
-              _miniBtn(t('دریافت خودکار', 'Auto-fetch'),
-                  key: const ValueKey('config-auto-fetch'),
-                  icon: Icons.cloud_download_outlined, onTap: () async {
+                const SizedBox(height: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Align(
+                    alignment: widget.fa
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                    child: Text(
+                      subs.isEmpty ? '—' : subs.first,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500,
+                          color: tk.muted),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('config-auto-fetch'),
+              onTap: () async {
                 await _autoFetchConfigs();
                 await _loadXrayProfiles();
-              }),
-            ]),
-            const SizedBox(height: 6),
-            Text(
-              subs.isEmpty
-                  ? t('لینک اشتراکی ذخیره نشده؛ از «دستی» اضافه کن یا دریافت خودکار بزن.',
-                      'No subscription link saved; add one via Manual or auto-fetch.')
-                  : subs.first,
-              style: TextStyle(
-                  fontFamily: subs.isEmpty ? null : 'monospace',
-                  fontSize: 12,
-                  height: 1.7,
-                  color: tk.muted),
+              },
+              customBorder: const CircleBorder(),
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle, color: tk.surfaceVariant),
+                child: Icon(Icons.sync, size: 16, color: tk.primary),
+              ),
             ),
-          ],
-        ),
+          ),
+        ]),
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 16),
       if (configs.isEmpty)
         _glassCard(
           child: Text(t('هنوز کانفیگی ذخیره نشده است.', 'No config saved yet.'),
-              style: TextStyle(fontSize: 12.5, color: tk.muted)),
+              style: TextStyle(fontSize: 14, color: tk.muted)),
         )
       else
         for (var i = 0; i < configs.length; i++) ...[
+          if (i > 0) const SizedBox(height: 12),
           _previewShell(
             key: ValueKey('config-row-$i'),
             selected: i == 0,
-            child: Row(children: [
-              _tileIcon(Icons.public, tk.accent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Align(
+                        alignment: widget.fa
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                        child: Text(
+                            parseXrayLink(configs[i])?.label ?? configs[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 16,
+                                height: 24 / 16,
+                                fontWeight: FontWeight.w600,
+                                color: i == 0
+                                    ? tk.onPrimaryContainer
+                                    : tk.text)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (i == 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        color: tk.solid,
+                        border: Border.all(color: tk.accent),
+                      ),
+                      child: Text(t('فعال', 'Active'),
+                          style: TextStyle(
+                              fontSize: 12,
+                              height: 16 / 12,
+                              fontWeight: FontWeight.w500,
+                              color: tk.primary)),
+                    )
+                  else
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                          speedPingMs == null ? '—' : '$speedPingMs ms',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              height: 16 / 12,
+                              fontWeight: FontWeight.w500,
+                              color: tk.green)),
+                    ),
+                ]),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Directionality(
                       textDirection: TextDirection.ltr,
                       child: Text(
-                          parseXrayLink(configs[i])?.label ?? configs[i],
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign:
-                              widget.fa ? TextAlign.right : TextAlign.left,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: tk.text)),
-                    ),
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                          '${parseXrayLink(configs[i])?.protocol ?? ''} · ${parseXrayLink(configs[i])?.host ?? ''}:${parseXrayLink(configs[i])?.port ?? ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign:
-                              widget.fa ? TextAlign.right : TextAlign.left,
+                          i == 0
+                              ? '${speedPingMs == null ? '—' : '$speedPingMs ms'} · ${speedMbps == null ? '—' : '${speedMbps!.toStringAsFixed(1)} Mbps'}'
+                              : (speedMbps == null
+                                  ? '—'
+                                  : '${speedMbps!.toStringAsFixed(1)} Mbps'),
                           style: TextStyle(
                               fontFamily: 'monospace',
-                              fontSize: 11.5,
-                              color: tk.muted)),
+                              fontSize: 12,
+                              height: 16 / 12,
+                              fontWeight: FontWeight.w500,
+                              color: i == 0
+                                  ? tk.onPrimaryContainer
+                                  : tk.muted)),
                     ),
+                    _miniBtn(t('تست سرعت', 'Speed test'),
+                        key: ValueKey('config-speed-$i'),
+                        onTap: speedTesting ? null : _runSpeedTest),
                   ],
                 ),
-              ),
-              if (i == 0) ...[
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xFF34D399), Color(0xFF16A34A)],
-                    ),
-                  ),
-                  child: Text(t('فعال', 'Active'),
-                      style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white)),
-                ),
-                const SizedBox(width: 8),
               ],
-              _miniBtn(t('تست سرعت', 'Speed'),
-                  key: ValueKey('config-speed-$i'),
-                  icon: Icons.speed,
-                  onTap: speedTesting ? null : _runSpeedTest),
-            ]),
+            ),
           ),
-          const SizedBox(height: 10),
         ],
-      if (speedResult.isNotEmpty) _speedResultCard(),
+      if (speedResult.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        _speedResultCard(),
+      ],
     ]);
   }
 
@@ -4671,129 +4969,195 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  /// Preview QR scanner sheet: corner frame; the camera scan
-  /// itself is the existing native scanner, clipboard/file are
-  /// the existing import flows.
+  /// Exact Stitch QR scanner sheet: title + close circle,
+  /// square navy viewfinder with blue/orange corners, scan
+  /// beam, flash pill, gallery/clipboard pills. Tapping the
+  /// viewfinder (or flash pill) starts the real native scanner;
+  /// gallery = real file import, clipboard = real paste import.
   Future<void> _openQrScanner() async {
+    Future<void> startScan(BuildContext ctx) async {
+      Navigator.pop(ctx);
+      try {
+        final text = await _logChannel.invokeMethod<String>('scanQr');
+        if (text != null && text.isNotEmpty) {
+          await _importXrayText(text, 'qr');
+          await _loadXrayProfiles();
+        }
+      } catch (e) {
+        _log('qr scan failed: $e');
+        _snack('اسکن QR ناموفق بود', 'QR scan failed');
+      }
+    }
+
+    Widget corner(bool top, bool left) => Positioned(
+          top: top ? 24 : null,
+          bottom: top ? null : 24,
+          left: left ? 24 : null,
+          right: left ? null : 24,
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              border: Border(
+                top: top
+                    ? BorderSide(
+                        color: top ? tk.accent : tk.orange, width: 4)
+                    : BorderSide.none,
+                bottom: top
+                    ? BorderSide.none
+                    : BorderSide(color: tk.orange, width: 4),
+                left: left
+                    ? BorderSide(
+                        color: top ? tk.accent : tk.orange, width: 4)
+                    : BorderSide.none,
+                right: left
+                    ? BorderSide.none
+                    : BorderSide(
+                        color: top ? tk.accent : tk.orange, width: 4),
+              ),
+              borderRadius: BorderRadius.only(
+                topLeft:
+                    top && left ? const Radius.circular(12) : Radius.zero,
+                topRight:
+                    top && !left ? const Radius.circular(12) : Radius.zero,
+                bottomLeft:
+                    !top && left ? const Radius.circular(12) : Radius.zero,
+                bottomRight:
+                    !top && !left ? const Radius.circular(12) : Radius.zero,
+              ),
+            ),
+          ),
+        );
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: tk.solid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(99),
-                    color: tk.muted.withValues(alpha: 0.55))),
-            const SizedBox(height: 14),
-            _screenTitle(
-                t('اسکن کد QR', 'Scan QR code'),
-                t('کد کانفیگ Xray را درون کادر قرار دهید',
-                    'Place the Xray config code inside the frame')),
-            const SizedBox(height: 14),
-            Container(
-              width: 264,
-              height: 264,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFF10295A), Color(0xFF071A3A)],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _screenTitle(
+                      t('اسکن کد QR', 'Scan QR code'),
+                      t('کد کانفیگ Xray را درون کادر قرار دهید',
+                          'Place the Xray config code inside the frame')),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                      color: const Color(0xFF071A3A).withValues(alpha: 0.8),
-                      blurRadius: 44,
-                      spreadRadius: -16,
-                      offset: const Offset(0, 24)),
-                ],
-              ),
-              child: Stack(children: [
-                for (final (top, left) in [
-                  (true, true),
-                  (true, false),
-                  (false, true),
-                  (false, false)
-                ])
-                  Positioned(
-                    top: top ? 14 : null,
-                    bottom: top ? null : 14,
-                    left: left ? 14 : null,
-                    right: left ? null : 14,
+                const SizedBox(width: 8),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => Navigator.pop(ctx),
+                    customBorder: const CircleBorder(),
                     child: Container(
-                      width: 34,
-                      height: 34,
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        border: Border(
-                          top: top
-                              ? BorderSide(color: tk.accent, width: 4)
-                              : BorderSide.none,
-                          bottom: top
-                              ? BorderSide.none
-                              : BorderSide(color: tk.accent, width: 4),
-                          left: left
-                              ? BorderSide(color: tk.accent, width: 4)
-                              : BorderSide.none,
-                          right: left
-                              ? BorderSide.none
-                              : BorderSide(color: tk.accent, width: 4),
-                        ),
-                        borderRadius: BorderRadius.only(
-                          topLeft: top && left
-                              ? const Radius.circular(14)
-                              : Radius.zero,
-                          topRight: top && !left
-                              ? const Radius.circular(14)
-                              : Radius.zero,
-                          bottomLeft: !top && left
-                              ? const Radius.circular(14)
-                              : Radius.zero,
-                          bottomRight: !top && !left
-                              ? const Radius.circular(14)
-                              : Radius.zero,
-                        ),
+                        shape: BoxShape.circle,
+                        color: tk.surfaceVariant,
+                        border: Border.all(color: tk.border),
                       ),
+                      child: Icon(Icons.close, size: 16, color: tk.text),
                     ),
                   ),
-                const Center(
-                  child:
-                      Icon(Icons.qr_code_2, size: 74, color: Color(0xFFBDE6FF)),
                 ),
-              ]),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('qr-start-scan'),
+                onTap: () => startScan(ctx),
+                borderRadius: BorderRadius.circular(24),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      color: const Color(0xFF0A1F44),
+                      border: Border.all(color: const Color(0xFF2C5496)),
+                    ),
+                    child: Stack(alignment: Alignment.center, children: [
+                      corner(true, true),
+                      corner(true, false),
+                      corner(false, true),
+                      corner(false, false),
+                      Positioned(
+                        left: 36,
+                        right: 36,
+                        bottom: 64,
+                        child: Container(height: 2, color: tk.accent),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.qr_code_2,
+                              size: 36, color: Color(0xFF7FC4FF)),
+                          const SizedBox(height: 8),
+                          const Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text('vless:// • vmess://',
+                                style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFFB8CCE8))),
+                          ),
+                        ],
+                      ),
+                      Positioned(
+                        bottom: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 4),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color: const Color(0xFF163468),
+                            border:
+                                Border.all(color: const Color(0xFF2C5496)),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.flashlight_off,
+                                size: 16, color: tk.orange),
+                            const SizedBox(width: 4),
+                            Text(t('چراغ قوه: خاموش', 'Flashlight: off'),
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFFF0F6FF))),
+                          ]),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 16),
             Row(children: [
               Expanded(
-                child: _gradPill(t('شروع اسکن', 'Start scan'),
-                    key: const ValueKey('qr-start-scan'),
-                    icon: Icons.qr_code_scanner,
-                    expand: true, onTap: () async {
+                child: _surfaceBtn(t('از گالری', 'From gallery'),
+                    key: const ValueKey('qr-from-gallery'),
+                    icon: Icons.photo_library, onTap: () {
                   Navigator.pop(ctx);
-                  try {
-                    final text =
-                        await _logChannel.invokeMethod<String>('scanQr');
-                    if (text != null && text.isNotEmpty) {
-                      await _importXrayText(text, 'qr');
-                      await _loadXrayProfiles();
-                    }
-                  } catch (e) {
-                    _log('qr scan failed: $e');
-                    _snack('اسکن QR ناموفق بود', 'QR scan failed');
-                  }
+                  _configFromFile();
                 }),
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 8),
               Expanded(
-                child: _surfaceBtn(t('از کلیپ‌بورد', 'From clipboard'),
+                child: _gradPill(t('از کلیپ‌بورد', 'From clipboard'),
                     key: const ValueKey('qr-from-clipboard'),
-                    icon: Icons.content_paste_outlined, onTap: () {
+                    icon: Icons.content_paste,
+                    expand: true, onTap: () {
                   Navigator.pop(ctx);
                   _configFromClipboard();
                 }),
@@ -4805,58 +5169,82 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Add-config sheet (preview): 2x2 method tiles + subscription
-  /// URL / config field + «افزودن به فهرست». Every tile is an
-  /// existing import flow; saving persists durably and reads
-  /// back, exactly as before.
+  /// Exact Stitch add-config sheet: title + close, 2x2 method
+  /// tiles, manual URI field, subscription URL field, glossy
+  /// «افزودن به فهرست». Every tile is an existing import flow;
+  /// saving persists durably and reads back, exactly as before.
+  /// Auto-fetch/share/export stay below (superset).
   Future<void> _openXrayProfiles() async {
-    // Show the sheet immediately from the already-loaded profiles
-    // (native truth is re-read on init/resume and after every
-    // import); never block the sheet on a channel round-trip.
     if (!mounted) return;
-    final controller = TextEditingController(text: xrayProfilesText);
+    List<String> splitLines(String raw) =>
+        raw.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    bool isSub(String l) => l.startsWith('https://') || l.startsWith('http://');
+    final manual = TextEditingController(
+        text: splitLines(xrayProfilesText).where((l) => !isSub(l)).join('\n'));
+    final sub = TextEditingController(
+        text: splitLines(xrayProfilesText).where(isSub).join('\n'));
+    String combined() => [
+          ...splitLines(manual.text),
+          ...splitLines(sub.text),
+        ].join('\n');
     Future<void> refreshField() async {
       try {
         final fresh = await _logChannel.invokeMethod<String>('getXrayProfiles');
-        if (fresh != null) controller.text = fresh;
+        if (fresh != null) {
+          manual.text = splitLines(fresh).where((l) => !isSub(l)).join('\n');
+          sub.text = splitLines(fresh).where(isSub).join('\n');
+        }
       } catch (_) {}
       await _loadXrayProfiles();
     }
 
     Widget addTile(String title, String subtitle, IconData icon, Key key,
-        VoidCallback onTap) {
+        VoidCallback onTap,
+        {bool selected = false, bool primaryIcon = false}) {
       return Material(
         color: Colors.transparent,
         child: InkWell(
           key: key,
           onTap: onTap,
-          borderRadius: BorderRadius.circular(19),
+          borderRadius: BorderRadius.circular(24),
           child: Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(19),
-              color: tk.surface,
-              border: Border.all(color: tk.border),
-              boxShadow: [
-                BoxShadow(
-                    color: const Color(0xFF0A1F44).withValues(alpha: 0.20),
-                    blurRadius: 24,
-                    spreadRadius: -12,
-                    offset: const Offset(0, 12)),
-              ],
+              borderRadius: BorderRadius.circular(24),
+              color: selected ? tk.primaryContainer : tk.surfaceVariant,
+              border: Border.all(
+                  color: selected ? tk.accent : tk.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 26, color: tk.accent),
-                const SizedBox(height: 6),
+                Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: primaryIcon ? tk.primary : tk.primaryContainer,
+                  ),
+                  child: Icon(icon,
+                      size: 16,
+                      color: primaryIcon
+                          ? tk.onPrimary
+                          : tk.onPrimaryContainer),
+                ),
+                const SizedBox(height: 8),
                 Text(title,
                     style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: tk.text)),
+                        fontSize: 16,
+                        height: 24 / 16,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? tk.onPrimaryContainer : tk.text)),
+                const SizedBox(height: 4),
                 Text(subtitle,
-                    style: TextStyle(fontSize: 11.5, color: tk.muted)),
+                    style: TextStyle(
+                        fontSize: 14,
+                        height: 22 / 14,
+                        color: selected ? tk.onPrimaryContainer : tk.muted)),
               ],
             ),
           ),
@@ -4864,36 +5252,77 @@ class _HomePageState extends State<HomePage>
       );
     }
 
+    InputDecoration fieldDeco(String hint, {IconData? icon}) =>
+        InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              height: 16 / 12,
+              color: tk.muted),
+          prefixIcon:
+              icon == null ? null : Icon(icon, size: 16, color: tk.primary),
+          filled: true,
+          fillColor: tk.surfaceVariant,
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(color: tk.border)),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(color: tk.border)),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(color: tk.accent, width: 2)),
+          contentPadding: const EdgeInsets.all(12),
+        );
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: tk.solid,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-              16, 12, 16, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+              16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
           child: SingleChildScrollView(
             key: const ValueKey('xray-dialog'),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                      width: 44,
-                      height: 5,
-                      decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(99),
-                          color: tk.muted.withValues(alpha: 0.55))),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _screenTitle(
+                          t('افزودن کانفیگ', 'Add config'),
+                          t('روش ورود کانفیگ یا لینک اشتراک را انتخاب کنید',
+                              'Choose how to add a config or subscription link')),
+                    ),
+                    const SizedBox(width: 8),
+                    Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => Navigator.pop(ctx),
+                        customBorder: const CircleBorder(),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: tk.surfaceVariant,
+                            border: Border.all(color: tk.border),
+                          ),
+                          child: Icon(Icons.close, size: 16, color: tk.text),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                _screenTitle(
-                    t('افزودن کانفیگ', 'Add config'),
-                    t('روش ورود کانفیگ یا لینک اشتراک را انتخاب کنید',
-                        'Choose how to add a config or subscription link')),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 Row(children: [
                   Expanded(
                       child: addTile(
@@ -4912,13 +5341,13 @@ class _HomePageState extends State<HomePage>
                       _log('qr scan failed: $e');
                       _snack('اسکن QR ناموفق بود', 'QR scan failed');
                     }
-                  })),
-                  const SizedBox(width: 11),
+                  }, primaryIcon: true)),
+                  const SizedBox(width: 8),
                   Expanded(
                       child: addTile(
                           t('کلیپ‌بورد', 'Clipboard'),
                           t('چسباندن خودکار', 'Auto paste'),
-                          Icons.content_paste_outlined,
+                          Icons.content_paste,
                           const ValueKey('xray-paste'), () async {
                     final data = await Clipboard.getData(Clipboard.kTextPlain);
                     final text = data?.text ?? '';
@@ -4930,13 +5359,13 @@ class _HomePageState extends State<HomePage>
                     }
                   })),
                 ]),
-                const SizedBox(height: 11),
+                const SizedBox(height: 8),
                 Row(children: [
                   Expanded(
                       child: addTile(
                           t('ورود فایل', 'Import file'),
-                          'JSON / YAML',
-                          Icons.folder_open_outlined,
+                          t('فایل JSON / YAML', 'JSON / YAML file'),
+                          Icons.upload_file,
                           const ValueKey('xray-import-file'), () async {
                     try {
                       final text = await _logChannel
@@ -4950,49 +5379,85 @@ class _HomePageState extends State<HomePage>
                       _snack('واردکردن فایل ناموفق بود', 'File import failed');
                     }
                   })),
-                  const SizedBox(width: 11),
+                  const SizedBox(width: 8),
                   Expanded(
                       child: addTile(
                           t('ورود دستی', 'Manual entry'),
                           'VLESS / VMess',
-                          Icons.edit_outlined,
+                          Icons.edit_note,
                           const ValueKey('xray-builder'), () async {
                     await _openConfigBuilder();
                     await refreshField();
-                  })),
+                  }, selected: true, primaryIcon: true)),
                 ]),
-                const SizedBox(height: 14),
-                Text(t('نشانی اشتراک (Subscription URL)', 'Subscription URL'),
+                const SizedBox(height: 16),
+                Text(t('لینک یا پیکربندی Xray', 'Xray link or config'),
                     style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
                         color: tk.text)),
-                const SizedBox(height: 7),
-                TextField(
-                  key: const ValueKey('xray-profiles-field'),
-                  controller: controller,
-                  minLines: 3,
-                  maxLines: 7,
-                  style: TextStyle(color: tk.text),
-                  decoration: InputDecoration(
-                    hintText: 'vless://…\nhttps://…/subscription',
-                    prefixIcon: Icon(Icons.link, color: tk.accent),
-                    filled: true,
-                    fillColor: tk.surface,
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: tk.border)),
-                    enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: tk.border)),
+                const SizedBox(height: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: TextField(
+                    key: const ValueKey('xray-profiles-field'),
+                    controller: manual,
+                    minLines: 2,
+                    maxLines: 5,
+                    style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        height: 16 / 12,
+                        color: tk.text),
+                    decoration: fieldDeco(
+                        'vless://uuid@edge.tipstopnetwork.net:443?security=tls...'),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  t('هر خط یک کانفیگ vless/vmess/trojan/ss یا یک لینک اشتراک https. ذخیره می‌شود و بعد بستن برنامه هم می‌ماند؛ موتور Xray سریع‌ترین سرور پاسخ‌گو را انتخاب می‌کند.',
-                      'One vless/vmess/trojan/ss config per line, or one https subscription link. Saved durably; the Xray engine picks the fastest answering server.'),
-                  style: TextStyle(fontSize: 12.5, color: tk.muted),
+                const SizedBox(height: 16),
+                Text(t('نشانی اشتراک (Subscription URL)', 'Subscription URL'),
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
+                        color: tk.text)),
+                const SizedBox(height: 4),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: TextField(
+                    key: const ValueKey('xray-subscription-field'),
+                    controller: sub,
+                    style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        height: 16 / 12,
+                        color: tk.text),
+                    decoration: fieldDeco(
+                        'https://sub.tipstopnetwork.net/v2/pro',
+                        icon: Icons.rss_feed),
+                  ),
                 ),
+                const SizedBox(height: 16),
+                _gradPill(t('افزودن به فهرست', 'Add to list'),
+                    key: const ValueKey('xray-profiles-save'),
+                    icon: Icons.add_circle,
+                    expand: true, onTap: () async {
+                  final text = combined();
+                  final ok = await _logChannel.invokeMethod<bool>(
+                      'setXrayProfiles', {'profiles': text});
+                  if (!mounted) return;
+                  _log('xray profiles save ok=$ok lines='
+                      '${text.split('\n').where((l) => l.trim().isNotEmpty).length}');
+                  await _loadXrayProfiles();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _snack(
+                      ok == true
+                          ? 'کانفیگ‌های Xray ذخیره شد'
+                          : 'ذخیره کانفیگ Xray ناموفق بود',
+                      ok == true
+                          ? 'Xray configs saved'
+                          : 'Saving Xray configs failed');
+                }),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   _surfaceBtn(t('دریافت خودکار', 'Auto-fetch'),
@@ -5007,10 +5472,10 @@ class _HomePageState extends State<HomePage>
                       onTap: _shareXrayQr),
                   _surfaceBtn(t('خروجی فایل', 'Export file'),
                       key: const ValueKey('xray-export-file'),
-                      icon: Icons.save_alt_outlined, onTap: () async {
+                      icon: Icons.save_alt, onTap: () async {
                     try {
                       final ok = await _logChannel.invokeMethod<bool>(
-                          'exportProfilesFile', {'text': controller.text});
+                          'exportProfilesFile', {'text': combined()});
                       _snack(
                           ok == true
                               ? 'فایل کانفیگ ذخیره شد'
@@ -5023,26 +5488,6 @@ class _HomePageState extends State<HomePage>
                     }
                   }),
                 ]),
-                const SizedBox(height: 14),
-                _gradPill(t('افزودن به فهرست', 'Add to list'),
-                    key: const ValueKey('xray-profiles-save'),
-                    expand: true,
-                    height: 50, onTap: () async {
-                  final ok = await _logChannel.invokeMethod<bool>(
-                      'setXrayProfiles', {'profiles': controller.text});
-                  if (!mounted) return;
-                  _log('xray profiles save ok=$ok lines='
-                      '${controller.text.split('\n').where((l) => l.trim().isNotEmpty).length}');
-                  await _loadXrayProfiles();
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _snack(
-                      ok == true
-                          ? 'کانفیگ‌های Xray ذخیره شد'
-                          : 'ذخیره کانفیگ Xray ناموفق بود',
-                      ok == true
-                          ? 'Xray configs saved'
-                          : 'Saving Xray configs failed');
-                }),
               ],
             ),
           ),
@@ -5813,15 +6258,16 @@ class _HomePageState extends State<HomePage>
     if (!mounted) return;
     final selected = {...splitSelection};
     var query = '';
-    // Preview bypass-apps sheet: search pill, select/clear all,
-    // app rows with toggles, «ذخیره تغییرات». Persistence +
+    // Exact Stitch bypass-apps frame: back circle + title +
+    // selected badge, search pill, select/clear pills, one
+    // divided glass list card, glossy save pill. Persistence +
     // read-back verification unchanged.
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: tk.solid,
+      backgroundColor: tk.bg,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final filtered = apps.where((a) {
@@ -5830,197 +6276,248 @@ class _HomePageState extends State<HomePage>
                 m['name'].toString().toLowerCase().contains(query) ||
                 m['id'].toString().toLowerCase().contains(query);
           }).toList();
+          String faDigits(int n) => widget.fa
+              ? n.toString().replaceAllMapped(
+                  RegExp(r'\d'), (m) => '۰۱۲۳۴۵۶۷۸۹'[int.parse(m[0]!)])
+              : '$n';
           return SafeArea(
             child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.86,
+              height: MediaQuery.of(ctx).size.height * 0.92,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: Container(
-                          width: 44,
-                          height: 5,
-                          decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(99),
-                              color: tk.muted.withValues(alpha: 0.55))),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(children: [
-                      Expanded(
-                        child: _screenTitle(
-                            t('برنامه‌های دور زدن', 'Bypass apps'),
-                            t('عبور مستقیم بدون تونل وی‌پی‌ان',
-                                'Direct access without the VPN tunnel')),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 3),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
-                          gradient: const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0xFF42A5F5), Color(0xFF1976D2)],
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () => Navigator.pop(ctx),
+                            customBorder: const CircleBorder(),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: tk.solid,
+                                border: Border.all(color: tk.border),
+                              ),
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Icon(
+                                    widget.fa
+                                        ? Icons.arrow_forward
+                                        : Icons.arrow_back,
+                                    size: 16,
+                                    color: tk.text),
+                              ),
+                            ),
                           ),
                         ),
-                        child: Text(
-                            t('${selected.length} انتخاب',
-                                '${selected.length} selected'),
-                            style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white)),
-                      ),
-                    ]),
-                    const SizedBox(height: 12),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _screenTitle(
+                              t('برنامه‌های دور زدن', 'Direct-Bypass Apps'),
+                              t('عبور مستقیم بدون تونل وی‌پی‌ان',
+                                  'Route selected apps outside VPN tunnel')),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 4),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color: tk.primaryContainer,
+                          ),
+                          child: Text(
+                              t('${faDigits(selected.length)} انتخاب',
+                                  '${selected.length} selected'),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  height: 16 / 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: tk.onPrimaryContainer)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       key: const ValueKey('split-search'),
-                      style: TextStyle(color: tk.text),
+                      style: TextStyle(
+                          fontSize: 14, height: 22 / 14, color: tk.text),
                       decoration: InputDecoration(
-                        hintText: t('جستجوی برنامه…', 'Search apps…'),
-                        prefixIcon: Icon(Icons.search, color: tk.muted),
+                        hintText: t('جستجوی نام برنامه یا بسته...',
+                            'Search app name or package...'),
+                        hintStyle: TextStyle(
+                            fontSize: 14, height: 22 / 14, color: tk.muted),
+                        prefixIcon: Icon(Icons.search, size: 16, color: tk.muted),
                         filled: true,
-                        fillColor: tk.surface,
+                        fillColor: tk.solid,
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(999),
                             borderSide: BorderSide(color: tk.border)),
                         enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(999),
                             borderSide: BorderSide(color: tk.border)),
+                        focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            borderSide:
+                                BorderSide(color: tk.accent, width: 2)),
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 11),
+                            horizontal: 12, vertical: 8),
                       ),
                       onChanged: (v) =>
                           setLocal(() => query = v.trim().toLowerCase()),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Row(children: [
-                      _miniBtn(t('انتخاب همه', 'Select all'),
-                          key: const ValueKey('split-select-all'),
-                          onTap: () => setLocal(() {
-                                for (final a in filtered) {
-                                  selected.add((a as Map)['id'].toString());
-                                }
-                              })),
+                      Expanded(
+                        child: _surfaceBtn(t('انتخاب همه', 'Select All'),
+                            key: const ValueKey('split-select-all'),
+                            icon: Icons.done_all,
+                            onTap: () => setLocal(() {
+                                  for (final a in filtered) {
+                                    selected.add((a as Map)['id'].toString());
+                                  }
+                                })),
+                      ),
                       const SizedBox(width: 8),
-                      _miniBtn(t('پاک کردن همه', 'Clear all'),
-                          key: const ValueKey('split-clear-all'),
-                          onTap: () => setLocal(selected.clear)),
+                      Expanded(
+                        child: _surfaceBtn(t('پاک کردن همه', 'Clear All'),
+                            key: const ValueKey('split-clear-all'),
+                            icon: Icons.clear_all,
+                            onTap: () => setLocal(selected.clear)),
+                      ),
                     ]),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 16),
                     Expanded(
-                      child: ListView.builder(
-                        itemCount: filtered.length,
-                        itemBuilder: (_, i) {
-                          final m = filtered[i] as Map;
-                          final id = m['id'].toString();
-                          final icon = m['icon']?.toString();
-                          final name = m['name'].toString();
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _previewShell(
-                              key: ValueKey('split-$id'),
-                              selected: selected.contains(id),
-                              onTap: () => setLocal(() {
-                                if (selected.contains(id)) {
-                                  selected.remove(id);
-                                } else {
-                                  selected.add(id);
-                                }
-                              }),
-                              child: Row(children: [
-                                if (icon != null && icon.isNotEmpty)
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(13),
-                                    child: Image.memory(base64Decode(icon),
-                                        width: 42, height: 42),
-                                  )
-                                else
-                                  Container(
-                                    width: 42,
-                                    height: 42,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(13),
-                                      gradient: const LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0xFF42A5F5),
-                                          Color(0xFF174A9E)
-                                        ],
-                                      ),
-                                    ),
-                                    child: Text(
-                                        name.isEmpty
-                                            ? '?'
-                                            : name.characters.first
-                                                .toUpperCase(),
-                                        style: const TextStyle(
-                                            fontSize: 17,
-                                            fontWeight: FontWeight.w800,
-                                            color: Colors.white)),
-                                  ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w800,
-                                              color: tk.text)),
-                                      Directionality(
-                                        textDirection: TextDirection.ltr,
-                                        child: Align(
-                                          alignment:
-                                              AlignmentDirectional.centerStart,
-                                          child: Text(id,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: tk.muted)),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Switch(
-                                  value: selected.contains(id),
-                                  activeThumbColor: Colors.white,
-                                  activeTrackColor: const Color(0xFF16A34A),
-                                  inactiveThumbColor: Colors.white,
-                                  inactiveTrackColor: const Color(0xFF7896BE)
-                                      .withValues(alpha: 0.35),
-                                  trackOutlineColor:
-                                      const WidgetStatePropertyAll(
-                                          Colors.transparent),
-                                  onChanged: (v) => setLocal(() {
-                                    if (v) {
-                                      selected.add(id);
-                                    } else {
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          color: tk.solid,
+                          border: Border.all(color: tk.border),
+                          boxShadow: tk.cardShadow(tk.accent),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(24),
+                          child: ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) =>
+                                Divider(height: 1, color: tk.border),
+                            itemBuilder: (_, i) {
+                              final m = filtered[i] as Map;
+                              final id = m['id'].toString();
+                              final icon = m['icon']?.toString();
+                              final name = m['name'].toString();
+                              return Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  key: ValueKey('split-$id'),
+                                  onTap: () => setLocal(() {
+                                    if (selected.contains(id)) {
                                       selected.remove(id);
+                                    } else {
+                                      selected.add(id);
                                     }
                                   }),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Row(children: [
+                                      if (icon != null && icon.isNotEmpty)
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                          child: Image.memory(
+                                              base64Decode(icon),
+                                              width: 40,
+                                              height: 40),
+                                        )
+                                      else
+                                        Container(
+                                          width: 40,
+                                          height: 40,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            color: tk.primaryContainer,
+                                          ),
+                                          child: Text(
+                                              name.isEmpty
+                                                  ? '?'
+                                                  : name.characters.first
+                                                      .toUpperCase(),
+                                              style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      tk.onPrimaryContainer)),
+                                        ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                    fontSize: 16,
+                                                    height: 24 / 16,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: tk.text)),
+                                            const SizedBox(height: 4),
+                                            Directionality(
+                                              textDirection: TextDirection.ltr,
+                                              child: Align(
+                                                alignment: widget.fa
+                                                    ? Alignment.centerRight
+                                                    : Alignment.centerLeft,
+                                                child: Text(id,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                        fontFamily: 'monospace',
+                                                        fontSize: 12,
+                                                        height: 16 / 12,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                        color: tk.muted)),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      _previewSwitch(
+                                          ValueKey('split-switch-$id'),
+                                          selected.contains(id),
+                                          (v) => setLocal(() {
+                                                if (v) {
+                                                  selected.add(id);
+                                                } else {
+                                                  selected.remove(id);
+                                                }
+                                              })),
+                                    ]),
+                                  ),
                                 ),
-                              ]),
-                            ),
-                          );
-                        },
+                              );
+                            },
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    _gradPill(t('ذخیره تغییرات', 'Save changes'),
+                    const SizedBox(height: 16),
+                    _gradPill(t('ذخیره تغییرات', 'Save Changes'),
                         key: const ValueKey('split-save'),
-                        expand: true,
-                        height: 50, onTap: () async {
+                        icon: Icons.check_circle,
+                        expand: true, onTap: () async {
                       final ok = await _logChannel.invokeMethod<bool>(
                           'setSplitSelection', {'packages': selected.toList()});
                       final back = await _logChannel
@@ -6055,53 +6552,26 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _settingsRow({
-    Key? key,
-    required String title,
-    String? subtitle,
-    Widget? trailing,
-    VoidCallback? onTap,
-  }) {
-    return _previewShell(
-      key: key,
-      onTap: onTap,
-      child: Row(children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title,
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: tk.text)),
-              if (subtitle != null && subtitle.isNotEmpty) ...[
-                const SizedBox(height: 1),
-                Text(subtitle,
-                    style: TextStyle(
-                        fontSize: 11.5, height: 1.7, color: tk.muted)),
-              ],
-            ],
-          ),
+  // Stitch switch: h-7 w-12, primary track on, surface-variant
+  // track + outline off, white 20px thumb. Flutter Switch is
+  // scaled to the same footprint.
+  Widget _previewSwitch(Key key, bool value, ValueChanged<bool> onChanged) {
+    return SizedBox(
+      width: 48,
+      height: 28,
+      child: FittedBox(
+        fit: BoxFit.fill,
+        child: Switch(
+          key: key,
+          value: value,
+          activeThumbColor: Colors.white,
+          activeTrackColor: tk.primary,
+          inactiveThumbColor: tk.dark ? tk.text : Colors.white,
+          inactiveTrackColor: tk.surfaceVariant,
+          trackOutlineColor: WidgetStatePropertyAll(tk.border),
+          onChanged: onChanged,
         ),
-        if (trailing != null) ...[
-          const SizedBox(width: 10),
-          trailing,
-        ],
-      ]),
-    );
-  }
-
-  Switch _previewSwitch(Key key, bool value, ValueChanged<bool> onChanged) {
-    return Switch(
-      key: key,
-      value: value,
-      activeThumbColor: Colors.white,
-      activeTrackColor: const Color(0xFF16A34A),
-      inactiveThumbColor: Colors.white,
-      inactiveTrackColor: const Color(0xFF7896BE).withValues(alpha: 0.35),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-      onChanged: onChanged,
+      ),
     );
   }
 
@@ -6135,28 +6605,68 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _settingsTab() {
-    // Approved Stitch settings: language/theme segmented card,
-    // preview toggle/rows, update row; every existing feature
-    // stays reachable below (superset).
+    // Exact Stitch Settings: 4 glass groups (language/theme,
+    // kill/tracker/boot, bypass/LAN/GPS, update). Every other
+    // feature stays reachable below (superset).
     final lan = (extras['lan'] as Map?) ?? const {};
     final gps = (extras['gps'] as Map?) ?? const {};
-    Widget gap() => const SizedBox(height: 10);
+    Widget title16(String text) => Text(text,
+        style: TextStyle(
+            fontSize: 16,
+            height: 24 / 16,
+            fontWeight: FontWeight.w600,
+            color: tk.text));
+    Widget sub14(String text) => Text(text,
+        style: TextStyle(fontSize: 14, height: 22 / 14, color: tk.muted));
+    Widget divider() => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Divider(height: 1, color: tk.border),
+        );
+    Widget toggleRow({
+      Key? key,
+      required String title,
+      String? subtitle,
+      required Widget trailing,
+      VoidCallback? onTap,
+    }) {
+      final row = Row(children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title16(title),
+              if (subtitle != null) ...[
+                const SizedBox(height: 4),
+                sub14(subtitle),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        trailing,
+      ]);
+      if (onTap == null) return KeyedSubtree(key: key, child: row);
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+            key: key,
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: row),
+      );
+    }
+
     return _page([
       _screenTitle(t('تنظیمات', 'Settings')),
-      const SizedBox(height: 14),
+      const SizedBox(height: 16),
       _glassCard(
         key: const ValueKey('settings-language-card'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Expanded(
-                child: Text(t('زبان برنامه', 'App language'),
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: tk.text)),
-              ),
+              Expanded(child: title16(t('زبان برنامه', 'App language'))),
+              const SizedBox(width: 8),
               _segmented([
                 (
                   'فارسی',
@@ -6172,148 +6682,133 @@ class _HomePageState extends State<HomePage>
                 ),
               ]),
             ]),
-            const SizedBox(height: 14),
-            Text(t('پوسته نمایش', 'Appearance'),
-                style: TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w800, color: tk.text)),
-            const SizedBox(height: 8),
-            _segmented([
-              (
-                t('روشن', 'Light'),
-                widget.themeMode == ShellThemeMode.light,
-                () => widget.onThemeModeChanged(ShellThemeMode.light),
-                const ValueKey('theme-chip-light')
+            divider(),
+            Row(children: [
+              Expanded(child: title16(t('پوسته نمایش', 'Appearance'))),
+              const SizedBox(width: 8),
+              _segmented([
+                (
+                  t('روشن', 'Light'),
+                  widget.themeMode == ShellThemeMode.light,
+                  () => widget.onThemeModeChanged(ShellThemeMode.light),
+                  const ValueKey('theme-chip-light')
+                ),
+                (
+                  t('تاریک', 'Dark'),
+                  widget.themeMode == ShellThemeMode.dark,
+                  () => widget.onThemeModeChanged(ShellThemeMode.dark),
+                  const ValueKey('theme-chip-dark')
+                ),
+              ]),
+            ]),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      _glassCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            toggleRow(
+              title: t('کلید قطع اضطراری (Kill Switch)', 'Kill Switch'),
+              subtitle: t('مسدودسازی اینترنت در صورت قطع ناگهانی',
+                  'Block internet if the tunnel drops'),
+              trailing: _previewSwitch(
+                  const ValueKey('kill-switch-toggle'), killSwitch, (v) async {
+                await _logChannel
+                    .invokeMethod<void>('setKillSwitch', {'on': v});
+                if (!mounted) return;
+                setState(() {
+                  killSwitch = v;
+                  if (!v) killBlocking = false;
+                });
+                _log('kill switch ${v ? 'on' : 'off'}');
+              }),
+            ),
+            if (killBlocking) ...[
+              const SizedBox(height: 8),
+              Text(
+                t('همین حالا Kill Switch اینترنت را بسته است.',
+                    'Kill Switch is blocking internet right now.'),
+                style: TextStyle(fontSize: 14, color: tk.primary),
               ),
-              (
-                t('تاریک', 'Dark'),
-                widget.themeMode == ShellThemeMode.dark,
-                () => widget.onThemeModeChanged(ShellThemeMode.dark),
-                const ValueKey('theme-chip-dark')
-              ),
-              (
-                t('سیستم', 'System'),
-                widget.themeMode == ShellThemeMode.system,
-                () => widget.onThemeModeChanged(ShellThemeMode.system),
-                const ValueKey('theme-chip-system')
-              ),
-              (
-                t('مشکی', 'Black'),
-                widget.themeMode == ShellThemeMode.black,
-                () => widget.onThemeModeChanged(ShellThemeMode.black),
-                const ValueKey('theme-chip-black')
-              ),
-            ], amberSelected: true, expand: true),
-            const SizedBox(height: 6),
-            InkWell(
-              key: const ValueKey('theme-mode-row'),
-              onTap: _pickThemeMode,
-              borderRadius: BorderRadius.circular(14),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(children: [
-                  Icon(Icons.auto_awesome_outlined, size: 20, color: tk.accent),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(t('حالت پوسته', 'Theme mode'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700, color: tk.text)),
-                        Text(_themeModeLabel(widget.themeMode),
-                            key: const ValueKey('theme-mode-value'),
-                            style: TextStyle(fontSize: 12.5, color: tk.muted)),
-                      ],
-                    ),
-                  ),
-                  Icon(widget.fa ? Icons.chevron_left : Icons.chevron_right,
-                      color: tk.muted),
-                ]),
-              ),
+            ],
+            divider(),
+            toggleRow(
+              title: t('مسدودسازی ردیاب‌ها', 'Block trackers'),
+              subtitle: t('فیلتر تبلیغات و ردیاب‌ها در سطح DNS',
+                  'Filter ads & trackers at DNS level'),
+              trailing: _previewSwitch(const ValueKey('tracker-toggle'),
+                  extras['trackerBlock'] == true,
+                  (v) => _setExtra('setTrackerBlock', v)),
+            ),
+            divider(),
+            toggleRow(
+              title: t('اتصال خودکار هنگام روشن شدن', 'Auto-connect on boot'),
+              trailing: _previewSwitch(const ValueKey('boot-toggle'),
+                  extras['bootConnect'] == true,
+                  (v) => _setExtra('setBootConnect', v)),
             ),
           ],
         ),
       ),
-      gap(),
-      _settingsRow(
-        title: t('کلید قطع اضطراری (Kill Switch)', 'Kill Switch'),
-        subtitle: t('مسدودسازی اینترنت در صورت قطع ناگهانی',
-            'Block internet if the tunnel drops'),
-        trailing: _previewSwitch(
-            const ValueKey('kill-switch-toggle'), killSwitch, (v) async {
-          await _logChannel.invokeMethod<void>('setKillSwitch', {'on': v});
-          if (!mounted) return;
-          setState(() {
-            killSwitch = v;
-            if (!v) killBlocking = false;
-          });
-          _log('kill switch ${v ? 'on' : 'off'}');
-        }),
-      ),
-      if (killBlocking) ...[
-        const SizedBox(height: 6),
-        Text(
-          t('همین حالا Kill Switch اینترنت را بسته است.',
-              'Kill Switch is blocking internet right now.'),
-          style: TextStyle(
-              fontSize: 12.5, color: tk.accent, fontWeight: FontWeight.w700),
+      const SizedBox(height: 16),
+      _glassCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            toggleRow(
+              key: const ValueKey('split-pick'),
+              title: t('برنامه‌های عبور مستقیم', 'Direct-bypass apps'),
+              subtitle: splitSelection.isEmpty
+                  ? t('اسنپ، همراه بانک، دیجی‌کالا', 'Snapp, bank, Digikala')
+                  : t('${splitSelection.length} برنامه انتخاب شده',
+                      '${splitSelection.length} apps selected'),
+              trailing: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: tk.surfaceVariant,
+                ),
+                child: Text(
+                    t('${splitSelection.length} برنامه',
+                        '${splitSelection.length} apps'),
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
+                        color: tk.text)),
+              ),
+              onTap: _pickSplitApps,
+            ),
+            divider(),
+            toggleRow(
+              title: t('اشتراک‌گذاری در شبکه محلی (LAN)', 'LAN sharing'),
+              subtitle: extras['lanShare'] == true
+                  ? t('پروکسی ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} (SOCKS5 یا HTTP)',
+                      'Proxy ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} (SOCKS5 or HTTP)')
+                  : null,
+              trailing: _previewSwitch(const ValueKey('lan-share-toggle'),
+                  extras['lanShare'] == true,
+                  (v) => _setExtra('setLanShare', v)),
+            ),
+            divider(),
+            toggleRow(
+              key: const ValueKey('gps-open'),
+              title: t('جعل موقعیت مکانی (GPS Spoof)', 'GPS spoofing'),
+              subtitle: gps['active'] == true
+                  ? t('جعل GPS فعال است', 'GPS spoofing on')
+                  : null,
+              trailing: _previewSwitch(
+                  const ValueKey('gps-toggle'), gps['active'] == true,
+                  (v) => _openGpsDialog()),
+              onTap: _openGpsDialog,
+            ),
+          ],
         ),
-      ],
-      gap(),
-      _settingsRow(
-        title: t('مسدودسازی ردیاب‌ها', 'Block trackers'),
-        subtitle: t('فیلتر تبلیغات و ردیاب‌ها در سطح DNS',
-            'Filter ads & trackers at DNS level'),
-        trailing: _previewSwitch(
-            const ValueKey('tracker-toggle'),
-            extras['trackerBlock'] == true,
-            (v) => _setExtra('setTrackerBlock', v)),
       ),
-      gap(),
-      _settingsRow(
-        title: t('اتصال خودکار هنگام روشن شدن', 'Auto-connect on boot'),
-        subtitle: t(
-            'بعد از روشن‌شدن گوشی، اتصال خودکار شروع می‌شود یا اعلان اتصال می‌آید.',
-            'After boot, connecting starts or a notification appears.'),
-        trailing: _previewSwitch(
-            const ValueKey('boot-toggle'),
-            extras['bootConnect'] == true,
-            (v) => _setExtra('setBootConnect', v)),
-      ),
-      gap(),
-      _settingsRow(
-        key: const ValueKey('split-pick'),
-        title: t('برنامه‌های عبور مستقیم', 'Direct-bypass apps'),
-        subtitle: t('${splitSelection.length} برنامه انتخاب شده',
-            '${splitSelection.length} apps selected'),
-        trailing: Icon(widget.fa ? Icons.chevron_left : Icons.chevron_right,
-            color: tk.muted),
-        onTap: _pickSplitApps,
-      ),
-      gap(),
-      _settingsRow(
-        title: t('اشتراک‌گذاری در شبکه محلی (LAN)', 'LAN sharing'),
-        subtitle: extras['lanShare'] == true
-            ? t('دستگاه‌های همین وای‌فای با پروکسی ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} از VPN تو استفاده می‌کنند (SOCKS5 یا HTTP). هرکس در این شبکه آدرس را بداند می‌تواند وصل شود.',
-                'Devices on this Wi-Fi can use your VPN via proxy ${lan['address'] ?? '—'}:${lan['port'] ?? 18080} (SOCKS5 or HTTP). Anyone on the network who knows the address can connect.')
-            : t('VPN را با بقیه دستگاه‌های وای‌فای به اشتراک بگذار.',
-                'Share the VPN with other Wi-Fi devices.'),
-        trailing: _previewSwitch(const ValueKey('lan-share-toggle'),
-            extras['lanShare'] == true, (v) => _setExtra('setLanShare', v)),
-      ),
-      gap(),
-      _settingsRow(
-        key: const ValueKey('gps-open'),
-        title: t('جعل موقعیت مکانی (GPS Spoof)', 'GPS spoofing'),
-        subtitle: gps['active'] == true
-            ? t('جعل GPS فعال است', 'GPS spoofing on')
-            : t('مختصات ساختگی برای بقیه برنامه‌ها',
-                'Mock coordinates for other apps'),
-        trailing: Icon(widget.fa ? Icons.chevron_left : Icons.chevron_right,
-            color: tk.muted),
-        onTap: _openGpsDialog,
-      ),
-      gap(),
+      const SizedBox(height: 16),
       _updateCard(),
       const SizedBox(height: 16),
       _glassCard(
@@ -6322,6 +6817,13 @@ class _HomePageState extends State<HomePage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _cardTitle(t('موتورها و ابزارها', 'Engines & tools')),
+            _previewRow(
+              title: t('حالت پوسته', 'Theme mode'),
+              subtitle: _themeModeLabel(widget.themeMode),
+              trailing: _miniBtn(t('انتخاب', 'Choose'),
+                  key: const ValueKey('theme-mode-row'),
+                  onTap: _pickThemeMode),
+            ),
             _previewRow(
               title: t('کانفیگ‌های Xray', 'Xray configs'),
               subtitle: t('vless/vmess/trojan/ss یا لینک اشتراک',
@@ -6438,7 +6940,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.35: همان طراحی تازه تأییدشده استیچ با شماره نسخه بالاتر منتشر شد تا روی گوشی‌هایی که 3.0.34 رو داشتن حتماً آپدیت بشه؛ طراحی و رفتار موتورها نسبت به 3.0.34 عوض نشده.\nنسخه 3.0.34: طراحی تازه بر پایه پیش‌نمایش تأییدشده استیچ پیاده شد؛ ناوبری پنج‌تبه اتصال/موتورها/فعالیت/کانفیگ/تنظیمات، دیسک برآمده با هاله سه‌حالته، کارت‌های شیشه‌ای مات و سربرگ یک‌ردیفه، روشن و تیره و فارسی و انگلیسی کامل. همه موتورها و امکانات و گزارش تشخیصی سر جایشان ماندند و رفتار موتورها عوض نشد.\nنسخه 3.0.33: اتصال TIP PoW مثل نسخه اصلی سریع شد؛ اسکن دیگه همه ۲۸۸ مسیر رو کامل نمی‌چرخه، اولین مسیر سالم با سه نمونه تأیید می‌شه و همون لحظه اتصال شروع می‌شه، مسیر سالم کش می‌شه و دفعه بعد اول امتحان می‌شه و کش کهنه پاک می‌شه. انتخاب پروتکل Psiphon بومی و یک‌مرحله‌ای شد با رقابت هم‌زمان همه پروتکل‌ها، بدون ری‌استارت استراتژی دوم. اثبات بعد از TUN هم قطع لحظه‌ای تونل رو رد می‌کنه و دوباره امتحان می‌کنه.\nنسخه 3.0.32: هسته Direct/PoW دیگه قبل از آماده‌شدن کشته نمی‌شه؛ شروع اول بودجه واقعی بلوغ می‌گیره و پروب ناموفق تا پایان مهلت روی همان هسته دوباره امتحان می‌شه، کش endpoint مسموم پاک می‌شه و اسکن WARP بین موتورهای Auto مشترک شد. GameDNS با دامنه و از DNS بازی خودش اثبات می‌شه، نه IP مستقیم فیلترشده. خودآزمایی گزارش تشخیصی صادقانه می‌گه پروبش مسیر مستقیم زیر تونله و وضعیت VPN واقعی خوانده می‌شه. Tor کند هم کاربر را معطل PoW مرده نگه نمی‌دارد.\nنسخه 3.0.31: دکمه «گزارش تشخیصی برای آنا» در تب فعالیت و تنظیمات آمد؛ با یک لمس گزارش کامل کپی یا ذخیره می‌شود: نسخه برنامه و هسته‌ها، دستگاه و سیستم‌عامل، آخرین اقدام‌ها و نقطه گیر، کد و متن آخرین خطا، وضعیت شبکه و IP خروجی و پینگ، تنظیمات با راز پوشیده، نتیجه خودآزمایی زنده، تعداد و پروتکل کانفیگ‌ها بدون راز و ساعت دقیق همه اتفاق‌ها.\nنسخه 3.0.30: علت وصل‌نشدن TIP PoW از ریشه درست شد؛ کتابخانه نیتیو Psiphon در بسته‌بندی حذف شده بود و کلاسش بدون ثبت نیتیو می‌مرد، حالا با اسم خودش libgopsi کنار کتابخانه Xray هست و هر پروسس کتابخانه خودش را بار می‌کند، استراتژی دوم Psiphon در پروسس تازه اجرا می‌شود و خطای هر دو استراتژی در لاگ می‌ماند. مسیرهای مرده WARP هم سریع‌تر رها می‌شوند تا PoW در مسابقه Auto شانس واقعی داشته باشد.\nنسخه 3.0.29: سپر ایمنی گوگل هنگام نصب کمتر گیر می‌دهد؛ مجوز نصب پکیج و نصب داخلی آپدیت حذف شد و دانلود آپدیت اندروید از لینک رسمی درایو در مرورگر باز می‌شود، موقعیت تقریبی اضافی حذف شد و پشتیبان‌گیری و ترافیک بدون رمز بسته شد.\nنسخه 3.0.28: قفل کشور Tor از ریشه درست شد؛ کد کشور با حروف کوچک به Tor داده می‌شود، قفل روی دیمن زنده دوباره اعمال و مدارهای از پیش ساخته‌شده بسته می‌شوند تا خروجی واقعاً کشور قفل‌شده باشد. برای همه لوکیشن‌ها مدار تازه اضافه شد: اگه اثبات خروجی کشور اشتباه یا نامشخص بود، Tor مدار تازه می‌سازد و چند بار دوباره امتحان می‌کند تا خروجی واقعی ثابت شود یا صادقانه رد شود. مسیرهای تازه PoW برای همه قفل‌ها: اسکن تازه با endpoint و SNI چرخیده، peer مرده کنار گذاشته می‌شود، مسیر مرده سریع رها و مسیر بعدی امتحان می‌شود و لایه WARP تا سه دور تازه می‌گیرد. گیر bootstrap زودتر رها می‌شود و دسته پل بعدی سریع‌تر شروع می‌شود. پنجره مسابقه Auto هم Tor آماده را وقتی مسیرهای PoW یکی‌یکی می‌میرند بی‌جهت معطل نمی‌کند.\nنسخه 3.0.26: ظاهر برنامه دقیقاً به پیش‌نمایش تأییدشده رسید: کارت موتورها با گرید دو ستونه هر ۸ موتور و حاشیه نارنجی انتخاب، دیسک آبی ثابت با متن وضعیت و موتور و قفل/خروجی و پینگ داخلش و هاله سه‌حالته بدون برچسب، کارت قفل کشور با چیپ‌های درجا، چک‌لیست پنج‌مرحله‌ای اتصال از داده واقعی قدم‌ها، کارت جادوی اتصال روی خانه با پروب واقعی و دکمه اتصال با پیشنهاد، تنظیمات سه‌کارته پیش‌نمایش با ردیف تنظیمات PoW و چیپ زبان/ظاهر و دکمه‌های قرصی گرادیانی، لاگ فعالیت روی خانه در حالت وصل، سربرگ یک‌ردیفه لوگو و TipsTopNetwork و قرص نارنجی TipFree، تیره سرمه‌ای به بنفش و کارت شیشه‌ای بلوردار با شعاع ۲۴، و ذخیره زبان انتخابی بعد بستن برنامه. همه امکانات نسخه قبل سر جایشان ماندند.\nنسخه 3.0.25: همه امکانات باقی‌مانده اضافه شد: واردکردن کانفیگ Xray با QR و فایل و اشتراک‌گذاری، دریافت خودکار کانفیگ با کلید ECH، سازنده کانفیگ، تست سرعت مسیر و گراف زنده ترافیک، جعل GPS، اشتراک LAN، تایل تنظیمات سریع، ویجت، دفتر ترافیک ماهانه، بلاک‌لیست ردیاب، اتصال خودکار بعد از بوت و مکث/ادامه.\nنسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز به‌روز شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.35: طراحی عین خروجی استیچ تأییدشده پیاده شد، بدون هیچ تغییر رنگ و چیدمان و متن: سربرگ لوگو و TipFree، دیسک اتصال با تایمر و هاله سه‌حالته، کارت لوکیشن و قفل کشور و ترافیک زنده، موتورها، فعالیت و گزارش تشخیصی برای آنا، کانفیگ‌ها، تنظیمات، برنامه‌های دور زدن، اسکن QR، افزودن کانفیگ، چک‌لیست مراحل اتصال، تست سرعت و آپدیت؛ روشن و تیره و فارسی و انگلیسی. با شماره نسخه بالاتر از 3.0.34 منتشر شد تا روی گوشی‌هایی که 3.0.34 رو داشتن حتماً آپدیت بشه؛ رفتار موتورها عوض نشده.\nنسخه 3.0.34: طراحی تازه بر پایه پیش‌نمایش تأییدشده استیچ پیاده شد؛ ناوبری پنج‌تبه اتصال/موتورها/فعالیت/کانفیگ/تنظیمات، دیسک برآمده با هاله سه‌حالته، کارت‌های شیشه‌ای مات و سربرگ یک‌ردیفه، روشن و تیره و فارسی و انگلیسی کامل. همه موتورها و امکانات و گزارش تشخیصی سر جایشان ماندند و رفتار موتورها عوض نشد.\nنسخه 3.0.33: اتصال TIP PoW مثل نسخه اصلی سریع شد؛ اسکن دیگه همه ۲۸۸ مسیر رو کامل نمی‌چرخه، اولین مسیر سالم با سه نمونه تأیید می‌شه و همون لحظه اتصال شروع می‌شه، مسیر سالم کش می‌شه و دفعه بعد اول امتحان می‌شه و کش کهنه پاک می‌شه. انتخاب پروتکل Psiphon بومی و یک‌مرحله‌ای شد با رقابت هم‌زمان همه پروتکل‌ها، بدون ری‌استارت استراتژی دوم. اثبات بعد از TUN هم قطع لحظه‌ای تونل رو رد می‌کنه و دوباره امتحان می‌کنه.\nنسخه 3.0.32: هسته Direct/PoW دیگه قبل از آماده‌شدن کشته نمی‌شه؛ شروع اول بودجه واقعی بلوغ می‌گیره و پروب ناموفق تا پایان مهلت روی همان هسته دوباره امتحان می‌شه، کش endpoint مسموم پاک می‌شه و اسکن WARP بین موتورهای Auto مشترک شد. GameDNS با دامنه و از DNS بازی خودش اثبات می‌شه، نه IP مستقیم فیلترشده. خودآزمایی گزارش تشخیصی صادقانه می‌گه پروبش مسیر مستقیم زیر تونله و وضعیت VPN واقعی خوانده می‌شه. Tor کند هم کاربر را معطل PoW مرده نگه نمی‌دارد.\nنسخه 3.0.31: دکمه «گزارش تشخیصی برای آنا» در تب فعالیت و تنظیمات آمد؛ با یک لمس گزارش کامل کپی یا ذخیره می‌شود: نسخه برنامه و هسته‌ها، دستگاه و سیستم‌عامل، آخرین اقدام‌ها و نقطه گیر، کد و متن آخرین خطا، وضعیت شبکه و IP خروجی و پینگ، تنظیمات با راز پوشیده، نتیجه خودآزمایی زنده، تعداد و پروتکل کانفیگ‌ها بدون راز و ساعت دقیق همه اتفاق‌ها.\nنسخه 3.0.30: علت وصل‌نشدن TIP PoW از ریشه درست شد؛ کتابخانه نیتیو Psiphon در بسته‌بندی حذف شده بود و کلاسش بدون ثبت نیتیو می‌مرد، حالا با اسم خودش libgopsi کنار کتابخانه Xray هست و هر پروسس کتابخانه خودش را بار می‌کند، استراتژی دوم Psiphon در پروسس تازه اجرا می‌شود و خطای هر دو استراتژی در لاگ می‌ماند. مسیرهای مرده WARP هم سریع‌تر رها می‌شوند تا PoW در مسابقه Auto شانس واقعی داشته باشد.\nنسخه 3.0.29: سپر ایمنی گوگل هنگام نصب کمتر گیر می‌دهد؛ مجوز نصب پکیج و نصب داخلی آپدیت حذف شد و دانلود آپدیت اندروید از لینک رسمی درایو در مرورگر باز می‌شود، موقعیت تقریبی اضافی حذف شد و پشتیبان‌گیری و ترافیک بدون رمز بسته شد.\nنسخه 3.0.28: قفل کشور Tor از ریشه درست شد؛ کد کشور با حروف کوچک به Tor داده می‌شود، قفل روی دیمن زنده دوباره اعمال و مدارهای از پیش ساخته‌شده بسته می‌شوند تا خروجی واقعاً کشور قفل‌شده باشد. برای همه لوکیشن‌ها مدار تازه اضافه شد: اگه اثبات خروجی کشور اشتباه یا نامشخص بود، Tor مدار تازه می‌سازد و چند بار دوباره امتحان می‌کند تا خروجی واقعی ثابت شود یا صادقانه رد شود. مسیرهای تازه PoW برای همه قفل‌ها: اسکن تازه با endpoint و SNI چرخیده، peer مرده کنار گذاشته می‌شود، مسیر مرده سریع رها و مسیر بعدی امتحان می‌شود و لایه WARP تا سه دور تازه می‌گیرد. گیر bootstrap زودتر رها می‌شود و دسته پل بعدی سریع‌تر شروع می‌شود. پنجره مسابقه Auto هم Tor آماده را وقتی مسیرهای PoW یکی‌یکی می‌میرند بی‌جهت معطل نمی‌کند.\nنسخه 3.0.26: ظاهر برنامه دقیقاً به پیش‌نمایش تأییدشده رسید: کارت موتورها با گرید دو ستونه هر ۸ موتور و حاشیه نارنجی انتخاب، دیسک آبی ثابت با متن وضعیت و موتور و قفل/خروجی و پینگ داخلش و هاله سه‌حالته بدون برچسب، کارت قفل کشور با چیپ‌های درجا، چک‌لیست پنج‌مرحله‌ای اتصال از داده واقعی قدم‌ها، کارت جادوی اتصال روی خانه با پروب واقعی و دکمه اتصال با پیشنهاد، تنظیمات سه‌کارته پیش‌نمایش با ردیف تنظیمات PoW و چیپ زبان/ظاهر و دکمه‌های قرصی گرادیانی، لاگ فعالیت روی خانه در حالت وصل، سربرگ یک‌ردیفه لوگو و TipsTopNetwork و قرص نارنجی TipFree، تیره سرمه‌ای به بنفش و کارت شیشه‌ای بلوردار با شعاع ۲۴، و ذخیره زبان انتخابی بعد بستن برنامه. همه امکانات نسخه قبل سر جایشان ماندند.\nنسخه 3.0.25: همه امکانات باقی‌مانده اضافه شد: واردکردن کانفیگ Xray با QR و فایل و اشتراک‌گذاری، دریافت خودکار کانفیگ با کلید ECH، سازنده کانفیگ، تست سرعت مسیر و گراف زنده ترافیک، جعل GPS، اشتراک LAN، تایل تنظیمات سریع، ویجت، دفتر ترافیک ماهانه، بلاک‌لیست ردیاب، اتصال خودکار بعد از بوت و مکث/ادامه.\nنسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز به‌روز شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -6453,7 +6955,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.35: the same approved Stitch design re-released with a higher version number so phones already on 3.0.34 update for sure; design and engine behavior are unchanged from 3.0.34.\nVersion 3.0.34: the approved Stitch-based design is implemented: five-tab navigation (Connect/Engines/Activity/Configs/Settings), raised disc with three-state halo, frosted glass cards and a clean single-row header, complete light/dark and Persian/English. All engines, features and the diagnostic report stay; engine behavior is unchanged.\nVersion 3.0.33: TIP PoW now connects like the original app; the scan no longer walks all 288 routes, the first healthy route is verified with three samples and connecting starts at once, the healthy route is cached and tried first next time and stale cache is dropped. Psiphon protocol selection is native and single-stage with all protocols racing, no second-strategy restart. The post-TUN proof rides out the brief tunnel re-establish and retries.\nVersion 3.0.32: the Direct/PoW core is no longer killed before it matures; the first start gets a realistic budget, failed probes retry on the same core until the deadline, a poisoned endpoint cache is dropped, and the WARP scan is shared across Auto engines. GameDNS proves itself by domain through its own game DNS, not a filtered direct IP. The diagnostic self-test honestly labels its probe as the direct underlay and VPN state is read for real. Slow Tor no longer holds the user for a dead PoW.\nVersion 3.0.31: one-tap Diagnostic report for Ana in Activity and Settings; copies or saves the full report: app and core versions, device and OS, recent actions and stuck point, last error code and text, network state, exit IP and ping, secret-free settings, live self-test result, config counts by protocol with no secrets, and exact timestamps for every event.\nVersion 3.0.30: TIP PoW root-cause fix — the Psiphon native library was stripped during packaging, so its class died with no native registration; it now ships as libgopsi beside the Xray library and each process loads its own gomobile runtime, the second Psiphon strategy runs in a fresh process, both strategy errors stay in the log, and dead WARP routes are dropped faster so PoW gets a real chance in the Auto race.\nVersion 3.0.29: fewer Google Play Protect install warnings — the install-packages permission and in-app APK self-install are gone, Android updates open the official Drive download in the browser, the redundant coarse-location permission is removed, and backup/cleartext traffic are disabled.\nVersion 3.0.28: Tor country lock fixed at the root — the country code now reaches Tor lowercase, the lock is re-applied on the live daemon and prebuilt circuits are closed so the exit really is the locked country. Fresh circuits for every location: a wrong-country or unverifiable exit proof rebuilds the Tor circuit and retries several times until the real exit is proven or honestly rejected. Fresh PoW routes for every lock: rescans rotate endpoints and SNI, dead peers are excluded, dead routes are dropped fast for the next one, and the WARP leg gets up to three fresh rounds. Stalled bootstrap batches are dropped sooner, and the Auto quality window no longer holds a proven Tor while PoW routes die one by one.\nVersion 3.0.26: the app now matches the approved preview exactly: 2-column engine grid card with all 8 engines and an orange selected outline, fixed blue disc with status, engine, lock/exit and ping inside and the three-state halo with no labels, country-lock card with inline chips, 5-stage connect checklist from real step data, connection-magic card on home with a real probe and Connect with suggestion, three-card preview settings with the PoW settings row, language/appearance chips and gradient pill buttons, activity log on home when connected, one-row header with logo, TipsTopNetwork and the orange TipFree pill, navy-to-purple dark theme, blurred glass cards with radius 24, and the chosen language now persists. Every previous feature stays.\nVersion 3.0.25: every remaining feature added: Xray profile QR/file import and sharing, automatic config fetch with ECH keys, config builder, route speed test and live traffic graph, GPS spoofing, LAN sharing, Quick Settings tile, home widget, monthly traffic ledger, tracker blocklist, boot auto-connect and pause/resume.\nVersion 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy updated: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.35: the approved Stitch design implemented exactly, with no color, layout or text changes: logo + TipFree header, connect disc with timer and three-state halo, location, country lock and live traffic cards, engines, activity with the Diagnostic report for Ana, configs, settings, direct-bypass apps, QR scanner, add-config sheet, connect checklist, speed test and update sheet; light/dark and Persian/English. Released above 3.0.34 so phones already on 3.0.34 update for sure; engine behavior is unchanged.\nVersion 3.0.34: the approved Stitch-based design is implemented: five-tab navigation (Connect/Engines/Activity/Configs/Settings), raised disc with three-state halo, frosted glass cards and a clean single-row header, complete light/dark and Persian/English. All engines, features and the diagnostic report stay; engine behavior is unchanged.\nVersion 3.0.33: TIP PoW now connects like the original app; the scan no longer walks all 288 routes, the first healthy route is verified with three samples and connecting starts at once, the healthy route is cached and tried first next time and stale cache is dropped. Psiphon protocol selection is native and single-stage with all protocols racing, no second-strategy restart. The post-TUN proof rides out the brief tunnel re-establish and retries.\nVersion 3.0.32: the Direct/PoW core is no longer killed before it matures; the first start gets a realistic budget, failed probes retry on the same core until the deadline, a poisoned endpoint cache is dropped, and the WARP scan is shared across Auto engines. GameDNS proves itself by domain through its own game DNS, not a filtered direct IP. The diagnostic self-test honestly labels its probe as the direct underlay and VPN state is read for real. Slow Tor no longer holds the user for a dead PoW.\nVersion 3.0.31: one-tap Diagnostic report for Ana in Activity and Settings; copies or saves the full report: app and core versions, device and OS, recent actions and stuck point, last error code and text, network state, exit IP and ping, secret-free settings, live self-test result, config counts by protocol with no secrets, and exact timestamps for every event.\nVersion 3.0.30: TIP PoW root-cause fix — the Psiphon native library was stripped during packaging, so its class died with no native registration; it now ships as libgopsi beside the Xray library and each process loads its own gomobile runtime, the second Psiphon strategy runs in a fresh process, both strategy errors stay in the log, and dead WARP routes are dropped faster so PoW gets a real chance in the Auto race.\nVersion 3.0.29: fewer Google Play Protect install warnings — the install-packages permission and in-app APK self-install are gone, Android updates open the official Drive download in the browser, the redundant coarse-location permission is removed, and backup/cleartext traffic are disabled.\nVersion 3.0.28: Tor country lock fixed at the root — the country code now reaches Tor lowercase, the lock is re-applied on the live daemon and prebuilt circuits are closed so the exit really is the locked country. Fresh circuits for every location: a wrong-country or unverifiable exit proof rebuilds the Tor circuit and retries several times until the real exit is proven or honestly rejected. Fresh PoW routes for every lock: rescans rotate endpoints and SNI, dead peers are excluded, dead routes are dropped fast for the next one, and the WARP leg gets up to three fresh rounds. Stalled bootstrap batches are dropped sooner, and the Auto quality window no longer holds a proven Tor while PoW routes die one by one.\nVersion 3.0.26: the app now matches the approved preview exactly: 2-column engine grid card with all 8 engines and an orange selected outline, fixed blue disc with status, engine, lock/exit and ping inside and the three-state halo with no labels, country-lock card with inline chips, 5-stage connect checklist from real step data, connection-magic card on home with a real probe and Connect with suggestion, three-card preview settings with the PoW settings row, language/appearance chips and gradient pill buttons, activity log on home when connected, one-row header with logo, TipsTopNetwork and the orange TipFree pill, navy-to-purple dark theme, blurred glass cards with radius 24, and the chosen language now persists. Every previous feature stays.\nVersion 3.0.25: every remaining feature added: Xray profile QR/file import and sharing, automatic config fetch with ECH keys, config builder, route speed test and live traffic graph, GPS spoofing, LAN sharing, Quick Settings tile, home widget, monthly traffic ledger, tracker blocklist, boot auto-connect and pause/resume.\nVersion 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy updated: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
@@ -6510,30 +7012,25 @@ class _HomePageState extends State<HomePage>
   // ------------------------------------------------------------------- nav
 
   Widget _navBar() {
-    // Preview bottom nav: frosted pill, 5 tabs, selected is the
-    // blue gradient pill with white icon + label.
+    // Exact Stitch bottom nav: glass rounded-full px-8 py-4,
+    // 5 tabs shield/hub/terminal/dns/settings, selected
+    // glossy-primary pill, icon 16 + label-sm 12.
     final tabs = <(IconData, String)>[
-      (Icons.shield_outlined, t('اتصال', 'Connect')),
-      (Icons.hub_outlined, t('موتورها', 'Engines')),
+      (Icons.shield, t('اتصال', 'Connect')),
+      (Icons.hub, t('موتورها', 'Engines')),
       (Icons.terminal, t('فعالیت', 'Activity')),
-      (Icons.public, t('کانفیگ', 'Configs')),
-      (Icons.settings_outlined, t('تنظیمات', 'Settings')),
+      (Icons.dns, t('کانفیگ', 'Configs')),
+      (Icons.settings, t('تنظیمات', 'Settings')),
     ];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: Container(
-        padding: const EdgeInsets.all(6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
-          color: tk.surface,
+          color: tk.solid.withValues(alpha: 0.90),
           border: Border.all(color: tk.border),
-          boxShadow: [
-            BoxShadow(
-                color: const Color(0xFF0A1F44).withValues(alpha: 0.35),
-                blurRadius: 36,
-                spreadRadius: -14,
-                offset: const Offset(0, 18)),
-          ],
+          boxShadow: tk.cardShadow(tk.accent),
         ),
         child: Row(
           children: [
@@ -6553,16 +7050,20 @@ class _HomePageState extends State<HomePage>
                             ? const LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                colors: [Color(0xFF42A5F5), Color(0xFF1976D2)],
+                                colors: [
+                                  Color(0xFF1668C4),
+                                  Color(0xFF0D47A1)
+                                ],
                               )
                             : null,
                         boxShadow: tab == i
                             ? [
                                 BoxShadow(
-                                    color: tk.accent.withValues(alpha: 0.55),
+                                    color: const Color(0xFF0D47A1)
+                                        .withValues(alpha: 0.45),
                                     blurRadius: 20,
-                                    spreadRadius: -8,
-                                    offset: const Offset(0, 10)),
+                                    spreadRadius: -4,
+                                    offset: const Offset(0, 8)),
                               ]
                             : null,
                       ),
@@ -6570,17 +7071,18 @@ class _HomePageState extends State<HomePage>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(tabs[i].$1,
-                              size: 20,
+                              size: 16,
                               color: tab == i ? Colors.white : tk.muted),
-                          const SizedBox(height: 2),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(tabs[i].$2,
                                 maxLines: 1,
                                 style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: tab == i ? Colors.white : tk.muted)),
+                                    fontSize: 12,
+                                    height: 16 / 12,
+                                    fontWeight: FontWeight.w500,
+                                    color:
+                                        tab == i ? Colors.white : tk.muted)),
                           ),
                         ],
                       ),
@@ -6610,9 +7112,13 @@ class _TrafficGraphPainter extends CustomPainter {
   final Color downColor;
   final Color upColor;
 
-  void _line(Canvas canvas, Size size, List<double> points, Color color) {
-    if (points.length < 2) return;
+  Path _path(Size size, List<double> points) {
     final path = Path();
+    if (points.length < 2) {
+      path.moveTo(0, size.height - 2);
+      path.lineTo(size.width, size.height - 2);
+      return path;
+    }
     for (var i = 0; i < points.length; i++) {
       final x = size.width * i / (points.length - 1);
       final y = size.height - points[i] * (size.height - 4) - 2;
@@ -6622,25 +7128,52 @@ class _TrafficGraphPainter extends CustomPainter {
         path.lineTo(x, y);
       }
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeJoin = StrokeJoin.round,
-    );
-    final fill = Path.from(path)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(fill, Paint()..color = color.withValues(alpha: 0.14));
+    return path;
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    _line(canvas, size, down, downColor);
-    _line(canvas, size, up, upColor);
+    // Stitch graph: download area fill #2196F3 .38 -> 0, solid
+    // 2.2 line; upload #FF8A1E 1.6 dashed (3 3) line.
+    final downPath = _path(size, down);
+    final fill = Path.from(downPath)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+        fill,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              downColor.withValues(alpha: 0.38),
+              downColor.withValues(alpha: 0),
+            ],
+          ).createShader(Offset.zero & size));
+    canvas.drawPath(
+        downPath,
+        Paint()
+          ..color = downColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round);
+    final upPath = _path(size, up);
+    final dashPaint = Paint()
+      ..color = upColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    for (final metric in upPath.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        canvas.drawPath(
+            metric.extractPath(d, math.min(d + 3, metric.length)),
+            dashPaint);
+        d += 6;
+      }
+    }
   }
 
   @override
@@ -6797,29 +7330,25 @@ class _OrbitPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Rotating conic amber arc (preview connecting halo): a
-    // sweep-gradient ring masked to the halo band.
-    final rect = (Offset.zero & size).deflate(thick ? 9 : 2);
+    // Stitch .halo-connecting: conic-gradient(from 0deg,
+    // rgba(255,138,30,.9), rgba(255,138,30,.15) 45%,
+    // rgba(255,138,30,.9)) rotating 1.4s linear, masked to the
+    // band between inset-1 and inset-3 of the 192 wrap.
+    final rect = (Offset.zero & size).deflate(4);
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = thick ? 13 : 3
-      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 8
       ..shader = SweepGradient(
-        startAngle: 0,
-        endAngle: math.pi * 2,
+        startAngle: -math.pi / 2,
+        endAngle: math.pi * 1.5,
         colors: [
-          Colors.transparent,
-          Colors.transparent,
-          color,
-          const Color(0xFFFFD54F),
-          Colors.transparent,
+          color.withValues(alpha: 0.9),
+          color.withValues(alpha: 0.15),
+          color.withValues(alpha: 0.9),
         ],
-        stops: const [0, 0.18, 0.42, 0.55, 0.78],
+        stops: const [0, 0.45, 1],
         transform: GradientRotation(progress * math.pi * 2),
       ).createShader(rect);
-    if (thick) {
-      paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5);
-    }
     canvas.drawArc(rect, 0, math.pi * 2, false, paint);
   }
 
@@ -6828,109 +7357,242 @@ class _OrbitPainter extends CustomPainter {
       old.progress != progress || old.color != color || old.thick != thick;
 }
 
-/// Wavy glass sheen bands across the power disc (approved preview):
-/// two soft blue/white waves drifting with the breathe cycle.
-class _DiscSheenPainter extends CustomPainter {
-  const _DiscSheenPainter(this.phase, this.dark);
-  final double phase;
+class DoublePeakPainter extends CustomPainter {
+  const DoublePeakPainter({this.dark = false});
   final bool dark;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final dx = (phase - 0.5) * size.width * 0.10;
-    final dy = (phase - 0.5) * size.height * 0.05;
-    void band(double y0, double amp, double thick, double alpha) {
-      final path = Path()
-        ..moveTo(-size.width * 0.1 + dx, size.height * y0 + dy);
-      for (var i = 1; i <= 4; i++) {
-        final x = -size.width * 0.1 + dx + size.width * 1.2 * i / 4;
-        final y = size.height * y0 +
-            dy +
-            math.sin(i * 1.7 + phase * 2) * size.height * amp;
-        path.quadraticBezierTo(
-            x - size.width * 0.15, y - size.height * amp, x, y);
-      }
-      path
-        ..lineTo(size.width * 1.1 + dx, size.height * (y0 + thick) + dy)
-        ..lineTo(-size.width * 0.1 + dx, size.height * (y0 + thick) + dy)
-        ..close();
-      final paint = Paint()
-        ..shader = LinearGradient(colors: [
-          const Color(0xFF38BDF8).withValues(alpha: 0),
-          const Color(0xFF7DD3FC).withValues(alpha: alpha),
-          Colors.white.withValues(alpha: alpha + 0.25),
-          const Color(0xFF38BDF8).withValues(alpha: alpha * 0.6),
-          const Color(0xFF38BDF8).withValues(alpha: 0),
-        ]).createShader(Offset.zero & size)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
-      canvas.drawPath(path, paint);
+    // Exact Stitch emblem SVG (viewBox 48x48): C-shaped arc
+    // stroke url(#cArc) #FF8A1E -> #2196F3 width 3.2, peaks
+    // path fill url(#peakMain) #7FC4FF/#2196F3/#174A9E, white
+    // snow caps, and the tiny TipsTopNetwork arc text (4.4px in
+    // the SVG; drawn along the lower arc, same size/colour).
+    final k = size.width / 48;
+    canvas.save();
+    canvas.scale(k, k);
+    final arc = Path()
+      ..moveTo(37, 11.5)
+      ..cubicTo(33.5, 7.5, 28.5, 5.5, 23, 6)
+      ..cubicTo(13.5, 6.8, 6.5, 14.5, 6.5, 24)
+      ..cubicTo(6.5, 33.5, 13.8, 41.2, 23.2, 42)
+      ..cubicTo(28.8, 42.4, 33.8, 40.2, 37.2, 36.4);
+    canvas.drawPath(
+      arc,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFFF8A1E), Color(0xFF2196F3)],
+        ).createShader(const Rect.fromLTWH(6, 8, 36, 32)),
+    );
+    final peaks = Path()
+      ..moveTo(13, 33)
+      ..lineTo(21.5, 15)
+      ..lineTo(27.5, 26)
+      ..lineTo(31.5, 19.5)
+      ..lineTo(38, 33)
+      ..close();
+    canvas.drawPath(
+      peaks,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF7FC4FF),
+            Color(0xFF2196F3),
+            Color(0xFF174A9E)
+          ],
+          stops: [0, 0.55, 1],
+        ).createShader(const Rect.fromLTWH(12, 10, 24, 28)),
+    );
+    final cap = Paint()..color = Colors.white;
+    canvas.drawPath(
+        Path()
+          ..moveTo(21.5, 15)
+          ..lineTo(18.2, 22)
+          ..lineTo(21.5, 20.5)
+          ..lineTo(24.2, 22)
+          ..close(),
+        cap);
+    canvas.drawPath(
+        Path()
+          ..moveTo(31.5, 19.5)
+          ..lineTo(29.2, 24.5)
+          ..lineTo(31.5, 23.5)
+          ..lineTo(33.8, 24.8)
+          ..close(),
+        cap);
+    // Tiny arc wordmark, letter by letter along r=15 (SVG
+    // textPath M 9,24 A 15,15 0 1,1 37,33, startOffset 12%).
+    const word = 'TipsTopNetwork';
+    const cx = 24.0, cy = 24.0, r = 15.0;
+    var angle = math.pi * 0.92;
+    for (final ch in word.split('')) {
+      final tp = TextPainter(
+        text: TextSpan(
+            text: ch,
+            style: const TextStyle(
+                fontSize: 4.4,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1565C0))),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      canvas.save();
+      canvas.translate(
+          cx + r * math.cos(angle), cy + r * math.sin(angle));
+      canvas.rotate(angle + math.pi / 2);
+      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      canvas.restore();
+      angle += (tp.width + 0.4) / r;
     }
-
-    band(0.30, 0.055, 0.13, dark ? 0.38 : 0.50);
-    band(0.62, 0.065, 0.17, dark ? 0.30 : 0.42);
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_DiscSheenPainter old) =>
-      old.phase != phase || old.dark != dark;
+  bool shouldRepaint(covariant DoublePeakPainter oldDelegate) =>
+      oldDelegate.dark != dark;
 }
 
-/// Official logo mark: pale ice-blue double peak with soft glow —
-/// the single logo for every app (vector painter, no raster asset).
-class DoublePeakPainter extends CustomPainter {
-  const DoublePeakPainter();
+/// Round flag for the location card. DE is the exact Stitch SVG
+/// (36x36: #111827 / #DC2626 / #FBBF24 horizontal thirds); the
+/// other lock-chip countries use their real flag colours in the
+/// same round frame. Unknown/no lock shows a globe disc.
+class _FlagPainter extends CustomPainter {
+  const _FlagPainter(this.code);
+  final String? code;
+
+  void _h(Canvas c, Size s, List<Color> colors, [List<double>? stops]) {
+    final n = colors.length;
+    for (var i = 0; i < n; i++) {
+      final top = stops == null ? s.height * i / n : s.height * stops[i];
+      final bottom =
+          stops == null ? s.height * (i + 1) / n : s.height * stops[i + 1];
+      c.drawRect(Rect.fromLTRB(0, top, s.width, bottom),
+          Paint()..color = colors[i]);
+    }
+  }
+
+  void _v(Canvas c, Size s, List<Color> colors) {
+    final n = colors.length;
+    for (var i = 0; i < n; i++) {
+      c.drawRect(
+          Rect.fromLTRB(s.width * i / n, 0, s.width * (i + 1) / n, s.height),
+          Paint()..color = colors[i]);
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    // Small cyan peak (left) + big ice peak (right), soft cyan glow:
-    // the single TipsTopNetwork logo, filled like the preview.
-    final small = Path()
-      ..moveTo(w * 0.04, h * 0.88)
-      ..lineTo(w * 0.34, h * 0.30)
-      ..lineTo(w * 0.52, h * 0.62)
-      ..lineTo(w * 0.60, h * 0.88)
-      ..close();
-    final big = Path()
-      ..moveTo(w * 0.38, h * 0.88)
-      ..lineTo(w * 0.70, h * 0.12)
-      ..lineTo(w * 0.98, h * 0.88)
-      ..close();
-    canvas.drawPath(
-      big,
-      Paint()
-        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.55)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-    canvas.drawPath(
-      small,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF9BE7FB), Color(0xFF35B6E9)],
-        ).createShader(Offset.zero & size),
-    );
-    canvas.drawPath(
-      big,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFFFFFFF), Color(0xFFC9EFFF)],
-        ).createShader(Offset.zero & size),
-    );
-    canvas.drawPath(
-      big,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..strokeJoin = StrokeJoin.round
-        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.65),
-    );
+    switch (code) {
+      case 'DE':
+        _h(canvas, size, const [
+          Color(0xFF111827),
+          Color(0xFFDC2626),
+          Color(0xFFFBBF24)
+        ]);
+      case 'NL':
+        _h(canvas, size, const [
+          Color(0xFFAE1C28),
+          Colors.white,
+          Color(0xFF21468B)
+        ]);
+      case 'FR':
+        _v(canvas, size, const [
+          Color(0xFF0055A4),
+          Colors.white,
+          Color(0xFFEF4135)
+        ]);
+      case 'GB':
+        canvas.drawRect(Offset.zero & size,
+            Paint()..color = const Color(0xFF012169));
+        final white = Paint()..color = Colors.white;
+        canvas.drawRect(
+            Rect.fromLTWH(size.width * 0.4, 0, size.width * 0.2, size.height),
+            white);
+        canvas.drawRect(
+            Rect.fromLTWH(0, size.height * 0.4, size.width, size.height * 0.2),
+            white);
+        final red = Paint()..color = const Color(0xFFC8102E);
+        canvas.drawRect(
+            Rect.fromLTWH(
+                size.width * 0.44, 0, size.width * 0.12, size.height),
+            red);
+        canvas.drawRect(
+            Rect.fromLTWH(
+                0, size.height * 0.44, size.width, size.height * 0.12),
+            red);
+      case 'US':
+        _h(canvas, size, const [
+          Color(0xFFB22234),
+          Colors.white,
+          Color(0xFFB22234),
+          Colors.white,
+          Color(0xFFB22234),
+          Colors.white,
+          Color(0xFFB22234)
+        ]);
+        canvas.drawRect(Rect.fromLTWH(0, 0, size.width * 0.5, size.height * 0.54),
+            Paint()..color = const Color(0xFF3C3B6E));
+      case 'CA':
+        _v(canvas, size, const [
+          Color(0xFFFF0000),
+          Colors.white,
+          Colors.white,
+          Color(0xFFFF0000)
+        ]);
+        canvas.drawCircle(size.center(Offset.zero), size.width * 0.14,
+            Paint()..color = const Color(0xFFFF0000));
+      case 'JP':
+        canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+        canvas.drawCircle(size.center(Offset.zero), size.width * 0.2,
+            Paint()..color = const Color(0xFFBC002D));
+      case 'SG':
+        _h(canvas, size, const [Color(0xFFEF3340), Colors.white]);
+      case 'HK':
+        canvas.drawRect(Offset.zero & size,
+            Paint()..color = const Color(0xFFDE2910));
+        canvas.drawCircle(size.center(Offset.zero), size.width * 0.16,
+            Paint()..color = Colors.white);
+      case 'AE':
+        _h(canvas, size, const [
+          Color(0xFF00732F),
+          Colors.white,
+          Colors.black
+        ]);
+        canvas.drawRect(Rect.fromLTWH(0, 0, size.width * 0.3, size.height),
+            Paint()..color = const Color(0xFFFF0000));
+      case 'IR':
+        _h(canvas, size, const [
+          Color(0xFF239F40),
+          Colors.white,
+          Color(0xFFDA0000)
+        ]);
+      default:
+        canvas.drawRect(Offset.zero & size,
+            Paint()..color = const Color(0xFF1565C0));
+        final line = Paint()
+          ..color = Colors.white.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6;
+        canvas.drawCircle(
+            size.center(Offset.zero), size.width * 0.3, line);
+        canvas.drawLine(Offset(size.width * 0.2, size.height / 2),
+            Offset(size.width * 0.8, size.height / 2), line);
+        canvas.drawOval(
+            Rect.fromCenter(
+                center: size.center(Offset.zero),
+                width: size.width * 0.28,
+                height: size.width * 0.6),
+            line);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _FlagPainter oldDelegate) =>
+      oldDelegate.code != code;
 }

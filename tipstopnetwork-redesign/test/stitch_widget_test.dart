@@ -80,7 +80,7 @@ void main() {
           expect(tester.takeException(), isNull);
           // Header wordmark + chip always present, never truncated away.
           expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
-          expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+          expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
         });
       }
     }
