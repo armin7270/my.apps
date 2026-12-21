@@ -110,9 +110,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 pool.add("162.159.$subnet.$host")
             }
         }
-        val round = scanRound++
+        val scanRoundNow = scanRound++
         val rotated = if (pool.isEmpty()) pool else {
-            val shift = (round * 97) % pool.size
+            val shift = (scanRoundNow * 97) % pool.size
             pool.drop(shift) + pool.take(shift)
         }
         val freshPool = rotated.filter { "$it:443" !in failedPeers }
@@ -126,8 +126,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
         ).distinct()
         // Rotate SNI lead on rescans: if one SNI is filtered on this
         // network, the fresh scan must not lead with it again.
-        val sniPriority = if (round == 0 || sniBase.size < 2) sniBase else {
-            val shift = round % sniBase.size
+        val sniPriority = if (scanRoundNow == 0 || sniBase.size < 2) sniBase else {
+            val shift = scanRoundNow % sniBase.size
             sniBase.drop(shift) + sniBase.take(shift)
         }
         val accepted = mutableListOf<Triple<String, Long, String>>()
