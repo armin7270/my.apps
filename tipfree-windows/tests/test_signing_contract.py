@@ -118,8 +118,8 @@ def test_ci_signs_everything_and_gates_release():
     assert ci.count("Assert-TipFreeSignedFile") >= 6
     assert "Verify Setup signature and metadata (release gate)" in ci
     assert "unins" in ci
-    # Cross-version upgrade over the published 3.2.7 Setup.
-    assert "Upgrade from published previous Setup (3.2.7)" in ci
+    # Cross-version upgrade over the published 3.2.8 Setup.
+    assert "Upgrade from published previous Setup (3.2.8)" in ci
     assert "gh release download" in ci
     assert "gh release upload" not in ci
     # Certificate removed from the runner store afterwards.
