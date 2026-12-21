@@ -1,6 +1,7 @@
 package ir.tipstopnetwork.app
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -24,7 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Adapted from the current app's PowPsiphonService (same IPC, same
  * config keys from PowPsiphonProtocols.buildConfig): the tunnel core
  * is the pinned Psiphon AAR (GPLv3, see NOTICE.md), isolated by
- * scripts/isolate_psiphon_aar.py so its Go library is libgojni.so.
+ * scripts/isolate_psiphon_aar.py so its Go library is libgopsi.so
+ * (Xray's gomobile runtime keeps the libgojni.so name; the two
+ * register different JNI packages and cannot be shared).
  * Server entries come from the bundled asset (the repo's own
  * app/src/main/assets/server_entries.txt, copied by CI); a missing
  * asset is an honest start failure, never a fake tunnel.
@@ -39,6 +42,13 @@ class PowPsiphonService : Service() {
     @Volatile private var callback: Messenger? = null
     @Volatile private var configJson = "{}"
     @Volatile private var tunnel: PsiphonTunnel? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        // Force Psiphon's gomobile runtime before any psi.* class
+        // can initialize in this process (GoJniLoader).
+        GoJniLoader.forcePowLibrary()
+        super.attachBaseContext(newBase)
+    }
 
     override fun onBind(intent: Intent?): IBinder = incoming.binder
 
@@ -74,6 +84,7 @@ class PowPsiphonService : Service() {
         runCatching { tunnel?.stop() }
         tunnel = null
         try {
+            GoJniLoader.forcePowLibrary()
             val serverEntries = assets.open(PowPsiphonIpc.ASSET_SERVER_ENTRIES)
                 .bufferedReader().use { it.readText().trim() }
             require(serverEntries.isNotBlank()) { "server_entries.txt asset is empty" }
@@ -117,10 +128,10 @@ class PowPsiphonService : Service() {
         override fun getPsiphonConfig(): String = configJson
 
         override fun loadLibrary(name: String?) {
-            // gomobile go.Seq loads "gojni" by name itself; the AAR
-            // keeps libgojni.so (renaming it crash-looped :uacpow on
-            // device, 2026-12-18). Load exactly what is asked.
-            System.loadLibrary(name ?: "gojni")
+            // Psiphon's runtime is libgopsi.so in this process;
+            // "gojni" is Xray's library and registers no psi.*
+            // natives (device 2026-12-21 NoClassDefFoundError).
+            GoJniLoader.load()
         }
 
         override fun bindToDevice(fd: Long) {

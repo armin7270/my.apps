@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">TipFree VPN status and one-tap connect</string>
+    <string name="tile_label">TipFree</string>
+</resources>

@@ -1,9 +1,10 @@
-"""Regression: redesign Psiphon isolate must KEEP gomobile go.*.
-
-2026-12-18 device failure: "Failed resolution of: Lgo/Seq;" — the
-original app strips go.* because libv2ray provides it; the redesign
-has no libv2ray, so stripping left psi.Psi unloadable.
-"""
+"""Xray and Psiphon are both gomobile AARs whose native libraries
+register different JNI packages (libv2ray.* vs psi.*), so they
+cannot share one libgojni.so. The Psiphon AAR strips its go.*
+duplicates and renames its runtime to libgopsi.so (loaded only in
+":uacpow" via GoJniLoader) while keeping psi.* classes. Stripping
+the runtime instead shipped psi.Psi with no native registration
+and TIP PoW died with NoClassDefFoundError (device 2026-12-21)."""
 import io
 import os
 import pathlib
@@ -29,7 +30,7 @@ def make_aar(path: pathlib.Path) -> None:
 
 
 class IsolatePsiphonTest(unittest.TestCase):
-    def test_keeps_go_classes_and_renames_lib(self) -> None:
+    def test_strips_go_and_renames_runtime_to_libgopsi(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "in.aar"
             dst = pathlib.Path(tmp) / "out.aar"
@@ -40,10 +41,11 @@ class IsolatePsiphonTest(unittest.TestCase):
                            check=True, capture_output=True, text=True)
             with zipfile.ZipFile(dst) as aar:
                 names = aar.namelist()
-                self.assertIn("jni/arm64-v8a/libgojni.so", names)
-                self.assertNotIn("jni/arm64-v8a/libgopsi.so", names)
+                self.assertNotIn("jni/arm64-v8a/libgojni.so", names)
+                self.assertIn("jni/arm64-v8a/libgopsi.so", names)
                 jar = zipfile.ZipFile(io.BytesIO(aar.read("classes.jar")))
-                self.assertIn("go/Seq.class", jar.namelist())
+                self.assertNotIn("go/Seq.class", jar.namelist())
+                self.assertIn("psi/Psi.class", jar.namelist())
 
 
 if __name__ == "__main__":

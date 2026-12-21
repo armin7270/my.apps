@@ -48,7 +48,8 @@ class EngineChannelHandler(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "scan", "start", "probeTraffic", "proveExit", "startTun" ->
+            "scan", "start", "probeTraffic", "proveExit", "startTun",
+            "probeThroughTun" ->
                 runPhase(call, result)
             "stop" -> stopEngine(call, result)
             "connectionStatus" -> result.success(ConnectionState.snapshot(context))
@@ -65,6 +66,21 @@ class EngineChannelHandler(
                     result.success(true)
                 } else {
                     result.error("INVALID_ARGUMENT", "unknown theme mode", null)
+                }
+            }
+            // UI language: null = no saved choice, Dart defaults
+            // to Persian. Saved choice survives restarts (3.0.26).
+            "getLanguage" -> result.success(
+                context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                    .getString("language", null))
+            "setLanguage" -> {
+                val lang = call.argument<String>("lang")
+                if (lang in setOf("fa", "en")) {
+                    context.getSharedPreferences("tipstopnetwork_ui", Context.MODE_PRIVATE)
+                        .edit().putString("language", lang).apply()
+                    result.success(true)
+                } else {
+                    result.error("INVALID_ARGUMENT", "unknown language", null)
                 }
             }
             else -> result.notImplemented()
@@ -128,6 +144,9 @@ class EngineChannelHandler(
                     "pingMs" to engine.probeTraffic(timeoutMs, cancelled::get),
                 )
                 "proveExit" -> engine.proveExit(timeoutMs, cancelled::get)
+                "probeThroughTun" -> mapOf(
+                    "pingMs" to engine.probeThroughTun(timeoutMs, cancelled::get),
+                )
                 "startTun" -> {
                     engine.startTun(
                         mtu = (params["mtu"] as? Number)?.toInt() ?: DEFAULT_MTU,

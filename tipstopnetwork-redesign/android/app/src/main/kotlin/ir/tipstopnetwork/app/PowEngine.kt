@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    SOCKS only (SocksTrace), never another engine's.
  *  - startTun: hev-socks5-tunnel forwards the TUN into Psiphon's
  *    SOCKS; the outer core's sockets stay protect()ed out of the TUN.
+
  */
 class PowEngine(
     private val context: Context,
@@ -54,8 +55,11 @@ class PowEngine(
 ) : NativeEngine {
     override val name: String = "tip_pow"
 
+    private val label: String = "TIP PoW"
+
     @Volatile private var lock: String? = null
     @Volatile private var running: Boolean = false
+    @Volatile private var runningLock: String? = null
     @Volatile private var socksPort: Int = -1
     @Volatile private var serverRegion: String? = null
     @Volatile private var lastPingMs: Int = 0
@@ -63,6 +67,14 @@ class PowEngine(
     @Volatile private var lastExitCountry: String? = null
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     @Volatile private var lastDiagnostic: String = ""
+    @Volatile private var lastNoticeLine: String? = null
+    /** Authoritative connected protocol: only from ConnectedServer /
+     *  ActiveTunnel notices, never from ConnectingServer attempts. */
+    @Volatile private var activeProtocol: String? = null
+    @Volatile private var attemptProtocol: String? = null
+    @Volatile private var splitProxy: DomesticSocksSplit? = null
+    @Volatile private var connectStartedAtMs: Long = 0
+    @Volatile private var connectElapsedMs: Long = 0
 
     // IPC client state. A FRESH ServiceConnection is created per
     // strategy attempt and discarded after stop, exactly like the
@@ -85,6 +97,10 @@ class PowEngine(
     @Volatile private var stoppedLatch = CountDownLatch(1)
     @Volatile private var startFailure: String? = null
     @Volatile private var exited = AtomicBoolean(false)
+    /** True only between MSG_START and stop: stale Connected/Exiting
+     *  IPC from a previous tunnel on the reused binding must not
+     *  satisfy or kill the next attempt. */
+    @Volatile private var sessionActive = false
 
     private fun newConnection(): ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(component: ComponentName?, service: IBinder?) {
@@ -129,7 +145,7 @@ class PowEngine(
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
-        this.lock = lock
+        this.lock = lock?.uppercase()?.takeIf { it.isNotBlank() }
         val result = outer.scan(lock, timeoutMs, cancelled)
         return result + mapOf(
             "engine" to name,
@@ -142,37 +158,115 @@ class PowEngine(
     // ------------------------------------------------------------------
 
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
-        if (running && socksListening(socksPort)) return
+        // A Psiphon session built for a different egress region must
+        // never be reused under a new lock (same root class as the
+        // Tor HK/US device log 2026-12-21): restart it fresh.
+        if (running && socksListening(socksPort) && runningLock == lock) return
+        if (running) stop()
         val deadline = System.currentTimeMillis() + timeoutMs
         fun remaining(): Long = deadline - System.currentTimeMillis()
+        connectStartedAtMs = System.currentTimeMillis()
+        connectElapsedMs = 0
+        activeProtocol = null
+        attemptProtocol = null
 
         // Outer leg: reuse the shared core if Direct already raised it
         // in the Auto race; otherwise start it with the scan winner.
-        outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
+        EngineProgress.emit(
+            name,
+            "TIP PoW stage: scan done; preparing Direct/WARP outer leg " +
+                "budgetMs=${minOf(remaining(), OUTER_BUDGET_MS)}",
+        )
+        val outerStartedAt = System.currentTimeMillis()
+        // Fresh WARP routes for every lock (Armin 2026-12-21 04:20:
+        // PoW is fast but does not connect, routes time out one by
+        // one). Up to three outer rounds inside one connect; each
+        // round is a fresh visible scan with rotated candidates/SNI
+        // and dead peers excluded, never the same routes again.
+        var outerSelected = selected
+        var outerError: EngineException? = null
+        for (round in 1..3) {
+            try {
+                outer.acquire(
+                    name, outerSelected,
+                    minOf(remaining(), OUTER_BUDGET_MS), cancelled,
+                )
+                outerError = null
+                break
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                outerError = e
+                if (round == 3 || remaining() < 45_000) break
+                EngineProgress.emit(
+                    name,
+                    "TIP PoW stage: outer WARP round $round failed " +
+                        "(${e.message}); fresh scan, new endpoints " +
+                        "(round ${round + 1}/3)",
+                )
+                val rescan = outer.scan(lock, 30_000, cancelled)
+                outerSelected = rescan["selected"] as? String
+            }
+        }
+        outerError?.let { throw it }
+        EngineProgress.emit(
+            name,
+            "TIP PoW stage: Direct/WARP outer leg ready in " +
+                "${System.currentTimeMillis() - outerStartedAt}ms; starting Psiphon",
+        )
         try {
             val outerPort = outer.socksPortValue()
             if (outerPort <= 0) {
                 throw EngineException("START_FAILED", "TIP PoW outer WARP leg has no SOCKS")
             }
-            var lastError = "Psiphon did not connect"
+            val strategyErrors = mutableListOf<String>()
             for (strategy in STRATEGIES) {
                 if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
                 if (remaining() <= 5_000) break
                 val budget = minOf(remaining(), strategy.timeoutMs)
+                EngineProgress.emit(
+                    name,
+                    "TIP PoW stage: starting Psiphon strategy " +
+                        "${strategy.label} budgetMs=$budget",
+                )
                 try {
                     startPsiphon(strategy, outerPort, budget, cancelled)
                     running = true
+                    runningLock = lock
+                    connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
                     return
                 } catch (e: EngineException) {
                     if (e.code == "CANCELLED") throw e
-                    lastError = "${strategy.label}: ${e.message ?: "failed"}" +
+                    // Keep every strategy's error: reporting only
+                    // the last one hid the first strategy's root
+                    // cause behind the second's symptom on device
+                    // (2026-12-21).
+                    strategyErrors += "${strategy.label}: ${e.message ?: "failed"}" +
                         if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]"
+                    EngineProgress.emit(
+                        name,
+                        "TIP PoW stage: Psiphon strategy ${strategy.label} " +
+                            "failed (${e.message}); " +
+                            if (strategy == STRATEGIES.last()) {
+                                "no strategies left"
+                            } else {
+                                "trying next strategy in a fresh process"
+                            },
+                    )
+                    // A failed class/native initialization poisons
+                    // the whole ":uacpow" process (the second
+                    // strategy then dies with NoClassDefFoundError
+                    // even if it could have worked), so every
+                    // strategy gets a fresh process, never a reused
+                    // binding after a failure.
                     stopPsiphon()
                 }
             }
+            stopPsiphon()
             throw EngineException(
                 "START_FAILED",
-                "TIP PoW Psiphon inner hop failed: $lastError" +
+                "TIP PoW Psiphon inner hop failed: " +
+                    strategyErrors.joinToString(" | ")
+                        .ifBlank { "Psiphon did not connect" } +
                     if (lastDiagnostic.isBlank()) "" else " (last: $lastDiagnostic)",
             )
         } catch (e: EngineException) {
@@ -215,7 +309,10 @@ class PowEngine(
         // then fails the whole strategy in seconds. Fresh connection
         // per attempt, bounded backoff, honest error after all tries.
         val intent = Intent().setClassName(context.packageName, PowPsiphonIpc.SERVICE_CLASS)
-        var boundOk = false
+        // Reuse a live binding from the previous attempt (see
+        // stopTunnelOnly): rebinding a just-killed process is what
+        // produced bind refused on device.
+        var boundOk = bound.get() && outgoing != null
         var bindAttempt = 0
         while (!boundOk && bindAttempt < BIND_ATTEMPTS) {
             bindAttempt++
@@ -232,14 +329,41 @@ class PowEngine(
                     intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
                 )
             }
-            if (ok && bindLatch.await(minOf(budgetMs, BIND_WAIT_MS), TimeUnit.MILLISECONDS)) {
+            // Poll the bind latch in slices so a user cancel during
+            // connecting is honoured within ~100ms, not after the
+            // whole bind wait (device 2026-12-19 hang report).
+            var bindWaited = 0L
+            val bindLimit = minOf(budgetMs, BIND_WAIT_MS)
+            while (ok && bindLatch.count > 0L && bindWaited < bindLimit) {
+                if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
+                bindLatch.await(100, TimeUnit.MILLISECONDS)
+                bindWaited += 100
+            }
+            if (ok && bindLatch.count == 0L) {
                 boundOk = true
                 break
             }
             lastDiagnostic = "bind attempt $bindAttempt/${BIND_ATTEMPTS} " +
                 if (ok) "timed out" else "refused (process restarting?)"
-            stopPsiphon()
-            if (bindAttempt < BIND_ATTEMPTS) Thread.sleep(BIND_BACKOFF_MS * bindAttempt)
+            // Do NOT stopService here: that kills the very process
+            // Android is (re)starting for the next bind attempt.
+            // Just drop this attempt's connection registration.
+            if (ok) {
+                runCatching { onMain { runCatching { context.unbindService(conn) } } }
+            }
+            bound.set(false)
+            outgoing = null
+            connection = null
+            bindRequested.set(false)
+            if (bindAttempt < BIND_ATTEMPTS) {
+                var slept = 0L
+                val backoff = BIND_BACKOFF_MS * bindAttempt
+                while (slept < backoff) {
+                    if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
+                    Thread.sleep(100)
+                    slept += 100
+                }
+            }
         }
         if (!boundOk) {
             throw EngineException(
@@ -250,6 +374,7 @@ class PowEngine(
         }
         val target = outgoing
             ?: throw EngineException("START_FAILED", "TIP PoW Psiphon service not bound")
+        sessionActive = true
         target.send(Message.obtain(null, PowPsiphonIpc.MSG_START).apply {
             replyTo = incoming
             data = Bundle().apply { putString(PowPsiphonIpc.KEY_CONFIG, config) }
@@ -308,8 +433,11 @@ class PowEngine(
         put("DNSResolverPreferAlternateServerProbability", 1.0)
         put("DNSResolverAttemptsPerPreferredServer", 2)
         put("UpstreamProxyURL", "socks5://127.0.0.1:$outerPort")
+        // Inproxy (Conduit client) stays OFF in the release engine;
+        // PoW never relays through volunteers.
         put("InproxyEnabled", false)
         put("InproxyAllowClient", false)
+        put("InproxyEnableProxy", false)
         put("EstablishTunnelServerAffinityGracePeriodMilliseconds", 1_500)
         put("LimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
@@ -331,12 +459,66 @@ class PowEngine(
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException(
                 "TRAFFIC_FAILED",
-                "trace response through TIP PoW SOCKS carried no ip= line",
+                "trace response through $label SOCKS carried no ip= line",
             )
         }
         lastPingMs = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
         ConnectionState.updateProof(context, trace["ip"], trace["loc"], lastPingMs)
         return lastPingMs
+    }
+
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        // TUN coming up changes the active network to VPN; Psiphon
+        // briefly terminates and re-establishes its tunnel then
+        // (LocalProxyError "no active tunnels" in BOTH the original
+        // log and ours, 2026-12-21). A single proof shot landed in
+        // that window and took 5019ms / could fail a healthy
+        // connection. Retry the domain proof until the deadline so
+        // it rides out the re-establish instead of judging it.
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastFailure: Exception? = null
+        var proven: Map<String, String>? = null
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "$label proof cancelled")
+            try {
+                proven = SocksTrace.fetch(
+                    socksPort,
+                    minOf(4_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(500)),
+                    cancelled, "TRAFFIC_FAILED", label,
+                    domainConnect = true,
+                )
+                if (!proven!!["ip"].isNullOrBlank()) break
+                lastFailure = EngineException(
+                    "TRAFFIC_FAILED", "post-TUN proof carried no ip=",
+                )
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                lastFailure = e
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+            proven = null
+            Thread.sleep(700)
+        }
+        val trace = proven ?: throw EngineException(
+            "TRAFFIC_FAILED",
+            "post-TUN domain proof through $label SOCKS failed: " +
+                "${lastFailure?.javaClass?.simpleName}: ${lastFailure?.message}",
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "post-TUN domain proof through $label SOCKS carried no ip=",
+            )
+        }
+        val ms = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        EngineProgress.emit(
+            name,
+            "$label post-TUN domain proof ok pingMs=$ms " +
+                "exit=${trace["loc"] ?: "unknown"} protocol=${activeProtocol ?: "unknown"}",
+        )
+        return ms
     }
 
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
@@ -351,6 +533,9 @@ class PowEngine(
             "country" to lastExitCountry,
             "engine" to name,
             "serverRegion" to serverRegion,
+            "protocol" to activeProtocol,
+            "connectMs" to connectElapsedMs,
+            "pingMs" to lastPingMs,
         )
     }
 
@@ -358,19 +543,22 @@ class PowEngine(
         timeoutMs: Long,
         cancelled: () -> Boolean,
         notRunningCode: String,
+        fresh: Boolean = false,
     ): Map<String, String> {
-        traceCache?.let { (at, trace) ->
-            if (System.currentTimeMillis() - at < 30_000 && running) return trace
+        if (!fresh) {
+            traceCache?.let { (at, trace) ->
+                if (System.currentTimeMillis() - at < 30_000 && running) return trace
+            }
         }
-        if (!running) throw EngineException(notRunningCode, "TIP PoW core is not running")
+        if (!running) throw EngineException(notRunningCode, "$label core is not running")
         val parsed = try {
-            SocksTrace.fetch(socksPort, timeoutMs, cancelled, notRunningCode, "TIP PoW")
+            SocksTrace.fetch(socksPort, timeoutMs, cancelled, notRunningCode, label)
         } catch (e: EngineException) {
             throw e
         } catch (e: Exception) {
             throw EngineException(
                 notRunningCode,
-                "real traffic through TIP PoW SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
+                "real traffic through $label SOCKS failed: ${e.javaClass.simpleName}: ${e.message}",
             )
         }
         traceCache = System.currentTimeMillis() to parsed
@@ -383,21 +571,59 @@ class PowEngine(
 
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
         if (!running || socksPort <= 0) {
-            throw EngineException("TUN_FAILED", "TIP PoW core is not running; TUN has nowhere to forward")
+            throw EngineException("TUN_FAILED", "$label core is not running; TUN has nowhere to forward")
         }
-        if (cancelled()) throw EngineException("CANCELLED", "pow startTun cancelled")
-        val service = TipsVpnService.instance
-            ?: throw EngineException("TUN_FAILED", "TipsVpnService is not running; cannot establish TUN")
-        service.startTun(mtu, dns, socksPort)
+        if (cancelled()) throw EngineException("CANCELLED", "$label startTun cancelled")
+        // Start TipsVpnService the same way Geph/Tor/Clean do instead
+        // of assuming the Direct outer leg already raised it
+        // ("TipsVpnService is not running", device 2026-12-19).
+        val service = ensureVpnService(timeoutMs, cancelled)
+        // Domestic split (original log: ".ir names go direct over
+        // the phone network"): TUN forwards into a SOCKS front
+        // that sends Iranian hosts direct and everything else
+        // through Psiphon. Same front Tor already uses.
+        splitProxy?.stop()
+        val split = DomesticSocksSplit(socksPort)
+        val splitPort = split.start()
+        splitProxy = split
+        EngineProgress.emit(
+            name,
+            "TIP PoW split: .ir names go direct over the phone " +
+                "network; rest through Psiphon",
+        )
+        service.startTun(mtu, dns, splitPort)
         outer.markTunOwner(name)
+        outer.rememberHealthyRoute()
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
+    }
+
+    private fun ensureVpnService(timeoutMs: Long, cancelled: () -> Boolean): TipsVpnService {
+        TipsVpnService.instance?.let { return it }
+        try {
+            context.startService(Intent(context, TipsVpnService::class.java))
+        } catch (e: Exception) {
+            throw EngineException(
+                "TUN_FAILED",
+                "could not start TipsVpnService for $label TUN: ${e.message}",
+            )
+        }
+        val deadline = System.currentTimeMillis() + minOf(timeoutMs, 10_000)
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "$label startTun cancelled")
+            TipsVpnService.instance?.let { return it }
+            Thread.sleep(50)
+        }
+        throw EngineException("TUN_FAILED", "TipsVpnService did not come up for $label TUN")
     }
 
     /** Idempotent cleanup; safe after any failure, safe twice. */
     override fun stop() {
         val wasRunning = running
         running = false
+        runningLock = null
         traceCache = null
+        splitProxy?.stop()
+        splitProxy = null
         stopPsiphon()
         // Release the shared outer core last; if Direct won the race
         // and owns the TUN/core, its claim keeps everything up.
@@ -413,7 +639,29 @@ class PowEngine(
      * for the ":uacpow" process to finish destroying itself before
      * any rebind. Skipping the ack/wait was the bind race above.
      */
+    /**
+     * Stop the tunnel but keep the service process bound and alive
+     * for the next attempt. The service stops its tunnel
+     * synchronously before acking MSG_STOPPED, then accepts a fresh
+     * MSG_START. This avoids the kill-process/rebind race entirely.
+     */
+    private fun stopTunnelOnly() {
+        sessionActive = false
+        if (!bound.get()) {
+            stopPsiphon()
+            return
+        }
+        stoppedLatch = CountDownLatch(1)
+        runCatching {
+            outgoing?.send(Message.obtain(null, PowPsiphonIpc.MSG_STOP).apply {
+                replyTo = incoming
+            })
+        }
+        runCatching { stoppedLatch.await(STOP_ACK_MS, TimeUnit.MILLISECONDS) }
+    }
+
     private fun stopPsiphon() {
+        sessionActive = false
         val conn = connection
         if (conn == null && !bindRequested.get()) {
             outgoing = null
@@ -457,10 +705,12 @@ class PowEngine(
     private fun onIncoming(message: Message): Boolean {
         when (message.what) {
             PowPsiphonIpc.MSG_PROTECT -> protectFd(message)
-            PowPsiphonIpc.MSG_CONNECTED -> connectedLatch.countDown()
+            PowPsiphonIpc.MSG_CONNECTED -> if (sessionActive) connectedLatch.countDown()
             PowPsiphonIpc.MSG_EXITING -> {
-                exited.set(true)
-                connectedLatch.countDown()
+                if (sessionActive) {
+                    exited.set(true)
+                    connectedLatch.countDown()
+                }
             }
             PowPsiphonIpc.MSG_SOCKS_PORT -> {
                 if (message.arg1 > 0) socksPort = message.arg1
@@ -470,8 +720,74 @@ class PowEngine(
             PowPsiphonIpc.MSG_DIAGNOSTIC -> {
                 val text = message.data.getString(PowPsiphonIpc.KEY_MESSAGE).orEmpty()
                 // Keep only the notice kind for error reporting; raw
-                // diagnostics can carry server details.
-                if (text.isNotBlank()) lastDiagnostic = text.substringBefore(':').take(60)
+                // diagnostics can carry server details. The selected
+                // tunnel protocol is safe and needed in the log.
+                if (text.isNotBlank()) {
+                    val kind = text.substringBefore(':').take(60)
+                    // Transient while the tunnel re-establishes
+                    // after TUN up; not the stuck point.
+                    if (!(kind == "LocalProxyError" && activeProtocol != null)) {
+                        lastDiagnostic = kind
+                    }
+                    // The Android library (PsiphonTunnel.java
+                    // handlePsiphonNotice) forwards diagnostic notices as
+                    // "NoticeType: {data-json}" — NOT as JSON with a
+                    // noticeType field. Parsing only the JSON form
+                    // made every connected protocol "unknown" and
+                    // suppressed every core notice line on device
+                    // (2026-12-19). The
+                    // data payload carries "protocol" and "region"
+                    // (psiphon/notice.go noticeWithDialParameters).
+                    // ConnectingServer is only an attempt; the
+                    // authoritative connected protocol comes from
+                    // ConnectedServer / ActiveTunnel. The old
+                    // last-protocol-wins parse misattributed attempts
+                    // as the connected protocol (2026-12-19 log).
+                    val noticeType = NOTICE_PREFIX_REGEX.find(text)
+                        ?.groupValues?.getOrNull(1)
+                        ?: NOTICE_TYPE_REGEX.find(text)
+                            ?.groupValues?.getOrNull(1)
+                    val proto = PROTOCOL_REGEX.find(text)?.groupValues?.getOrNull(1)
+                    // Diagnostic log: surface the core's own notices
+                    // so dial attempts and errors are visible in the
+                    // app log instead of a silent wait (2026-12-19).
+                    // Sanitized:
+                    // notice type + protocol + region only — never
+                    // server IPs, hosts or raw notice JSON.
+                    if (noticeType != null) {
+                        val region = REGION_REGEX.find(text)
+                            ?.groupValues?.getOrNull(1)
+                        val line = "$label core notice: $noticeType" +
+                            (proto?.let { " protocol=$it" } ?: "") +
+                            (region?.let { " region=$it" } ?: "")
+                        if (line != lastNoticeLine) {
+                            lastNoticeLine = line
+                            EngineProgress.emit(name, line)
+                        }
+                    }
+                    if (proto != null) {
+                        when (noticeType) {
+                            "ConnectedServer", "ActiveTunnel" -> {
+                                if (proto != activeProtocol) {
+                                    activeProtocol = proto
+                                    EngineProgress.emit(
+                                        name,
+                                        "$label protocol connected: $proto",
+                                    )
+                                }
+                            }
+                            "ConnectingServer" -> {
+                                if (proto != attemptProtocol) {
+                                    attemptProtocol = proto
+                                    EngineProgress.emit(
+                                        name,
+                                        "$label protocol attempt: $proto",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             PowPsiphonIpc.MSG_STOPPED -> stoppedLatch.countDown()
             PowPsiphonIpc.MSG_START_FAILED ->
@@ -491,6 +807,11 @@ class PowEngine(
                 // No TUN up yet (connecting phase): dials leave on the
                 // real network anyway; protect() needs the service.
                 service == null -> true
+                // Kill Switch sealed/connecting TUN disallows our
+                // package: Psiphon dials already bypass it, and a
+                // protect() false on an excluded uid must not fail
+                // the dial (3.0.24 KS-on Auto: PoW never won).
+                service.ownPackageDisallowed -> true
                 else -> service.protect(pfd.fd)
             }
         } catch (_: Throwable) {
@@ -519,32 +840,47 @@ class PowEngine(
     }
 
     private companion object {
-        const val OUTER_BUDGET_MS = 45_000L
+        // 90s: up to 4 scan routes x realistic per-route floor; the old
+        // 45s cap starved the last route to ~5s on device (2026-12-19).
+        const val OUTER_BUDGET_MS = 90_000L
         const val STOP_ACK_MS = 3_000L
         const val PROCESS_DEATH_WAIT_MS = 1_200L
-        const val BIND_ATTEMPTS = 5
+        const val BIND_ATTEMPTS = 8
         const val BIND_WAIT_MS = 6_000L
-        const val BIND_BACKOFF_MS = 700L
+        const val BIND_BACKOFF_MS = 1_000L
 
         // Behind-WARP ladder from the current app: light direct
         // protocols first, fronted meek (TCP only, SOCKS-chainable)
         // as fallback. QUIC cannot ride the SOCKS upstream.
+        // Single native Psiphon selection, exactly the original
+        // app (device log 2026-12-21 evening: "strategy order
+        // (behind WARP): native Psiphon protocol selection",
+        // connected in ~5s with 50 concurrent candidates). The old
+        // sequential direct-then-fronted ladder restarted the core
+        // and limited protocols/workers (6 workers, 16 candidates),
+        // which is why our inner hop took far longer. All
+        // SOCKS-chainable protocols compete at once; QUIC cannot
+        // ride the SOCKS upstream and stays out.
         val STRATEGIES = listOf(
             Strategy(
-                label = "direct through WARP",
-                timeoutMs = 40_000,
-                protocols = listOf("TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"),
-                workerPool = 6,
-                candidateCount = 16,
-            ),
-            Strategy(
-                label = "domain-fronted (CDN)",
+                label = "native selection through WARP",
                 timeoutMs = 60_000,
-                protocols = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"),
-                workerPool = 12,
-                candidateCount = 24,
+                protocols = listOf(
+                    "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
+                    "UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH",
+                    "UNFRONTED-MEEK-SESSION-TICKET-OSSH",
+                    "FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH",
+                ),
+                workerPool = 50,
+                candidateCount = 50,
             ),
         )
+
+        val PROTOCOL_REGEX = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]+)\"")
+        val NOTICE_TYPE_REGEX = Regex("\"noticeType\"\\s*:\\s*\"([A-Za-z]+)\"")
+        // Real diagnostic format: "ConnectedServer: {\"protocol\":...}"
+        val NOTICE_PREFIX_REGEX = Regex("^([A-Za-z][A-Za-z0-9]*):\\s*\\{")
+        val REGION_REGEX = Regex("\"region\"\\s*:\\s*\"([A-Z]{2})\"")
 
         val ALTERNATE_DNS = listOf(
             "208.67.222.222:5353",

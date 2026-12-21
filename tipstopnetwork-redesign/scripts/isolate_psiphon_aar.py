@@ -1,56 +1,79 @@
-"""Keep libgojni.so AND gomobile go.* in the Psiphon AAR.
+"""Strip gomobile go.* from the Psiphon AAR; rename its native
+libgojni.so to libgopsi.so.
 
-Root cause of the 2026-12-18 device failure ("Failed resolution of:
-Lgo/Seq;"): the original app's isolate script strips gomobile go.*
-because libv2ray (Xray) provides go.Seq there. The redesign has no
-Xray/libv2ray yet, so stripping go.* left psi.Psi referencing a
-go.Seq class that does not exist in the APK. Here go.* stays; only
-the native library is renamed so it never collides with a future
-engine's libgojni.so. 2026-12-18 device log proved renaming breaks
-gomobile itself: go.Seq.<clinit> loads "gojni" by name, bypassing
-HostService.loadLibrary, so libgopsi.so gave UnsatisfiedLinkError
-libgojni.so not found and the :uacpow process crash-looped. The
-redesign has no Xray/libv2ray yet, so there is no second libgojni to
-collide with; keep the original name. FUTURE: when Xray lands, both
-AARs ship libgojni.so — then isolate by keeping ONE gomobile runtime
-(like the original app: libv2ray provides go.* + libgojni, Psiphon
-stripped) instead of renaming.
+Xray (libv2ray) and Psiphon are both gomobile AARs and each native
+library registers only its own bound package (libv2ray.* vs psi.*),
+so they cannot share one libgojni.so. The Java go.* bridge comes
+from libv2ray (patched to pick the library per process, see
+patch_v2ray_seq.py + GoJniLoader); Psiphon's psi.* / ca.psiphon.*
+classes stay and its native runtime ships as libgopsi.so, loaded
+only in the ":uacpow" process.
+
+Device 2026-12-21 (3.0.29): this script stripped the Psiphon
+native library entirely, so psi.Psi was defined in dex but never
+registered natively and TIP PoW died with
+NoClassDefFoundError: psi.Psi on every attempt.
 """
 from __future__ import annotations
 
+import io
 import os
 import zipfile
 from pathlib import Path
 
-SRC = Path(os.environ["POW_PSIPHON_SRC"])
-DST = Path(os.environ["POW_PSIPHON_DST"])
+ROOT = Path(__file__).resolve().parents[1]
+SRC = Path(os.environ.get(
+    "POW_PSIPHON_SRC", ROOT / "android" / "app" / "libs" / "psiphontunnel-2.0.44.aar"))
+DST = Path(os.environ.get(
+    "POW_PSIPHON_DST", ROOT / "android" / "app" / "libs" / "psiphontunnel-isolated.aar"))
+
+
+def rewrite_jar(src: bytes) -> bytes:
+    src_buf = io.BytesIO(src)
+    dst_buf = io.BytesIO()
+    with zipfile.ZipFile(src_buf, "r") as zin, \
+            zipfile.ZipFile(dst_buf, "w") as zout:
+        for info in zin.infolist():
+            name = info.filename.replace("\\", "/")
+            if name == "go" or name.startswith("go/"):
+                continue  # libv2ray provides the single go.* bridge
+            info.filename = name
+            zout.writestr(info, zin.read(info.filename))
+    return dst_buf.getvalue()
 
 
 def main() -> None:
     DST.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(SRC, "r") as zin, zipfile.ZipFile(DST, "w") as zout:
+    dst_buf = io.BytesIO()
+    with zipfile.ZipFile(SRC, "r") as zin, \
+            zipfile.ZipFile(dst_buf, "w") as zout:
         for info in zin.infolist():
             payload = zin.read(info.filename)
             name = info.filename.replace("\\", "/")
+            if name == "classes.jar":
+                payload = rewrite_jar(payload)
+            elif name.endswith("libgojni.so"):
+                # Keep Psiphon's own gomobile runtime under its own
+                # name; GoJniLoader loads it in ":uacpow" only.
+                name = name.replace("libgojni.so", "libgopsi.so")
             info.filename = name
             zout.writestr(info, payload)
-    # Fail loudly if the gomobile runtime classes are not in the AAR:
-    # psi.Psi cannot load without go.Seq (see module docstring).
+    DST.write_bytes(dst_buf.getvalue())
     with zipfile.ZipFile(DST, "r") as z:
-        import io
         jar = zipfile.ZipFile(io.BytesIO(z.read("classes.jar")))
         names = set(jar.namelist())
-    for required in ("go/Seq.class", "psi/Psi.class",
-                     "ca/psiphon/PsiphonTunnel.class"):
+        libs = [n for n in z.namelist() if n.endswith(".so")]
+    for required in ("psi/Psi.class", "ca/psiphon/PsiphonTunnel.class"):
         if required not in names:
             raise SystemExit(f"isolated AAR missing {required}")
-    with zipfile.ZipFile(DST, "r") as z:
-        libs = [n for n in z.namelist() if n.endswith(".so")]
-    if not any(n.endswith("libgojni.so") for n in libs):
-        raise SystemExit("isolated AAR missing libgojni.so (gomobile loads it by name)")
-    if any("libgopsi" in n for n in libs):
-        raise SystemExit("isolated AAR must not rename libgojni.so to libgopsi.so")
-    print(f"wrote {DST} ({DST.stat().st_size} bytes), go.* + libgojni.so kept")
+    if any(n.startswith("go/") for n in names):
+        raise SystemExit("isolated AAR must not duplicate go.* (libv2ray provides it)")
+    if any(n.endswith("libgojni.so") for n in libs):
+        raise SystemExit("isolated AAR must not ship libgojni.so (that is Xray's)")
+    if not any(n.endswith("libgopsi.so") for n in libs):
+        raise SystemExit("isolated AAR missing libgopsi.so (Psiphon native runtime)")
+    print(f"wrote {DST} ({DST.stat().st_size} bytes), "
+          "go.* stripped, native runtime renamed to libgopsi.so")
 
 
 if __name__ == "__main__":

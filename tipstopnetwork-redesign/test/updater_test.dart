@@ -11,25 +11,22 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.21+22', () {
-    expect(currentVersion, '3.0.21');
-    expect(currentVersionCode, 22);
+  test('current version is 3.0.34+2035', () {
+    expect(currentVersion, '3.0.34');
+    expect(currentVersionCode, 2035);
   });
 
-  test('update APK lives under the FileProvider cache root', () {
-    // Regression 3.0.10: APK downloaded into code_cache (systemTemp)
-    // but file_paths.xml only exposes cacheDir -> installer failed
-    // with "Failed to find configured root".
+  test('android update never self-installs (Play Protect)', () {
+    // 3.0.29: no REQUEST_INSTALL_PACKAGES, no in-app APK install; the
+    // official Drive download opens in the browser instead.
     final paths =
         File('android/app/src/main/res/xml/file_paths.xml').readAsStringSync();
-    expect(paths, contains('<cache-path name="updates" path="updates/" />'));
+    expect(paths, isNot(contains('name="updates"')));
     final activity = File(
             'android/app/src/main/kotlin/ir/tipstopnetwork/app/MainActivity.kt')
         .readAsStringSync();
-    expect(activity, contains('File(cacheDir, "updates")'));
-    expect(activity, contains('"updateDir"'));
-    final updater = File('lib/core/updater.dart').readAsStringSync();
-    expect(updater, contains('updateDirPath'));
+    expect(activity, contains('"openUpdateDownload"'));
+    expect(activity, contains('drive.usercontent.google.com'));
   });
 
   test('newer code wins, same/older does not', () {
@@ -111,10 +108,10 @@ void main() {
     expect(stale.code > 21, isFalse,
         reason: 'Android-only 3.0.21 must not look like a Windows update');
     // A genuinely newer Windows section IS an update.
-    final fresh = UpdateInfo.fromJson(manifest(23, '3.0.22'),
+    final fresh = UpdateInfo.fromJson(manifest(30, '3.2.5'),
         platform: UpdatePlatform.windows);
-    expect(fresh.version, '3.0.22');
-    expect(fresh.code, 23);
+    expect(fresh.version, '3.2.5');
+    expect(fresh.code, 30);
     expect(fresh.isNewer, isTrue);
     // Android reads its own section too.
     final and = UpdateInfo.fromJson(manifest(21, '3.0.20'),
@@ -155,7 +152,7 @@ void main() {
     expect(win.size, 0);
   });
 
-  test('windows runner installs Setup, android installs APK', () {
+  test('windows installs Setup, android opens Drive in browser', () {
     final win = File('windows/runner/engine_channel_handler.cpp')
         .readAsStringSync();
     expect(win, contains('"installUpdate"'));
@@ -163,7 +160,16 @@ void main() {
     expect(win, contains('ShellExecuteW'));
     final main = File('lib/main.dart').readAsStringSync();
     expect(main, contains("'installUpdate'"));
-    expect(main, contains("'installApk'"));
+    expect(main, contains("'openUpdateDownload'"));
+    expect(main, isNot(contains("'installApk'")));
+    final manifest =
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, isNot(contains('REQUEST_INSTALL_PACKAGES"')));
+    expect(manifest, isNot(contains('ACCESS_COARSE_LOCATION')));
+    expect(manifest, isNot(contains('QUERY_ALL_PACKAGES"')));
+    expect(manifest, isNot(contains('SYSTEM_ALERT_WINDOW')));
+    expect(manifest, isNot(contains('BIND_ACCESSIBILITY_SERVICE')));
+    expect(manifest, isNot(contains('RECORD_AUDIO')));
   });
 
   test('auto-check runs on every open, no time throttle', () {

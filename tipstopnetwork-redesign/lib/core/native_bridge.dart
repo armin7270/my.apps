@@ -132,6 +132,7 @@ class PhaseTimeouts {
     this.probeTraffic = const Duration(seconds: 35),
     this.proveExit = const Duration(seconds: 35),
     this.startTun = const Duration(seconds: 30),
+    this.probeThroughTun = const Duration(seconds: 35),
     this.stop = const Duration(seconds: 10),
   });
 
@@ -140,6 +141,7 @@ class PhaseTimeouts {
   final Duration probeTraffic;
   final Duration proveExit;
   final Duration startTun;
+  final Duration probeThroughTun;
   final Duration stop;
 
   Duration forMethod(String method) => switch (method) {
@@ -148,6 +150,7 @@ class PhaseTimeouts {
         'probeTraffic' => probeTraffic,
         'proveExit' => proveExit,
         'startTun' => startTun,
+        'probeThroughTun' => probeThroughTun,
         'stop' => stop,
         _ => const Duration(seconds: 30),
       };
@@ -161,7 +164,7 @@ typedef NativeInvoker = Future<dynamic> Function(
 /// Single platform channel to the native engine side.
 ///
 /// Wire contract — every call carries `engine` (stable native id, e.g.
-/// `tip_direct`), a `params` map and `timeoutMs` (the Dart-side phase
+/// `tip_pow`), a `params` map and `timeoutMs` (the Dart-side phase
 /// deadline, so the native deadline is exactly the same):
 ///   scan         -> {checked:int, total:int, accepted:int,
 ///                    selected:String?, acceptedPeers:[{peer,pingMs}]?}
@@ -191,9 +194,16 @@ class NativeBridge {
   /// phase runs. Detail is a real measured fact, never fake progress.
   void Function(String engine, String detail)? onProgress;
 
+  /// Tile/widget/boot launch action delivered while the app is
+  /// already running (MainActivity onNewIntent).
+  void Function(String action)? onLaunchAction;
+
   /// Start receiving [onProgress] events. Safe to call once at startup.
   void attachProgressHandler() {
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'launchAction') {
+        onLaunchAction?.call(call.arguments?.toString() ?? '');
+      }
       if (call.method == 'engineProgress' && call.arguments is Map) {
         final args = call.arguments as Map;
         onProgress?.call(
@@ -377,6 +387,20 @@ class NativeBridge {
   }) async {
     await call('startTun',
         engine: engine, params: params, cancelToken: cancelToken);
+  }
+
+  /// Post-TUN domain proof through the engine's own SOCKS; returns
+  /// measured ping in ms. Runs after startTun, before connected.
+  Future<int> probeThroughTun(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final raw = await call('probeThroughTun',
+        engine: engine, params: params, cancelToken: cancelToken);
+    if (raw is num) return raw.toInt();
+    final map = _asMap(raw, 'probeThroughTun', engine);
+    return _asInt(map['pingMs'], 'pingMs', 'probeThroughTun', engine);
   }
 
   /// Android VPN consent (VpnService.prepare). True on Windows / when

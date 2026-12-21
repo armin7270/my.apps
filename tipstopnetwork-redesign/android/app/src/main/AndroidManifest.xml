@@ -17,13 +17,32 @@
     <!-- Notification shown while the foreground VPN service runs (API 33+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- No REQUEST_INSTALL_PACKAGES: Play Protect treats self-installing
+         sideloaded apps as dropper-like. Android updates open the official
+         Drive download in the browser; TipFree never installs packages. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Boot auto-connect (toggle in Settings, off by default). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- QR profile import (camera, only while scanning). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- GPS spoof test providers (mock-location app selection in
+         Developer options is also required by Android). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Android TV: installable/launchable with D-pad; not required
+         on phones. Camera/location are optional features. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:label="TipFree"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:banner="@drawable/tv_banner"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
@@ -40,8 +59,53 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- QR scanner for Xray profile import (Camera2 + ZXing). -->
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <!-- Quick Settings tile: one-tap VPN toggle. -->
+        <service
+            android:name=".TipFreeTileService"
+            android:exported="true"
+            android:icon="@android:drawable/stat_sys_warning"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Boot auto-connect (only acts when the Settings toggle is on). -->
+        <receiver
+            android:name=".BootConnectReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Home-screen widget: state + one-tap toggle. -->
+        <receiver
+            android:name=".TipFreeWidgetProvider"
+            android:exported="true"
+            android:label="TipFree">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_tipfree_info" />
+        </receiver>
 
         <!--
           TUN owner. BIND_VPN_SERVICE is mandatory: only the system may

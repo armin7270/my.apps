@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'engine_contract.dart';
 import 'native_bridge.dart';
-import 'peer_scan.dart';
 
 /// All engines behind the unified [EngineAdapter] contract, talking to the
 /// native side only through [NativeBridge].
@@ -28,6 +27,16 @@ abstract class NativeEngineAdapter extends EngineAdapter {
 
   bool _active = false;
   Future<void>? _stopping;
+
+  /// Cooperative cancel for the in-flight connect (user tapped Cancel
+  /// while connecting, device 2026-12-19: long start budgets of
+  /// 90-180s trapped the UI with no way out). Bound by the
+  /// orchestrator per connect; every phase call carries it, so
+  /// cancelling completes the Dart future at once AND fires the
+  /// native stop that sets the handler's cancel flag — the Psiphon
+  /// retry loop then exits instead of burning its whole budget.
+  /// stop() itself never carries the token: cleanup must always run.
+  CancelToken? cancelToken;
 
   /// Last cleanup failure, kept for inspection. stop() itself never
   /// throws: the orchestrator fires it unawaited for race losers, and an
@@ -65,7 +74,9 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     _stopping = null;
     _proveAttempts = 0;
     final raw = await bridge.scanRaw(engineId,
-        params: scanParams(lock), timeout: scanTimeout);
+        params: scanParams(lock),
+        timeout: scanTimeout,
+        cancelToken: cancelToken);
     return refineScan(raw, bridge.parseScan(raw, engineId));
   }
 
@@ -75,22 +86,31 @@ abstract class NativeEngineAdapter extends EngineAdapter {
     _active = true;
     _stopping = null;
     await bridge.start(engineId,
-        params: startParams(scan), timeout: startTimeout);
+        params: startParams(scan),
+        timeout: startTimeout,
+        cancelToken: cancelToken);
   }
 
   @override
-  Future<int> probeTraffic() => bridge.probeTraffic(engineId);
+  Future<int> probeTraffic() =>
+      bridge.probeTraffic(engineId, cancelToken: cancelToken);
 
   int _proveAttempts = 0;
 
   @override
   Future<ExitProof> proveExit() {
     final attempt = _proveAttempts++;
-    return bridge.proveExit(engineId, params: proveParams(attempt));
+    return bridge.proveExit(engineId,
+        params: proveParams(attempt), cancelToken: cancelToken);
   }
 
   @override
-  Future<void> startTun() => bridge.startTun(engineId);
+  Future<void> startTun() =>
+      bridge.startTun(engineId, cancelToken: cancelToken);
+
+  @override
+  Future<int> probeThroughTun() =>
+      bridge.probeThroughTun(engineId, cancelToken: cancelToken);
 
   @override
   Future<void> stop() {
@@ -117,59 +137,6 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   }
 }
 
-/// TIP Direct (WARP peer). Exit country is decided by the network, so a
-/// lock can only be honoured from remembered proof on the same network —
-/// the orchestrator pre-rejects instead of serially starting and hoping.
-/// Scan = Windows 2.8.5 design: verified/cache peers first, then the
-/// 48-candidate 162.159.198.0/24 pool; fastest accepted wins, no forced_peer.
-class DirectAdapter extends NativeEngineAdapter {
-  DirectAdapter(super.bridge, {this.verifiedPeer, this.cachedPeers = const []});
-
-  final String? verifiedPeer;
-  final List<String> cachedPeers;
-
-  @override
-  String get name => 'TIP Direct';
-  @override
-  String get engineId => 'tip_direct';
-  @override
-  bool get networkDecidedExit => true;
-
-  /// WARP exit from Iran is IR (proven on device: 104.28.x IR in every
-  /// log). Under a foreign country lock Direct can never honestly
-  /// deliver, so it is rejected up front like GameDNS instead of
-  /// occupying the shared outer core while PoW tries to bootstrap
-  /// (Armin's hard rule + 2026-12-17 23:58 US-lock log).
-  @override
-  Set<String>? get deliverableCountries => const {'IR'};
-
-  @override
-  String? get resourceGroup => 'warp-outer';
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) {
-    final candidates =
-        peerCandidates(verifiedPeer: verifiedPeer, cachedPeers: cachedPeers);
-    return {
-      'lock': lock,
-      'candidates': [for (final c in candidates) c.peer],
-    };
-  }
-
-  @override
-  ScanResult refineScan(Map<String, dynamic> raw, ScanResult parsed) {
-    final fastest = selectFastest(parseAcceptedPeers(raw['acceptedPeers']));
-    if (fastest == null) return parsed;
-    return ScanResult(
-      checked: parsed.checked,
-      total: parsed.total,
-      accepted: parsed.accepted,
-      selected: fastest.peer,
-      detail: parsed.detail,
-    );
-  }
-}
-
 /// TIP PoW (Psiphon). [deliverableCountries] is the configured region list:
 /// it is also passed to native as `allowedCountries`, so the engine can
 /// only ever exit in a listed country — deliverable by construction, and
@@ -182,9 +149,11 @@ class PowAdapter extends NativeEngineAdapter {
   final Set<String> countries;
 
   /// Psiphon behind WARP can take a long time to bootstrap; give start
-  /// a generous 150s (Dart and native, via timeoutMs) instead of the
-  /// default 45s, which rejected healthy-but-slow starts.
-  static const powStartTimeout = Duration(seconds: 150);
+  /// a generous 210s (Dart and native, via timeoutMs): up to 90s for
+  /// the Direct/WARP outer leg routes, then the Psiphon strategy
+  /// ladder. The old budget starved the last outer route to ~5s on
+  /// device (2026-12-19 23:50) and rejected healthy-but-slow starts.
+  static const powStartTimeout = Duration(seconds: 210);
 
   @override
   Duration? get startTimeout => powStartTimeout;
@@ -228,6 +197,13 @@ class TorAdapter extends NativeEngineAdapter {
   @override
   Duration? get startTimeout => torStartTimeout;
 
+  /// Fresh Tor circuit (NEWNYM) on every wrong-country/unverifiable
+  /// proof, for every lock (Armin 2026-12-21 04:20).
+  @override
+  bool get exitRetryOnMismatch => true;
+  @override
+  int get exitProofAttempts => 6;
+
   @override
   String get name => 'Tor+WebTunnel';
   @override
@@ -240,7 +216,10 @@ class TorAdapter extends NativeEngineAdapter {
   Map<String, dynamic> startParams(ScanResult scan) => {
         ...super.startParams(scan),
         'bridges': dedupedBridges,
-        if (lock != null) 'exitNodes': '{$lock}',
+        // Tor country codes are lowercase in its GeoIP data; {HK}
+        // uppercase was silently unrecognised and the exit came out
+        // US under an HK lock (device 2026-12-21 04:16).
+        if (lock != null) 'exitNodes': '{${lock!.toLowerCase()}}',
         // UAC video/log lessons: automatic fragment fallback (retry
         // without fragment proxy when PT rejects outgoing proxy),
         // warm healthy-bridge memory, domestic direct/socks split.
@@ -285,14 +264,30 @@ class GephAdapter extends NativeEngineAdapter {
   Duration? get startTimeout => const Duration(seconds: 150);
 }
 
-/// Clean IP: visible scan for a clean Cloudflare IP, then connect through
-/// it. Exit is network-decided like Direct (WARP-family path).
+/// TIP Direct (MASQUE/WARP): selectable engine again (Armin,
+/// 2026-12-20 22:47 — clean-version decision revoked). Exit is
+/// network-decided (IR from Iran), so a foreign lock rejects it
+/// up front instead of occupying the shared outer core.
+class DirectAdapter extends NativeEngineAdapter {
+  DirectAdapter(super.bridge);
+  @override
+  String get name => 'TIP Direct';
+  @override
+  String get engineId => 'tip_direct';
+  @override
+  bool get networkDecidedExit => true;
+  @override
+  Set<String>? get deliverableCountries => const {'IR'};
+  @override
+  String? get resourceGroup => 'warp-outer';
+  @override
+  Duration? get startTimeout => const Duration(seconds: 120);
+}
+
+/// Clean IP: wide clean-edge scan, then the shared WARP core
+/// through the selected clean peer. Network-decided exit.
 class CleanIpAdapter extends NativeEngineAdapter {
-  CleanIpAdapter(super.bridge, {this.candidates = const []});
-
-  /// Candidate IPs/ranges to scan; empty = native default ranges.
-  final List<String> candidates;
-
+  CleanIpAdapter(super.bridge);
   @override
   String get name => 'Clean IP';
   @override
@@ -303,45 +298,50 @@ class CleanIpAdapter extends NativeEngineAdapter {
   Set<String>? get deliverableCountries => const {'IR'};
   @override
   String? get resourceGroup => 'warp-outer';
-
   @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'candidates': candidates};
+  Duration? get startTimeout => const Duration(seconds: 120);
 }
 
-/// GameDNS: DNS-level routing only. It does not change the exit IP or
-/// country, so it honestly delivers NO locked country — under any lock it
-/// is skipped up front; without a lock its exit proof is the real,
-/// unchanged exit measured through its own path.
+/// GameDNS: DNS-level routing only; exit country does not change,
+/// so it delivers no locked country and is skipped under a lock.
 class GameDnsAdapter extends NativeEngineAdapter {
-  GameDnsAdapter(super.bridge, {this.dnsServers = const []});
-
-  final List<String> dnsServers;
-
+  GameDnsAdapter(super.bridge);
   @override
   String get name => 'GameDNS';
   @override
   String get engineId => 'game_dns';
   @override
   Set<String>? get deliverableCountries => const {};
-
-  @override
-  Map<String, dynamic> scanParams(String? lock) =>
-      {'lock': lock, 'dnsServers': dnsServers};
 }
 
-/// The full real adapter set wired into main.dart. Only this app's
-/// own free engines live here (Armin, 2026-12-18): Xray, TIP Panel,
-/// TIP SSH and subscriptions are config/user-server engines and
-/// belong to TipClient only — do not bring them back without an
-/// explicit order.
+/// Xray: user profiles (vless/vmess/trojan/ss) or subscription,
+/// saved in Settings. Without a profile its scan honestly
+/// returns accepted=0 and Auto skips it; with one it races on
+/// real TCP-probed latency and proves exit through its own SOCKS.
+class XrayAdapter extends NativeEngineAdapter {
+  XrayAdapter(super.bridge);
+  @override
+  String get name => 'Xray';
+  @override
+  String get engineId => 'xray';
+  @override
+  Duration? get scanTimeout => const Duration(seconds: 90);
+  @override
+  Duration? get startTimeout => const Duration(seconds: 60);
+}
+
+/// The full real adapter set wired into main.dart. Full engine
+/// set restored by Armin's explicit order (2026-12-20 22:47):
+/// Xray, TIP PoW, TIP Direct, Tor+WebTunnel, Geph, Clean IP and
+/// GameDNS. The earlier clean-version removal is revoked.
 List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
   final b = bridge ?? NativeBridge();
   return [
+    XrayAdapter(b),
     PowAdapter(b),
     DirectAdapter(b),
-    GephAdapter(b),
     TorAdapter(b),
+    GephAdapter(b),
     CleanIpAdapter(b),
     GameDnsAdapter(b),
   ];

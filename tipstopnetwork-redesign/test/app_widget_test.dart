@@ -2,8 +2,10 @@
 // size with no layout exception (regression: 3.0.4 blank screen from
 // Row(stretch) with unbounded height inside the scrolling column).
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' hide StepState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tipstopnetwork/core/engine_contract.dart';
 import 'package:tipstopnetwork/core/updater.dart';
 import 'package:tipstopnetwork/main.dart';
 
@@ -15,9 +17,11 @@ void main() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.text('AUTO ENGINE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
-    expect(find.text('لوکیشن من'), findsOneWidget);
+    expect(find.text('ترافیک زنده'), findsOneWidget);
+    expect(find.text('قطع — آماده برای اتصال امن'), findsOneWidget);
+    expect(find.text('00:00:00'), findsOneWidget);
   });
 
   testWidgets('home renders without exception on narrow size', (tester) async {
@@ -31,6 +35,7 @@ void main() {
     expect(ex, isNull);
   });
   countryPickerTests();
+  previewLayoutTests();
   manualUpdateTests();
   originalLayoutTests();
   themeModeTests();
@@ -71,7 +76,7 @@ Future<void> _openPickerAndChooseGermany(
   await tester.pump(const Duration(seconds: 2));
 
   expect(find.text('انتخاب کشور'), findsNothing);
-  expect(find.text('آلمان (DE)'), findsWidgets);
+  expect(find.text('آلمان'), findsWidgets);
   expect(tester.takeException(), isNull);
 }
 
@@ -79,9 +84,7 @@ void countryPickerTests() {
   testWidgets('my location card opens country picker and selection sticks',
       (tester) => _openPickerAndChooseGermany(tester, 'my-location-card'));
   testWidgets('country lock card opens country picker and selection sticks',
-      (tester) => _openPickerAndChooseGermany(tester, 'country-lock-card'));
-  testWidgets('country tile opens country picker and selection sticks',
-      (tester) => _openPickerAndChooseGermany(tester, 'country-tile'));
+      (tester) => _openPickerAndChooseGermany(tester, 'country-all-button'));
 
   testWidgets('settled home checklist: header and nav inside phone bounds',
       (tester) async {
@@ -91,17 +94,19 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.21'), findsOneWidget);
-    expect(find.text('AUTO ENGINE'), findsOneWidget);
-    for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
+    // No version row in the header any more (Stitch preview);
+    // version lives in Settings.
+    expect(find.text('v3.0.34'), findsNothing);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+    for (final label in ['اتصال', 'موتورها', 'فعالیت', 'کانفیگ', 'تنظیمات']) {
       final finder = find.text(label);
       expect(finder, findsWidgets);
       final rect = tester.getRect(finder.last);
       expect(rect.bottom, lessThanOrEqualTo(844));
       expect(rect.top, greaterThanOrEqualTo(0));
     }
-    // Idle home has no oversized live-steps panel.
-    expect(find.text('قدم‌های اتصال'), findsNothing);
+    // Idle home has no checklist panel (it appears while connecting).
+    expect(find.byKey(const ValueKey('connect-checklist')), findsNothing);
   });
 }
 
@@ -114,8 +119,8 @@ void manualUpdateTests() {
       size: 1);
 
   testWidgets(
-      'settings: big update button visible without scrolling, '
-      'manual check shows result + SnackBar', (tester) async {
+      'settings: preview update row, manual check shows result + SnackBar',
+      (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -126,16 +131,13 @@ void manualUpdateTests() {
     await tester.tap(find.text('تنظیمات').last);
     await tester.pump(const Duration(milliseconds: 600));
     final button = find.byKey(const ValueKey('manual-update-check'));
+    await tester.scrollUntilVisible(button, 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(button, findsOneWidget);
-    expect(find.text('بررسی آپدیت'), findsOneWidget);
-    // Top of Settings: fully inside the phone viewport, no scrolling
-    // (regression: 3.0.8 hid it as a small pill in the second card).
-    final rect = tester.getRect(button);
-    expect(rect.top, greaterThanOrEqualTo(0));
-    expect(rect.bottom, lessThanOrEqualTo(844),
-        reason: 'update button must be visible without scrolling');
-    expect(rect.width, greaterThan(300),
-        reason: 'update button must be big/full-width');
+    expect(find.text('بررسی به‌روزرسانی'), findsOneWidget);
+    expect(find.text('بررسی'), findsOneWidget);
+    expect(find.text('v$currentVersion'), findsWidgets);
     await tester.tap(button);
     await tester.pump(const Duration(milliseconds: 100));
     // Immediate feedback in the status text…
@@ -220,9 +222,9 @@ void manualUpdateTests() {
 }
 
 void originalLayoutTests() {
-  testWidgets('original layout: disc and rail centred on phone width',
+  testWidgets('preview layout: disc centred, engines in own tab',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const TipsTopApp());
@@ -231,22 +233,224 @@ void originalLayoutTests() {
     final disc = tester.getRect(find.byKey(const ValueKey('power-disc')));
     expect((disc.center.dx - 195).abs(), lessThan(2),
         reason: 'power disc must sit on the exact screen centre');
-    final rail = tester.getRect(find.byKey(const ValueKey('engine-rail-top')));
-    expect((rail.center.dx - 195).abs(), lessThan(2),
-        reason: 'top engine rail must be centred');
-    expect(rail.top, lessThan(disc.top),
-        reason: 'engine rail sits above the disc');
-    // Wave, location/traffic cards and four tiles still present.
-    expect(find.text('لوکیشن من'), findsOneWidget);
+    expect(disc.width, 196, reason: 'preview halo wrap diameter');
+    expect(find.byKey(const ValueKey('engine-grid')), findsNothing,
+        reason: 'engines moved out of the connect tab');
+    expect(find.text('ترافیک زنده'), findsOneWidget);
     expect(find.text('قفل کشور'), findsOneWidget);
-    // Approved 3.0.8 preview: wavy glass sheen on the disc and the
-    // four colourful tiles (country/scan/security/settings).
     expect(find.byKey(const ValueKey('disc-sheen')), findsOneWidget);
-    for (final label in ['کشور', 'اسکن', 'امنیت', 'تنظیمات']) {
-      expect(find.text(label), findsWidgets, reason: 'tile $label');
-    }
+    expect(find.byKey(const ValueKey('state-halo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
+    // No top icon rail and no halo explanation labels any more.
+    expect(find.byKey(const ValueKey('engine-rail-top')), findsNothing);
+    expect(find.textContaining('هاله قرمز'), findsNothing);
   });
 }
+
+void previewLayoutTests() {
+  testWidgets(
+      'preview home: lock chips, magic card, disc text; engines tab rows',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp(
+      updateCheckerForTest: _upToDate,
+      initialLockForTest: 'DE',
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    // Disc carries power icon + connect label; timer + status below.
+    expect(find.text('اتصال'), findsWidgets);
+    expect(find.text('00:00:00'), findsOneWidget);
+    expect(find.text('قطع — آماده برای اتصال امن'), findsOneWidget);
+    // Engines live in their own tab now: 8 rows + preview subtitles.
+    await tester.tap(find.text('موتورها').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('موتورهای اتصال'), findsOneWidget);
+    for (final name in [
+      'Auto',
+      'Xray',
+      'TIP PoW',
+      'TIP Direct',
+      'Tor+WebTunnel',
+      'Geph',
+      'Clean IP',
+      'GameDNS',
+    ]) {
+      expect(find.byKey(ValueKey('engine-tile-$name')), findsOneWidget,
+          reason: 'engine tile $name');
+      expect(find.text(name), findsWidgets, reason: 'engine name $name');
+    }
+    for (final sub in [
+      'انتخاب هوشمند مسیر',
+      'هسته VLESS و Reality',
+      'تونل مقاوم اثبات کار',
+      'مسیر مستقیم پرسرعت',
+      'ناشناس‌سازی وب‌تانل',
+      'دور زدن چندلایه',
+      'اسکنر آی‌پی تمیز',
+      'کاهش پینگ بازی',
+    ]) {
+      expect(find.text(sub), findsOneWidget, reason: 'subtitle $sub');
+    }
+    // Back to Connect: country-lock code chips + full picker button.
+    await tester.tap(find.text('اتصال').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    for (final code in [
+      'none', 'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG', 'HK', 'AE', 'IR'
+    ]) {
+      expect(find.byKey(ValueKey('lock-chip-$code')), findsOneWidget,
+          reason: 'lock chip $code');
+    }
+    expect(find.text('Auto'), findsWidgets);
+    expect(find.byKey(const ValueKey('country-all-button')), findsOneWidget);
+    // Tapping a chip really changes the lock (location card follows).
+    final usChip = find.byKey(const ValueKey('lock-chip-US'));
+    await tester.ensureVisible(usChip);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(usChip);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('my-location-card')), -300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ایالات متحده'), findsWidgets);
+    // Connection-magic card with the real-probe button.
+    expect(find.byKey(const ValueKey('magic-card')), findsOneWidget);
+    expect(find.text('جادوی اتصال'), findsOneWidget);
+    expect(find.byKey(const ValueKey('magic-probe')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('preview checklist: 5 stages from real steps',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TipsTopApp(
+      updateCheckerForTest: _upToDate,
+      initialStepsForTest: const [
+        ConnectionStep('TIP PoW', StepPhase.scan, StepState.done,
+            detail: '288 checked, 41 accepted'),
+        ConnectionStep('TIP PoW', StepPhase.start, StepState.done),
+        ConnectionStep('TIP PoW', StepPhase.traffic, StepState.testing),
+      ],
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('connect-checklist')), findsOneWidget);
+    for (var i = 0; i < 5; i++) {
+      expect(find.byKey(ValueKey('checklist-stage-$i')), findsOneWidget,
+          reason: 'checklist stage $i');
+    }
+    for (final title in ['تشخیص اپراتور', 'اسکن رنج شبکه', 'انتخاب آی‌پی تمیز', 'تست پایداری و پینگ', 'برقراری تونل']) {
+      expect(
+          find.byWidgetPredicate((w) =>
+              w is RichText && w.text.toPlainText().contains(title)),
+          findsWidgets,
+          reason: title);
+    }
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is RichText &&
+            w.text.toPlainText().contains('اثبات دامنه‌ای داخل TUN')),
+        findsOneWidget);
+  });
+
+  testWidgets('preview connected EN: disc text + activity log tab',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp(
+      updateCheckerForTest: _upToDate,
+      languageForTest: false,
+      initialConnectedForTest: true,
+      initialEngineForTest: 'TIP PoW',
+      initialLockForTest: 'DE',
+      initialLogLinesForTest: [
+        '[12:00:00] real traffic ping=621ms exit=DE',
+        '[12:00:01] connected — real traffic + TUN proof',
+      ],
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.text('Connected — traffic protected'), findsOneWidget);
+    expect(find.text('Engines'), findsOneWidget);
+    await tester.tap(find.text('Activity').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const ValueKey('live-log-card')), findsOneWidget);
+    expect(find.text('Activity log'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity-copy-log')), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity-diagnostic-copy')),
+        findsOneWidget);
+    expect(find.textContaining('post-TUN'), findsNothing);
+    expect(find.textContaining('real traffic ping=621ms'), findsOneWidget);
+  });
+
+  testWidgets('preview settings: segmented, rows, tools, chips',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const TipsTopApp(updateCheckerForTest: _upToDate));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('تنظیمات').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.takeException(), isNull);
+    expect(find.text('زبان برنامه'), findsOneWidget);
+    expect(find.text('پوسته نمایش'), findsOneWidget);
+    expect(find.text('موتورها و ابزارها'), findsOneWidget);
+    expect(find.text('کلید قطع اضطراری (Kill Switch)'), findsOneWidget);
+    expect(find.text('مسدودسازی ردیاب‌ها'), findsOneWidget);
+    expect(find.text('برنامه‌های عبور مستقیم'), findsOneWidget);
+    expect(find.text('بررسی به‌روزرسانی'), findsOneWidget);
+    expect(find.byKey(const ValueKey('changelog-open')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kill-switch-toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('split-pick')), findsOneWidget);
+    expect(find.byKey(const ValueKey('battery-settings')), findsOneWidget);
+    expect(find.byKey(const ValueKey('xray-profiles')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sni-scanner')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pow-settings')), findsOneWidget);
+    expect(find.textContaining('SNI فعلی'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-diagnostic-copy')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-diagnostic-save')), findsOneWidget);
+    expect(find.text('گزارش تشخیصی برای آنا'), findsOneWidget);
+    expect(find.byKey(const ValueKey('support-open')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lang-chip-fa')), findsOneWidget);
+    expect(find.byKey(const ValueKey('lang-chip-en')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-chip-light')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-chip-dark')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-chip-system')), findsOneWidget);
+  });
+
+  testWidgets('language choice is saved through the seam', (tester) async {
+    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final saved = <bool>[];
+    await tester.pumpWidget(TipsTopApp(
+      updateCheckerForTest: _upToDate,
+      onLanguageSavedForTest: saved.add,
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('EN'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(saved, [false]);
+    expect(find.text('Engines'), findsWidgets);
+  });
+}
+
+Future<UpdateInfo> _upToDate() async => UpdateInfo(
+    version: currentVersion,
+    code: currentVersionCode,
+    apkFileId: 'id',
+    sha256: 'a' * 64,
+    size: 1);
 
 void themeModeTests() {
   Color scaffoldBg(WidgetTester tester) => tester
@@ -274,29 +478,37 @@ void themeModeTests() {
     expect(tester.takeException(), isNull);
   }
 
-  testWidgets('default is light, header has no theme button', (tester) async {
-    await pumpApp(tester);
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
-    expect(find.byIcon(Icons.dark_mode), findsNothing);
-    expect(find.byIcon(Icons.light_mode), findsNothing);
+  testWidgets('default is light, round theme button toggles dark',
+      (tester) async {
+    // Approved premium preview 2026-12-19: round language + theme
+    // buttons in the header; four-way picker stays in Settings.
+    final saved = <ShellThemeMode>[];
+    await pumpApp(tester, onSaved: saved.add);
+    expect(scaffoldBg(tester), Colors.white);
+    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(saved.last, ShellThemeMode.dark);
+    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
+    expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
   });
 
   testWidgets('each saved mode renders its own background', (tester) async {
     await pumpApp(tester, saved: ShellThemeMode.dark);
-    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
     await pumpApp(tester, saved: ShellThemeMode.black);
     expect(scaffoldBg(tester), Colors.black);
     await pumpApp(tester, saved: ShellThemeMode.light);
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(scaffoldBg(tester), Colors.white);
   });
 
   testWidgets('system follows platform only when chosen', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester); // no saved choice: stays light on dark system
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(scaffoldBg(tester), Colors.white);
     await pumpApp(tester, saved: ShellThemeMode.system);
-    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(scaffoldBg(tester), const Color(0xFF0E2A5C));
   });
 
   testWidgets('settings picker: four modes, choice saved and reopens selected',
@@ -306,8 +518,14 @@ void themeModeTests() {
     await tester.tap(find.text('تنظیمات').last);
     await tester.pump(const Duration(milliseconds: 600));
     final row = find.byKey(const ValueKey('theme-mode-row'));
-    await tester.ensureVisible(row);
+    // Settings is a lazy ListView and grew past one screen (Xray /
+    // tools / extras cards): the theme row is not even built until
+    // scrolled to. scrollUntilVisible builds + reveals it; a plain
+    // ensureVisible throws "No element" (CI 50672337267).
+    await tester.scrollUntilVisible(row, 300,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
+    expect(row, findsOneWidget);
     expect(
         tester
             .widget<Text>(find.byKey(const ValueKey('theme-mode-value')))
@@ -330,6 +548,9 @@ void themeModeTests() {
       expect(saved.last, mode);
     }
     // Reopen: last choice (black) is the selected radio.
+    await tester.scrollUntilVisible(row, 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(row);
     await tester.pump(const Duration(milliseconds: 500));
     final group = tester.widget<RadioGroup<ShellThemeMode>>(
@@ -339,5 +560,35 @@ void themeModeTests() {
     await tester.tap(find.text('لغو'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
+  });
+
+  test('stored engine migration: restored set valid, junk to Auto', () {
+    // Full engine set restored 2026-12-20: Direct/Clean IP/GameDNS
+    // (and Xray) are real selectable engines again, so a stored
+    // selection of them must survive, not migrate away.
+    expect(migrateEngineSelection('TIP Direct'), 'TIP Direct');
+    expect(migrateEngineSelection('Clean IP'), 'Clean IP');
+    expect(migrateEngineSelection('GameDNS'), 'GameDNS');
+    expect(migrateEngineSelection('Xray'), 'Xray');
+    expect(migrateEngineSelection('TIP PoW'), 'TIP PoW');
+    expect(migrateEngineSelection('Tor+WebTunnel'), 'Tor+WebTunnel');
+    expect(migrateEngineSelection('Geph'), 'Geph');
+    expect(migrateEngineSelection('Auto'), 'Auto');
+    // Only genuinely unknown names (removed prototypes / corrupt
+    // storage) fall back to Auto.
+    expect(migrateEngineSelection('TIP Front'), 'Auto');
+    expect(migrateEngineSelection('TIP Conduit'), 'Auto');
+    expect(migrateEngineSelection(''), 'Auto');
+    expect(migrateEngineSelection(null), 'Auto');
+    expect(engines, [
+      'Auto',
+      'Xray',
+      'TIP PoW',
+      'TIP Direct',
+      'Tor+WebTunnel',
+      'Geph',
+      'Clean IP',
+      'GameDNS',
+    ]);
   });
 }

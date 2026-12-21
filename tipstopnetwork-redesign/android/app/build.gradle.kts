@@ -41,10 +41,16 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // No ndk abiFilters here: they conflict with --split-per-abi
-        // (64/32-bit variants). Universal packages every jniLibs ABI
-        // (arm64-v8a, armeabi-v7a, x86_64); splits filter per target.
+        // Per-ABI builds (CI sets TIPFREE_ABI_FILTER) package only
+        // that ABI's jniLibs; universal (no env) packages every ABI
+        // (arm64-v8a, armeabi-v7a, x86_64). --split-per-abi is never
+        // used: it offsets versionCodes and broke installs.
+        val abiFilter = providers.environmentVariable("TIPFREE_ABI_FILTER").orNull
+        if (abiFilter != null) {
+            ndk { abiFilters += abiFilter }
+        }
     }
+
 
     // Native cores live in src/main/jniLibs/<abi>/ and are packaged by
     // CI — never vendored by hand, never copied from an old APK:
@@ -65,6 +71,15 @@ android {
             // Same as the current app: the prebuilt cores expect legacy
             // extraction to the native library directory.
             useLegacyPackaging = true
+            // abiFilters alone did not drop manual jniLibs of other
+            // ABIs (3.0.24 first build: splits still 96MB, all ABIs),
+            // so exclude them explicitly for per-ABI builds.
+            val abiFilter = providers.environmentVariable("TIPFREE_ABI_FILTER").orNull
+            if (abiFilter != null) {
+                for (other in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
+                    if (other != abiFilter) excludes += "lib/$other/**"
+                }
+            }
         }
     }
 
@@ -125,8 +140,14 @@ flutter {
 // see NOTICE.md. Never vendor a binary without its licence text.
 dependencies {
     // TIP PoW Psiphon core: pinned AAR fetched + SHA-verified +
-    // isolated (libgojni.so -> libgopsi.so) by CI into libs/; see
-    // workflow and NOTICE.md. Empty locally = no dependency, and
-    // PowPsiphonService then fails honestly at runtime packaging.
+    // isolated by CI into libs/ (go.* stripped, its native runtime
+    // renamed libgojni.so -> libgopsi.so; libv2ray's Seq patched to
+    // GoJniLoader so each process loads its own gomobile runtime).
+    // See workflow and NOTICE.md. Empty locally = no dependency,
+    // and PowPsiphonService then fails honestly at runtime.
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    // QR scan/generate for Xray profile import/share. ZXing core is
+    // pure Java, Apache-2.0 (see NOTICE.md) — the minimal credible
+    // dependency; no ML Kit / Play services needed.
+    implementation("com.google.zxing:core:3.5.3")
 }

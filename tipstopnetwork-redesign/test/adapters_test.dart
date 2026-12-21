@@ -84,7 +84,7 @@ void main() {
             throw MissingPluginException('no implementation'),
       );
       await expectLater(
-        bridge.scan('tip_direct'),
+        bridge.scan('tip_pow'),
         throwsA(isA<EngineException>()
             .having((e) => e.code, 'code', EngineErrorCode.nativeUnavailable)),
       );
@@ -151,30 +151,6 @@ void main() {
       });
     }
 
-    test('Direct is network-decided and picks fastest accepted peer',
-        () async {
-      final log = <(String, Map<String, dynamic>)>[];
-      final direct = DirectAdapter(
-        fakeBridge(log, scanResponse: {
-          'checked': 50,
-          'total': 50,
-          'accepted': 2,
-          'selected': '162.159.198.1',
-          'acceptedPeers': [
-            {'peer': '162.159.198.1', 'pingMs': 90},
-            {'peer': '162.159.198.2', 'pingMs': 41},
-          ],
-        }),
-        verifiedPeer: '162.159.198.99',
-      );
-      expect(direct.networkDecidedExit, isTrue);
-      final scan = await direct.scan(lock: 'US');
-      expect(scan.selected, '162.159.198.2');
-      final params = log.single.$2['params'] as Map<String, dynamic>;
-      expect((params['candidates'] as List).first, '162.159.198.99');
-      expect((params['candidates'] as List).length, 49);
-    });
-
     test('Tor dedupes bridges and asks new circuit on prove retry',
         () async {
       final log = <(String, Map<String, dynamic>)>[];
@@ -190,7 +166,7 @@ void main() {
           .firstWhere((e) => e.$1 == 'start')
           .$2['params'] as Map<String, dynamic>;
       expect(startParams['bridges'], ['192.0.2.82:443:CCC:webtunnel']);
-      expect(startParams['exitNodes'], '{US}');
+      expect(startParams['exitNodes'], '{us}');
       final proves = log.where((e) => e.$1 == 'proveExit').toList();
       expect((proves[0].$2['params'] as Map)['newCircuit'], isFalse);
       expect((proves[1].$2['params'] as Map)['newCircuit'], isTrue);
@@ -210,17 +186,17 @@ void main() {
     });
 
 
-    test('PoW start gets 150s deadline, sent to native as timeoutMs',
+    test('PoW start gets 210s deadline, sent to native as timeoutMs',
         () async {
       final log = <(String, Map<String, dynamic>)>[];
       final pow = PowAdapter(fakeBridge(log));
-      expect(pow.startTimeout, const Duration(seconds: 150));
+      expect(pow.startTimeout, const Duration(seconds: 210));
       final scan = await pow.scan(lock: 'US');
       await pow.start(scan);
       final startArgs =
           log.firstWhere((e) => e.$1 == 'start').$2;
       expect(startArgs['engine'], 'tip_pow');
-      expect(startArgs['timeoutMs'], 150000);
+      expect(startArgs['timeoutMs'], 210000);
       // Every bridge call carries timeoutMs so native matches Dart.
       expect(log.firstWhere((e) => e.$1 == 'scan').$2['timeoutMs'],
           const PhaseTimeouts().scan.inMilliseconds);
@@ -244,17 +220,57 @@ void main() {
           isNull);
     });
 
-    test('PoW deliverable list and GameDNS delivers no locked country', () {
+    test('PoW deliverable list contains US', () {
       final bridge = fakeBridge([]);
       expect(PowAdapter(bridge).deliverableCountries, contains('US'));
-      expect(GameDnsAdapter(bridge).deliverableCountries, isEmpty);
-      // WARP-family exits from Iran are IR: a foreign lock must
-      // pre-reject Direct/Clean IP instead of starting them.
-      expect(DirectAdapter(bridge).deliverableCountries, {'IR'});
-      expect(CleanIpAdapter(bridge).deliverableCountries, {'IR'});
-      // Direct and PoW share the WARP outer core resource group.
-      expect(DirectAdapter(bridge).resourceGroup, 'warp-outer');
       expect(PowAdapter(bridge).resourceGroup, 'warp-outer');
+    });
+
+    test('JP/HK locks: PoW delivers JP not HK, Tor exits via ExitNodes',
+        () async {
+      // Armin 2026-12-21: Japan + Hong Kong locations. Psiphon has
+      // a JP egress region but no HK region (checked 2026-12-21),
+      // so PoW must claim JP and honestly skip HK; Tor carries HK
+      // via ExitNodes {hk} + StrictNodes + exit-country proof.
+      final bridge = fakeBridge([]);
+      final pow = PowAdapter(bridge);
+      expect(pow.deliverableCountries, contains('JP'));
+      expect(pow.deliverableCountries, isNot(contains('HK')));
+      for (final lock in ['JP', 'HK']) {
+        final log = <(String, Map<String, dynamic>)>[];
+        final tor = TorAdapter(fakeBridge(log));
+        final scan = await tor.scan(lock: lock);
+        await tor.start(scan);
+        final startParams = log
+            .firstWhere((e) => e.$1 == 'start')
+            .$2['params'] as Map<String, dynamic>;
+        expect(startParams['exitNodes'], '{${lock.toLowerCase()}}');
+        expect(startParams['lock'], lock);
+      }
+    });
+
+    test('every catalog lock reaches Tor lowercase with fresh circuits',
+        () async {
+      // Armin 2026-12-21 04:23: fresh circuit for EVERY location.
+      const catalog = [
+        'US','DE','NL','GB','FR','CH','SE','CA','AT','PL','FI','RO',
+        'BG','CZ','ES','IT','UA','SG','JP','HK','AU','TR','AE','IR',
+        'NO','DK','IE','BE','PT','HU','GR','KR','IN','BR','MX','ZA','NZ',
+      ];
+      for (final lock in catalog) {
+        final log = <(String, Map<String, dynamic>)>[];
+        final tor = TorAdapter(fakeBridge(log));
+        expect(tor.exitRetryOnMismatch, isTrue, reason: lock);
+        expect(tor.exitProofAttempts, greaterThanOrEqualTo(6),
+            reason: lock);
+        final scan = await tor.scan(lock: lock);
+        await tor.start(scan);
+        final startParams = log
+            .firstWhere((e) => e.$1 == 'start')
+            .$2['params'] as Map<String, dynamic>;
+        expect(startParams['exitNodes'], '{${lock.toLowerCase()}}',
+            reason: lock);
+      }
     });
 
     test('Tor start timeout covers slow bootstrap + fragment retry', () {
@@ -263,15 +279,73 @@ void main() {
     });
 
     test('buildAdapters returns the full real set', () {
+      // Full set restored 2026-12-20 (clean-version decision
+      // revoked): exactly these seven, no prototypes.
       final names = buildAdapters().map((a) => a.name).toSet();
       expect(names, {
+        'Xray',
         'TIP PoW',
         'TIP Direct',
-        'Geph',
         'Tor+WebTunnel',
+        'Geph',
         'Clean IP',
         'GameDNS',
       });
+    });
+
+    test('full engine set restored, prototypes still gone', () {
+      final bridge = fakeBridge([]);
+      final adapters = buildAdapters(bridge: bridge);
+      expect(adapters.map((a) => a.name),
+          containsAll(['Xray', 'TIP PoW', 'TIP Direct', 'Tor+WebTunnel',
+              'Geph', 'Clean IP', 'GameDNS']));
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Front')));
+      expect(adapters.map((a) => a.name), isNot(contains('TIP Conduit')));
+      expect(adapters.whereType<NativeEngineAdapter>().map((a) => a.engineId),
+          containsAll(['xray', 'tip_pow', 'tip_direct', 'tor_webtunnel',
+              'geph', 'clean_ip', 'game_dns']));
+      for (final a in adapters) {
+        expect(a.autoEligible, isTrue, reason: a.name);
+      }
+      // Lock honesty: Direct/Clean deliver IR only, GameDNS none.
+      final byName = {for (final a in adapters) a.name: a};
+      expect(byName['TIP Direct']!.deliverableCountries, {'IR'});
+      expect(byName['Clean IP']!.deliverableCountries, {'IR'});
+      expect(byName['GameDNS']!.deliverableCountries, isEmpty);
+    });
+
+    // Device 2026-12-19 hang: cancelling while an engine is
+    // connecting must complete the phase at once and fire native
+    // stop (which sets the handler cancel flag, ending the retry
+    // loop) instead of waiting out the whole start budget.
+    test('engine start cancel fires native stop immediately', () async {
+      for (final make in <NativeEngineAdapter Function(NativeBridge)>[
+        PowAdapter.new,
+        TorAdapter.new,
+        GephAdapter.new,
+      ]) {
+        final calls = <String>[];
+        final bridge = NativeBridge(invoker: (method, args) async {
+          calls.add(method);
+          if (method == 'start') {
+            await Future<void>.delayed(const Duration(seconds: 30));
+          }
+          return null;
+        });
+        final adapter = make(bridge);
+        final token = CancelToken();
+        adapter.cancelToken = token;
+        final future = adapter.start(
+            const ScanResult(checked: 1, total: 1, accepted: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        token.cancel();
+        await expectLater(
+          future.timeout(const Duration(seconds: 2)),
+          throwsA(isA<EngineException>()
+              .having((e) => e.code, 'code', EngineErrorCode.cancelled)),
+        );
+        expect(calls, contains('stop'), reason: adapter.name);
+      }
     });
   });
 }

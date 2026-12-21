@@ -1,0 +1,110 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tipstopnetwork/core/diagnostic_report.dart';
+
+void main() {
+  test('config counts by protocol never expose secrets', () {
+    final counts = configProtocolCounts(
+        'vless://uuid-secret@host:443?security=tls#name\n'
+        'vmess://base64secret\n'
+        'trojan://password@host:443\n'
+        'ss://secret@host:8388\n'
+        'https://example.com/sub?token=secret\n'
+        '\n');
+    expect(counts, {
+      'vless': 1,
+      'vmess': 1,
+      'trojan': 1,
+      'shadowsocks': 1,
+      'subscription': 1,
+    });
+  });
+
+  test('diagnostic report carries every required section, redacted', () {
+    final text = buildDiagnosticReport(
+      generatedAt: DateTime(2026, 12, 21, 11, 30, 5),
+      platform: 'android',
+      selectedEngine: 'Auto',
+      lastAttemptEngine: 'Auto',
+      lock: 'US',
+      status: 'connected',
+      connected: true,
+      busy: false,
+      connectedEngine: 'Tor+WebTunnel',
+      exitIp: '203.0.113.7',
+      exitCountry: 'US',
+      pingMs: 321,
+      native: const {
+        'package': 'ir.tipstopnetwork.app',
+        'versionName': '3.0.34',
+        'versionCode': '2035',
+        'manufacturer': 'Xiaomi',
+        'brand': 'Redmi',
+        'model': 'Note',
+        'device': 'pissarro',
+        'androidRelease': '14',
+        'sdkInt': 34,
+        'abi': 'arm64-v8a',
+        'operator': 'Irancell',
+        'networkType': 'cellular',
+        'networkValidated': true,
+        'vpnTransportActive': true,
+        'nativeLibraries': 'libgojni.so,libgopsi.so',
+        'coreClasses': 'psi.Psi=present,libv2ray=present',
+      },
+      settings: const {'kill-switch': true, 'pow-sni': 'chatgpt.com'},
+      selfTest: const {
+        'dnsOk': true,
+        'dnsMs': 12,
+        'traceOk': true,
+        'traceMs': 100,
+        'probeIp': '203.0.113.7',
+        'probeCountry': 'US',
+        'httpsOk': true,
+        'httpsMs': 321,
+        'verdict': 'alreadyConnected',
+      },
+      configCounts: const {'vless': 2, 'subscription': 1},
+      lines: const [
+        '[2026-12-21 11:29:01] connect requested engine=Auto lock=US',
+        '[2026-12-21 11:29:20] TIP PoW · start · rejected — '
+            'token=supersecret failed',
+        '[2026-12-21 11:29:40] connected engine=Tor+WebTunnel exit=US',
+      ],
+    );
+    for (final needle in [
+      'TipFree diagnostic report for Ana',
+      'generated: 2026-12-21 11:30:05',
+      '[app and cores]',
+      'app-version: 3.0.34+2035',
+      'core-classes: psi.Psi=present',
+      '[device and OS]',
+      'model: Note',
+      'android: 14 (sdk 34)',
+      '[current state]',
+      'stuck-point:',
+      '[last error]',
+      'TIP PoW',
+      '[network]',
+      'operator: Irancell',
+      'exit-ip: 203.0.113.7',
+      'ping-ms: 321',
+      '[settings - secrets redacted]',
+      'kill-switch: true',
+      '[self-test - live probe]',
+      'dns-ok: true',
+      'verdict: alreadyConnected',
+      '[configs - counts only, no secrets]',
+      'total: 3',
+      'vless: 2',
+      '[recent actions - exact times]',
+      '[2026-12-21 11:29:01] connect requested',
+      '[full activity log - exact times]',
+    ]) {
+      expect(text, contains(needle), reason: needle);
+    }
+    expect(text, isNot(contains('supersecret')));
+    expect(text, contains('[redacted]'));
+    expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
+        'tipfree-diagnostic-3.0.34-20261221-113005.txt');
+  });
+}

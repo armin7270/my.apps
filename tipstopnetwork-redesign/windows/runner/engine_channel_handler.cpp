@@ -282,6 +282,9 @@ std::filesystem::path ThemeModeFile() {
   std::free(buf);
   return dir / "theme_mode.txt";
 }
+std::filesystem::path LanguageFile() {
+  return ThemeModeFile().parent_path() / "language.txt";
+}
 std::filesystem::path SplitFile() {
   return ThemeModeFile().parent_path() / "split-processes.txt";
 }
@@ -455,6 +458,34 @@ void EngineChannelHandler::HandleMethodCall(
     out.close();
     if (!out) {
       result->Error("THEME_SAVE_FAILED", "cannot save theme mode");
+      return;
+    }
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "getLanguage") {
+    std::ifstream in(LanguageFile());
+    std::string lang;
+    if (in && std::getline(in, lang) && (lang == "fa" || lang == "en")) {
+      result->Success(EncodableValue(lang));
+    } else {
+      result->Success(EncodableValue());
+    }
+    return;
+  }
+  if (method == "setLanguage") {
+    const std::string lang = StringArg(a, "lang");
+    if (lang != "fa" && lang != "en") {
+      result->Error("INVALID_ARGUMENT", "unknown language");
+      return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(LanguageFile().parent_path(), ec);
+    std::ofstream out(LanguageFile(), std::ios::binary | std::ios::trunc);
+    out << lang;
+    out.close();
+    if (!out) {
+      result->Error("LANGUAGE_SAVE_FAILED", "cannot save language");
       return;
     }
     result->Success(EncodableValue(true));

@@ -38,6 +38,9 @@
 
 # Psiphon tunnel core (TIP PoW): JNI/gomobile entry points by name.
 -keep class ca.psiphon.** { *; }
+# Referenced by name from the patched libv2ray go.Seq constant pool
+# (scripts/patch_v2ray_seq.py); R8 must never rename it.
+-keep class ir.tipstopnetwork.app.GoJniLoader { *; }
 -keep class ir.tipstopnetwork.app.PowPsiphonService { *; }
 -keep class go.** { *; }
 -keep class psi.** { *; }
@@ -55,3 +58,19 @@
 -keep class ir.tipstopnetwork.app.SplitKill { *; }
 -keep class ir.tipstopnetwork.app.CleanIpEngine { *; }
 -keep class ir.tipstopnetwork.app.GameDnsEngine { *; }
+-keep class ir.tipstopnetwork.app.XrayEngine { *; }
+-keep class ir.tipstopnetwork.app.SniScanner { *; }
+-keep class ir.tipstopnetwork.app.EngineSettings { *; }
+-keep class ir.tipstopnetwork.app.DirectEngine { *; }
+-keep class libv2ray.** { *; }
+
+# 3.0.25 extras: system-instantiated components + CI dex checks.
+-keep class ir.tipstopnetwork.app.TipFreeTileService { *; }
+-keep class ir.tipstopnetwork.app.TipFreeWidgetProvider { *; }
+-keep class ir.tipstopnetwork.app.BootConnectReceiver { *; }
+-keep class ir.tipstopnetwork.app.QrScanActivity { *; }
+-keep class ir.tipstopnetwork.app.LanShare { *; }
+-keep class ir.tipstopnetwork.app.GpsSpoof { *; }
+-keep class ir.tipstopnetwork.app.ExtrasStore { *; }
+-keep class ir.tipstopnetwork.app.TrafficLedger { *; }
+-keep class ir.tipstopnetwork.app.TrackerBlocklist { *; }

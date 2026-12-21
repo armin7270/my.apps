@@ -114,9 +114,15 @@ jobs:
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
           cp ../THIRD_PARTY_NOTICES.md android/app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
           # TIP PoW: pinned Psiphon AAR (same fetch+SHA as the current
-          # app's build.gradle.kts), go.* + libgojni.so kept (gomobile
-          # loads "gojni" by name; renaming crash-looped :uacpow), plus
-          # the repo's own server entries asset.
+          # app's build.gradle.kts). Xray and Psiphon are both gomobile
+          # AARs whose native libraries register different JNI
+          # packages (libv2ray.* vs psi.*), so they cannot share one
+          # libgojni.so: isolate strips Psiphon's go.* and renames its
+          # runtime to libgopsi.so, and libv2ray's Seq is patched to
+          # GoJniLoader, which loads libgopsi.so in ":uacpow" and
+          # libgojni.so elsewhere. Stripping Psiphon's runtime instead
+          # shipped psi.Psi with no native registration and TIP PoW
+          # died with NoClassDefFoundError (device 2026-12-21).
           mkdir -p android/app/libs
           curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
           echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  /tmp/psiphontunnel-2.0.44.aar' | sha256sum -c -
@@ -124,6 +130,21 @@ jobs:
           test -s android/app/libs/psiphontunnel-isolated.aar
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
+          # Xray core (libv2ray) from the repo's own native app;
+          # provides the single gomobile go.* bridge + libgojni.so,
+          # with Seq patched to GoJniLoader (see above). Only the
+          # patched AAR may reach Gradle: the original would
+          # duplicate go.* classes.
+          POW_V2RAY_SRC="$PWD/../app/libs/libv2ray-native-tun.aar" POW_V2RAY_DST="$PWD/android/app/libs/libv2ray-seqpatched.aar" python3 scripts/patch_v2ray_seq.py
+          test -s android/app/libs/libv2ray-seqpatched.aar
+          mkdir -p android/app/src/main/assets/licenses
+          cp ../third_party/xray-LICENSE.txt android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          test -s android/app/src/main/assets/licenses/xray-MPL-2.0.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            cp "../app/src/main/jniLibs/$abi/libxray.so" "android/app/src/main/jniLibs/$abi/libxray.so"
+            test -s "android/app/src/main/jniLibs/$abi/libxray.so"
+          done
           # Tor+WebTunnel: bundled bridges + geoip from the repo's own
           # assets, Tor BSD-3-Clause licence text beside the others.
           mkdir -p android/app/src/main/assets/tor
@@ -162,17 +183,36 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          flutter build apk --release
-          flutter build apk --release --split-per-abi \
-            --target-platform android-arm64,android-arm
+          # NEVER --split-per-abi: Flutter adds +1000/+2000 to the
+          # split versionCodes, so the universal APK (Drive update)
+          # became a downgrade over an installed arm64 build and
+          # Android refused to install it (2026-12-20 device).
+          # Build each ABI separately so all three APKs carry the
+          # exact same versionCode from pubspec.
           out=build/app/outputs/flutter-apk
+          flutter build apk --release
           cp "$out/app-release.apk" "$out/TipFree-Android-universal.apk"
-          cp "$out/app-arm64-v8a-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
-          cp "$out/app-armeabi-v7a-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
+          TIPFREE_ABI_FILTER=arm64-v8a flutter build apk --release --target-platform android-arm64
+          cp "$out/app-release.apk" "$out/TipFree-Android-arm64-v8a.apk"
+          TIPFREE_ABI_FILTER=armeabi-v7a flutter build apk --release --target-platform android-arm
+          cp "$out/app-release.apk" "$out/TipFree-Android-armeabi-v7a.apk"
           ls -la "$out"/TipFree-Android-*.apk
       - name: Verify APKs are installable (signature, alignment, manifest, ABI libs)
         run: |
           set -euo pipefail
+          # One identical versionCode across all variants, above every
+          # code shipped before the unified scheme (max was 2024).
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          codes=""
+          for apk in build/app/outputs/flutter-apk/TipFree-Android-*.apk; do
+            c=$("$bt/aapt" dump badging "$apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n1)
+            echo "$apk versionCode=$c"
+            codes="$codes $c"
+          done
+          uniq=$(echo $codes | tr ' ' '\n' | sort -u | wc -l)
+          test "$uniq" -eq 1 || { echo "APK versionCodes differ:$codes"; exit 1; }
+          code=$(echo $codes | awk '{print $1}')
+          test "$code" -gt 2024 || { echo "versionCode $code not above legacy 2024"; exit 1; }
           for apk in build/app/outputs/flutter-apk/TipFree-Android-*.apk; do
             echo "== $apk"
             case "$apk" in
@@ -188,7 +228,7 @@ jobs:
             ! "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "debuggable(0x0101000f)=(type 0x12)0xffffffff"
             unzip -l "$apk" > /tmp/apk-list.txt
             for abi in $abis; do
-              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so; do
+              for lib in libDirect.so libdirect_jni.so libhev-socks5-tunnel.so libtor.so libwebtunnel.so libgeph.so libxray.so; do
                 grep -q "lib/$abi/$lib" /tmp/apk-list.txt || { echo "APK missing lib/$abi/$lib"; exit 1; }
               done
             done
@@ -199,13 +239,22 @@ jobs:
             for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.bin assets/tor/geoip6.bin assets/licenses/tor-BSD-3-Clause.txt; do
               grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
             done
-            # gomobile loads libgojni.so BY NAME (go.Seq.<clinit>);
-            # every ABI must ship it and no renamed libgopsi may exist
-            # (2026-12-18 device: UnsatisfiedLinkError libgojni.so).
+            # Two gomobile runtimes, one per process: Xray's
+            # libgojni.so (registers libv2ray.*) and Psiphon's
+            # libgopsi.so (registers psi.*). Every ABI must ship
+            # BOTH, and each must really carry its own JNI symbols:
+            # 3.0.29 shipped only Xray's library, psi.Psi was defined
+            # in dex with no native registration, and TIP PoW died
+            # with NoClassDefFoundError: psi.Psi (device 2026-12-21).
             for abi in $abis; do
-              grep -q "lib/$abi/libgojni.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgojni.so"; exit 1; }
+              grep -q "lib/$abi/libgojni.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgojni.so (Xray runtime)"; exit 1; }
+              grep -q "lib/$abi/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgopsi.so (Psiphon runtime)"; exit 1; }
+              rm -rf /tmp/apk-libs && mkdir -p /tmp/apk-libs
+              unzip -o -q "$apk" "lib/$abi/libgojni.so" "lib/$abi/libgopsi.so" -d /tmp/apk-libs
+              strings "/tmp/apk-libs/lib/$abi/libgojni.so" | grep -q "Java_libv2ray_" || { echo "libgojni.so ($abi) has no libv2ray JNI symbols"; exit 1; }
+              strings "/tmp/apk-libs/lib/$abi/libgopsi.so" | grep -qi "psiphon" || { echo "libgopsi.so ($abi) has no Psiphon symbols"; exit 1; }
+              echo "gomobile runtimes ok ($abi): libgojni=Xray libgopsi=Psiphon"
             done
-            ! grep -q "libgopsi" /tmp/apk-list.txt || { echo "APK must not contain renamed libgopsi.so"; exit 1; }
             # JNI name contracts must survive R8 in the release APK
             # (3.0.6 device failure: NoSuchMethodError protectSocket).
             rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
@@ -226,19 +275,36 @@ jobs:
             for cls in 'Lgo/Seq;' 'Lgo/Universe;' 'Lpsi/Psi;' \
                 'Lca/psiphon/PsiphonTunnel;' \
                 'Lir/tipstopnetwork/app/PowPsiphonService;' \
+                'Lir/tipstopnetwork/app/GoJniLoader;' \
                 'Lir/tipstopnetwork/app/TipsVpnService;' \
                 'Lcom/tipstopnetwork/app/engine/direct/DirectNative;' \
                 'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \
                 'Lir/tipstopnetwork/app/TorEngine;' \
                 'Lir/tipstopnetwork/app/GephEngine;' \
-                'Lir/tipstopnetwork/app/CleanIpEngine;' \
-                'Lir/tipstopnetwork/app/GameDnsEngine;' \
                 'Lir/tipstopnetwork/app/CrashLog;'; do
               grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
                 echo "Class definition missing from release dex: $cls"; exit 1; }
               echo "Class defined: $cls"
             done
+            # Full engine set restored (Armin 2026-12-20 22:47):
+            # Direct/Clean IP/GameDNS/Xray classes must be defined.
+            for cls in 'Lir/tipstopnetwork/app/DirectEngine;' \
+                'Lir/tipstopnetwork/app/CleanIpEngine;' \
+                'Lir/tipstopnetwork/app/GameDnsEngine;' \
+                'Lir/tipstopnetwork/app/XrayEngine;' \
+                'Lir/tipstopnetwork/app/SniScanner;' \
+                'Llibv2ray/Libv2ray;'; do
+              grep -q "Class descriptor  : '$cls'" /tmp/dexdump.txt || {
+                echo "Engine class definition missing from release dex: $cls"; exit 1; }
+              echo "Engine class defined: $cls"
+            done
+            grep -q "assets/licenses/xray-MPL-2.0.txt" /tmp/apk-list.txt || { echo "APK missing Xray MPL-2.0 licence"; exit 1; }
             grep -E "lib/(arm64-v8a|armeabi-v7a|x86_64)/" /tmp/apk-list.txt
+            # Per-ABI APKs must not carry other ABIs' native libs.
+            case "$apk" in
+              *arm64-v8a*) ! grep -qE "lib/(armeabi-v7a|x86_64)/" /tmp/apk-list.txt || { echo "arm64 APK carries foreign ABI libs"; exit 1; } ;;
+              *armeabi-v7a*) ! grep -qE "lib/(arm64-v8a|x86_64)/" /tmp/apk-list.txt || { echo "armeabi APK carries foreign ABI libs"; exit 1; } ;;
+            esac
           done
       - uses: actions/upload-artifact@v4
         with:

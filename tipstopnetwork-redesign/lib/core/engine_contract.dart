@@ -1,7 +1,7 @@
 /// Unified engine contract for TipsTopNetwork.
 ///
-/// Every engine — TIP PoW, TIP Direct, Geph, Tor+WebTunnel, Clean IP,
-/// GameDNS — implements exactly this contract. No engine may bypass a phase:
+/// Every engine — TIP PoW, Tor+WebTunnel, Geph — implements
+/// exactly this contract. No engine may bypass a phase:
 /// scan -> start -> real traffic -> exit-country proof -> TUN -> connected,
 /// or rejected with the real reason. "Connected" is only reachable after a
 /// real request passed through the tunnel and, under a country lock, after
@@ -116,7 +116,7 @@ abstract class EngineAdapter {
   /// the same network, never by serially starting and hoping.
   bool get networkDecidedExit => false;
 
-  /// Engines sharing one native resource (TIP Direct and TIP PoW both
+  /// Engines sharing one native resource (engines on the same
   /// ride the same WARP outer core) carry the same group id. In Auto
   /// they must not start concurrently: the shared core can only be
   /// raised once, and Psiphon dialling through it starves Direct's
@@ -125,6 +125,23 @@ abstract class EngineAdapter {
   /// orchestrator tries group members one at a time; other engines
   /// still race in parallel.
   String? get resourceGroup => null;
+
+  /// False for engines that must stay manual-only until device
+  /// speed/stability is proven. Auto never races them; manual
+  /// selection still works. All release engines are eligible.
+  bool get autoEligible => true;
+
+  /// True when a wrong-country exit proof can be fixed by asking the
+  /// engine for a fresh route/circuit and proving again (Tor NEWNYM,
+  /// Armin 2026-12-21 04:20: fresh circuits for EVERY country lock,
+  /// not only HK/JP). Engines whose exit is fixed by construction
+  /// (Psiphon region list) keep false: re-proving cannot change it.
+  bool get exitRetryOnMismatch => false;
+
+  /// Total exit proofs (first + fresh-circuit retries) before the
+  /// lock is honestly rejected. Scarce-exit countries (HK ~9 Tor
+  /// exits) need several circuits; the default stays small.
+  int get exitProofAttempts => 3;
 
   /// Visible clean IP/config scan. Mandatory for every engine, every
   /// network, every operator — no exceptions.
@@ -142,6 +159,14 @@ abstract class EngineAdapter {
   Future<ExitProof> proveExit();
 
   Future<void> startTun();
+
+  /// Post-TUN proof, after startTun and BEFORE "connected": a domain
+  /// CONNECT through this engine's own SOCKS — the resolution+connect
+  /// path apps actually take via hev mapdns. The pre-TUN probe is
+  /// IP-literal and never exercises DNS, so it passed while no app
+  /// opened (Auto US, 2026-12-18). Default: probeTraffic again;
+  /// native adapters override with the domain variant.
+  Future<int> probeThroughTun() => probeTraffic();
 
   /// Idempotent cleanup; safe to call after any failure or cancellation.
   Future<void> stop();

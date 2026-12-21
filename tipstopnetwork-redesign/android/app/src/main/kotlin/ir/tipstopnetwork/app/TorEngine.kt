@@ -77,6 +77,8 @@ class TorEngine(private val context: Context) : NativeEngine {
     @Volatile private var traceCache: Map<String, String>? = null
     @Volatile private var usedBatch: List<Bridge> = emptyList()
     @Volatile private var liveBridgeCount = 0
+    @Volatile private var runningLock: String? = null
+    @Volatile private var lastNewnymAt = 0L
 
     // ------------------------------------------------------------------
     // Scan: visible WebTunnel bridge handshake check.
@@ -247,12 +249,12 @@ class TorEngine(private val context: Context) : NativeEngine {
         private const val KEY_LAST_GOOD = "last_good_bridge"
         private const val KEY_PT_PROXY_UNSUPPORTED = "pt_proxy_unsupported"
         private const val MAX_PROBE = 48
-        private const val SCAN_WORKERS = 8
-        private const val SCAN_BUDGET_MS = 6_000L
-        private const val PROBE_TIMEOUT_MS = 3_000
+        private const val SCAN_WORKERS = 16
+        private const val SCAN_BUDGET_MS = 5_000L
+        private const val PROBE_TIMEOUT_MS = 2_500
         private const val BATCH = 8
         private const val MAX_BATCHES = 3
-        private const val BATCH_BOOTSTRAP_MS = 90_000L
+        private const val BATCH_BOOTSTRAP_MS = 45_000L
 
         private val FINGERPRINT = Regex("[0-9A-Fa-f]{40}")
         private val BOOTSTRAP = Regex("""Bootstrapped (\d+)%""")
@@ -297,7 +299,9 @@ class TorEngine(private val context: Context) : NativeEngine {
 
     @Synchronized
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
-        if (running && process?.isAlive == true) return
+        // A daemon left running under a DIFFERENT lock carries the old
+        // torrc ExitNodes; reusing it silently breaks the new lock.
+        if (running && process?.isAlive == true && runningLock == lock) return
         stopInternal()
         if (ranked.isEmpty()) {
             // Manual start without a scan in this process (should not
@@ -307,8 +311,11 @@ class TorEngine(private val context: Context) : NativeEngine {
         val deadline = System.currentTimeMillis() + timeoutMs
         val fragmentFirst = !prefs.getBoolean(KEY_PT_PROXY_UNSUPPORTED, false)
         var lastError: EngineException? = null
+        // Fastest measured bridges only in batch 1: 8 live bridges
+        // let Tor pick a slow guard and batch 1 stalled at 60% for
+        // the full stall budget (device 2026-12-20, ~89s bootstrap).
         val firstBatchSize =
-            if (liveBridgeCount >= 3) minOf(BATCH, liveBridgeCount) else BATCH
+            if (liveBridgeCount >= 3) minOf(4, liveBridgeCount) else BATCH
         val batches = listOf(ranked.take(firstBatchSize)) +
             ranked.drop(firstBatchSize).chunked(BATCH).take(MAX_BATCHES - 1)
         for ((index, batch) in batches.withIndex()) {
@@ -318,6 +325,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             try {
                 startBatch(batch, fragmentFirst, deadline, cancelled)
                 running = true
+                runningLock = lock
                 proveAttempts = 0
                 traceCache = null
                 usedBatch = batch
@@ -331,6 +339,7 @@ class TorEngine(private val context: Context) : NativeEngine {
                 try {
                     startBatch(batch, fragment = false, deadline, cancelled)
                     running = true
+                    runningLock = lock
                     proveAttempts = 0
                     traceCache = null
                     usedBatch = batch
@@ -428,6 +437,7 @@ class TorEngine(private val context: Context) : NativeEngine {
         }
         process = proc
         awaitBootstrap(proc, noticeLog, fragment, deadline, cancelled)
+        applyExitLock()
         // Bootstrap 100%: daemon SOCKS must really listen, then the
         // domestic split fronts it for the TUN.
         if (!socksGreetingOk(daemonSocksPort)) {
@@ -467,11 +477,19 @@ class TorEngine(private val context: Context) : NativeEngine {
         batch.forEach { appendLine("Bridge ${it.line}") }
         if (batch.size >= 2) appendLine("NumEntryGuards 2")
         lock?.let {
-            appendLine("ExitNodes {$it}")
+            // Tor GeoIP country codes are lowercase; {HK} uppercase
+            // was silently unrecognised, StrictNodes had nothing to
+            // enforce and the exit came out US under an HK lock
+            // (device 2026-12-21 04:16). DE only worked by luck:
+            // random circuits often land in DE anyway.
+            appendLine("ExitNodes {${it.lowercase()}}")
             appendLine("StrictNodes 1")
         }
-        appendLine("ConfluxEnabled 1")
-        appendLine("CircuitBuildTimeout 30")
+        // Conflux legs are built for throughput, not exit-country
+        // discipline; under a lock keep single circuits so every
+        // stream's exit is the locked country.
+        appendLine("ConfluxEnabled ${if (lock == null) 1 else 0}")
+        appendLine("CircuitBuildTimeout 15")
         appendLine("LearnCircuitBuildTimeout 1")
         appendLine("NewCircuitPeriod 30")
         appendLine("MaxCircuitDirtiness 600")
@@ -480,6 +498,42 @@ class TorEngine(private val context: Context) : NativeEngine {
         appendLine("SafeLogging 1")
         appendLine("AvoidDiskWrites 0")
         appendLine("Log notice file ${noticeLog.absolutePath}")
+    }
+
+    /**
+     * Re-assert the country lock on the live daemon and drop every
+     * prebuilt circuit, so the first stream cannot ride a circuit
+     * built before/without the lock. Verifies via GETCONF and logs
+     * the applied value; a mismatch is an honest start failure,
+     * never a silently unlocked exit.
+     */
+    private fun applyExitLock() {
+        val current = lock ?: return
+        val cc = current.lowercase()
+        runCatching {
+            controlCommand("SETCONF ExitNodes={$cc} StrictNodes=1 ConfluxEnabled=0")
+            val conf = controlCommand("GETCONF ExitNodes")
+            check(cc in conf.lowercase()) { "GETCONF ExitNodes=$conf" }
+            closeAllCircuits()
+            controlCommand("SIGNAL NEWNYM")
+            lastNewnymAt = System.currentTimeMillis()
+            progress("exit lock {$cc} strict=1 applied; fresh circuits")
+        }.onFailure {
+            throw EngineException(
+                "START_FAILED",
+                "Tor exit lock {$cc} could not be applied: ${it.message}",
+            )
+        }
+    }
+
+    private fun closeAllCircuits() {
+        val status = runCatching { controlCommand("GETINFO circuit-status") }
+            .getOrNull() ?: return
+        for (line in status.lineSequence()) {
+            val id = line.trim().split(" ").firstOrNull()
+                ?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: continue
+            runCatching { controlCommand("CLOSECIRCUIT $id") }
+        }
     }
 
     /**
@@ -554,8 +608,20 @@ class TorEngine(private val context: Context) : NativeEngine {
             }
             if (percent >= 100) return
             val now = System.currentTimeMillis()
-            // Stall budget: no bootstrap progress for 45s = dead batch.
-            if (now - lastProgressAt > 45_000 && percent >= 0) {
+            // Stall budget: batch 1 sat at 60% for 45s on device
+            // (2026-12-20) before batch 2 bootstrapped in ~35s.
+            // Below 90% a 20s silence is a dead batch; near the end
+            // directory fetches legitimately pause longer.
+            // Device 2026-12-21: batches sat at 45% (AE) and 95%
+            // (DE) for the whole old budget before the next batch
+            // bootstrapped in seconds. Silence budgets are short
+            // now: a live batch moves percent every few seconds.
+            val stallMs = when {
+                percent >= 90 -> 20_000
+                percent >= 50 -> 15_000
+                else -> 12_000
+            }
+            if (now - lastProgressAt > stallMs && percent >= 0) {
                 throw EngineException(
                     "START_FAILED",
                     "Tor bootstrap stalled at $percent%" +
@@ -590,16 +656,43 @@ class TorEngine(private val context: Context) : NativeEngine {
         return ping
     }
 
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = SocksTrace.fetch(
+            daemonSocksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Tor",
+            domainConnect = true,
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED", "post-TUN domain proof through Tor carried no ip=",
+            )
+        }
+        EngineProgress.emit(name, "Tor post-TUN domain proof ok exit=${trace["loc"] ?: "unknown"}")
+        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+    }
+
     override fun proveExit(
         timeoutMs: Long,
         cancelled: () -> Boolean,
     ): Map<String, Any?> {
         if (proveAttempts > 0) {
-            // Retry after an unverifiable/wrong-country exit: new
-            // circuit first, never re-measure the same exit.
-            progress("exit not proven; requesting new Tor circuit")
-            runCatching { controlCommand("SIGNAL NEWNYM") }
-            Thread.sleep(6_000) // NEWNYM circuits need time to build
+            // Retry after an unverifiable/wrong-country exit, for
+            // every lock: drop all circuits and NEWNYM, never
+            // re-measure the same exit. NEWNYM is rate-limited to
+            // one per 10s by Tor; firing sooner is silently ignored
+            // and the same exit is measured again, so wait it out.
+            progress(
+                "exit not proven for lock=${lock ?: "none"}; " +
+                    "new Tor circuit (attempt ${proveAttempts + 1})",
+            )
+            val sinceNewnym = System.currentTimeMillis() - lastNewnymAt
+            if (sinceNewnym < 10_000) Thread.sleep(10_000 - sinceNewnym)
+            runCatching {
+                closeAllCircuits()
+                controlCommand("SIGNAL NEWNYM")
+            }
+            lastNewnymAt = System.currentTimeMillis()
+            Thread.sleep(6_000) // fresh circuit build time
             traceCache = null
         }
         proveAttempts++
@@ -690,6 +783,7 @@ class TorEngine(private val context: Context) : NativeEngine {
         daemonSocksPort = -1
         controlPort = -1
         running = false
+        runningLock = null
         traceCache = null
     }
 

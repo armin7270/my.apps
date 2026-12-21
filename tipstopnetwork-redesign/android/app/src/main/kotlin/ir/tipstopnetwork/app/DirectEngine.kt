@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
@@ -22,6 +23,9 @@ import java.security.MessageDigest
 
 /**
  * TIP Direct (MASQUE/WARP) engine — real core wiring.
+ * Restored as a selectable engine 2026-12-20 (Armin: clean-version
+ * decision revoked, all original engines return). Also the shared
+ * outer leg under TIP PoW / Clean IP (ownership-counted).
  *
  * scan: 48 candidates over 162.159.198.0/24 probed in parallel with a
  * TLS handshake (SNI chatgpt.com); fastest accepted wins and is passed
@@ -55,9 +59,20 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastPingMs: Int = 0
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
-    @Volatile private var selectedSni: String = "chatgpt.com"
+    @Volatile private var selectedSni: String = "npmjs.com"
     @Volatile private var acceptedRoutes: List<Pair<String, String>> = emptyList()
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
+    // Fresh-route memory (Armin 2026-12-21 04:20, PoW): peers whose
+    // MASQUE route just died are excluded from the next scan/route
+    // list, and every rescan rotates the candidate pool + SNI order
+    // so a retry is genuinely fresh endpoints, not the same dead
+    // routes in the same order timing out one by one.
+    private val failedPeers = mutableSetOf<String>()
+    @Volatile private var scanRound = 0
+    // Auto races Direct/CleanIP/PoW over this one core; each used
+    // to run its own 288-candidate scan and clobber the shared
+    // route list (device 2026-12-21). One fresh scan serves all.
+    @Volatile private var scanCache: Pair<Long, Map<String, Any?>>? = null
 
     // Shared outer core: TIP Direct uses it directly, TIP PoW chains
     // Psiphon over it. In Auto both race; ownership counting keeps the
@@ -78,77 +93,204 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
-        // UAC 2.1.7 ideas, adapted (not copied): parallel IP+SNI race with
-        // SNI priority chatgpt.com (original app DEFAULT_MASQUE_SNI) -> chess.com, remembered healthy route
-        // per hashed network first, short priority list only (no 106-domain
-        // catalog per connect). Visible scan stays 48 candidates.
+        scanCache?.let { (at, result) ->
+            if (System.currentTimeMillis() - at < 30_000 &&
+                acceptedRoutes.isNotEmpty()
+            ) {
+                EngineProgress.emit(name, "MASQUE edge scan reused (fresh)")
+                return result
+            }
+        }
+        // Wide MASQUE edge scan, adapted from the original app's
+        // Cloudflare edge discovery (AGPL-3.0, Floxu1 — see
+        // NOTICE.md): hundreds of candidates sampled across the
+        // WARP edge subnets instead of 48 addresses in one /24,
+        // subnet-diverse selection, and the finalists re-probed
+        // for a 3-sample median RTT before ranking. The old
+        // 48-in-one-subnet scan is why PoW routes kept dying
+        // together on device (2026-12-20): one filtered subnet
+        // killed every route. Remembered healthy route first;
+        // user-selected SNI (SNI Scanner) leads the SNI priority.
         val remembered = rememberedRoute()
-        val pool = (0 until 48).map { "162.159.198.${2 + it * 5}" }
-        val candidates = (listOfNotNull(remembered?.first) + pool).distinct().take(48)
-        val sniPriority = listOf("chatgpt.com", "chess.com")
+        val subnets = listOf(192, 193, 194, 195, 196, 197, 198, 199, 204, 205)
+        val pool = mutableListOf<String>()
+        for (round in 0 until 29) {
+            for (subnet in subnets) {
+                // Deterministic spread inside each /24, different
+                // host offsets per round so sampling covers the
+                // subnet instead of clustering on low addresses.
+                val host = 2 + ((round * 37 + subnet * 11) % 250)
+                pool.add("162.159.$subnet.$host")
+            }
+        }
+        val scanRoundNow = scanRound++
+        val rotated = if (pool.isEmpty()) pool else {
+            val shift = (scanRoundNow * 97) % pool.size
+            pool.drop(shift) + pool.take(shift)
+        }
+        val freshPool = rotated.filter { "$it:443" !in failedPeers }
+        val candidates = (listOfNotNull(remembered?.first)
+            .filter { "$it:443" !in failedPeers } +
+            freshPool.ifEmpty { rotated })
+            .distinct().take(288)
+        val storedSni = EngineSettings.powSni(context)
+        val sniBase = listOfNotNull(
+            storedSni, remembered?.second, "npmjs.com", "chatgpt.com", "chess.com",
+        ).distinct()
+        // Rotate SNI lead on rescans: if one SNI is filtered on this
+        // network, the fresh scan must not lead with it again.
+        val sniPriority = if (scanRoundNow == 0 || sniBase.size < 2) sniBase else {
+            val shift = scanRoundNow % sniBase.size
+            sniBase.drop(shift) + sniBase.take(shift)
+        }
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
-        // Root cause of 96/48 (3.0.19 device): sniPriority listed
-        // "chatgpt.com" TWICE and counting compared VALUES
-        // (sni == first), so both passes counted every candidate.
-        // Count by pass INDEX and clamp; checked can never exceed total.
+        // Early-exit race (original app, device log 2026-12-21
+        // evening: outer ready ~6s, only 4/300 checked, winner
+        // proven 3/3 samples median 412ms). Probing all 288
+        // candidates before starting cost 13.2s on the same phone,
+        // then the core re-scanned for 39s. Now candidates race in
+        // parallel and the first candidate that passes a 3-sample
+        // verification wins immediately; the rest of the pool is
+        // never waited on. Fallback routes are the other accepted
+        // candidates already seen when the winner proves.
+        var earlyWinner: Triple<String, Long, String>? = null
+        val verifyTried = mutableSetOf<String>()
+        val scanDeadline = System.currentTimeMillis() + timeoutMs
+        fun probe(ip: String, sni: String, budgetMs: Int): Long? {
+            if (cancelled()) return null
+            val t0 = System.nanoTime()
+            return try {
+                val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
+                socket.use {
+                    it.connect(InetSocketAddress(ip, 443), budgetMs)
+                    val params: SSLParameters = it.sslParameters
+                    params.serverNames = listOf(SNIHostName(sni))
+                    it.sslParameters = params
+                    it.soTimeout = budgetMs
+                    it.startHandshake()
+                }
+                (System.nanoTime() - t0) / 1_000_000
+            } catch (_: Exception) {
+                null
+            }
+        }
         for ((sniIndex, sni) in sniPriority.withIndex()) {
-            if (accepted.size >= 3 && sniIndex > 0) break
+            if (accepted.size >= 12 && sniIndex > 0) break
+            if (System.currentTimeMillis() > scanDeadline) break
             val targets = if (sniIndex == 0) candidates
                 else candidates.filter { ip -> accepted.none { it.first == ip } }
             if (targets.isEmpty()) break
-            val exec = Executors.newFixedThreadPool(12)
+            val exec = Executors.newFixedThreadPool(32)
             try {
-                val futures = targets.map { ip ->
-                    exec.submit(Callable<Triple<String, Long, String>?> {
-                        if (cancelled()) return@Callable null
-                        val t0 = System.nanoTime()
-                        try {
-                            val socket = SSLSocketFactory.getDefault().createSocket() as SSLSocket
-                            socket.use {
-                                it.connect(InetSocketAddress(ip, 443), 2500)
-                                val params: SSLParameters = it.sslParameters
-                                params.serverNames = listOf(SNIHostName(sni))
-                                it.sslParameters = params
-                                it.soTimeout = 2500
-                                it.startHandshake()
-                            }
-                            Triple(ip, (System.nanoTime() - t0) / 1_000_000, sni)
-                        } catch (_: Exception) {
-                            null
-                        }
+                val completion = ExecutorCompletionService<Triple<String, Long, String>?>(exec)
+                for (ip in targets) {
+                    completion.submit(Callable<Triple<String, Long, String>?> {
+                        probe(ip, sni, 1_200)?.let { Triple(ip, it, sni) }
                     })
                 }
-                for (f in futures) {
+                var remaining = targets.size
+                while (remaining > 0 && earlyWinner == null) {
                     if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
-                    val r = try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
+                    val left = scanDeadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    val f = completion.poll(left, TimeUnit.MILLISECONDS) ?: break
+                    remaining--
                     if (sniIndex == 0) checked = minOf(checked + 1, candidates.size)
-                    if (r != null) accepted.add(r)
+                    val r = try { f.get() } catch (_: Exception) { null }
+                    if (r != null) {
+                        accepted.add(r)
+                        // Verify the fastest unverified accepted
+                        // candidate with two more samples (3/3).
+                        val cand = accepted
+                            .filter { it.first !in verifyTried }
+                            .minByOrNull { it.second }
+                        if (cand != null) {
+                            verifyTried.add(cand.first)
+                            val samples = mutableListOf(cand.second)
+                            repeat(2) {
+                                probe(cand.first, cand.third, 1_200)
+                                    ?.let { samples.add(it) }
+                            }
+                            if (samples.size == 3) {
+                                val median = samples.sorted()[1]
+                                earlyWinner = Triple(cand.first, median, cand.third)
+                                EngineProgress.emit(
+                                    name,
+                                    "MASQUE early winner ${cand.first}:443 " +
+                                        "sni=${cand.third} 3/3 samples " +
+                                        "median=${median}ms checked=$checked/" +
+                                        "${candidates.size}",
+                                )
+                            }
+                        }
+                    }
                 }
             } finally {
                 exec.shutdownNow()
             }
+            if (earlyWinner != null) break
         }
-        // Remembered healthy route wins ties; otherwise fastest, SNI priority.
-        accepted.sortWith(compareBy(
+        // 3-sample median RTT for the finalists: one lucky fast
+        // handshake must not outrank a consistently fast edge.
+        val finalists = accepted
+            .sortedBy { it.second }
+            .distinctBy { it.first }
+            .take(12)
+        val ranked = if (earlyWinner != null) {
+            listOf(earlyWinner!!) + finalists.filter { it.first != earlyWinner!!.first }
+        } else finalists.map { cand ->
+            val samples = mutableListOf(cand.second)
+            repeat(2) {
+                if (System.currentTimeMillis() < scanDeadline) {
+                    probe(cand.first, cand.third, 1_800)?.let { samples.add(it) }
+                }
+            }
+            val median = samples.sorted()[samples.size / 2]
+            Triple(cand.first, median, cand.third)
+        }.sortedWith(compareBy(
             { if (remembered != null && it.first == remembered.first) 0 else 1 },
             { it.second },
             { sniPriority.indexOf(it.third) },
         ))
-        val winner = accepted.firstOrNull()
+        // Subnet diversity for the route list: interleave ranked
+        // peers so consecutive routes never share a /24.
+        val diverse = mutableListOf<Triple<String, Long, String>>()
+        val bySubnet = ranked.groupBy { it.first.substringBeforeLast(".") }
+            .values.map { it.toMutableList() }
+        var round = 0
+        while (diverse.size < ranked.size) {
+            var added = false
+            for (bucket in bySubnet) {
+                if (round < bucket.size) {
+                    diverse.add(bucket[round]); added = true
+                }
+            }
+            if (!added) break
+            round++
+        }
+        val winner = diverse.firstOrNull()
         selectedPeer = winner?.let { "${it.first}:443" }
-        selectedSni = winner?.third ?: remembered?.second ?: "chatgpt.com"
-        acceptedRoutes = accepted.map { "${it.first}:443" to it.third }
-        return mapOf(
+        selectedSni = winner?.third ?: remembered?.second ?: "npmjs.com"
+        acceptedRoutes = diverse.map { "${it.first}:443" to it.third }
+        EngineProgress.emit(
+            name,
+            "MASQUE edge scan ${candidates.size} candidates, " +
+                "accepted=${accepted.size}, ranked=${diverse.size} " +
+                "selected=${selectedPeer ?: "none"} sni=$selectedSni",
+        )
+        val result = mapOf(
             "checked" to checked.coerceIn(0, candidates.size),
             "total" to candidates.size,
             "accepted" to accepted.size.coerceIn(0, candidates.size),
             "selected" to selectedPeer,
             "selectedSni" to selectedSni,
-            "acceptedPeers" to accepted.take(12).map {
+            "acceptedPeers" to diverse.take(12).map {
                 mapOf("peer" to "${it.first}:443", "pingMs" to it.second.toInt(), "sni" to it.third)
             },
         )
+        scanCache = System.currentTimeMillis() to result
+        return result
     }
 
     /** Hashed per-network key; no raw SSID/IP is stored. */
@@ -170,17 +312,42 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private fun rememberedRoute(): Pair<String, String>? {
         val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
-        val peer = p.getString(networkKey() + "_peer", null) ?: return null
-        val sni = p.getString(networkKey() + "_sni", "chatgpt.com") ?: "chatgpt.com"
+        val key = networkKey()
+        val peer = p.getString(key + "_peer", null) ?: return null
+        // Drop a stale cached endpoint instead of racing it first
+        // forever (original log: "Dropped 1 stale WARP endpoint
+        // cache(s) so the next hop can be measured again").
+        val at = p.getLong(key + "_at", 0L)
+        if (at > 0 && System.currentTimeMillis() - at > CACHE_MAX_AGE_MS) {
+            p.edit().remove(key + "_peer").remove(key + "_sni")
+                .remove(key + "_at").apply()
+            EngineProgress.emit(name, "dropped stale cached WARP endpoint")
+            return null
+        }
+        val sni = p.getString(key + "_sni", "npmjs.com") ?: "npmjs.com"
         return peer.substringBefore(":") to sni
     }
 
-    private fun rememberHealthyRoute() {
+    /** A cached endpoint that just died must not lead the next race. */
+    private fun forgetRememberedRoute(peer: String) {
+        val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
+        val key = networkKey()
+        if (p.getString(key + "_peer", null) == peer) {
+            p.edit().remove(key + "_peer").remove(key + "_sni")
+                .remove(key + "_at").apply()
+        }
+    }
+
+    /** PoW's healthy outer peer must be remembered too: only the
+     *  Direct TUN path used to record it, so every PoW connect
+     *  re-raced from scratch (device 2026-12-20). */
+    fun rememberHealthyRoute() {
         val peer = selectedPeer ?: return
         context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
             .edit()
             .putString(networkKey() + "_peer", peer)
             .putString(networkKey() + "_sni", selectedSni)
+            .putLong(networkKey() + "_at", System.currentTimeMillis())
             .apply()
     }
 
@@ -210,31 +377,111 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // peer/SNI falls through to the next accepted route from the
         // visible scan inside the same start, never a full failure
         // on the first route.
-        val alternateSni = if (selectedSni == "chatgpt.com") "chess.com" else "chatgpt.com"
-        val routes = (listOfNotNull(selectedPeer?.let { it to selectedSni },
-            selectedPeer?.let { it to alternateSni }) +
-            acceptedRoutes).distinct().take(4)
+        val alternateSni = if (selectedSni == "npmjs.com") "chatgpt.com" else "npmjs.com"
+        // Device 2026-12-20 22:37: all 6 routes died with
+        // "masque candidate stopped before accepting CONNECT-IP",
+        // then a fresh attempt's route 3 worked. Route order must
+        // diversify BOTH peer and SNI early: if one SNI is being
+        // filtered, six same-SNI routes all die the same way, and
+        // if one peer's MASQUE candidate is dead, its alternate
+        // SNI is worthless. Interleave: peer1/SNI-A, peer2/SNI-A,
+        // peer1/SNI-B, peer3/SNI-A, peer2/SNI-B, ... over up to
+        // 8 distinct scan-proven peers.
+        val distinctPeers = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
+            acceptedRoutes).distinctBy { it.first }
+            .filter { it.first !in failedPeers }.take(12)
+        val routes = mutableListOf<Pair<String?, String>>()
+        for ((i, peerRoute) in distinctPeers.withIndex()) {
+            routes.add(peerRoute.first to selectedSni)
+            if (i >= 1) {
+                routes.add(distinctPeers[i - 1].first to alternateSni)
+            }
+        }
+        val routeList = routes.distinct().take(14)
             .ifEmpty { listOf(null to selectedSni) }
-        val deadline = System.currentTimeMillis() + timeoutMs
+        var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
-        for ((index, route) in routes.withIndex()) {
+        for ((index, route) in routeList.withIndex()) {
             val (peer, sni) = route
             if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
-            val remaining = deadline - System.currentTimeMillis()
-            if (remaining <= 3_000) break
+            var remaining = deadline - System.currentTimeMillis()
+            // A route must never start with a starved ~5s budget
+            // (device 2026-12-19 23:50: PoW outer leg died with
+            // "Direct core not ready within 4965ms" on the last
+            // route after earlier routes ate the 45s cap). Extend
+            // the deadline so every route gets a realistic minimum;
+            // cancel still interrupts within ~50ms.
+            if (remaining < MIN_ROUTE_BUDGET_MS) {
+                deadline += MIN_ROUTE_BUDGET_MS - remaining
+                remaining = MIN_ROUTE_BUDGET_MS
+            }
             // Reserve budget for later routes: one dead peer must not
-            // eat the whole start deadline.
-            val attemptBudget = if (index < routes.lastIndex) {
-                minOf(remaining, maxOf(15_000L, remaining / (routes.size - index)))
-            } else remaining
+            // eat the whole start deadline, and no route gets less
+            // than the realistic minimum while routes remain.
+            val routesLeft = routeList.size - index
+            // Cap every route: a dead endpoint must be dropped fast
+            // and the next fresh route tried (device 2026-12-21:
+            // WARP routes timed out one by one at the 25s floor
+            // while PoW never connected). Healthy routes prove in
+            // well under the cap; the last route keeps the rest.
+            // Root cause (device 2026-12-21, 3.0.31): capping every
+            // route at 10-12s killed the native core before its
+            // balanced carrier search matured, then restarted it
+            // from zero on the next peer — six routes, none ready.
+            // Routes are not independent: the first start gets a
+            // realistic maturation budget and only a proven-dead
+            // candidate (fail-fast below) ends it early.
+            val attemptBudget = when {
+                index == 0 -> maxOf(
+                    MIN_ROUTE_BUDGET_MS,
+                    minOf(FIRST_ROUTE_BUDGET_MS, remaining),
+                )
+                index < routeList.lastIndex -> maxOf(
+                    MIN_ROUTE_BUDGET_MS,
+                    minOf(MAX_ROUTE_BUDGET_MS, remaining / routesLeft),
+                )
+                else -> remaining
+            }
             selectedPeer = peer
             selectedSni = sni
+            EngineProgress.emit(
+                name,
+                "Direct/WARP stage: preparing outer leg route " +
+                    "${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
+                    "sni=$sni budgetMs=$attemptBudget",
+            )
             try {
                 acquireOnce(owner, attemptBudget, cancelled)
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: outer leg ready route " +
+                        "${index + 1}/${routeList.size} peer=${peer ?: "auto"} sni=$sni",
+                )
                 return
             } catch (e: EngineException) {
                 if (e.code == "CANCELLED") throw e
                 lastError = e
+                // A peer whose MASQUE candidate just died must not
+                // stay in the clean-hint seed list poisoning the
+                // next attempt's carrier search.
+                peer?.let {
+                    pruneCleanHint(it)
+                    forgetRememberedRoute(it)
+                    synchronized(failedPeers) {
+                        if (failedPeers.size > 64) failedPeers.clear()
+                        failedPeers.add(it)
+                    }
+                }
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: route ${index + 1}/${routeList.size} " +
+                        "failed (${e.message}); " +
+                        if (index < routeList.lastIndex) {
+                            "trying next scan endpoint"
+                        } else {
+                            "no routes left"
+                        },
+                )
             }
         }
         throw lastError ?: EngineException("TIMEOUT", "Direct core not ready within ${timeoutMs}ms")
@@ -269,6 +516,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 "could not create Direct identity directory at ${directory.absolutePath}",
             )
         }
+        // Seed the core's clean-H2 hint list with the peers our own
+        // TLS scan just proved reachable, so the carrier search
+        // starts from clean edges instead of seeds the filter
+        // answers 400 to (Windows 3.2.4 fix; Android lacked it and
+        // every route died with the core up but no traffic,
+        // device 2026-12-20).
+        seedCleanHints(directory)
         val loopback = InetAddress.getByName("127.0.0.1")
         val port = ServerSocket(0, 1, loopback).use { it.localPort }
         // Same config shape as the current app's DirectWireGuard.
@@ -280,10 +534,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .put("protocol", "masque")
             .put("masque_transport", "h2")
             .put("direct_h2_sni", selectedSni)
-            // turbo: the visible 48-candidate scan already ran in scan();
-            // balanced made the core re-run its internal range scan
-            // (28s validation budget — the 26s start on device).
-            .put("scan_mode", "turbo")
+            .put("pow_h2_sni", selectedSni)
+            // balanced + clean hints + obfuscation retry: the exact
+            // carrier config Windows 3.2.4 proved; turbo without
+            // hints left the core listening but passing no traffic
+            // on every route (device 2026-12-20).
+            .put("scan_mode", "thorough")
+            .put("endpoint_cache_path", File(directory, "endpoint-cache.json").absolutePath)
+            .put("obfuscation_profile", "balanced")
+            .put("retry_obfuscation_profiles", true)
             .put("direct_preferred_peer", selectedPeer)
             .put("listen", "127.0.0.1:$port")
             .put("h2_fragmentation", true)
@@ -307,6 +566,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
         }
 
         val deadline = System.currentTimeMillis() + timeoutMs
+        val routeStartedAt = System.currentTimeMillis()
+        val initialCoreError = runCatching { DirectNative.lastError() }
+            .getOrDefault("")
+        var deadCandidateSince = 0L
         try {
             while (true) {
                 if (cancelled() || Thread.currentThread().isInterrupted) {
@@ -325,8 +588,31 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         CONNECT_PROBE_MS,
                         (deadline - System.currentTimeMillis()).coerceAtLeast(1_000),
                     )
-                    val reply = socksConnectProbe(port, probeBudget)
+                    // The core announces ready before the MASQUE
+                    // carrier finishes establishing; a single CONNECT
+                    // shot got reply -1 on routes that might have
+                    // come up seconds later (device 2026-12-20).
+                    // Retry inside the probe budget.
+                    var reply = -1
+                    val probeDeadline = System.currentTimeMillis() + probeBudget
+                    while (reply != 0 && System.currentTimeMillis() < probeDeadline) {
+                        if (cancelled()) throw EngineException("CANCELLED", "direct start cancelled")
+                        reply = socksConnectProbe(
+                            port,
+                            minOf(3_000L, (probeDeadline - System.currentTimeMillis()).coerceAtLeast(500)),
+                        )
+                        if (reply != 0) Thread.sleep(500)
+                    }
                     if (reply != 0) {
+                        // Carrier still establishing: killing the
+                        // core here restarted the search from zero
+                        // on every route (3.0.31 device log). Keep
+                        // this core and re-probe until the route
+                        // deadline; only then is the route dead.
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(300)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct SOCKS CONNECT probe failed (reply code $reply) " +
@@ -359,12 +645,20 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         lastExitCountry = trace["loc"]
                     } catch (e: EngineException) {
                         if (e.code == "CANCELLED") throw e
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(300)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct TLS probe failed for peer " +
                                 "${selectedPeer ?: "auto"} sni=$selectedSni: ${e.message}",
                         )
                     } catch (e: Exception) {
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(300)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct TLS probe failed for peer " +
@@ -376,11 +670,54 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     owners.add(owner)
                     return
                 }
+                // Fail fast on a dead MASQUE candidate: the core
+                // already told us this route stopped before
+                // accepting CONNECT-IP; waiting out the whole
+                // 25s floor per route burned ~2.5 minutes across
+                // 6 routes on device (2026-12-20 22:37) before
+                // the attempt was rejected. A changed error
+                // naming the dead candidate, sustained 3s past an
+                // 8s grace, ends this route and the next peer/SNI
+                // gets its chance inside the same start.
+                val coreError = runCatching { DirectNative.lastError() }
+                    .getOrDefault("")
+                val deadCandidate = coreError.isNotBlank() &&
+                    coreError != initialCoreError &&
+                    (coreError.contains("candidate stopped", ignoreCase = true) ||
+                        coreError.contains(
+                            "stopped before accepting", ignoreCase = true,
+                        ))
+                if (deadCandidate &&
+                    System.currentTimeMillis() - routeStartedAt > 5_000
+                ) {
+                    if (deadCandidateSince == 0L) {
+                        deadCandidateSince = System.currentTimeMillis()
+                    } else if (
+                        System.currentTimeMillis() - deadCandidateSince > 2_000
+                    ) {
+                        throw EngineException(
+                            "START_FAILED",
+                            "Direct MASQUE candidate dead for peer " +
+                                "${selectedPeer ?: "auto"} sni=$selectedSni: $coreError",
+                        )
+                    }
+                } else {
+                    deadCandidateSince = 0L
+                }
                 if (System.currentTimeMillis() >= deadline) {
                     val reason = DirectNative.lastError()
+                    // A poisoned endpoint cache makes every restart
+                    // retry the same dead edges first; drop it so
+                    // the next route/round searches fresh. Identity
+                    // files stay.
+                    runCatching {
+                        File(directory, "endpoint-cache.json").delete()
+                    }
                     throw EngineException(
                         "TIMEOUT",
                         "Direct core not ready within ${timeoutMs}ms" +
+                            " ready=${DirectNative.isReady()}" +
+                            " listening=${socksListening(loopback, port)}" +
                             if (reason.isBlank()) "" else ": $reason",
                     )
                 }
@@ -392,6 +729,40 @@ class DirectEngine(private val context: Context) : NativeEngine {
         } catch (e: InterruptedException) {
             stopCore(task)
             throw EngineException("CANCELLED", "direct start interrupted")
+        }
+    }
+
+    /** Merge scan-proven peers into the core's clean-H2 hint file. */
+    private fun seedCleanHints(directory: File) {
+        val peers = (listOfNotNull(selectedPeer) +
+            acceptedRoutes.map { it.first }).distinct()
+        if (peers.isEmpty()) return
+        runCatching {
+            val hintsFile = File(directory, "uac-pow-clean-h2.json")
+            val existing = runCatching {
+                val arr = JSONObject(hintsFile.readText()).optJSONArray("peers")
+                List(arr?.length() ?: 0) { arr!!.optString(it) }
+            }.getOrDefault(emptyList())
+            val merged = (peers + existing).filter { it.isNotBlank() }
+                .distinct().take(16)
+            hintsFile.writeText(
+                JSONObject().put("peers", org.json.JSONArray(merged)).toString(),
+            )
+        }
+    }
+
+    /** Drop one dead peer from the clean-H2 hint seed file. */
+    private fun pruneCleanHint(peer: String) {
+        runCatching {
+            val directory = File(context.filesDir, "direct-wireguard")
+            val hintsFile = File(directory, "uac-pow-clean-h2.json")
+            if (!hintsFile.isFile) return
+            val arr = JSONObject(hintsFile.readText()).optJSONArray("peers")
+            val kept = List(arr?.length() ?: 0) { arr!!.optString(it) }
+                .filter { it.isNotBlank() && it != peer }
+            hintsFile.writeText(
+                JSONObject().put("peers", org.json.JSONArray(kept)).toString(),
+            )
         }
     }
 
@@ -465,7 +836,11 @@ class DirectEngine(private val context: Context) : NativeEngine {
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.nanoTime()
         val trace = try {
-            fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED")
+            // Fresh measurement, never the acquire cache: returning
+            // the cached trace printed ping=1ms and let Clean IP /
+            // Direct win the Auto race instantly on a fake ping
+            // (2026-12-18). Cache is only for proveExit.
+            fetchTrace(timeoutMs, cancelled, "TRAFFIC_FAILED", fresh = true)
         } catch (e: EngineException) {
             throw e
         } catch (e: Exception) {
@@ -507,9 +882,35 @@ class DirectEngine(private val context: Context) : NativeEngine {
         )
     }
 
-    private fun fetchTrace(timeoutMs: Long, cancelled: () -> Boolean, notRunningCode: String): Map<String, String> {
-        traceCache?.let { (at, trace) ->
-            if (System.currentTimeMillis() - at < 30_000 && running) return trace
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.nanoTime()
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Direct",
+            domainConnect = true,
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED",
+                "post-TUN domain proof through Direct SOCKS carried no ip=",
+            )
+        }
+        EngineProgress.emit(
+            name,
+            "post-TUN domain proof ok exit=${trace["loc"] ?: "unknown"}",
+        )
+        return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+    }
+
+    private fun fetchTrace(
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+        notRunningCode: String,
+        fresh: Boolean = false,
+    ): Map<String, String> {
+        if (!fresh) {
+            traceCache?.let { (at, trace) ->
+                if (System.currentTimeMillis() - at < 30_000 && running) return trace
+            }
         }
         if (!running) {
             throw EngineException(notRunningCode, "Direct core is not running")
@@ -526,7 +927,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) =
         startTunAs(name, mtu, dns, timeoutMs, cancelled)
 
-    /** TUN for a named owner (tip_direct / clean_ip share this core). */
+    /** TUN for a named owner (PoW shares this internal core). */
     fun startTunAs(owner: String, mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
         if (!running || socksPort <= 0) {
             throw EngineException("TUN_FAILED", "Direct core is not running; TUN has nowhere to forward")
@@ -593,7 +994,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private companion object {
         const val SERVICE_WAIT_MS = 5_000L
-        const val CONNECT_PROBE_MS = 6_000L
-        const val TLS_PROBE_MS = 9_000L
+        /** Realistic per-route readiness floor: core start + CONNECT
+         *  probe + TLS trace cannot honestly fit in ~5s. */
+        const val MIN_ROUTE_BUDGET_MS = 20_000L
+        const val MAX_ROUTE_BUDGET_MS = 20_000L
+        const val FIRST_ROUTE_BUDGET_MS = 45_000L
+        const val CACHE_MAX_AGE_MS = 86_400_000L
+        const val CONNECT_PROBE_MS = 3_000L
+        const val TLS_PROBE_MS = 4_000L
     }
 }

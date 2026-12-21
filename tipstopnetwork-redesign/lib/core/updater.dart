@@ -3,10 +3,11 @@
 /// No GitHub or any fallback source is consulted.
 ///
 /// Flow: fetch tipstopnetwork-version.json from Drive (anyone-with-link,
-/// direct-download endpoint) -> compare version code -> download the APK
-/// from Drive -> verify exact size + SHA-256 -> hand to the system
-/// installer via the native channel. A mismatch deletes the file and
-/// reports honestly; nothing is installed unverified.
+/// direct-download endpoint) -> compare version code. On Android the
+/// official Drive download then opens in the browser: TipFree holds no
+/// REQUEST_INSTALL_PACKAGES permission and never installs packages itself
+/// (Play Protect treats self-installing sideloaded apps as dropper-like).
+/// Windows keeps its verified download + Setup launch.
 library;
 
 import 'dart:async';
@@ -15,8 +16,21 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '3.0.21';
-const currentVersionCode = 22;
+// MUST match pubspec.yaml version (contract-tested): the log header
+// and update check read these constants, and 3.0.22 shipped with the
+// stale 3.0.21+22 pair, making device logs ambiguous.
+const currentVersion = '3.0.34';
+// Unified install code: every APK variant (universal/arm64/armeabi)
+// carries this exact versionCode. Split-per-ABI builds used to add
+// +1000/+2000, so the Drive universal (24) was a DOWNGRADE over an
+// installed arm64 build (2023) and Android refused the install
+// (2026-12-20 device). 2025 > every previously shipped code.
+const currentVersionCode = 2035;
+
+/// Windows keeps its own code line (3.2.4 = 29); comparing a Windows
+/// manifest code against the Android install code would hide every
+/// Windows update after the Android code jumped to 2025.
+const currentWindowsVersionCode = 29;
 
 /// Drive file id of tipstopnetwork-version.json (stable across updates:
 /// content is replaced in place, the id/link never changes).
@@ -163,7 +177,11 @@ class UpdateInfo {
           ? 'TipFree-$version-Setup.exe'
           : 'TipFree-$version.apk';
 
-  bool get isNewer => code > currentVersionCode;
+  bool get isNewer =>
+      code >
+      (platform == UpdatePlatform.windows
+          ? currentWindowsVersionCode
+          : currentVersionCode);
 
   /// Manifest v2 (backward compatible): top-level apkFileId/sha256/size
   /// stay the Android universal APK so old Android clients keep

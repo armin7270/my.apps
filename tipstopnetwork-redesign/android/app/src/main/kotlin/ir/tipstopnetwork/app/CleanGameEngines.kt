@@ -54,6 +54,9 @@ class CleanIpEngine(
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) =
         direct.startTunAs(name, mtu, dns, timeoutMs, cancelled)
 
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int =
+        direct.probeThroughTun(timeoutMs, cancelled)
+
     override fun stop() = direct.release(name)
 }
 
@@ -117,7 +120,13 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
 
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.currentTimeMillis()
-        val trace = SocksTrace.fetch(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS")
+        // Domain CONNECT: the game DNS must resolve the host;
+        // an IP-literal CONNECT bypasses it and hits the filtered
+        // direct path (SSLHandshake closed, device 2026-12-21).
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS",
+            domainConnect = true,
+        )
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException("TRAFFIC_FAILED", "GameDNS trace carried no ip=")
         }
@@ -129,6 +138,7 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         var trace = traceCache ?: SocksTrace.fetch(
             socksPort, timeoutMs, cancelled, "EXIT_UNVERIFIABLE", "GameDNS",
+            domainConnect = true,
         ).also { traceCache = it }
         if (trace["loc"].isNullOrBlank() || trace["loc"] == "T1") {
             runCatching { SocksTrace.fetchIpWho(socksPort, timeoutMs, cancelled) }
@@ -139,6 +149,20 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
                 }
         }
         return mapOf("ip" to trace["ip"], "country" to trace["loc"])
+    }
+
+    override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
+        val t0 = System.currentTimeMillis()
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS",
+            domainConnect = true,
+        )
+        if (trace["ip"].isNullOrBlank()) {
+            throw EngineException(
+                "TRAFFIC_FAILED", "GameDNS post-TUN domain proof carried no ip=",
+            )
+        }
+        return (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
     }
 
     override fun startTun(mtu: Int, dns: List<String>, timeoutMs: Long, cancelled: () -> Boolean) {
