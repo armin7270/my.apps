@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Canvas
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -212,6 +214,8 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("text") ?: "",
                     result,
                 )
+            } else if (call.method == "diagnosticInfo") {
+                result.success(diagnosticInfo())
             } else if (call.method == "getLaunchAction") {
                 val action = pendingLaunchAction
                 pendingLaunchAction = null
@@ -285,6 +289,72 @@ class MainActivity : FlutterActivity() {
                 handler.onMethodCall(call, result)
             }
         }
+    }
+
+    /**
+     * Secret-free facts for the one-tap diagnostic report: device,
+     * OS, live network type/operator, packaged native libraries and
+     * whether the engine core classes are really in the APK. No
+     * config, credential or identifier is ever included.
+     */
+    private fun diagnosticInfo(): Map<String, Any?> {
+        val tm = getSystemService(TelephonyManager::class.java)
+        val operator = listOfNotNull(
+            tm?.simOperatorName, tm?.networkOperatorName,
+        ).firstOrNull { it.isNotBlank() } ?: ""
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val networkType = when {
+            caps == null -> "none"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                "ethernet"
+            else -> "other"
+        }
+        val libs = runCatching {
+            File(applicationInfo.nativeLibraryDir).listFiles()
+                ?.map { it.name }?.sorted()?.joinToString(",")
+        }.getOrNull() ?: ""
+        fun coreClass(name: String): String =
+            if (runCatching {
+                    Class.forName(name, false, classLoader)
+                }.isSuccess) "present" else "missing"
+        val pkg = runCatching {
+            packageManager.getPackageInfo(packageName, 0)
+        }.getOrNull()
+        return mapOf(
+            "package" to packageName,
+            "versionName" to (pkg?.versionName ?: ""),
+            "versionCode" to if (Build.VERSION.SDK_INT >= 28) {
+                pkg?.longVersionCode?.toString() ?: ""
+            } else {
+                @Suppress("DEPRECATION") pkg?.versionCode?.toString() ?: ""
+            },
+            "manufacturer" to Build.MANUFACTURER,
+            "brand" to Build.BRAND,
+            "model" to Build.MODEL,
+            "device" to Build.DEVICE,
+            "androidRelease" to Build.VERSION.RELEASE,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+            "operator" to operator,
+            "networkType" to networkType,
+            "networkValidated" to
+                (caps?.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
+            "vpnTransportActive" to
+                (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true),
+            "nativeLibraries" to libs,
+            "coreClasses" to listOf(
+                "psi.Psi=${coreClass("psi.Psi")}",
+                "libv2ray=${coreClass("libv2ray.Libv2ray")}",
+                "direct=${coreClass(
+                    "com.tipstopnetwork.app.engine.direct.DirectNative")}",
+            ).joinToString(","),
+        )
     }
 
     /** Full extras state for the Settings extras card. */

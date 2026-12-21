@@ -92,7 +92,7 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    expect(find.text('v3.0.30'), findsOneWidget);
+    expect(find.text('v3.0.31'), findsOneWidget);
     expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     for (final label in ['اتصال', 'فعالیت', 'تنظیمات', 'تغییرات']) {
       final finder = find.text(label);
@@ -352,7 +352,7 @@ void previewLayoutTests() {
 
   testWidgets('preview connected EN: disc text + home activity log',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 1800);
+    tester.view.physicalSize = const Size(390, 2600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const TipsTopApp(
@@ -381,7 +381,7 @@ void previewLayoutTests() {
 
   testWidgets('preview settings: three cards, PoW row, chips',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 1800);
+    tester.view.physicalSize = const Size(390, 2800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const TipsTopApp(updateCheckerForTest: _upToDate));
@@ -399,6 +399,9 @@ void previewLayoutTests() {
     expect(find.byKey(const ValueKey('sni-scanner')), findsOneWidget);
     expect(find.byKey(const ValueKey('pow-settings')), findsOneWidget);
     expect(find.textContaining('SNI فعلی'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-diagnostic-copy')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-diagnostic-save')), findsOneWidget);
+    expect(find.text('گزارش تشخیصی برای آنا'), findsOneWidget);
     expect(find.byKey(const ValueKey('support-open')), findsOneWidget);
     expect(find.byKey(const ValueKey('lang-chip-fa')), findsOneWidget);
     expect(find.byKey(const ValueKey('lang-chip-en')), findsOneWidget);
