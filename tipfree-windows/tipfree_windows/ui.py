@@ -1724,8 +1724,15 @@ class MainWindow(QMainWindow):
         self.diag_view.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.diag_view.setMinimumHeight(170)
         diag_lay.addWidget(self.diag_view)
+        ana_btn = QPushButton(self.t("diag_ana"), objectName="primary")
+        ana_btn.setAccessibleName("anaReportButton")
+        ana_btn.clicked.connect(self.make_ana_report)
+        diag_lay.addWidget(ana_btn)
+        ana_hint = QLabel(self.t("diag_ana_hint"), objectName="cardHint")
+        ana_hint.setWordWrap(True)
+        diag_lay.addWidget(ana_hint)
         row = QHBoxLayout()
-        run_btn = QPushButton(self.t("diag_run"), objectName="primary")
+        run_btn = QPushButton(self.t("diag_run"))
         run_btn.clicked.connect(self.run_diagnostics)
         copy_btn = QPushButton(self.t("diag_copy"))
         copy_btn.clicked.connect(
@@ -1886,6 +1893,44 @@ class MainWindow(QMainWindow):
                                     self.t("backup_done"))
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, self.t("backup_failed"), str(exc))
+
+    def make_ana_report(self):
+        """One tap: build the diagnostic report for Ana, copy it to
+        the clipboard AND save it as a .txt file, then show it.
+        Secrets/links/keys are masked inside system.ana_report."""
+        from dataclasses import asdict
+        from .engines import ENGINE_KEYS
+        try:
+            engine_settings = {}
+            for key in ENGINE_KEYS:
+                try:
+                    engine_settings[key] = EngineStore(key).settings
+                except Exception:
+                    engine_settings[key] = {}
+            report = system.ana_report(
+                settings=asdict(self.store.settings),
+                engine_settings=engine_settings,
+                state={"phase": self.state.phase.value,
+                       "engine": self.state.engine,
+                       "step": self.state.step,
+                       "done_steps": list(self.state.done_steps),
+                       "summary": asdict(self.state.summary)},
+                session=load_last_session(),
+                log_lines=list(self.log.lines))
+            QApplication.clipboard().setText(report)
+            saved = system.save_ana_report(report)
+            self.diag_view.setPlainText(report)
+            self.log.add(f"diagnostic report for Ana copied and saved: "
+                         f"{saved.name}")
+            self.refresh_activity()
+            QMessageBox.information(
+                self, self.t("diag_ana"),
+                f"{self.t('diag_ana_done')}\n{saved}")
+            return report
+        except Exception as exc:
+            self.log.add(f"diagnostic report failed: {exc}", "ERROR")
+            QMessageBox.warning(self, self.t("diag_ana_failed"), str(exc))
+            return ""
 
     def run_diagnostics(self):
         report = system.safe_report(log_tail=self.log.tail(20),

@@ -13,8 +13,8 @@ PLATFORM = "windows"
 
 # First release of the native desktop skeleton (branches 1-2).
 # Previous Windows build was 3.0.21 code 22 (Flutter shell, branch 0).
-VERSION = "3.2.7"
-VERSION_CODE = 32
+VERSION = "3.2.8"
+VERSION_CODE = 33
 
 # Same Inno Setup AppId as the previous Windows app on purpose:
 # installing over it upgrades in place (one uninstall entry).

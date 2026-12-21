@@ -143,7 +143,7 @@ class LogBuffer:
             pass
 
     def add(self, message: str, level: str = "INFO") -> str:
-        stamp = time.strftime("%H:%M:%S")
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         line = f"[{stamp}] [{level}] {message}"
         self.lines.append(line)
         del self.lines[: -self.capacity]

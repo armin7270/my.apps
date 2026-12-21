@@ -292,3 +292,238 @@ def start_with_windows_enabled() -> bool | None:
             return bool(value)
     except OSError:
         return False
+
+
+# ---------- diagnostic report for Ana (3.2.8) ----------
+# One-tap report Armin can paste/send to Ana: app+core versions,
+# device/OS, last actions and where it got stuck, error code/text,
+# network/exit/ping, settings with every secret masked, self-test
+# result, config count+protocol only (never a link/key), and exact
+# event timestamps. Copy + save happen in the UI; this builds text.
+
+_CONFIG_URI = re.compile(
+    r"(?i)\b(?:vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard|"
+    r"wg|anytls|shadowtls)://\S+")
+_URL_CREDENTIAL = re.compile(r"(?i)\bhttps?://[^\s/@]+(?::[^\s/@]*)?@\S*")
+_LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_\-]{40,}\b")
+_ERROR_CODE = re.compile(
+    r"(?i)\b(?:winerror|errno|error code|code|http|status)\s*[:=#]?\s*"
+    r"(\d{2,6})\b|\[(\d{2,6})\]")
+
+
+def _mask_value(key: str, value):
+    """Settings value safe for the report: secrets/links never pass."""
+    name = str(key).lower()
+    secret_hints = ("token", "password", "passwd", "secret", "credential",
+                    "api_key", "apikey", "private", "cookie", "uuid",
+                    "config_link", "subscription", "link", "uri", "url",
+                    "public_key", "private_key", "short_id", "spider",
+                    "auth", "bridge", "resolver")
+    if any(hint in name for hint in secret_hints):
+        if isinstance(value, (list, tuple)):
+            return f"<{len(value)} item(s), masked>"
+        return "<set, masked>" if value not in (None, "", False) \
+            else "<empty>"
+    if isinstance(value, dict):
+        return {k: _mask_value(k, v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        if name in ("profiles", "verified_configs", "bookmarks",
+                    "candidates", "custom_resolvers", "bridges"):
+            return f"<{len(value)} item(s), masked>"
+        return [_mask_value(key, v) for v in value]
+    if isinstance(value, str) and (_CONFIG_URI.search(value)
+                                   or "://" in value):
+        return "<masked>"
+    return value
+
+
+def _protocol_of(item) -> str:
+    if isinstance(item, dict):
+        for field in ("protocol", "type", "scheme", "transport"):
+            val = item.get(field)
+            if isinstance(val, str) and val:
+                return val.lower()
+        for field in ("uri", "link", "config_link", "url"):
+            val = item.get(field)
+            if isinstance(val, str) and "://" in val:
+                return val.split("://", 1)[0].lower()
+    if isinstance(item, str) and "://" in item:
+        return item.split("://", 1)[0].lower()
+    return "unknown"
+
+
+def _config_summary(engine_settings: dict) -> list[str]:
+    lines = []
+    total = 0
+    for engine, data in sorted((engine_settings or {}).items()):
+        if not isinstance(data, dict):
+            continue
+        counts: dict[str, int] = {}
+        n = 0
+        for field in ("profiles", "verified_configs", "bookmarks"):
+            items = data.get(field)
+            if isinstance(items, list):
+                for item in items:
+                    counts[_protocol_of(item)] = \
+                        counts.get(_protocol_of(item), 0) + 1
+                    n += 1
+        link = data.get("config_link")
+        if isinstance(link, str) and link:
+            counts[_protocol_of(link)] = counts.get(_protocol_of(link), 0) + 1
+            n += 1
+        sub = data.get("subscription_url")
+        if n or sub:
+            proto = ", ".join(f"{k}×{v}" for k, v in sorted(counts.items()))
+            lines.append(f"  {engine}: {n} config(s)"
+                         + (f" [{proto}]" if proto else "")
+                         + f"; subscription={'set (masked)' if sub else 'none'}")
+            total += n
+    lines.append(f"  total: {total} config(s) (links/keys never included)")
+    return lines
+
+
+def _iso(ts) -> str:
+    try:
+        ts = float(ts)
+    except (TypeError, ValueError):
+        return "-"
+    if not ts:
+        return "-"
+    return time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(ts))
+
+
+def ana_report(*, settings: dict | None = None,
+               engine_settings: dict | None = None,
+               state: dict | None = None,
+               session: dict | None = None,
+               log_lines: list | None = None,
+               now: float | None = None) -> str:
+    """Full diagnostic report for Ana; secrets are masked throughout."""
+    now = now or time.time()
+    state = state or {}
+    session = session or {}
+    log_lines = [str(x) for x in (log_lines or [])]
+    out: list[str] = []
+    out.append("=== TipFree diagnostic report for Ana ===")
+    out.append(f"generated_at: {_iso(now)}")
+    out.append("")
+    out.append("[app]")
+    out.append(f"app: TipFree Windows {VERSION} code {VERSION_CODE}")
+    try:
+        from . import output as output_mod
+        out.append(f"core: sing-box {output_mod.SING_BOX_VERSION}")
+    except Exception:
+        out.append("core: sing-box (version unknown)")
+    try:
+        from . import install as install_mod
+        out.append(f"install_type: {install_mod.detect_install_type()}")
+    except Exception:
+        pass
+    out.append(f"python: {platform.python_version()} "
+               f"frozen={bool(getattr(sys, 'frozen', False))}")
+    out.append("")
+    out.append("[device]")
+    out.append(f"os: {platform.system()} {platform.release()} "
+               f"build={platform.version()}")
+    out.append(f"machine: {platform.machine()} "
+               f"processor={platform.processor() or '-'}")
+    try:
+        import ctypes
+        admin = bool(ctypes.windll.shell32.IsUserAnAdmin()) \
+            if sys.platform == "win32" else None
+    except Exception:
+        admin = None
+    out.append(f"running_as_admin: {admin}")
+    out.append("")
+    out.append("[state / where it got stuck]")
+    for key in ("phase", "engine", "step", "done_steps"):
+        if state.get(key) not in (None, "", []):
+            out.append(f"{key}: {state[key]}")
+    summary = state.get("summary") if isinstance(state.get("summary"),
+                                                 dict) else {}
+    merged = {**session, **{k: v for k, v in summary.items()
+                             if v not in (None, "")}}
+    out.append("")
+    out.append("[network]")
+    out.append(f"exit_country: {merged.get('exit_country') or '-'}")
+    out.append(f"exit_ip: {merged.get('exit_ip') or '-'}")
+    out.append(f"ping_ms: {merged.get('ping_ms')}")
+    out.append(f"traffic_down_bytes: {merged.get('download_bytes', 0)}")
+    out.append(f"traffic_up_bytes: {merged.get('upload_bytes', 0)}")
+    out.append(f"session_started_at: {_iso(merged.get('started_at'))}")
+    out.append(f"session_ended_at: {_iso(merged.get('ended_at'))}")
+    out.append(f"connect_seconds: {merged.get('connect_seconds')}")
+    out.append(f"attempts: {merged.get('attempts', 0)}")
+    out.append("")
+    out.append("[error]")
+    last_error = str(merged.get("last_error") or "")
+    error_lines = [ln for ln in log_lines
+                   if "[ERROR]" in ln or "error" in ln.lower()][-5:]
+    if not last_error and error_lines:
+        last_error = error_lines[-1]
+    code_match = _ERROR_CODE.search(last_error or "")
+    code = ""
+    if code_match:
+        code = code_match.group(1) or code_match.group(2) or ""
+    out.append(f"error_code: {code or '-'}")
+    out.append(f"error_text: {last_error or '-'}")
+    for ln in error_lines:
+        out.append(f"  {ln}")
+    out.append("")
+    out.append("[configs: count + protocol only]")
+    out.extend(_config_summary(engine_settings or {}))
+    out.append("")
+    out.append("[settings: secrets masked]")
+    safe_settings = {}
+    for k, v in sorted((settings or {}).items()):
+        if k in ("bypass_apps", "direct_domains", "direct_ips",
+                 "coach_seen"):
+            safe_settings[k] = f"<{len(v) if isinstance(v, list) else 0} item(s)>"
+        else:
+            safe_settings[k] = _mask_value(k, v)
+    out.append(json.dumps(safe_settings, ensure_ascii=False,
+                          indent=1, sort_keys=True, default=str))
+    out.append("[engine settings: secrets masked]")
+    safe_engines = {k: _mask_value(k, v) for k, v in
+                    sorted((engine_settings or {}).items())}
+    out.append(json.dumps(safe_engines, ensure_ascii=False,
+                          indent=1, sort_keys=True, default=str))
+    out.append("")
+    out.append("[self-test]")
+    try:
+        rows = run_diagnostics()
+        bad = [r for r in rows if not r[1]]
+        out.append(f"result: {len(rows) - len(bad)}/{len(rows)} OK")
+        for name, ok, detail in rows:
+            out.append(f"{'OK ' if ok else '!! '} {name}: {detail}")
+    except Exception as exc:
+        out.append(f"self-test failed to run: {exc}")
+    out.append("")
+    out.append("[last actions: exact timestamps]")
+    out.extend(log_lines[-80:] if log_lines else ["(no log lines)"])
+    text = "\n".join(out)
+    text = _CONFIG_URI.sub("<config-link masked>", text)
+    text = _URL_CREDENTIAL.sub("<url masked>", text)
+    text = _LONG_TOKEN.sub("<token masked>", text)
+    return redact(text)
+
+
+def save_ana_report(text: str, folder: Path | None = None,
+                    now: float | None = None) -> Path:
+    """Save the report as a .txt the user can send; returns the path."""
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now or time.time()))
+    candidates = []
+    if folder is not None:
+        candidates.append(Path(folder))
+    candidates.append(Path.home() / "Documents")
+    candidates.append(paths.data_dir())
+    last_exc: Exception | None = None
+    for dest_dir in candidates:
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / f"TipFree-diagnostic-{stamp}.txt"
+            dest.write_text(text, encoding="utf-8")
+            return dest
+        except OSError as exc:
+            last_exc = exc
+    raise OSError(f"could not save diagnostic report: {last_exc}")
