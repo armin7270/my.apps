@@ -114,9 +114,15 @@ jobs:
           cp NOTICE.md android/app/src/main/assets/licenses/NOTICE.md
           cp ../THIRD_PARTY_NOTICES.md android/app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
           # TIP PoW: pinned Psiphon AAR (same fetch+SHA as the current
-          # app's build.gradle.kts), go.* + libgojni.so kept (gomobile
-          # loads "gojni" by name; renaming crash-looped :uacpow), plus
-          # the repo's own server entries asset.
+          # app's build.gradle.kts). Xray and Psiphon are both gomobile
+          # AARs whose native libraries register different JNI
+          # packages (libv2ray.* vs psi.*), so they cannot share one
+          # libgojni.so: isolate strips Psiphon's go.* and renames its
+          # runtime to libgopsi.so, and libv2ray's Seq is patched to
+          # GoJniLoader, which loads libgopsi.so in ":uacpow" and
+          # libgojni.so elsewhere. Stripping Psiphon's runtime instead
+          # shipped psi.Psi with no native registration and TIP PoW
+          # died with NoClassDefFoundError (device 2026-12-21).
           mkdir -p android/app/libs
           curl -fL -o /tmp/psiphontunnel-2.0.44.aar https://raw.githubusercontent.com/Floxu1/UAC-SNI-Spoofer-Android/2.1.5/app/libs/psiphontunnel-2.0.44.aar
           echo 'aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93  /tmp/psiphontunnel-2.0.44.aar' | sha256sum -c -
@@ -125,9 +131,12 @@ jobs:
           cp ../app/src/main/assets/server_entries.txt android/app/src/main/assets/server_entries.txt
           test -s android/app/src/main/assets/server_entries.txt
           # Xray core (libv2ray) from the repo's own native app;
-          # provides the single gomobile go.* + libgojni.so.
-          cp ../app/libs/libv2ray-native-tun.aar android/app/libs/libv2ray-native-tun.aar
-          test -s android/app/libs/libv2ray-native-tun.aar
+          # provides the single gomobile go.* bridge + libgojni.so,
+          # with Seq patched to GoJniLoader (see above). Only the
+          # patched AAR may reach Gradle: the original would
+          # duplicate go.* classes.
+          POW_V2RAY_SRC="$PWD/../app/libs/libv2ray-native-tun.aar" POW_V2RAY_DST="$PWD/android/app/libs/libv2ray-seqpatched.aar" python3 scripts/patch_v2ray_seq.py
+          test -s android/app/libs/libv2ray-seqpatched.aar
           mkdir -p android/app/src/main/assets/licenses
           cp ../third_party/xray-LICENSE.txt android/app/src/main/assets/licenses/xray-MPL-2.0.txt
           test -s android/app/src/main/assets/licenses/xray-MPL-2.0.txt
@@ -230,13 +239,22 @@ jobs:
             for asset in assets/tor/bridges-webtunnel.txt assets/tor/geoip.bin assets/tor/geoip6.bin assets/licenses/tor-BSD-3-Clause.txt; do
               grep -q "$asset" /tmp/apk-list.txt || { echo "APK missing $asset"; exit 1; }
             done
-            # gomobile loads libgojni.so BY NAME (go.Seq.<clinit>);
-            # every ABI must ship it and no renamed libgopsi may exist
-            # (2026-12-18 device: UnsatisfiedLinkError libgojni.so).
+            # Two gomobile runtimes, one per process: Xray's
+            # libgojni.so (registers libv2ray.*) and Psiphon's
+            # libgopsi.so (registers psi.*). Every ABI must ship
+            # BOTH, and each must really carry its own JNI symbols:
+            # 3.0.29 shipped only Xray's library, psi.Psi was defined
+            # in dex with no native registration, and TIP PoW died
+            # with NoClassDefFoundError: psi.Psi (device 2026-12-21).
             for abi in $abis; do
-              grep -q "lib/$abi/libgojni.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgojni.so"; exit 1; }
+              grep -q "lib/$abi/libgojni.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgojni.so (Xray runtime)"; exit 1; }
+              grep -q "lib/$abi/libgopsi.so" /tmp/apk-list.txt || { echo "APK missing lib/$abi/libgopsi.so (Psiphon runtime)"; exit 1; }
+              rm -rf /tmp/apk-libs && mkdir -p /tmp/apk-libs
+              unzip -o -q "$apk" "lib/$abi/libgojni.so" "lib/$abi/libgopsi.so" -d /tmp/apk-libs
+              strings "/tmp/apk-libs/lib/$abi/libgojni.so" | grep -q "Java_libv2ray_" || { echo "libgojni.so ($abi) has no libv2ray JNI symbols"; exit 1; }
+              strings "/tmp/apk-libs/lib/$abi/libgopsi.so" | grep -qi "psiphon" || { echo "libgopsi.so ($abi) has no Psiphon symbols"; exit 1; }
+              echo "gomobile runtimes ok ($abi): libgojni=Xray libgopsi=Psiphon"
             done
-            ! grep -q "libgopsi" /tmp/apk-list.txt || { echo "APK must not contain renamed libgopsi.so"; exit 1; }
             # JNI name contracts must survive R8 in the release APK
             # (3.0.6 device failure: NoSuchMethodError protectSocket).
             rm -rf /tmp/apk-dex && mkdir -p /tmp/apk-dex
@@ -257,6 +275,7 @@ jobs:
             for cls in 'Lgo/Seq;' 'Lgo/Universe;' 'Lpsi/Psi;' \
                 'Lca/psiphon/PsiphonTunnel;' \
                 'Lir/tipstopnetwork/app/PowPsiphonService;' \
+                'Lir/tipstopnetwork/app/GoJniLoader;' \
                 'Lir/tipstopnetwork/app/TipsVpnService;' \
                 'Lcom/tipstopnetwork/app/engine/direct/DirectNative;' \
                 'Lcom/uacspoofer/mobile/engine/tor/HevSocks5Tunnel;' \

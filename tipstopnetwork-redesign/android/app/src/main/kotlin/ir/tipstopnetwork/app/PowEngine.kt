@@ -217,7 +217,7 @@ class PowEngine(
             if (outerPort <= 0) {
                 throw EngineException("START_FAILED", "TIP PoW outer WARP leg has no SOCKS")
             }
-            var lastError = "Psiphon did not connect"
+            val strategyErrors = mutableListOf<String>()
             for (strategy in STRATEGIES) {
                 if (cancelled()) throw EngineException("CANCELLED", "pow start cancelled")
                 if (remaining() <= 5_000) break
@@ -235,15 +235,37 @@ class PowEngine(
                     return
                 } catch (e: EngineException) {
                     if (e.code == "CANCELLED") throw e
-                    lastError = "${strategy.label}: ${e.message ?: "failed"}" +
+                    // Keep every strategy's error: reporting only
+                    // the last one hid the first strategy's root
+                    // cause behind the second's symptom on device
+                    // (2026-12-21).
+                    strategyErrors += "${strategy.label}: ${e.message ?: "failed"}" +
                         if (lastDiagnostic.isBlank()) "" else " [diag: $lastDiagnostic]"
-                    stopTunnelOnly()
+                    EngineProgress.emit(
+                        name,
+                        "TIP PoW stage: Psiphon strategy ${strategy.label} " +
+                            "failed (${e.message}); " +
+                            if (strategy == STRATEGIES.last()) {
+                                "no strategies left"
+                            } else {
+                                "trying next strategy in a fresh process"
+                            },
+                    )
+                    // A failed class/native initialization poisons
+                    // the whole ":uacpow" process (the second
+                    // strategy then dies with NoClassDefFoundError
+                    // even if it could have worked), so every
+                    // strategy gets a fresh process, never a reused
+                    // binding after a failure.
+                    stopPsiphon()
                 }
             }
             stopPsiphon()
             throw EngineException(
                 "START_FAILED",
-                "TIP PoW Psiphon inner hop failed: $lastError" +
+                "TIP PoW Psiphon inner hop failed: " +
+                    strategyErrors.joinToString(" | ")
+                        .ifBlank { "Psiphon did not connect" } +
                     if (lastDiagnostic.isBlank()) "" else " (last: $lastDiagnostic)",
             )
         } catch (e: EngineException) {

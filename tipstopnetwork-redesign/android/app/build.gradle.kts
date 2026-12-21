@@ -140,9 +140,11 @@ flutter {
 // see NOTICE.md. Never vendor a binary without its licence text.
 dependencies {
     // TIP PoW Psiphon core: pinned AAR fetched + SHA-verified +
-    // isolated (libgojni.so -> libgopsi.so) by CI into libs/; see
-    // workflow and NOTICE.md. Empty locally = no dependency, and
-    // PowPsiphonService then fails honestly at runtime packaging.
+    // isolated by CI into libs/ (go.* stripped, its native runtime
+    // renamed libgojni.so -> libgopsi.so; libv2ray's Seq patched to
+    // GoJniLoader so each process loads its own gomobile runtime).
+    // See workflow and NOTICE.md. Empty locally = no dependency,
+    // and PowPsiphonService then fails honestly at runtime.
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     // QR scan/generate for Xray profile import/share. ZXing core is
     // pure Java, Apache-2.0 (see NOTICE.md) — the minimal credible

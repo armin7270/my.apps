@@ -878,8 +878,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val SERVICE_WAIT_MS = 5_000L
         /** Realistic per-route readiness floor: core start + CONNECT
          *  probe + TLS trace cannot honestly fit in ~5s. */
-        const val MIN_ROUTE_BUDGET_MS = 12_000L
-        const val MAX_ROUTE_BUDGET_MS = 18_000L
+        const val MIN_ROUTE_BUDGET_MS = 10_000L
+        const val MAX_ROUTE_BUDGET_MS = 12_000L
         const val CONNECT_PROBE_MS = 8_000L
         const val TLS_PROBE_MS = 8_000L
     }

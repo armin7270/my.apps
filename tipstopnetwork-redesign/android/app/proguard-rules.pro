@@ -38,6 +38,9 @@
 
 # Psiphon tunnel core (TIP PoW): JNI/gomobile entry points by name.
 -keep class ca.psiphon.** { *; }
+# Referenced by name from the patched libv2ray go.Seq constant pool
+# (scripts/patch_v2ray_seq.py); R8 must never rename it.
+-keep class ir.tipstopnetwork.app.GoJniLoader { *; }
 -keep class ir.tipstopnetwork.app.PowPsiphonService { *; }
 -keep class go.** { *; }
 -keep class psi.** { *; }
