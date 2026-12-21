@@ -24,8 +24,8 @@ def read(path: Path) -> str:
 
 
 def test_version_is_325_code_30():
-    assert VERSION == "3.2.8"
-    assert VERSION_CODE == 33
+    assert VERSION == "3.2.9"
+    assert VERSION_CODE == 34
 
 
 def test_exe_version_resource_matches_release():

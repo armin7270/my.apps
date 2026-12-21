@@ -592,12 +592,17 @@ def psiphon_config(strategy: dict, outer_port: int, socks_port: int,
         "DataDirectory": str(data_dir),
         "LocalSocksProxyPort": int(socks_port),
         "ConnectionWorkerPoolSize": int(strategy["pool"]),
-        "UpstreamProxyURL": f"socks5://127.0.0.1:{outer_port}",
         "LimitTunnelProtocols": list(strategy["protocols"]),
         "InitialLimitTunnelProtocols": list(strategy["protocols"]),
         "InitialLimitTunnelProtocolsCandidateCount":
             int(strategy["candidates"]),
     })
+    if outer_port:
+        # Chained leg: Psiphon dials through the WARP outer SOCKS.
+        # outer_port=0 is the Psiphon-alone fallback (original:
+        # "No WARP transport came up; Psiphon will connect on its
+        # own") — no upstream at all, domain-fronted strategy.
+        config["UpstreamProxyURL"] = f"socks5://127.0.0.1:{outer_port}"
     return config
 
 
@@ -606,7 +611,10 @@ class PowCoordinator(BaseCoordinator):
     label = "TIP PoW"
     deliverable = frozenset(POW_COUNTRIES)
     resource_group = "warp-outer"
-    start_timeout = 150.0
+    # Outer thorough search + Psiphon ladder + Psiphon-alone
+    # fallback all share this budget (original MASQUE thorough is
+    # 180s on its own; we cap the whole leg so Auto stays usable).
+    start_timeout = 240.0
 
     def __init__(self, outer: OuterCore, **kw):
         super().__init__(**kw)
@@ -618,18 +626,62 @@ class PowCoordinator(BaseCoordinator):
         self._region = ""
         self._diagnostic = ""
         self._outer_claimed = False
+        self._psiphon_alone = False
 
     def helper_paths(self) -> list[Path]:
         found = [helpers.find_helper(name, self.app_dir)
                  for name in ("uac-direct.exe", "uac-psiphon.exe")]
         return [p for p in found if p]
 
+    def _learned(self) -> scan.LearnedEndpoints:
+        return scan.LearnedEndpoints(
+            paths.data_dir() / "engines" / "pow-outer"
+            / "learned-endpoints.json")
+
     def scan(self, lock, cancel):
         self.set_phase("scan", "TIP PoW peer+SNI scan")
+        # Original behaviour (2026-12-21 log): learned endpoint
+        # cache with expiry first, then a wide scan over hundreds
+        # of Cloudflare endpoints in many ranges — not 48 addresses
+        # in one /24.  A zero-accept scan no longer kills PoW: the
+        # outer core searches on its own and Psiphon-alone is the
+        # final fallback (see start()).
+        learned = self._learned()
+        if learned.expired:
+            self.progress(
+                f"Expired {learned.expired} learned WARP endpoint "
+                "cache(s)")
+        candidates = learned.ordered()
+        for ip in scan.wide_candidates(288):
+            if ip not in candidates:
+                candidates.append(ip)
+        outcomes: dict[str, int] = {}
+
+        def classified(ip, sni, timeout):
+            ms, category = scan.tls_probe_classified(ip, sni, timeout)
+            outcomes[category] = outcomes.get(category, 0) + 1
+            return ms
+
         result = scan.scan_clean_peers(
             progress=self.progress, cancel=cancel, label="PoW",
+            candidates=candidates, prober=classified,
+            timeout=75.0, probe_timeout=2.0, wave_size=24,
+            adaptive_fragment=True,
             snis=tuple(self.store.settings.get(
                 "sni_priority", ["chatgpt.com", "chess.com"])))
+        result.outcomes = outcomes
+        breakdown = " ".join(f"{k}={v}" for k, v in
+                             sorted(outcomes.items()))
+        self.progress(f"PoW scan outcomes: {breakdown or 'none'}")
+        for peer, ms, _sni in result.accepted:
+            learned.record_success(peer, ms)
+        if not result.accepted:
+            for ip in learned.ordered()[:8]:
+                learned.record_failure(ip)
+            self.progress(
+                "PoW scan found no clean endpoint; outer core will "
+                "search on its own, Psiphon-alone fallback armed")
+        learned.save()
         self._scan = result
         self.store.update_status(checked=result.checked,
                                  total=result.total,
@@ -670,64 +722,114 @@ class PowCoordinator(BaseCoordinator):
         elif kind in ("Diagnostic", "ActiveTunnel"):
             self._diagnostic = str(kind)
 
+    def _psiphon_ladder(self, helper, entries, strategies, outer_port,
+                        lock, cancel, deadline, outcome) -> Session:
+        last_error = "Psiphon did not connect"
+        for strategy in strategies:
+            if cancel.is_set():
+                raise EngineError("PoW start cancelled", code="CANCELLED")
+            remaining = deadline - time.monotonic()
+            if remaining <= 5:
+                break
+            budget = min(remaining, float(strategy["timeout"]) + 38.0)
+            try:
+                port = self._start_psiphon(
+                    helper, entries, strategy, outer_port,
+                    lock or "", cancel, budget)
+                self.session = Session(
+                    self.key, socks_port=port,
+                    detail=f"psiphon socks={port} "
+                           f"region={self._region or '-'}"
+                           + (" psiphon-alone" if not outer_port
+                              else ""))
+                self.store.remember(selected_peer=outcome.selected,
+                                    region=self._region)
+                return self.session
+            except EngineError as exc:
+                if exc.code == "CANCELLED":
+                    raise
+                last_error = str(exc)
+                self.progress(f"Psiphon {strategy['label']} failed: "
+                              f"{last_error}")
+                self._stop_psiphon()
+        raise EngineError(f"TIP PoW Psiphon inner hop failed: "
+                          f"{last_error}", code="START_FAILED")
+
     def start(self, outcome, lock, cancel):
         self.set_phase("start", "starting TIP PoW (outer + Psiphon)")
         self._stop_psiphon()
+        self._psiphon_alone = False
         deadline = time.monotonic() + self.start_timeout
         sni = self._scan.selected_sni if self._scan else "chatgpt.com"
         peers = [peer for peer, _ms, _sni in
                  (self._scan.accepted if self._scan else [])][:12]
-        outer_port = self.outer.acquire(
-            self.key, sni, cancel,
-            timeout=min(45.0, max(5.0, deadline - time.monotonic())),
-            peers=peers,
-            scan_mode=str(self.store.settings.get("scan_mode",
-                                                  "balanced")),
-            extra_config=advanced.pow_outer_config(
-                self.store.settings, sni))
-        self._outer_claimed = True
+        helper = helpers.require_helper("uac-psiphon.exe", "TIP PoW",
+                                        self.app_dir)
+        entries = helpers.find_helper("server_entries.txt", self.app_dir)
+        if entries is None:
+            raise EngineError(
+                "TIP PoW server entries are not packaged; expected "
+                "server_entries.txt in bin/ beside TipFree.exe",
+                code="HELPER_MISSING")
+        # Reserve time for the Psiphon-alone fallback: the original
+        # never dies when MASQUE finds no clean gateway — Psiphon
+        # connects on its own, domain-fronted, region-locked.
+        outer_budget = min(90.0, max(20.0,
+                                     deadline - time.monotonic() - 100.0))
+        outer_port = 0
+        outer_error = ""
         try:
-            helper = helpers.require_helper("uac-psiphon.exe", "TIP PoW",
-                                            self.app_dir)
-            entries = helpers.find_helper("server_entries.txt",
-                                          self.app_dir)
-            if entries is None:
-                raise EngineError(
-                    "TIP PoW server entries are not packaged; expected "
-                    "server_entries.txt in bin/ beside TipFree.exe",
-                    code="HELPER_MISSING")
-            last_error = "Psiphon did not connect"
-            strategies = list(POW_STRATEGIES)
-            if self.store.settings.get("direct_psiphon_first"):
-                strategies.reverse()
-            for strategy in strategies:
-                if cancel.is_set():
-                    raise EngineError("PoW start cancelled",
-                                      code="CANCELLED")
-                remaining = deadline - time.monotonic()
-                if remaining <= 5:
-                    break
-                budget = min(remaining, float(strategy["timeout"]))
+            outer_port = self.outer.acquire(
+                self.key, sni, cancel, timeout=outer_budget,
+                peers=peers,
+                scan_mode=str(self.store.settings.get("scan_mode",
+                                                      "balanced")),
+                extra_config=advanced.pow_outer_config(
+                    self.store.settings, sni))
+            self._outer_claimed = True
+            selected = getattr(self.outer, "_selected_peer", "")
+            if selected:
+                learned = self._learned()
+                learned.record_success(selected)
+                learned.save()
+        except EngineError as exc:
+            if exc.code == "CANCELLED":
+                raise
+            outer_error = str(exc)
+            self.progress(
+                "No usable MASQUE gateway (outer core: "
+                f"{outer_error}); Psiphon will connect on its own")
+        try:
+            if outer_port:
+                strategies = list(POW_STRATEGIES)
+                if self.store.settings.get("direct_psiphon_first"):
+                    strategies.reverse()
                 try:
-                    port = self._start_psiphon(
-                        helper, entries, strategy, outer_port,
-                        lock or "", cancel, budget)
-                    self.session = Session(
-                        self.key, socks_port=port,
-                        detail=f"psiphon socks={port} "
-                               f"region={self._region or '-'}")
-                    self.store.remember(selected_peer=outcome.selected,
-                                        region=self._region)
-                    return self.session
+                    return self._psiphon_ladder(
+                        helper, entries, strategies, outer_port,
+                        lock, cancel, deadline, outcome)
                 except EngineError as exc:
                     if exc.code == "CANCELLED":
                         raise
-                    last_error = str(exc)
-                    self.progress(f"Psiphon {strategy['label']} failed: "
-                                  f"{last_error}")
-                    self._stop_psiphon()
-            raise EngineError(f"TIP PoW Psiphon inner hop failed: "
-                              f"{last_error}", code="START_FAILED")
+                    self.progress(
+                        "Psiphon through WARP failed; falling back "
+                        "to Psiphon on its own (domain-fronted)")
+                    self.outer.release(self.key)
+                    self._outer_claimed = False
+                    outer_port = 0
+            # Psiphon-alone fallback: strategy A domain-fronted
+            # (CDN) first, exactly like the original's direct
+            # ladder; region lock is passed through and the exit
+            # is still proven by real traffic afterwards.
+            self._psiphon_alone = True
+            alone = [st for st in POW_STRATEGIES
+                     if "domain-fronted" in st["label"]]
+            self.progress(
+                "Psiphon strategy order (direct): A domain-fronted "
+                f"(CDN); region={lock or 'any'}")
+            return self._psiphon_ladder(
+                helper, entries, alone, 0, lock, cancel,
+                deadline, outcome)
         except BaseException:
             self._stop_psiphon()
             if self._outer_claimed:
@@ -788,8 +890,10 @@ class PowCoordinator(BaseCoordinator):
         super().stop()
 
     def running(self) -> bool:
-        return (self.session is not None and self._proc is not None
-                and self._proc.running and self.outer.running)
+        if self.session is None or self._proc is None \
+                or not self._proc.running:
+            return False
+        return self._psiphon_alone or self.outer.running
 
     def death_detail(self) -> str:
         parts = [f"psiphon exit="
@@ -2376,11 +2480,21 @@ class EngineCoordinator:
             outcome = coord.scan(lock, cancel)
             if cancel.is_set():
                 raise EngineError(f"{label} cancelled", code="CANCELLED")
-            if outcome.accepted <= 0:
+            if outcome.accepted <= 0 and coord.key != "pow":
                 detail = outcome.detail or "no candidate"
                 coord.set_phase("error", detail)
                 raise EngineError(f"{label}: {detail}",
                                   code="SCAN_EMPTY")
+            if outcome.accepted <= 0:
+                # PoW only: a dead scan slice must not kill the
+                # engine (2026-12-21 log: 48/48 accepted=0 -> final
+                # error, while the original fell back to Psiphon
+                # alone and connected US).  start() owns the
+                # outer search + Psiphon-alone fallback; traffic
+                # and exit proof below still gate "connected".
+                coord.progress(
+                    "scan accepted=0; continuing to outer search + "
+                    "Psiphon-alone fallback")
             on_step("engine")
             coord.set_phase("start")
             coord.start(outcome, lock, cancel)

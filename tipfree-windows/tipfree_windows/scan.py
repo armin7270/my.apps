@@ -11,10 +11,13 @@ production defaults do the real network work.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import socket
 import ssl
 import threading
 import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
@@ -37,6 +40,127 @@ class CleanScan:
     selected_peer: str = ""
     selected_sni: str = "chatgpt.com"
     detail: str = ""
+    # UAC-parity evidence (2026-12-21 device log): every probed
+    # endpoint is classified, never just accepted/rejected, and a
+    # fragmented-ClientHello retry is recorded when it is what got
+    # through (adaptive fragment, like the original's H2 fragment
+    # mode=auto effective=true).
+    outcomes: dict = field(default_factory=dict)  # category -> count
+    fragment_effective: bool = False
+    fragment_tried: int = 0
+
+
+# Cloudflare ranges the original scans (its 2026-12-21 log shows
+# 162.159.192-204.x, 162.159.36/46.x, 188.114.96-99.x and
+# 172.65.251.x).  Our old scan only tried 48 addresses inside a
+# single /24 (162.159.198.x), so one filtered slice killed PoW.
+WIDE_RANGES = (
+    ("162.159.192.", 0, 255), ("162.159.193.", 0, 255),
+    ("162.159.194.", 0, 255), ("162.159.195.", 0, 255),
+    ("162.159.196.", 0, 255), ("162.159.197.", 0, 255),
+    ("162.159.198.", 0, 255), ("162.159.199.", 0, 255),
+    ("162.159.204.", 0, 255), ("162.159.36.", 0, 255),
+    ("162.159.46.", 0, 255), ("188.114.96.", 0, 255),
+    ("188.114.97.", 0, 255), ("188.114.98.", 0, 255),
+    ("188.114.99.", 0, 255), ("172.65.251.", 0, 255),
+)
+
+
+def wide_candidates(count: int = 288, seed: str = "tipfree-pow") -> list[str]:
+    """Deterministic wide sample across all WIDE_RANGES.
+
+    Round-robin over ranges with a hashed offset per range, so the
+    sample covers every range the original scans instead of one
+    /24, and is stable between runs (learned-cache friendly)."""
+    pools: list[list[str]] = []
+    for prefix, lo, hi in WIDE_RANGES:
+        offset = int(hashlib.sha256(
+            f"{seed}:{prefix}".encode()).hexdigest()[:8], 16)
+        span = hi - lo + 1
+        pools.append([f"{prefix}{lo + (offset + i * 37) % span}"
+                      for i in range(span)])
+    out: list[str] = []
+    seen: set[str] = set()
+    index = 0
+    while len(out) < count:
+        progressed = False
+        for pool in pools:
+            if index < len(pool):
+                progressed = True
+                ip = pool[index]
+                if ip not in seen:
+                    seen.add(ip)
+                    out.append(ip)
+                    if len(out) >= count:
+                        break
+        if not progressed:
+            break
+        index += 1
+    return out
+
+
+class LearnedEndpoints:
+    """Successful endpoints remembered with expiry (original:
+    "Expired N learned WARP endpoint cache(s)").  Learned peers are
+    tried first next time; stale entries are dropped, failures
+    demote.  Plain JSON in the app data dir, no secrets."""
+
+    TTL_SECONDS = 24 * 3600
+
+    def __init__(self, path: Path, ttl: float = TTL_SECONDS):
+        self.path = Path(path)
+        self.ttl = ttl
+        self.entries: dict[str, dict] = {}
+        self.expired = 0
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        now = time.time()
+        for peer, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            seen = float(entry.get("seen", 0) or 0)
+            if now - seen > self.ttl:
+                self.expired += 1
+                continue
+            self.entries[str(peer)] = {
+                "seen": seen,
+                "ms": float(entry.get("ms", 9999) or 9999),
+                "fails": int(entry.get("fails", 0) or 0),
+            }
+
+    def ordered(self) -> list[str]:
+        items = sorted(self.entries.items(),
+                       key=lambda kv: (kv[1]["fails"], kv[1]["ms"]))
+        return [peer.split(":")[0] for peer, _e in items]
+
+    def record_success(self, peer: str, ms: float = 0.0) -> None:
+        ip = peer.split(":")[0]
+        self.entries[ip] = {"seen": time.time(),
+                            "ms": float(ms or 9999), "fails": 0}
+
+    def record_failure(self, peer: str) -> None:
+        ip = peer.split(":")[0]
+        entry = self.entries.get(ip)
+        if entry is not None:
+            entry["fails"] = int(entry.get("fails", 0)) + 1
+            if entry["fails"] >= 3:
+                del self.entries[ip]
+
+    def save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.entries), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            pass
 
 
 def default_candidates() -> list[str]:
@@ -67,6 +191,100 @@ def tls_probe(ip: str, sni: str, timeout: float = 2.5) -> float | None:
         return None
 
 
+def classify_tls_error(exc: BaseException) -> str:
+    """Original scan vocabulary: certificate/timeout/reset/eof/other
+    (its 400s come from the MASQUE connect-ip layer, logged by the
+    outer core itself)."""
+    text = str(exc).lower()
+    if isinstance(exc, ssl.SSLCertVerificationError) or \
+            "certificate" in text:
+        return "certificate"
+    if isinstance(exc, (TimeoutError, socket.timeout)) or \
+            "timed out" in text or "timeout" in text:
+        return "timeout"
+    if isinstance(exc, ConnectionResetError) or "reset" in text:
+        return "reset"
+    if isinstance(exc, ssl.SSLEOFError) or "eof" in text or \
+            "unexpected end" in text:
+        return "eof"
+    return "other"
+
+
+def tls_probe_classified(ip: str, sni: str,
+                         timeout: float = 2.5) -> tuple[float | None, str]:
+    started = time.monotonic()
+    try:
+        raw = socket.create_connection((ip, 443), timeout=timeout)
+    except BaseException as exc:
+        return None, classify_tls_error(exc)
+    try:
+        raw.settimeout(timeout)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        with context.wrap_socket(raw, server_hostname=sni):
+            return (time.monotonic() - started) * 1000.0, "ok"
+    except BaseException as exc:
+        try:
+            raw.close()
+        except OSError:
+            pass
+        return None, classify_tls_error(exc)
+
+
+def tls_probe_fragmented(ip: str, sni: str,
+                         timeout: float = 3.0) -> float | None:
+    """TLS handshake with the ClientHello sent in small TCP pieces
+    (adaptive fragment).  The SNI never appears whole in one packet,
+    which is what gets past SNI filters that kill the plain hello."""
+    started = time.monotonic()
+    try:
+        raw = socket.create_connection((ip, 443), timeout=timeout)
+    except OSError:
+        return None
+    try:
+        raw.settimeout(timeout)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        obj = context.wrap_bio(incoming, outgoing,
+                               server_side=False, server_hostname=sni)
+        deadline = time.monotonic() + timeout
+        hello_sent = False
+        while time.monotonic() < deadline:
+            try:
+                obj.do_handshake()
+                return (time.monotonic() - started) * 1000.0
+            except ssl.SSLWantReadError:
+                data = outgoing.read()
+                if data:
+                    if not hello_sent:
+                        # First flight = ClientHello: split it.
+                        pieces = [data[i:i + 8]
+                                  for i in range(0, len(data), 8)]
+                        for piece in pieces:
+                            raw.sendall(piece)
+                            time.sleep(0.01)
+                        hello_sent = True
+                    else:
+                        raw.sendall(data)
+                chunk = raw.recv(16384)
+                if not chunk:
+                    return None
+                incoming.write(chunk)
+            except (OSError, ssl.SSLError):
+                return None
+        return None
+    except (OSError, ssl.SSLError):
+        return None
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+
 def scan_clean_peers(progress: Progress | None = None,
                      cancel: threading.Event | None = None,
                      prober: Callable[[str, str, float], float | None]
@@ -75,24 +293,28 @@ def scan_clean_peers(progress: Progress | None = None,
                      snis: tuple[str, ...] = ("chatgpt.com", "chess.com"),
                      timeout: float = 45.0,
                      probe_timeout: float = 2.5,
-                     label: str = "PoW") -> CleanScan:
+                     label: str = "PoW",
+                     wave_size: int = 12,
+                     adaptive_fragment: bool = False,
+                     fragment_prober=None) -> CleanScan:
     progress = progress or (lambda _m: None)
     cancel = cancel or threading.Event()
     candidates = candidates or default_candidates()
     result = CleanScan(total=len(candidates))
     deadline = time.monotonic() + timeout
     accepted_ips: set[str] = set()
+    failed: list[str] = []
     for sni_index, sni in enumerate(snis):
         if sni_index > 0 and len(result.accepted) >= 3:
             break
         targets = [ip for ip in candidates if ip not in accepted_ips]
-        for base in range(0, len(targets), 12):
+        for base in range(0, len(targets), wave_size):
             if cancel.is_set():
                 raise ScanCancelled(f"{label} scan cancelled")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(f"{label} scan timed out")
-            wave = targets[base:base + 12]
+            wave = targets[base:base + wave_size]
             budget = min(remaining, probe_timeout)
             with ThreadPoolExecutor(max_workers=len(wave)) as pool:
                 futures = [pool.submit(prober, ip, sni, budget)
@@ -108,8 +330,49 @@ def scan_clean_peers(progress: Progress | None = None,
                     if ms is not None:
                         result.accepted.append((f"{ip}:443", ms, sni))
                         accepted_ips.add(ip)
+                        result.outcomes["ok"] = \
+                            result.outcomes.get("ok", 0) + 1
+                    elif sni_index == 0:
+                        if ip not in failed:
+                            failed.append(ip)
             progress(f"{label} scan {result.checked}/{result.total} "
                      f"accepted={len(result.accepted)} sni={sni}")
+    # Adaptive fragment (original: H2 fragment mode=auto
+    # effective=true): when the plain ClientHello is being killed,
+    # retry a slice of the failures with a fragmented hello before
+    # giving up on the scan.
+    if adaptive_fragment and len(result.accepted) < 3 and failed:
+        frag = fragment_prober or tls_probe_fragmented
+        sni = snis[0] if snis else "chatgpt.com"
+        retry = [ip for ip in failed if ip not in accepted_ips][:96]
+        result.fragment_tried = len(retry)
+        progress(f"{label} fragment: mode=auto retrying "
+                 f"{len(retry)} endpoints with fragmented ClientHello")
+        for base in range(0, len(retry), wave_size):
+            if cancel.is_set():
+                raise ScanCancelled(f"{label} scan cancelled")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            wave = retry[base:base + wave_size]
+            budget = min(remaining, probe_timeout + 1.0)
+            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                futures = [pool.submit(frag, ip, sni, budget)
+                           for ip in wave]
+                for ip, future in zip(wave, futures):
+                    try:
+                        ms = future.result()
+                    except Exception:
+                        ms = None
+                    if ms is not None and ip not in accepted_ips:
+                        result.accepted.append((f"{ip}:443", ms, sni))
+                        accepted_ips.add(ip)
+                        result.fragment_effective = True
+            if len(result.accepted) >= 3:
+                break
+        progress(f"{label} fragment: mode=auto "
+                 f"effective={str(result.fragment_effective).lower()} "
+                 f"accepted={len(result.accepted)}")
     rank = {sni: i for i, sni in enumerate(snis)}
     result.accepted.sort(key=lambda item: (item[1], rank.get(item[2], 9)))
     if result.accepted:
@@ -117,7 +380,9 @@ def scan_clean_peers(progress: Progress | None = None,
     result.detail = (f"checked={result.checked}/{result.total} "
                      f"accepted={len(result.accepted)} "
                      f"selected={result.selected_peer or '-'} "
-                     f"sni={result.selected_sni}")
+                     f"sni={result.selected_sni}"
+                     + (f" fragment=effective"
+                        if result.fragment_effective else ""))
     progress(f"{label} scan done: {result.detail}")
     return result
 
