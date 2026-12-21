@@ -168,17 +168,40 @@ _LINE = {
     "backup": '<ellipse cx="12" cy="5.5" rx="8" ry="3"/>'
               '<path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/>'
               '<path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    "home": '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
+    "flask": '<path d="M10 3h4"/><path d="M11 3v5.5L5.8 18a2 2 0 0 0 1.8 3h8.8a2 2 0 0 0 1.8-3L13 8.5V3"/><path d="M8 15h8"/>',
+    "bookmark": '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+    "copy": '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    "download": '<path d="M12 3v11m0 0l-4.5-4.5M12 14l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+    "refresh": '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "link": '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7L12.5 18.5"/>',
+    "file": '<path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/><path d="M9 13h7M9 17h7"/>',
+    "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18.3 11 3.8 3.8 0 0 1 17.5 18z"/>',
+    "cpu": '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+    "gamepad": '<path d="M6 8h12a5 5 0 0 1 5 5c0 2.8-2.2 5-5 5-1.5 0-2.8-.7-3.7-1.8H9.7C8.8 17.3 7.5 18 6 18a5 5 0 0 1-5-5 5 5 0 0 1 5-5z"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r="0.6" fill="{c}"/><circle cx="18.5" cy="14" r="0.6" fill="{c}"/>',
+    "send": '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
+    "music": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "code": '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M8 9l-3 3 3 3M16 9l3 3-3 3"/>',
+    "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    "play": '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+    "search": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
+    "list": '<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    "spark": '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
     "check": '<path d="M4 12.5l5 5L20 6.5"/>',
 }
 
 # Card icon-well tint per icon (preview --c values).
 ICON_TINTS = {
-    "globe": "#0EA5E9", "mode": "#8B5CF6", "ping": "#F59E0B",
-    "traffic": "#16A34A", "kill": "#EF4444", "split": "#0891B2",
-    "iran": "#16A34A", "gateway": "#8B5CF6", "update": "#2196F3",
-    "settings": "#2196F3", "route": "#8B5CF6", "activity": "#16A34A",
-    "support": "#EC4899", "wizard": "#F59E0B", "diag": "#5B718C",
-    "backup": "#2196F3", "shield": "#2196F3", "power": "#2196F3",
+    "globe": "#006687", "mode": "#006687", "ping": "#F59E0B",
+    "traffic": "#10B981", "kill": "#EF4444", "split": "#006687",
+    "iran": "#10B981", "gateway": "#944B00", "update": "#006687",
+    "settings": "#006687", "route": "#006687", "activity": "#10B981",
+    "support": "#006687", "wizard": "#FF8A1E", "diag": "#006687",
+    "backup": "#006687", "shield": "#10B981", "power": "#EF4444",
+    "home": "#006687", "flask": "#006687", "list": "#006687",
+    "clock": "#006687", "cpu": "#944B00", "cloud": "#006687",
 }
 
 

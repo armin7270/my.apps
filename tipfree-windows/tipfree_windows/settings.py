@@ -52,6 +52,7 @@ COUNTRIES = (
     ("auto", "خودکار", "Auto"),
     ("DE", "آلمان", "Germany"),
     ("NL", "هلند", "Netherlands"),
+    ("FI", "فنلاند", "Finland"),
     ("US", "آمریکا", "United States"),
     ("GB", "بریتانیا", "United Kingdom"),
     ("FR", "فرانسه", "France"),

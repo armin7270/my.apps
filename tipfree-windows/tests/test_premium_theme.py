@@ -1,8 +1,8 @@
-"""Premium light/minimal theme (Armin-approved preview 2026-12-19).
+"""Exact Stitch theme (Armin's Google Stitch output, 2026-12-21).
 
-Light is the default hero; a saved user theme always wins. Fonts and
-line icons ship inside the package; disc/toggle/sparkline are real
-QPainter widgets, never decorative fakes.
+Light #FAF9FF is the default hero; a saved user theme always wins.
+Fonts and line icons ship inside the package; disc/toggle/sparkline
+are real QPainter widgets, never decorative fakes.
 """
 import os
 import sys
@@ -38,13 +38,15 @@ def test_light_is_default_and_saved_theme_wins(tmp_path):
 
 def test_preview_tokens_both_themes():
     light, dark = theme.tokens("light"), theme.tokens("dark")
-    assert light["bg"] == "#F4F7FB" and light["text"] == "#0E1A2B"
-    assert light["muted"] == "#5B718C" and light["connected"] == "#16A34A"
-    assert dark["bg"] == "#0A1F44" and dark["text"] == "#E8EEF7"
-    assert dark["connected"] == "#22C55E"
+    assert light["bg"] == "#FAF9FF" and light["text"] == "#101B31"
+    assert light["surface2"] == "#E9EDFF"
+    assert light["accent"] == "#006687" and light["connected"] == "#10B981"
+    assert dark["bg"] == "#081329" and dark["text"] == "#D9E2FF"
+    assert dark["connected"] == "#10B981"
     for name in ("light", "dark"):
         qss = theme.stylesheet(name, "fa")
         assert "Vazirmatn" in qss and "border-radius: 20px" in qss
+        assert "#006687" in qss
 
 
 def test_bundled_fonts_present():
@@ -62,7 +64,7 @@ def test_premium_widgets(app):
     assert disc.property("state") == "connected"
     disc.set_state("off")
     toggle = PremiumToggle(True)
-    assert toggle.isChecked() and toggle.width() == 50
+    assert toggle.isChecked() and toggle.width() == 48
     toggle.click()
     assert not toggle.isChecked()
     spark = Sparkline()
@@ -77,22 +79,23 @@ def test_disc_state_halo_colors_light_and_dark(app):
     """Armin 2026-12-20: off=red halo, connecting=amber, connected=
     luminous green; visible on light and dark backgrounds."""
     disc = DiscButton("اتصال")
-    disc.resize(214, 214)
+    disc.resize(272, 272)
     checks = {"off": lambda r, g, b: r > g + 35 and r > b + 35,
               "connecting": lambda r, g, b: r > 180 and g > b + 25,
               "connected": lambda r, g, b: g > r + 40 and g > b + 30}
     for state, ok in checks.items():
         disc.set_state(state)
         img = disc.grab().toImage()
-        # Halo band just outside the disc body (centre 107,98).
-        samples = [img.pixelColor(107 + 92, 98),
-                   img.pixelColor(107 - 92, 98),
-                   img.pixelColor(107, 98 - 92)]
+        # Halo band just outside the disc body (centre 136,136,
+        # disc radius 102, halo ring at +128).
+        samples = [img.pixelColor(136 + 128, 136),
+                   img.pixelColor(136 - 128, 136),
+                   img.pixelColor(136, 136 - 128)]
         assert any(c.alpha() > 12 and ok(c.red(), c.green(), c.blue())
                    for c in samples), (state, samples)
         # Composited over light and dark, the halo still shifts the
         # background visibly toward the state colour.
-        for bg in (QColor("#F4F7FB"), QColor("#0A1F44")):
+        for bg in (QColor("#FAF9FF"), QColor("#081329")):
             c = max(samples, key=lambda x: x.alpha())
             a = c.alpha() / 255.0
             comp = tuple(int(c.red() * a + bg.red() * (1 - a))

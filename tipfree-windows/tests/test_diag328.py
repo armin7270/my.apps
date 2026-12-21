@@ -1,4 +1,4 @@
-"""3.2.10: diagnostic report for Ana — content, masking, copy+save."""
+"""3.2.11: diagnostic report for Ana — content, masking, copy+save."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -44,7 +44,7 @@ def _report(tmp_path, monkeypatch):
 
 def test_ana_report_has_everything_and_no_secrets(tmp_path, monkeypatch):
     report = _report(tmp_path, monkeypatch)
-    for needle in ("TipFree Windows 3.2.10 code 35", "sing-box",
+    for needle in ("TipFree Windows 3.2.11 code 36", "sing-box",
                    "[device]", "os:", "phase: error", "step: traffic",
                    "exit_country: US", "exit_ip: 9.9.9.9",
                    "ping_ms: 321", "error_code: 10060",

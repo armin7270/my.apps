@@ -1,4 +1,4 @@
-"""3.2.10: root fixes from Armin's 3.2.9 device log (2026-12-21).
+"""3.2.11: root fixes from Armin's 3.2.9 device log (2026-12-21).
 
 1. Outer core died at parse: "unknown field `sni`" — our advanced
    PoW/Direct settings dict was merged raw into the strict

@@ -21,21 +21,21 @@ class Engine:
 
 
 ENGINES: tuple[Engine, ...] = (
-    Engine("auto", "خودکار", "Auto", "#2196F3",
+    Engine("auto", "خودکار", "Auto", "#35B6E9",
            "orchestrator over the engines below"),
-    Engine("xray", "Xray", "Xray", "#26A69A",
+    Engine("xray", "Xray", "Xray", "#006687",
            "Xray-core helper; auto alive configs + user link/subscription"),
-    Engine("direct", "TIP Direct", "TIP Direct", "#66BB6A",
+    Engine("direct", "TIP Direct", "TIP Direct", "#10B981",
            "uac-direct.exe WARP/MASQUE outer, no inner layer"),
-    Engine("pow", "TIP PoW", "TIP PoW", "#4FC3F7",
+    Engine("pow", "TIP PoW", "TIP PoW", "#FF8A1E",
            "aether WARP/MASQUE outer + Psiphon inner"),
-    Engine("tor", "Tor+WebTunnel", "Tor+WebTunnel", "#90CAF9",
+    Engine("tor", "Tor+WebTunnel", "Tor+WebTunnel", "#944B00",
            "tor.exe + lyrebird WebTunnel bridges"),
-    Engine("geph", "Geph", "Geph", "#29B6F6",
+    Engine("geph", "Geph", "Geph", "#E99831",
            "geph5-client.exe broker fronts"),
-    Engine("clean_ip", "Clean IP", "Clean IP", "#9CCC65",
+    Engine("clean_ip", "Clean IP", "Clean IP", "#9BE7FB",
            "uac-direct.exe with clean-peer scan candidates"),
-    Engine("gamedns", "GameDNS", "GameDNS", "#FFCA28",
+    Engine("gamedns", "GameDNS", "GameDNS", "#EF4444",
            "DNS-only resolver race; manual, never in Auto"),
 )
 
