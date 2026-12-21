@@ -39,7 +39,7 @@ class CountryLock3028(unittest.TestCase):
         self.assertIn("for (round in 1..3)", powk)
         self.assertIn("runningLock == lock", powk)
         self.assertIn("failedPeers", direct)
-        self.assertIn("MAX_ROUTE_BUDGET_MS = 12_000L", direct)
+        self.assertIn("MAX_ROUTE_BUDGET_MS = 20_000L", direct)
         m = re.search(r"countries = const \{([^}]*)\}", ad)
         listed = set(re.findall(r"'([A-Z]{2})'", m.group(1)))
         self.assertEqual(listed, POW)

@@ -75,7 +75,13 @@ class Orchestrator {
       {required bool fasterClassPending}) {
     if (!fasterClassPending) return Duration.zero;
     final factor = classFactor(engine);
-    if (factor >= 4.0) return raceWindow; // Tor first: PoW/Geph may beat it
+    if (factor >= 4.0) {
+      // Slow Tor (ping >2s, device US 2780ms) must not hold the
+      // user the full window for a PoW whose routes are dying.
+      return (pingMs != null && pingMs > 2000)
+          ? raceWindowMid
+          : raceWindow;
+    }
     if (factor > 1.0) return raceWindowMid; // Geph first: PoW may beat it
     // PoW first: only a slow ping leaves room for a better score.
     if (pingMs != null && pingMs <= fastPingMs) return Duration.zero;
@@ -497,7 +503,7 @@ class Orchestrator {
       // 2026-12-21 DE) must not hold a proven Tor for the full
       // window after PoW already had most of a minute to prove.
       final elapsed = DateTime.now().difference(raceStartedAt);
-      final cap = const Duration(seconds: 90) - elapsed;
+      final cap = const Duration(seconds: 60) - elapsed;
       final effective = cap < window ? cap : window;
       if (effective <= Duration.zero) break;
       windowEndsAt ??= DateTime.now().add(effective);

@@ -150,6 +150,7 @@ String buildDiagnosticReport({
   b
     ..writeln()
     ..writeln('[self-test - live probe]')
+    ..writeln('scope: ${_v(selfTest['scope'])}')
     ..writeln('dns-ok: ${_v(selfTest['dnsOk'])}')
     ..writeln('dns-ms: ${_v(selfTest['dnsMs'])}')
     ..writeln('trace-ok: ${_v(selfTest['traceOk'])}')

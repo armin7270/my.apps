@@ -294,7 +294,8 @@ void main() {
         ping: 1456, startDelay: const Duration(seconds: 5));
     final sw = Stopwatch()..start();
     final r = await Orchestrator([tor, pow],
-            raceWindow: const Duration(milliseconds: 200))
+            raceWindow: const Duration(milliseconds: 200),
+            raceWindowMid: const Duration(milliseconds: 200))
         .connect(lock: 'US');
     expect(sw.elapsed, lessThan(const Duration(seconds: 2)),
         reason: 'Auto must not wait forever');

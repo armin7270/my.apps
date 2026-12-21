@@ -120,7 +120,13 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
 
     override fun probeTraffic(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.currentTimeMillis()
-        val trace = SocksTrace.fetch(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS")
+        // Domain CONNECT: the game DNS must resolve the host;
+        // an IP-literal CONNECT bypasses it and hits the filtered
+        // direct path (SSLHandshake closed, device 2026-12-21).
+        val trace = SocksTrace.fetch(
+            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS",
+            domainConnect = true,
+        )
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException("TRAFFIC_FAILED", "GameDNS trace carried no ip=")
         }
@@ -132,6 +138,7 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         var trace = traceCache ?: SocksTrace.fetch(
             socksPort, timeoutMs, cancelled, "EXIT_UNVERIFIABLE", "GameDNS",
+            domainConnect = true,
         ).also { traceCache = it }
         if (trace["loc"].isNullOrBlank() || trace["loc"] == "T1") {
             runCatching { SocksTrace.fetchIpWho(socksPort, timeoutMs, cancelled) }

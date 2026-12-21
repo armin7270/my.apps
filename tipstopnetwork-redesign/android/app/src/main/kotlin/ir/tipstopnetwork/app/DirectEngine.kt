@@ -68,6 +68,10 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // routes in the same order timing out one by one.
     private val failedPeers = mutableSetOf<String>()
     @Volatile private var scanRound = 0
+    // Auto races Direct/CleanIP/PoW over this one core; each used
+    // to run its own 288-candidate scan and clobber the shared
+    // route list (device 2026-12-21). One fresh scan serves all.
+    @Volatile private var scanCache: Pair<Long, Map<String, Any?>>? = null
 
     // Shared outer core: TIP Direct uses it directly, TIP PoW chains
     // Psiphon over it. In Auto both race; ownership counting keeps the
@@ -88,6 +92,14 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // ------------------------------------------------------------------
 
     override fun scan(lock: String?, timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
+        scanCache?.let { (at, result) ->
+            if (System.currentTimeMillis() - at < 30_000 &&
+                acceptedRoutes.isNotEmpty()
+            ) {
+                EngineProgress.emit(name, "MASQUE edge scan reused (fresh)")
+                return result
+            }
+        }
         // Wide MASQUE edge scan, adapted from the original app's
         // Cloudflare edge discovery (AGPL-3.0, Floxu1 — see
         // NOTICE.md): hundreds of candidates sampled across the
@@ -224,7 +236,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 "accepted=${accepted.size}, ranked=${diverse.size} " +
                 "selected=${selectedPeer ?: "none"} sni=$selectedSni",
         )
-        return mapOf(
+        val result = mapOf(
             "checked" to checked.coerceIn(0, candidates.size),
             "total" to candidates.size,
             "accepted" to accepted.size.coerceIn(0, candidates.size),
@@ -234,6 +246,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 mapOf("peer" to "${it.first}:443", "pingMs" to it.second.toInt(), "sni" to it.third)
             },
         )
+        scanCache = System.currentTimeMillis() to result
+        return result
     }
 
     /** Hashed per-network key; no raw SSID/IP is stored. */
@@ -345,12 +359,24 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // WARP routes timed out one by one at the 25s floor
             // while PoW never connected). Healthy routes prove in
             // well under the cap; the last route keeps the rest.
-            val attemptBudget = if (index < routeList.lastIndex) {
-                maxOf(
+            // Root cause (device 2026-12-21, 3.0.31): capping every
+            // route at 10-12s killed the native core before its
+            // balanced carrier search matured, then restarted it
+            // from zero on the next peer — six routes, none ready.
+            // Routes are not independent: the first start gets a
+            // realistic maturation budget and only a proven-dead
+            // candidate (fail-fast below) ends it early.
+            val attemptBudget = when {
+                index == 0 -> maxOf(
+                    MIN_ROUTE_BUDGET_MS,
+                    minOf(FIRST_ROUTE_BUDGET_MS, remaining),
+                )
+                index < routeList.lastIndex -> maxOf(
                     MIN_ROUTE_BUDGET_MS,
                     minOf(MAX_ROUTE_BUDGET_MS, remaining / routesLeft),
                 )
-            } else remaining
+                else -> remaining
+            }
             selectedPeer = peer
             selectedSni = sni
             EngineProgress.emit(
@@ -512,6 +538,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         if (reply != 0) Thread.sleep(500)
                     }
                     if (reply != 0) {
+                        // Carrier still establishing: killing the
+                        // core here restarted the search from zero
+                        // on every route (3.0.31 device log). Keep
+                        // this core and re-probe until the route
+                        // deadline; only then is the route dead.
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(1_000)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct SOCKS CONNECT probe failed (reply code $reply) " +
@@ -544,12 +579,20 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         lastExitCountry = trace["loc"]
                     } catch (e: EngineException) {
                         if (e.code == "CANCELLED") throw e
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(1_000)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct TLS probe failed for peer " +
                                 "${selectedPeer ?: "auto"} sni=$selectedSni: ${e.message}",
                         )
                     } catch (e: Exception) {
+                        if (System.currentTimeMillis() < deadline - 3_000) {
+                            Thread.sleep(1_000)
+                            continue
+                        }
                         throw EngineException(
                             "START_FAILED",
                             "Direct TLS probe failed for peer " +
@@ -597,9 +640,18 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 }
                 if (System.currentTimeMillis() >= deadline) {
                     val reason = DirectNative.lastError()
+                    // A poisoned endpoint cache makes every restart
+                    // retry the same dead edges first; drop it so
+                    // the next route/round searches fresh. Identity
+                    // files stay.
+                    runCatching {
+                        File(directory, "endpoint-cache.json").delete()
+                    }
                     throw EngineException(
                         "TIMEOUT",
                         "Direct core not ready within ${timeoutMs}ms" +
+                            " ready=${DirectNative.isReady()}" +
+                            " listening=${socksListening(loopback, port)}" +
                             if (reason.isBlank()) "" else ": $reason",
                     )
                 }
@@ -878,8 +930,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val SERVICE_WAIT_MS = 5_000L
         /** Realistic per-route readiness floor: core start + CONNECT
          *  probe + TLS trace cannot honestly fit in ~5s. */
-        const val MIN_ROUTE_BUDGET_MS = 10_000L
-        const val MAX_ROUTE_BUDGET_MS = 12_000L
+        const val MIN_ROUTE_BUDGET_MS = 20_000L
+        const val MAX_ROUTE_BUDGET_MS = 20_000L
+        const val FIRST_ROUTE_BUDGET_MS = 45_000L
         const val CONNECT_PROBE_MS = 8_000L
         const val TLS_PROBE_MS = 8_000L
     }

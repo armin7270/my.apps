@@ -345,8 +345,14 @@ class MainActivity : FlutterActivity() {
             "networkValidated" to
                 (caps?.hasCapability(
                     NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
-            "vpnTransportActive" to
-                (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true),
+            // Own package is disallowed from the TUN, so the
+            // active network is the underlying one and reported
+            // false while connected (device 2026-12-21). Check
+            // every network for a live VPN transport instead.
+            "vpnTransportActive" to (cm?.allNetworks?.any { net ->
+                cm.getNetworkCapabilities(net)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            } == true),
             "nativeLibraries" to libs,
             "coreClasses" to listOf(
                 "psi.Psi=${coreClass("psi.Psi")}",
