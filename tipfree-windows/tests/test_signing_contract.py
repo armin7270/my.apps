@@ -102,7 +102,7 @@ def test_ci_signs_everything_and_gates_release():
     ci = read(REPO / ".github" / "workflows" /
               "tipfree-windows-desktop-ci.yml")
     assert f'TIPFREE_VERSION: "{VERSION}"' in ci
-    assert 'TIPFREE_PREVIOUS_VERSION: "3.2.7"' in ci
+    assert 'TIPFREE_PREVIOUS_VERSION: "3.2.8"' in ci
     for secret in ("WINDOWS_SIGNING_KEY", "WINDOWS_SIGNING_PASSWORD",
                    "WINDOWS_SIGNING_SHA1", "WINDOWS_SIGNING_PUBLISHER"):
         assert f"secrets.{secret}" in ci, secret
