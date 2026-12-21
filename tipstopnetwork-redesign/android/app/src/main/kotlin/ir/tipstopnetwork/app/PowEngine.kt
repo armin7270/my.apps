@@ -477,17 +477,17 @@ class PowEngine(
         // it rides out the re-establish instead of judging it.
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastFailure: Exception? = null
-        var trace: Map<String, String>? = null
+        var proven: Map<String, String>? = null
         while (System.currentTimeMillis() < deadline) {
             if (cancelled()) throw EngineException("CANCELLED", "$label proof cancelled")
             try {
-                trace = SocksTrace.fetch(
+                proven = SocksTrace.fetch(
                     socksPort,
                     minOf(4_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(500)),
                     cancelled, "TRAFFIC_FAILED", label,
                     domainConnect = true,
                 )
-                if (!trace["ip"].isNullOrBlank()) break
+                if (!proven!!["ip"].isNullOrBlank()) break
                 lastFailure = EngineException(
                     "TRAFFIC_FAILED", "post-TUN proof carried no ip=",
                 )
@@ -497,10 +497,10 @@ class PowEngine(
             } catch (e: Exception) {
                 lastFailure = e
             }
-            trace = null
+            proven = null
             Thread.sleep(700)
         }
-        val trace = trace ?: throw EngineException(
+        val trace = proven ?: throw EngineException(
             "TRAFFIC_FAILED",
             "post-TUN domain proof through $label SOCKS failed: " +
                 "${lastFailure?.javaClass?.simpleName}: ${lastFailure?.message}",
