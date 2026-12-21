@@ -992,6 +992,11 @@ def redact_xray_uri(uri) -> str:
 def spoof_plan(method, fake_sni, ech="", fragment=None) -> dict:
     """Build the SNI-spoof plan consumed by the Xray coordinator."""
     method = str(method or "none").strip().lower()
+    if method == "auto":
+        # Stored default in older builds; auto = the combined plan
+        # (fragment + fake SNI + ECH when configured), never an
+        # error that kills Xray before it starts (3.2.9 log).
+        method = "combined"
     if method not in SPOOF_METHODS:
         raise ValueError(f"unknown spoof method: {method!r}")
     fake = _clean_domain(fake_sni)

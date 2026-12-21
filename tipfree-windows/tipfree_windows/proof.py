@@ -309,3 +309,41 @@ def dns_probe(server_ip: str, domain: str, timeout: float = 1.5,
     if not dns_answer_ok(data, query_id):
         return None
     return (time.monotonic() - started) * 1000.0
+
+
+# Names primed at the exit after connect (original: "DNS warm:
+# 24/26 names primed at the PoW exit" + "Page Turbo primed the
+# exit"). Resolution happens inside the tunnel via SOCKS domain
+# CONNECT, so warming never leaks DNS and the first real page
+# load reuses a hot resolver/route at the exit.
+WARM_NAMES = (
+    "www.google.com", "www.youtube.com", "www.cloudflare.com",
+    "one.one.one.one", "chatgpt.com", "web.telegram.org",
+    "www.instagram.com", "www.microsoft.com", "github.com",
+    "www.wikipedia.org", "fonts.gstatic.com", "ssl.gstatic.com",
+    "play.google.com", "mtalk.google.com", "www.apple.com",
+    "www.amazon.com", "www.netflix.com", "discord.com",
+    "www.reddit.com", "x.com", "www.bing.com", "outlook.live.com",
+    "login.microsoftonline.com", "www.msftconnecttest.com",
+    "connectivitycheck.gstatic.com", "captive.apple.com",
+)
+
+
+def warm_exit(socks_port: int, names=WARM_NAMES,
+              timeout: float = 6.0, connector=None) -> tuple[int, int]:
+    """Prime DNS/route at the exit; returns (primed, total).
+
+    Each name is CONNECTed by domain through the engine SOCKS
+    (resolution inside the tunnel). Failures are counted, never
+    raised: warming is an optimisation after proof, not a gate.
+    ``connector`` is injectable for tests.
+    """
+    connect = connector or socks_connect
+    primed = 0
+    for name in names:
+        try:
+            with connect(socks_port, name, 443, timeout):
+                primed += 1
+        except Exception:
+            pass
+    return primed, len(names)

@@ -107,6 +107,7 @@ class BaseCoordinator:
         self.trace_fetcher = trace_fetcher or proof.fetch_exit_via_socks
         self.session: Session | None = None
         self._trace: proof.TraceResult | None = None
+        self._last_log_line = ""
         # False while the Kill Switch is armed (3.2.7): in-process
         # direct legs living in TipFree.exe (Tor fragment/domestic
         # relays) are sealed at SEAL, so engines must not depend on
@@ -114,15 +115,25 @@ class BaseCoordinator:
         self.direct_legs_allowed = True
 
     # -- status / progress --
+    def _log_once(self, message: str) -> None:
+        # The same rejection used to print three times (progress +
+        # phase + exception handler, 3.2.9 Geph log). Consecutive
+        # identical lines from one coordinator print once.
+        line = f"[{self.key}] {message}"
+        if line == self._last_log_line:
+            return
+        self._last_log_line = line
+        self.log(line)
+
     def progress(self, message: str) -> None:
-        self.log(f"[{self.key}] {message}")
+        self._log_once(message)
         self.detail_cb(self.key, message)
         self.store.update_status(detail=message)
 
     def set_phase(self, phase: str, detail: str = "") -> None:
         self.store.update_status(phase=phase, detail=detail or phase)
         if detail:
-            self.log(f"[{self.key}] {detail}")
+            self._log_once(detail)
             self.detail_cb(self.key, detail)
 
     # -- contract --
@@ -199,6 +210,86 @@ def _wait_until(predicate, deadline: float, cancel: threading.Event,
 # ---------------------------------------------------------------------
 # Internal WARP/MASQUE outer layer of TIP PoW (not an engine)
 # ---------------------------------------------------------------------
+# The outer core parses its config with deny_unknown_fields
+# (winfork/core/aether ffi NativeStartOptions). Anything outside
+# this set kills it before it starts — exactly the 3.2.9 device
+# log: "unknown field `sni`" from our own advanced PoW/Direct
+# settings dict, so MASQUE/WARP was never even tried. Extra
+# settings are therefore MAPPED onto real core fields here, and
+# anything unmappable is dropped, never forwarded raw.
+OUTER_CORE_FIELDS = frozenset({
+    "config_path", "protocol", "listen", "wireguard_config_path",
+    "masque_config_path", "forced_peer", "direct_retry_skip_ip",
+    "pow_h2_sni", "direct_h2_sni", "scan_mode", "ip_scan",
+    "obfuscation_profile", "obfuscation_parameters",
+    "retry_obfuscation_profiles", "endpoint_cache_path",
+    "endpoint_discovery", "masque_transport", "tls_curve_preset",
+    "wireguard_data_check", "log_level", "perf_profile",
+    "h2_fragmentation", "dns_servers", "route_block",
+    "route_direct", "routes_file", "team", "access_client_id",
+    "access_client_secret", "access_token", "access_email",
+    "gateway", "upstream_proxy", "http_proxy", "scan_once",
+    "api_camo", "renew_masque", "quic_tuned", "h2_large_windows",
+    "h2_socket_tuning", "h2_speed_pick", "h2_fingerprint",
+    "ip_scan_strict",
+})
+
+_KEY_FETCH_TO_API_CAMO = {
+    # How a missing WARP key is requested (core api_camo:
+    # auto races ECH + split ClientHello + direct; ech/fragment/
+    # external force one route).
+    "direct": "auto", "fragment": "fragment", "fronted": "ech",
+    "doh": "external", "tor": "external",
+}
+_RECIPE_TO_PROFILE = {
+    "balanced": "balanced", "fast": "balanced",
+    "stealth": "firewall", "fronted": "firewall",
+}
+
+
+def sanitize_outer_config(extra: dict | None) -> dict:
+    """Map advanced PoW/Direct settings onto outer-core fields.
+
+    Only OUTER_CORE_FIELDS ever reach the core. Our own setting
+    names (sni, recipe, key_fetch, ip_version, fragment_plan,
+    custom_resolvers, ...) are translated; the rest (parallel,
+    lowest_rtt, timeout_s, udp_noise, ...) have no core field and
+    are dropped instead of killing the core at parse time.
+    """
+    out: dict = {}
+    for key, value in (extra or {}).items():
+        if key in OUTER_CORE_FIELDS:
+            out[key] = value
+        elif key == "sni" and value:
+            out.setdefault("direct_h2_sni", value)
+            out.setdefault("pow_h2_sni", value)
+        elif key == "recipe":
+            out["obfuscation_profile"] = _RECIPE_TO_PROFILE.get(
+                str(value).lower(), "balanced")
+        elif key == "key_fetch":
+            out["api_camo"] = _KEY_FETCH_TO_API_CAMO.get(
+                str(value).lower(), "auto")
+        elif key == "ip_version":
+            version = str(value).lower()
+            if version in ("4", "ipv4"):
+                out["ip_scan"] = "v4"
+            elif version in ("6", "ipv6"):
+                out["ip_scan"] = "v6"
+                out["ip_scan_strict"] = True
+            elif version == "auto":
+                out["ip_scan"] = "both"
+        elif key == "fragment_plan" and isinstance(value, dict):
+            out["h2_fragmentation"] = bool(value.get("enabled", True))
+        elif key == "custom_resolvers" and value:
+            servers = [str(v) for v in value if str(v).strip()]
+            if servers:
+                out["dns_servers"] = ",".join(servers)
+        elif key == "firewall_profile" and str(value).lower() in (
+                "strict", "mci", "irancell"):
+            out.setdefault("obfuscation_profile", "firewall")
+    return out
+
+
 class OuterCore:
     """Ownership-counted uac-direct.exe, exactly like the current core:
     a race loser's stop never kills the winner's core."""
@@ -356,9 +447,15 @@ class OuterCore:
                     "log_level": "info",
                 }
                 if extra_config:
-                    config.update({k: v for k, v in extra_config.items()
-                                   if k not in ("listen", "config_path",
-                                                "wireguard_config_path")})
+                    config.update({
+                        k: v for k, v in
+                        sanitize_outer_config(extra_config).items()
+                        if k not in ("listen", "config_path",
+                                     "wireguard_config_path")})
+                # Belt and braces: nothing outside the core schema
+                # may reach the config file, ever again.
+                config = {k: v for k, v in config.items()
+                          if k in OUTER_CORE_FIELDS}
                 config_path = data / "config.json"
                 tmp = config_path.with_suffix(".json.tmp")
                 tmp.write_text(json.dumps(config, indent=2),
@@ -551,10 +648,10 @@ class CleanIpCoordinator(DirectCoordinator):
 # TIP PoW: outer core + Psiphon inner hop
 # ---------------------------------------------------------------------
 POW_STRATEGIES = (
-    {"label": "direct through WARP", "timeout": 40,
+    {"label": "direct through WARP", "timeout": 28,
      "protocols": ["TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"],
      "pool": 6, "candidates": 16},
-    {"label": "domain-fronted (CDN)", "timeout": 60,
+    {"label": "domain-fronted (CDN)", "timeout": 40,
      "protocols": ["FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"],
      "pool": 12, "candidates": 24},
 )
@@ -726,32 +823,49 @@ class PowCoordinator(BaseCoordinator):
                         lock, cancel, deadline, outcome) -> Session:
         last_error = "Psiphon did not connect"
         for strategy in strategies:
-            if cancel.is_set():
-                raise EngineError("PoW start cancelled", code="CANCELLED")
-            remaining = deadline - time.monotonic()
-            if remaining <= 5:
-                break
-            budget = min(remaining, float(strategy["timeout"]) + 38.0)
-            try:
-                port = self._start_psiphon(
-                    helper, entries, strategy, outer_port,
-                    lock or "", cancel, budget)
-                self.session = Session(
-                    self.key, socks_port=port,
-                    detail=f"psiphon socks={port} "
-                           f"region={self._region or '-'}"
-                           + (" psiphon-alone" if not outer_port
-                              else ""))
-                self.store.remember(selected_peer=outcome.selected,
-                                    region=self._region)
-                return self.session
-            except EngineError as exc:
-                if exc.code == "CANCELLED":
-                    raise
-                last_error = str(exc)
-                self.progress(f"Psiphon {strategy['label']} failed: "
-                              f"{last_error}")
-                self._stop_psiphon()
+            # One core death is not a final error (3.2.9 manual
+            # attempt: domain-fronted HelperExit after 61s, then
+            # the same strategy connected in ~13s inside Auto).
+            # Each strategy gets a second attempt with a fresh
+            # core/port, inside the same overall deadline; the
+            # original ladder budgets are A 40s -> F 28s.
+            for attempt in (1, 2):
+                if cancel.is_set():
+                    raise EngineError("PoW start cancelled",
+                                      code="CANCELLED")
+                remaining = deadline - time.monotonic()
+                if remaining <= 5:
+                    break
+                budget = min(remaining,
+                             float(strategy["timeout"]) + 25.0)
+                try:
+                    if attempt == 2:
+                        self.progress(
+                            f"Psiphon {strategy['label']} retry "
+                            "2/2 (fresh core)")
+                    port = self._start_psiphon(
+                        helper, entries, strategy, outer_port,
+                        lock or "", cancel, budget)
+                    self.session = Session(
+                        self.key, socks_port=port,
+                        detail=f"psiphon socks={port} "
+                               f"region={self._region or '-'}"
+                               + (" psiphon-alone" if not outer_port
+                                  else ""))
+                    self.store.remember(
+                        selected_peer=outcome.selected,
+                        region=self._region)
+                    return self.session
+                except EngineError as exc:
+                    if exc.code == "CANCELLED":
+                        raise
+                    last_error = str(exc)
+                    self.progress(
+                        f"Psiphon {strategy['label']} attempt "
+                        f"{attempt}/2 failed: {last_error}")
+                    self._stop_psiphon()
+                    if attempt == 1 and not cancel.wait(2.0):
+                        continue
         raise EngineError(f"TIP PoW Psiphon inner hop failed: "
                           f"{last_error}", code="START_FAILED")
 
@@ -2119,10 +2233,16 @@ class XrayCoordinator(BaseCoordinator):
             folder.mkdir(parents=True, exist_ok=True)
             config_path = folder / "config.json"
             config = xray_links.build_config(link, port, mux=mux)
+            ech_setting = self.store.settings.get("ech")
+            if isinstance(ech_setting, dict):
+                ech_value = (str(ech_setting.get("config_list") or "")
+                             if ech_setting.get("enabled") else "")
+            else:
+                ech_value = str(ech_setting or "")
             plan = advanced.spoof_plan(
                 str(self.store.settings.get("spoof_method") or "combined"),
                 str(self.store.settings.get("fake_sni") or ""),
-                ech=str(self.store.settings.get("ech") or ""))
+                ech=ech_value)
             config["tipfree_spoof"] = plan
             outbound = config["outbounds"][0]
             stream = outbound.setdefault("streamSettings", {})
@@ -2709,6 +2829,7 @@ class EngineCoordinator:
         coord.set_phase("connected",
                         f"connected via {coord.label} "
                         f"{proven.trace.country} {proven.trace.ip}")
+        self._post_connect_warm(coord, request, proven)
         self.active = coord
         self.active_result = ConnectResult(
             engine=coord.key, exit_country=proven.trace.country,
@@ -2717,6 +2838,50 @@ class EngineCoordinator:
         self._connected_at = time.monotonic()
         self._start_monitor()
         return self.active_result
+
+    def _post_connect_warm(self, coord, request, proven) -> None:
+        """Original post-connect stages, off the connect path.
+
+        TUN/output verification (DNS+HTTPS through the output
+        SOCKS, exit re-read), then Page Turbo priming and DNS
+        warm at the exit. Background and best-effort: a warm
+        failure never tears down a proven connection, and the
+        result is logged with the same shape as the original
+        ("TUN verified: ...", "DNS warm: N/M names primed").
+        """
+        socks_port = coord.session.socks_port if coord.session else 0
+        listen_port = getattr(request, "listen_port", 0)
+        mode = getattr(request, "mode", "")
+
+        def work():
+            try:
+                if listen_port:
+                    started = time.monotonic()
+                    trace = proof.fetch_exit_via_socks(
+                        listen_port, timeout=20.0)
+                    https_ms = (time.monotonic() - started) * 1000
+                    self.log(
+                        f"{mode.upper()} verified: HTTPS "
+                        f"{https_ms:.0f} ms, exit {trace.ip} "
+                        f"({trace.country})")
+            except Exception as exc:
+                self.log(f"output verify note: {exc}")
+            if not socks_port:
+                return
+            try:
+                primed, total = proof.warm_exit(
+                    socks_port, names=proof.WARM_NAMES[:6])
+                if primed:
+                    self.log("Page Turbo primed the exit "
+                             f"({primed}/{total} hot names)")
+                primed, total = proof.warm_exit(socks_port)
+                self.log(f"DNS warm: {primed}/{total} names "
+                         "primed at the exit")
+            except Exception as exc:
+                self.log(f"DNS warm note: {exc}")
+
+        threading.Thread(target=work, name="post-connect-warm",
+                         daemon=True).start()
 
     def _start_output(self, request) -> None:
         """Start unified output; TUN gets the stack/MTU repair ladder.

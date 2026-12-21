@@ -44,7 +44,7 @@ DEFAULT_SETTINGS: dict[str, dict] = {
         "carrier_profile": "auto",      # auto | mci | irancell
     },
     "xray": {
-        "spoof_method": "auto",
+        "spoof_method": "combined",
         "fake_sni": "chatgpt.com",
         "ech": {"enabled": False, "config_list": "", "fragment": "none"},
         "ech_enabled": False,
