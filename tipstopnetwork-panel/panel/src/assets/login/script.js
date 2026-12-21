@@ -3,7 +3,7 @@ const TTN_EYE_OFF = "<path d=\"M4 4l16 16\"/><path d=\"M10.6 6.1A9.8 9.8 0 0 1 1
 document.getElementById('loginForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const username = document.getElementById('username').value.trim().toLowerCase();
-    const password = document.getElementById('password').value.trim();
+    const password = document.getElementById('password').value;
 
     try {
         const response = await fetch('./login/authenticate', {
@@ -28,9 +28,21 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     }
 });
 
+/* v1.1.1: masked by default; eye reveals only on tap and re-masks on
+   page show (bfcache/autofill can never leave it plain). */
+function maskLoginPassword() {
+    const passwordInput = document.getElementById('password');
+    const toggle = document.getElementById('togglePassword');
+    passwordInput.type = 'password';
+    toggle.innerHTML = TTN_EYE_OFF;
+    toggle.dataset.icon = 'visibility_off';
+}
+maskLoginPassword();
+window.addEventListener('pageshow', maskLoginPassword);
 document.getElementById('togglePassword').addEventListener('click', function () {
     const passwordInput = document.getElementById('password');
-    const isPassword = passwordInput.type === 'password';
-    passwordInput.type = isPassword ? 'text' : 'password';
-    this.innerHTML = isPassword ? TTN_EYE_OFF : TTN_EYE; this.dataset.icon = isPassword ? 'visibility_off' : 'visibility';
+    const show = passwordInput.type === 'password';
+    passwordInput.type = show ? 'text' : 'password';
+    this.innerHTML = show ? TTN_EYE : TTN_EYE_OFF;
+    this.dataset.icon = show ? 'visibility' : 'visibility_off';
 });

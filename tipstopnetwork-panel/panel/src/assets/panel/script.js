@@ -28,6 +28,52 @@ const [
     'input[type=checkbox]'
 ].map(query => proxyForm.querySelectorAll(query));
 
+/* v1.1.1: every password/secret field is masked by default; the eye
+   reveals it only on tap, and fields re-mask on page show (bfcache). */
+function maskSecretInput(input) {
+    if (!input) return;
+    input.type = 'password';
+    const eye = input.parentElement?.querySelector?.('.secret-eye, .show-hide');
+    if (eye) setTtnIcon(eye, 'visibility_off');
+}
+function maskAllSecrets() {
+    document.querySelectorAll('input[data-secret], #newPassword, #confirmPassword')
+        .forEach(maskSecretInput);
+}
+function initSecretToggles() {
+    document.querySelectorAll('input[data-secret]').forEach(input => {
+        maskSecretInput(input);
+        if (input.closest('.secret-wrapper')) return;
+        const wrap = document.createElement('span');
+        wrap.className = 'secret-wrapper';
+        input.parentNode.insertBefore(wrap, input);
+        wrap.appendChild(input);
+        const eye = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        eye.setAttribute('class', 'ttn-icon secret-eye');
+        eye.setAttribute('viewBox', '0 0 24 24');
+        eye.setAttribute('fill', 'none');
+        eye.setAttribute('stroke', 'currentColor');
+        eye.setAttribute('stroke-width', '1.9');
+        eye.setAttribute('stroke-linecap', 'round');
+        eye.setAttribute('stroke-linejoin', 'round');
+        eye.setAttribute('aria-hidden', 'true');
+        setTtnIcon(eye, 'visibility_off');
+        eye.onclick = () => {
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            setTtnIcon(eye, show ? 'visibility' : 'visibility_off');
+        };
+        wrap.appendChild(eye);
+    });
+}
+/* v1.1.1: modals live inside .form-container cards whose
+   backdrop-filter makes them the containing block for position:fixed,
+   so the Set Password modal rendered in-flow far down the page
+   (gray frame, error below the fold). Hoist modals to <body>. */
+document.querySelectorAll('.modal').forEach(m => document.body.appendChild(m));
+initSecretToggles();
+window.addEventListener('pageshow', maskAllSecrets);
+
 getUsage();
 initPanel();
 fetchIPInfo();
@@ -768,6 +814,12 @@ function logout(event) {
         .catch(error => console.error('Logout error:', error));
 }
 
+function setPasswordFeedback(text, ok) {
+    const box = document.getElementById('passwordError');
+    box.textContent = text || '';
+    box.classList.toggle('is-error', Boolean(text) && !ok);
+    box.classList.toggle('is-success', Boolean(text) && Boolean(ok));
+}
 function openResetPass(event) {
     const modal = document.getElementById('resetPassModal');
     const close = modal.querySelector('.modal-close');
@@ -775,64 +827,93 @@ function openResetPass(event) {
     const title = modal.querySelector('.modal-title');
     const form = modal.querySelector('.config-form');
     const username = document.getElementById('usernameContainer');
-    if (!event) {
-        title.textContent = 'Set Password';
-        username.style.display = 'flex';
-        username.setAttribute('required', 'true');
-    }
+    const hint = document.getElementById('setPasswordHint');
+    const firstRun = !event;
+    title.textContent = firstRun ? 'Set Password' : 'Reset Password';
+    username.style.display = firstRun ? 'flex' : 'none';
+    if (hint) hint.hidden = !firstRun;
+    // Always start masked and empty: no prefilled or leftover password,
+    // eye state reset on every open and close.
+    ['newPassword', 'confirmPassword'].forEach(id => {
+        const input = document.getElementById(id);
+        input.value = '';
+        maskSecretInput(input);
+    });
+    setPasswordFeedback('', false);
+    const saveBtn = document.getElementById('changePasswordBtn');
+    if (saveBtn) saveBtn.disabled = false;
 
-    close.onclick = () => modal.hidden = true;
+    close.onclick = () => {
+        ['newPassword', 'confirmPassword'].forEach(id => {
+            const input = document.getElementById(id);
+            input.value = '';
+            maskSecretInput(input);
+        });
+        setPasswordFeedback('', false);
+        modal.hidden = true;
+    };
     form.onsubmit = resetPassword;
     showHides.forEach(elm => {
         elm.onclick = () => {
             const input = elm.previousElementSibling;
-            const isPassword = input.type === 'password';
-            input.type = isPassword ? 'text' : 'password';
-            setTtnIcon(elm, isPassword ? 'visibility' : 'visibility_off');
-        }
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            setTtnIcon(elm, show ? 'visibility' : 'visibility_off');
+        };
     });
 
     modal.hidden = false;
 }
 
-function resetPassword(event) {
+async function resetPassword(event) {
     event.preventDefault();
+    const usernameBox = document.getElementById('usernameContainer');
+    const firstRun = usernameBox.style.display !== 'none';
     const username = document.getElementById('username').value.trim().toLowerCase();
-    const passwordError = document.getElementById('passwordError');
-    const password = document.getElementById('newPassword').value.trim();
-    const confirmPassword = document.getElementById('confirmPassword').value.trim();
+    const password = document.getElementById('newPassword').value;
+    const confirmPassword = document.getElementById('confirmPassword').value;
+    const saveBtn = document.getElementById('changePasswordBtn');
 
+    if (firstRun && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
+        setPasswordFeedback('Enter a valid email address.', false);
+        return false;
+    }
     if (password !== confirmPassword) {
-        passwordError.textContent = 'Passwords do not match';
+        setPasswordFeedback('Passwords do not match.', false);
+        return false;
+    }
+    if (!/^(?=.*[A-Z])(?=.*\d).{8,}$/.test(password)) {
+        setPasswordFeedback('Password must be at least 8 characters and contain a capital letter and a number.', false);
         return false;
     }
 
-    const valid = /^(?=.*[A-Z])(?=.*\d).{8,}$/.test(password);
-    if (!valid) {
-        passwordError.textContent = 'Must contain at least one capital letter, one number, and be at least 8 characters long.';
-        return false;
+    if (saveBtn) saveBtn.disabled = true;
+    setPasswordFeedback('Saving…', true);
+    try {
+        const response = await fetch('./panel/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(firstRun ? { username, password } : { password })
+        });
+        const { success, message } = await response.json().catch(() => ({}));
+        if (!success) {
+            setPasswordFeedback(message || 'Could not save. Please try again.', false);
+            if (saveBtn) saveBtn.disabled = false;
+            return false;
+        }
+        setPasswordFeedback(message || 'Password changed successfully. Please log in again.', true);
+        ['newPassword', 'confirmPassword'].forEach(id => {
+            const input = document.getElementById(id);
+            input.value = '';
+            maskSecretInput(input);
+        });
+        setTimeout(() => { window.location.href = './login'; }, 900);
+    } catch (error) {
+        setPasswordFeedback('Could not save. Please try again.', false);
+        if (saveBtn) saveBtn.disabled = false;
     }
-
-    fetch('./panel/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-            username,
-            password
-        })
-    })
-        .then(response => response.json())
-        .then(({ success, status, message }) => {
-            if (!success) {
-                passwordError.textContent = message;
-                throw new Error(`status ${status} - ${message}`);
-            }
-
-            notify('success', 'Reset password', ['Password changed successfully!']);
-            window.location.href = './login';
-        })
-        .catch(error => console.error('Reset password error:', error));
+    return false;
 }
 
 function genNoisePacket(mode, packet) {
@@ -1394,7 +1475,8 @@ async function createPanelAdmin(btn) {
     try {
         await ttnApi('admins', 'POST', { username, password, role });
         document.getElementById('new-admin-username').value = '';
-        document.getElementById('new-admin-password').value = '';
+        const adminPass = document.getElementById('new-admin-password');
+        adminPass.value = ''; maskSecretInput(adminPass);
         await loadPanelAdmins();
         notify('success', 'Managers', [username]);
     } catch (error) {
@@ -1554,7 +1636,8 @@ async function generateApiKeyUi() {
     try {
         const { apiKey } = await ttnApi('api-key', 'POST');
         const box = document.getElementById('api-key-once');
-        document.getElementById('api-key-value').value = apiKey;
+        const keyInput = document.getElementById('api-key-value');
+        keyInput.value = apiKey; maskSecretInput(keyInput);
         box.hidden = false;
         await loadApiKeyStatus();
         notify('success', 'Sales API', ['Copy this key now. It will not be shown again.']);
@@ -1569,7 +1652,8 @@ async function revokeApiKeyUi() {
     try {
         await ttnApi('api-key', 'DELETE');
         document.getElementById('api-key-once').hidden = true;
-        document.getElementById('api-key-value').value = '';
+        const keyInput = document.getElementById('api-key-value');
+        keyInput.value = ''; maskSecretInput(keyInput);
         await loadApiKeyStatus();
     } catch (error) {
         notify('error', 'Sales API', [String(error.message || error)]);
@@ -2514,12 +2598,12 @@ function tcInitUpdate() {
         try {
             const res = await fetch('./panel/update-panel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiToken }) });
             const data = await res.json();
-            if (tokenEl) tokenEl.value = '';
+            if (tokenEl) { tokenEl.value = ''; maskSecretInput(tokenEl); }
             if (!data.success) throw new Error(data.message || 'update failed');
             if (state) state.textContent = 'Updated. Reloading…';
             setTimeout(() => location.reload(), 3000);
         } catch (e) {
-            if (tokenEl) tokenEl.value = '';
+            if (tokenEl) { tokenEl.value = ''; maskSecretInput(tokenEl); }
             if (state) state.textContent = 'Update failed — old panel is untouched. Check the live log.';
             tcRefreshLog();
         }

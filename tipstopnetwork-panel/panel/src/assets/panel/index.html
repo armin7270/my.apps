@@ -266,7 +266,7 @@
                         <div class="form-control">
                             <label for="telegramBotToken">Telegram Bot Token</label>
                             <div>
-                                <input type="text" id="telegramBotToken" name="telegramBotToken">
+                                <input type="password" id="telegramBotToken" name="telegramBotToken" dir="ltr" autocomplete="off" data-secret>
                             </div>
                         </div>
                         <div class="form-control">
@@ -307,7 +307,7 @@
             <div class="dashboard-info"><span>Current version</span><b dir="ltr">v__VERSION__ Superset</b></div>
             <div class="dashboard-info"><span>Latest version</span><b id="tcLatestVersion" dir="ltr">—</b></div>
             <label class="tc-field"><span>Cloudflare API token (one-time, not stored)</span>
-            <input type="password" id="tcUpdateToken" dir="ltr" autocomplete="off" placeholder="Paste token only when updating"></label>
+            <input type="password" id="tcUpdateToken" dir="ltr" autocomplete="off" data-secret placeholder="Paste token only when updating"></label>
             <div class="scanrow">
                 <button type="button" class="button scan-reset" id="tcCheckUpdate">Check for update</button>
                 <button type="button" class="button" id="tcApplyUpdate">Update now</button>
@@ -418,7 +418,7 @@
                                     onclick="randPath()" data-icon="refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v5h-5"/></svg>
                             </label>
                             <div>
-                                <input type="text" id="securePath" name="securePath" required>
+                                <input type="password" id="securePath" name="securePath" dir="ltr" autocomplete="off" data-secret required>
                             </div>
                         </div>
                         <div class="form-control">
@@ -457,7 +457,7 @@
                                 VLESS UUID<svg class="ttn-icon" onclick="randUUID()" data-icon="refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v5h-5"/></svg>
                             </label>
                             <div>
-                                <input type="text" id="vlUUID" name="vlUUID" required>
+                                <input type="password" id="vlUUID" name="vlUUID" dir="ltr" autocomplete="off" data-secret required>
                             </div>
                         </div>
                         <div class="form-control">
@@ -466,7 +466,7 @@
                                     onclick="randPassword()" data-icon="refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v5h-5"/></svg>
                             </label>
                             <div>
-                                <input type="text" id="trPass" name="trPass" required>
+                                <input type="password" id="trPass" name="trPass" dir="ltr" autocomplete="off" data-secret required>
                             </div>
                         </div>
                         <div class="form-control">
@@ -478,13 +478,13 @@
                         <div class="form-control">
                             <label for="upstreamProxy">Upstream TCP Proxy</label>
                             <div>
-                                <input type="text" id="upstreamProxy" name="upstreamProxy">
+                                <input type="password" id="upstreamProxy" name="upstreamProxy" dir="ltr" autocomplete="off" data-secret>
                             </div>
                         </div>
                         <div class="form-control">
                             <label for="chainProxy">Chain Proxy</label>
                             <div>
-                                <input type="text" id="chainProxy" name="chainProxy">
+                                <input type="password" id="chainProxy" name="chainProxy" dir="ltr" autocomplete="off" data-secret>
                             </div>
                         </div>
                         <div class="form-control">
@@ -1130,7 +1130,7 @@
         <div class="container section">
             <div class="ttn-grid">
                 <label class="ttn-field"><span>Username</span><input type="text" id="new-admin-username" autocomplete="off"></label>
-                <label class="ttn-field"><span>Password</span><input type="password" id="new-admin-password" autocomplete="new-password"></label>
+                <label class="ttn-field"><span>Password</span><input type="password" id="new-admin-password" autocomplete="new-password" data-secret></label>
                 <label class="ttn-field"><span>Role</span>
                     <select id="new-admin-role">
                         <option value="manager">Manager</option>
@@ -1151,7 +1151,7 @@
             <p class="ttn-note">Your sales bot or site uses this key to create and renew users automatically. The key is shown only once — copy it right away. Generating a new key revokes the old one.</p>
             <div id="api-key-status" class="ttn-meta"></div>
             <div id="api-key-once" class="ttn-keybox" hidden>
-                <input type="text" id="api-key-value" readonly dir="ltr" data-ttn-noi18n>
+                <input type="password" id="api-key-value" readonly dir="ltr" autocomplete="off" data-secret data-ttn-noi18n>
                 <button type="button" class="button" id="api-key-copy">Copy</button>
             </div>
             <div class="ttn-actions ttn-api-actions">
@@ -1230,28 +1230,29 @@
                     <span class="modal-title">Reset Password</span>
                     <svg class="ttn-icon modal-close" id="closeResetPass" data-icon="close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
                 </div>
-                <form class="config-form">
+                <form class="config-form" novalidate>
+                    <p id="setPasswordHint" class="modal-hint" hidden>Choose the email and password you will use to log in. It can be any valid email.</p>
                     <div class="section">
                         <div id="usernameContainer" class="modal-form-control" style="display: none;">
-                            <label for="username">Cloudflare Email</label>
-                            <input type="text" id="username" name="username" autocomplete="on">
+                            <label for="username">Email</label>
+                            <input type="email" id="username" name="username" dir="ltr" inputmode="email" autocomplete="email">
                         </div>
                         <div class="modal-form-control">
                             <label for="newPassword">New Password</label>
                             <div class="password-wrapper">
-                                <input type="password" id="newPassword" name="newPassword" required>
+                                <input type="password" id="newPassword" name="newPassword" dir="ltr" autocomplete="new-password" required>
                                 <svg class="ttn-icon show-hide" data-icon="visibility_off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
                             </div>
                         </div>
                         <div class="modal-form-control">
                             <label for="confirmPassword">Confirm Password</label>
                             <div class="password-wrapper">
-                                <input type="password" id="confirmPassword" name="confirmPassword" required>
+                                <input type="password" id="confirmPassword" name="confirmPassword" dir="ltr" autocomplete="new-password" required>
                                 <svg class="ttn-icon show-hide" data-icon="visibility_off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.7M6.6 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
                             </div>
                         </div>
                     </div>
-                    <div id="passwordError" class="password-error"></div>
+                    <div id="passwordError" class="password-error" role="alert" aria-live="polite"></div>
                     <button id="changePasswordBtn" type="submit" class="button">
                         <svg class="ttn-icon" data-icon="save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg>
                         Save
@@ -1627,6 +1628,18 @@
             "Real client IPs connected through this panel right now. Refreshes automatically every 10 seconds while this page is open.": "IP واقعی کاربرهایی که همین الان از طریق این پنل وصلن. تا وقتی این صفحه بازه، هر ۱۰ ثانیه خودکار تازه می‌شه.",
             "0 online": "۰ آنلاین",
             "Honest note: this shows authenticated connections through this worker, updated on connect and activity. An IP disappears after about 10 minutes without activity. No destination or content is recorded.": "صادقانه: این لیست اتصال‌های احراز‌شده از طریق همین ورکر رو نشون می‌ده و موقع اتصال و فعالیت به‌روز می‌شه. IP بعد از حدود ۱۰ دقیقه بی‌فعالیتی حذف می‌شه. هیچ مقصد یا محتوایی ثبت نمی‌شه.",
+            "Email": "ایمیل",
+            "Choose the email and password you will use to log in. It can be any valid email.": "ایمیل و رمزی رو انتخاب کن که باهاش وارد پنل می‌شی. هر ایمیل معتبری می‌تونه باشه.",
+            "Enter a valid email address.": "یه ایمیل معتبر وارد کن.",
+            "Passwords do not match.": "رمزها با هم یکی نیستن.",
+            "Password must be at least 8 characters and contain a capital letter and a number.": "رمز باید حداقل ۸ حرف باشه و یه حرف بزرگ و یه عدد داشته باشه.",
+            "Saving…": "در حال ذخیره…",
+            "Password set successfully. Please log in with your email and password.": "رمز با موفقیت تنظیم شد. حالا با همون ایمیل و رمز وارد شو.",
+            "Password changed successfully. Please log in again.": "رمز با موفقیت عوض شد. دوباره وارد شو.",
+            "Please enter a new password.": "یه رمز جدید وارد کن.",
+            "Could not save. Please try again.": "ذخیره نشد. دوباره تلاش کن.",
+            "Only the panel owner can reset the password.": "فقط مالک پنل می‌تونه رمز رو بازنشانی کنه.",
+            "Unauthorized.": "دسترسی نداری؛ دوباره وارد شو.",
 };
         var prefs = { theme: 'dark', lang: 'fa' };
         try {

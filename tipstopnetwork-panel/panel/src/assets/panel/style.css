@@ -1249,3 +1249,53 @@ html[data-theme="light"] .livebadge{color:#256F47}
 
 .tc-update-card .dashboard-info{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .tc-log-card .autoapply-row{margin:12px 0}
+
+/* ===== v1.1.1 urgent fix: modal contrast/frame, secret masking, My IP ===== */
+/* Modal follows the active theme in BOTH modes (the old hard-coded
+   .modal-content .modal-title{color:#E8EEF7} washed the title out on
+   the light surface) and sits cleanly without a gray frame. */
+/* position:fixed must win over .form-container>*{position:relative}
+   (same specificity, later layer) which left the modal in-flow far
+   down the page inside #sec-myip — the gray frame / invisible error. */
+.modal{position:fixed!important;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;
+ padding:14px;background:rgba(5,10,20,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.modal[hidden]{display:none!important}
+.modal-content{width:min(440px,100%);max-width:440px;box-sizing:border-box;
+ background:linear-gradient(180deg,var(--surface-2),var(--surface));color:var(--text);
+ border:1px solid var(--border);border-radius:24px;box-shadow:var(--card-shadow)}
+.modal-content .modal-title,.modal-content .message-title{color:var(--text)}
+.modal-content .modal-form-control>label{color:var(--text);font-weight:800}
+.modal-content .message-text{color:var(--muted)}
+.modal-hint{margin:0 0 14px;color:var(--muted);font-size:13.5px;font-weight:700;line-height:1.9}
+.password-error{display:none;margin:4px 0 12px;padding:12px 14px;border-radius:14px;
+ font-size:14px;font-weight:800;line-height:1.8;min-height:0}
+.password-error.is-error{display:block;color:#B42318;background:rgba(229,72,77,.13);
+ border:1.5px solid rgba(229,72,77,.55)}
+.password-error.is-success{display:block;color:#166534;background:rgba(63,169,110,.14);
+ border:1.5px solid rgba(63,169,110,.55)}
+html[data-theme="dark"] .password-error.is-error{color:#FFB4B8}
+html[data-theme="dark"] .password-error.is-success{color:#9AD6B2}
+/* secret fields: masked by default, eye inside the field */
+.secret-wrapper{position:relative;display:flex;flex:1 1 auto;min-width:0;width:100%}
+.secret-wrapper input{padding-inline-end:46px;width:100%}
+.secret-eye{position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);
+ width:22px;height:22px;color:var(--muted);cursor:pointer;flex:none}
+.secret-eye:hover{color:var(--blue)}
+.ttn-keybox .secret-wrapper{flex:1 1 280px}
+.tc-field .secret-wrapper{margin-top:6px}
+.tc-field .secret-wrapper input{margin-top:0}
+/* My IP (and every info table): inner scroll on mobile, never page
+   overflow or clipped columns */
+.info-table{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+#sec-myip .info-table table{min-width:520px}
+@media(max-width:640px){
+ .modal{padding:12px;align-items:center}
+ .modal-content{padding:20px 16px;border-radius:22px;max-height:92dvh}
+ /* My IP stacks to fit the card on mobile: all 3 columns visible,
+    values wrap instead of clipping */
+ #sec-myip .info-table{overflow-x:visible}
+ #sec-myip .info-table table{min-width:0;width:100%;table-layout:fixed}
+ #sec-myip .info-table th,#sec-myip .info-table td{padding:9px 8px;font-size:12.5px;
+  white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+ .info-table th,.info-table td{padding:10px 12px;white-space:normal;overflow-wrap:anywhere}
+}

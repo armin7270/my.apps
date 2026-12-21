@@ -218,13 +218,18 @@ export async function generateJWTToken(request: Request, env: Env): Promise<Resp
         if (savedPass !== null && !isHashedPassword(savedPass)) {
             await env.kv.put('pwd', hashed);
         }
-        admins.push({
-            username: accEmail.toLowerCase(),
-            passwordHash: hashed,
-            role: 'owner',
-            createdAt: Date.now()
-        });
-        await saveAdmins(env, admins);
+        // Only create the owner record when none exists yet: a custom
+        // owner email (first-run choice, v1.1.1) must not gain a second
+        // owner record when the legacy account-email path is used.
+        if (!admins.some(a => a.role === 'owner')) {
+            admins.push({
+                username: accEmail.toLowerCase(),
+                passwordHash: hashed,
+                role: 'owner',
+                createdAt: Date.now()
+            });
+            await saveAdmins(env, admins);
+        }
     }
 
     let secretKey = await env.kv.get('secretKey');
@@ -283,11 +288,20 @@ export async function authenticate(request: Request, env: Env): Promise<boolean>
     return (await getSession(request, env)) !== null;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function resetPassword(request: Request, env: Env): Promise<Response> {
     const session = await getSession(request, env);
     const auth = session !== null;
     const oldPwd = await env.kv.get('pwd');
-    if (oldPwd && !auth) {
+    const admins = await getAdmins(env);
+    // First run = truly fresh install: no password and no admin records.
+    // (v1.1.1) The owner chooses ANY valid email as the login username;
+    // it no longer has to equal the Cloudflare account email
+    // (PANEL_EMAIL), which previously rejected Armin's typed email with
+    // "Wrong username" and left the panel locked with no password saved.
+    const firstRun = !oldPwd && admins.length === 0;
+    if (!auth && !firstRun) {
         return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized.');
     }
     if (session && session.role !== 'owner') {
@@ -297,52 +311,69 @@ export async function resetPassword(request: Request, env: Env): Promise<Respons
     const data = await request.json().catch(() => null) as any;
     const { accEmail } = getGlobals();
 
-    if (!auth && !data?.username) {
-        return respond(false, HttpStatus.BAD_REQUEST, 'Missing username.');
+    let ownerEmail = '';
+    if (firstRun) {
+        ownerEmail = typeof data?.username === 'string'
+            ? data.username.trim().toLowerCase() : '';
+        if (!EMAIL_RE.test(ownerEmail)) {
+            return respond(false, HttpStatus.BAD_REQUEST, 'Enter a valid email address.');
+        }
     }
-
-    if (data?.username
-        && (typeof data.username !== 'string'
-            || data.username.toLowerCase() !== accEmail.toLowerCase())) {
-        return respond(false, HttpStatus.BAD_REQUEST, 'Wrong username.');
-    }
+    // Authenticated reset: the username field is ignored entirely.
 
     const newPassword = typeof data?.password === 'string' ? data.password : '';
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+    if (newPassword.length < MIN_PASSWORD_LENGTH
+        || !/[A-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
         return respond(
             false,
             HttpStatus.BAD_REQUEST,
-            `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`
+            'Password must be at least 8 characters and contain a capital letter and a number.'
         );
     }
 
     if (oldPwd && await verifyPassword(newPassword, oldPwd)) {
-        return respond(false, HttpStatus.BAD_REQUEST, 'Please enter a new Password.');
+        return respond(false, HttpStatus.BAD_REQUEST, 'Please enter a new password.');
     }
 
     const hashed = await hashPassword(newPassword);
     await env.kv.put('pwd', hashed);
-    // Keep the owner admin record in sync (v0.7).
-    const admins = await getAdmins(env);
-    const ownerName = (session?.username ?? accEmail).toLowerCase();
-    const owner = admins.find(a => a.username.toLowerCase() === ownerName && a.role === 'owner')
-        ?? admins.find(a => a.role === 'owner');
-    if (owner) {
-        owner.passwordHash = hashed;
-        await saveAdmins(env, admins);
-    } else if (admins.length === 0) {
+    // Keep the owner admin record in sync (v0.7). First run stores the
+    // owner under the email the user just chose, so login works with
+    // exactly that email + password (admins path); the legacy
+    // account-email + 'pwd' path keeps working unchanged too.
+    if (firstRun) {
         await saveAdmins(env, [{
-            username: accEmail.toLowerCase(),
+            username: ownerEmail,
             passwordHash: hashed,
             role: 'owner',
             createdAt: Date.now()
         }]);
+    } else {
+        const ownerName = (session?.username ?? accEmail).toLowerCase();
+        const owner = admins.find(a => a.username.toLowerCase() === ownerName && a.role === 'owner')
+            ?? admins.find(a => a.role === 'owner');
+        if (owner) {
+            owner.passwordHash = hashed;
+            await saveAdmins(env, admins);
+        } else {
+            admins.push({
+                username: EMAIL_RE.test(ownerName) ? ownerName : accEmail.toLowerCase(),
+                passwordHash: hashed,
+                role: 'owner',
+                createdAt: Date.now()
+            });
+            await saveAdmins(env, admins);
+        }
     }
 
-    return respond(true, HttpStatus.OK, 'Successfully logged in!', null, {
-        'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
-        'Content-Type': 'text/plain',
-    });
+    return respond(true, HttpStatus.OK,
+        firstRun
+            ? 'Password set successfully. Please log in with your email and password.'
+            : 'Password changed successfully. Please log in again.',
+        null, {
+            'Set-Cookie': 'jwtToken=; Path=/; Secure; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+            'Content-Type': 'text/plain',
+        });
 }
 
 // --- Provisioning API key (v1.0, commercial) -------------------------------

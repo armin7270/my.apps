@@ -5,6 +5,7 @@ import { fetchWarpAccounts } from '@api/warp';
 import { deleteWorker } from '@api/workers';
 import { resetPassword, logout, authenticate, getSession } from '@auth';
 import { handleAdmins, handleUsers } from './users';
+import { getAdmins } from '@users';
 import { handleCommercialPanel } from './commercial';
 import { decompressGzipBase64, respond, HttpStatus, safeError } from '@common';
 import { getDataset, updateDataset } from '@kv';
@@ -163,7 +164,10 @@ async function deletePanel(request: Request, env: Env): Promise<Response> {
 }
 
 async function getPanelSettings(request: Request, env: Env): Promise<Response> {
-    const isPassSet = Boolean(await env.kv.get('pwd'));
+    // First-run Set Password is offered only on a truly fresh install
+    // (no password AND no admin records), matching resetPassword.
+    const isPassSet = Boolean(await env.kv.get('pwd'))
+        || (await getAdmins(env).catch(() => [])).length > 0;
 
     try {
         const auth = await authenticate(request, env);

@@ -372,3 +372,9 @@ html[data-theme="light"] .ttn-wordmark .wm-a{color:#1B2735}
 input{background:var(--input-bg)!important;border:1.5px solid var(--border)!important}
 @media(min-width:1600px){body{font-size:19px}:focus-visible{outline:4px solid #E0872F;outline-offset:3px;box-shadow:0 0 0 8px rgba(224,135,47,.28)}}
 @media(max-width:640px){input,.button,button[type="submit"]{min-height:54px}}
+
+/* v1.1.1: login error is prominent in both themes */
+.hint{border-radius:14px;padding:0 14px}
+.hint:not(:empty){padding:12px 14px;margin-bottom:12px;color:#B42318;
+ background:rgba(229,72,77,.12);border:1.5px solid rgba(229,72,77,.5)}
+html[data-theme="dark"] .hint:not(:empty){color:#FFB4B8}

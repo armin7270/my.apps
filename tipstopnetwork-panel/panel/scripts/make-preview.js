@@ -127,7 +127,7 @@ const panelMock = `<script>
       { ts: Date.now()-30000, level:'ok', msg:'settings loaded from KV' },
       { ts: Date.now()-5000, level:'info', msg:'clean-IP scan applied · countries=DE,FR,US' }
     ]});
-    if (u.includes('panel/update-check')) return ok({ current:'${pkg.version}', latest:'${pkg.version}', updateAvailable:false, notes:'preview', wizardVersion:'1.2.0' });
+    if (u.includes('panel/update-check')) return ok({ current:'${pkg.version}', latest:'${pkg.version}', updateAvailable:false, notes:'preview', wizardVersion:'1.2.1' });
     if (u.includes('panel/update-panel')) return ok({ updated:true, version:'${pkg.version}' });
     if (u.includes('panel/usage')) return ok({ total: 12345, worker: 6789 }, 'preview');
     if (u.includes('panel/my-ip')) return ok({ country: 'Iran', countryCode: 'IR', city: 'Urmia', isp: 'Preview ISP' }, 'preview');
@@ -181,16 +181,20 @@ const panelOverrides = `<script>
   };
   window.resetPassword = function (event) {
     event.preventDefault();
-    var password = document.getElementById('newPassword').value.trim();
-    var confirm = document.getElementById('confirmPassword').value.trim();
-    var err = document.getElementById('passwordError');
-    if (password !== confirm) { err.textContent = 'Passwords do not match'; return false; }
+    var usernameBox = document.getElementById('usernameContainer');
+    var firstRun = usernameBox.style.display !== 'none';
+    var username = document.getElementById('username').value.trim().toLowerCase();
+    var password = document.getElementById('newPassword').value;
+    var confirm = document.getElementById('confirmPassword').value;
+    if (firstRun && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(username)) {
+      setPasswordFeedback('Enter a valid email address.', false); return false;
+    }
+    if (password !== confirm) { setPasswordFeedback('Passwords do not match.', false); return false; }
     if (!/^(?=.*[A-Z])(?=.*\\d).{8,}$/.test(password)) {
-      err.textContent = 'Must contain at least one capital letter, one number, and be at least 8 characters long.';
+      setPasswordFeedback('Password must be at least 8 characters and contain a capital letter and a number.', false);
       return false;
     }
-    err.textContent = '';
-    document.getElementById('resetPassModal').hidden = true;
+    setPasswordFeedback('Password set successfully. Please log in with your email and password.', true);
     previewNote('Preview mock', ['Password change simulated in preview — nothing was changed.']);
     return false;
   };
