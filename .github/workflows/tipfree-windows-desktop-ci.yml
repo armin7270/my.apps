@@ -29,7 +29,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       TIPFREE_VERSION: "3.2.9"
-      TIPFREE_PREVIOUS_VERSION: "3.2.7"
+      TIPFREE_PREVIOUS_VERSION: "3.2.8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
