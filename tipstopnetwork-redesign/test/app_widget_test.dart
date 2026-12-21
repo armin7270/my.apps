@@ -96,7 +96,7 @@ void countryPickerTests() {
     expect(tester.takeException(), isNull);
     // No version row in the header any more (Stitch preview);
     // version lives in Settings.
-    expect(find.text('v3.0.34'), findsNothing);
+    expect(find.text('v3.0.35'), findsNothing);
     expect(find.byKey(const ValueKey('brand-subheader')), findsOneWidget);
     for (final label in ['اتصال', 'موتورها', 'فعالیت', 'کانفیگ', 'تنظیمات']) {
       final finder = find.text(label);

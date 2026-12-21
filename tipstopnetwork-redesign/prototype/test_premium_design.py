@@ -1,5 +1,5 @@
 """Contract tests for the approved Stitch-based Android design
-(3.0.34, preview approved by Armin 2026-12-21).
+(3.0.35, preview approved by Armin 2026-12-21).
 
 Visual layer only: preview tokens, raised disc + three-state halo,
 single-row brand header, five-tab nav, FA/EN, and the behaviours
