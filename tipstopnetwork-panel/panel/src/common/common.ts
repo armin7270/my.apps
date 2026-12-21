@@ -22,7 +22,15 @@ export function base64DecodeUtf8(base64: string) {
     );
 }
 
+const decompressCache = new Map<string, string>();
+
 export async function decompressGzipBase64(base64: string): Promise<string> {
+    // Cache per isolate: panel/login/error HTML are static, and
+    // re-decompressing them on every request wastes the free-plan
+    // CPU budget.
+    const cacheKey = `${base64.length}:${base64.slice(0, 64)}`;
+    const cached = decompressCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     const binaryStr = atob(base64);
     const bytes = new Uint8Array(binaryStr.length);
 
@@ -30,7 +38,7 @@ export async function decompressGzipBase64(base64: string): Promise<string> {
         bytes[i] = binaryStr.charCodeAt(i);
     }
 
-    return await new Response(
+    const text = await new Response(
         new ReadableStream({
             start(c) {
                 c.enqueue(bytes);
@@ -38,6 +46,8 @@ export async function decompressGzipBase64(base64: string): Promise<string> {
             }
         }).pipeThrough(new DecompressionStream('gzip'))
     ).text();
+    if (decompressCache.size < 8) decompressCache.set(cacheKey, text);
+    return text;
 }
 
 export function isValidUUID(uuid: string): boolean {

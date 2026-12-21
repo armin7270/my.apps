@@ -24,7 +24,55 @@ Object.assign(globalThis, {
     _public_proxy_ip_: atob('YnBiLnlvdXNlZi5pc2VnYXJvLmNvbQ=='),
 });
 
+
+// Fresh wizard installs create the KV namespace seconds before the first
+// panel request; KV reads can transiently throw while the namespace
+// propagates. Retry briefly instead of crashing the panel (Error 1101),
+// and fall back to an in-memory shim if the binding is missing entirely
+// so the panel still opens instead of throwing on every request.
+const memoryKvStore = new Map<string, string>();
+function ensureKv(env: Env) {
+    const raw: any = (env as any).kv;
+    if (!raw || typeof raw.get !== 'function') {
+        (env as any).kv = {
+            get: async (key: string, opts?: any) => {
+                const value = memoryKvStore.get(key);
+                if (value === undefined) return null;
+                return opts?.type === 'json' ? JSON.parse(value) : value;
+            },
+            put: async (key: string, value: string) => { memoryKvStore.set(key, value); },
+            delete: async (key: string) => { memoryKvStore.delete(key); },
+            list: async () => ({
+                keys: [...memoryKvStore.keys()].map(name => ({ name })),
+                list_complete: true,
+                cacheStatus: null
+            })
+        };
+        return;
+    }
+    if (raw.__ttnRetrying) return;
+    const retry = async (fn: () => Promise<any>) => {
+        let lastError: any;
+        for (let attempt = 0; attempt < 4; attempt++) {
+            try { return await fn(); }
+            catch (error) {
+                lastError = error;
+                if (attempt < 3) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+            }
+        }
+        throw lastError;
+    };
+    (env as any).kv = {
+        __ttnRetrying: true,
+        get: (key: string, opts?: any) => retry(() => raw.get(key, opts)),
+        put: (key: string, value: string, opts?: any) => retry(() => raw.put(key, value, opts)),
+        delete: (key: string) => retry(() => raw.delete(key)),
+        list: (opts?: any) => retry(() => raw.list(opts))
+    };
+}
+
 export async function init(request: Request, env: Env) {
+    ensureKv(env);
     credentialOverride = null;
     const { pathname, origin, searchParams, hostname } = new URL(request.url);
     const embedded = typeof EMBEDED_SETTINGS !== 'undefined' ? EMBEDED_SETTINGS : null;
