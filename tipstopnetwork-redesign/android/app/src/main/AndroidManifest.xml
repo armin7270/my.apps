@@ -17,7 +17,9 @@
     <!-- Notification shown while the foreground VPN service runs (API 33+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- No REQUEST_INSTALL_PACKAGES: Play Protect treats self-installing
+         sideloaded apps as dropper-like. Android updates open the official
+         Drive download in the browser; TipFree never installs packages. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Boot auto-connect (toggle in Settings, off by default). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -26,7 +28,6 @@
     <!-- GPS spoof test providers (mock-location app selection in
          Developer options is also required by Android). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Android TV: installable/launchable with D-pad; not required
          on phones. Camera/location are optional features. -->
@@ -39,7 +40,9 @@
         android:label="TipFree"
         android:name="${applicationName}"
         android:banner="@drawable/tv_banner"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"

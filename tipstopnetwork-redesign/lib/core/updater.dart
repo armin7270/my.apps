@@ -3,10 +3,11 @@
 /// No GitHub or any fallback source is consulted.
 ///
 /// Flow: fetch tipstopnetwork-version.json from Drive (anyone-with-link,
-/// direct-download endpoint) -> compare version code -> download the APK
-/// from Drive -> verify exact size + SHA-256 -> hand to the system
-/// installer via the native channel. A mismatch deletes the file and
-/// reports honestly; nothing is installed unverified.
+/// direct-download endpoint) -> compare version code. On Android the
+/// official Drive download then opens in the browser: TipFree holds no
+/// REQUEST_INSTALL_PACKAGES permission and never installs packages itself
+/// (Play Protect treats self-installing sideloaded apps as dropper-like).
+/// Windows keeps its verified download + Setup launch.
 library;
 
 import 'dart:async';
@@ -18,13 +19,13 @@ import 'package:crypto/crypto.dart';
 // MUST match pubspec.yaml version (contract-tested): the log header
 // and update check read these constants, and 3.0.22 shipped with the
 // stale 3.0.21+22 pair, making device logs ambiguous.
-const currentVersion = '3.0.28';
+const currentVersion = '3.0.29';
 // Unified install code: every APK variant (universal/arm64/armeabi)
 // carries this exact versionCode. Split-per-ABI builds used to add
 // +1000/+2000, so the Drive universal (24) was a DOWNGRADE over an
 // installed arm64 build (2023) and Android refused the install
 // (2026-12-20 device). 2025 > every previously shipped code.
-const currentVersionCode = 2029;
+const currentVersionCode = 2030;
 
 /// Windows keeps its own code line (3.2.4 = 29); comparing a Windows
 /// manifest code against the Android install code would hide every

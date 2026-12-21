@@ -204,8 +204,8 @@ class MainActivity : FlutterActivity() {
                 // Dart systemTemp is code_cache, which FileProvider
                 // cannot serve (installer root error on 3.0.10).
                 result.success(File(cacheDir, "updates").absolutePath)
-            } else if (call.method == "installApk") {
-                installApk(call.argument<String>("path") ?: "", result)
+            } else if (call.method == "openUpdateDownload") {
+                openUpdateDownload(call.argument<String>("url") ?: "", result)
             } else if (call.method == "shareLog") {
                 shareLog(
                     call.argument<String>("filename") ?: "tipstopnetwork-log.txt",
@@ -238,10 +238,7 @@ class MainActivity : FlutterActivity() {
                 val lng = call.argument<Double>("lng") ?: 0.0
                 if (!hasLocationPermission()) {
                     requestPermissions(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ),
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
                         7276,
                     )
                     result.success(
@@ -305,8 +302,6 @@ class MainActivity : FlutterActivity() {
 
     private fun hasLocationPermission(): Boolean =
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
 
     private fun openDeveloperSettings(): Boolean {
@@ -506,33 +501,26 @@ class MainActivity : FlutterActivity() {
 
     private var consentResult: MethodChannel.Result? = null
 
-    /** Hand a verified update APK (cache/updates) to the system installer. */
-    private fun installApk(path: String, result: MethodChannel.Result) {
+    /**
+     * Open the official Drive update download in the browser. TipFree
+     * deliberately holds no REQUEST_INSTALL_PACKAGES permission and never
+     * installs packages itself (Play Protect dropper signal); the browser
+     * is the install source and Android shows its normal consent flow.
+     * Only the fixed Drive download host is accepted.
+     */
+    private fun openUpdateDownload(url: String, result: MethodChannel.Result) {
         try {
-            var file = File(path)
-            require(file.isFile) { "update APK missing" }
-            val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
-            if (!file.canonicalPath.startsWith(updatesDir.canonicalPath)) {
-                val dest = File(updatesDir, file.name)
-                file.inputStream().use { input ->
-                    dest.outputStream().use { input.copyTo(it) }
-                }
-                file = dest
+            val uri = Uri.parse(url)
+            require(uri.scheme == "https" &&
+                uri.host == "drive.usercontent.google.com") {
+                "update URL host not allowed"
             }
-            val uri = FileProvider.getUriForFile(
-                this, "$packageName.fileprovider", file,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK,
-                )
-            }
-            startActivity(intent)
+            startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
             result.success(true)
         } catch (e: Exception) {
-            result.error("INSTALL_FAILED", e.message, null)
+            result.error("OPEN_UPDATE_FAILED", e.message, null)
         }
     }
 
