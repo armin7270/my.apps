@@ -279,6 +279,9 @@ const BACKUP_SETTINGS_FIELDS = [
     'blockCryptominers', 'customBypassRules', 'customBlockRules',
     'customBypassSanctionRules', 'warpRemoteDNS', 'warpEndpoints',
     'warpBestPingInterval', 'warpReservedBytes', 'cleanIPs', 'bestPingInterval',
+    'cleanScanMode', 'cleanScanCountry', 'cleanScanLastAt',
+    'cleanScanAutoApply', 'cleanScanAppliedAt', 'cleanScanCountries',
+    'cleanCountryIPs',
     'panelVersion'
 ] as const;
 

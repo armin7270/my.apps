@@ -56,8 +56,15 @@ export function getProtocols() {
     return protocols.split(',');
 }
 
-export async function getConfigAddresses(domain: string, isFragment: boolean): Promise<string[]> {
-    const { enableIPv6, customCdnAddrs, cleanIPs } = getSettings();
+export interface ConfigAddress {
+    addr: string;
+    /* Country/AUTO label for clean IPs applied per country (TipCloud
+       multi-country configs); undefined for domain/resolved/custom. */
+    label?: string;
+}
+
+export async function getConfigAddresses(domain: string, isFragment: boolean): Promise<ConfigAddress[]> {
+    const { enableIPv6, customCdnAddrs, cleanIPs, cleanCountryIPs } = getSettings();
     let ipv4: string[] = [], ipv6: string[] = [];
     try {
         ({ ipv4, ipv6 } = await resolveDNS(domain, !enableIPv6));
@@ -65,14 +72,26 @@ export async function getConfigAddresses(domain: string, isFragment: boolean): P
         // The domain and clean-IP addresses are still valid config
         // addresses; a DoH outage must not make config generation fail.
     }
-    const addrs = [
-        domain,
-        ...ipv4,
-        ...ipv6.map((ip: string) => `[${ip}]`),
-        ...cleanIPs
+    const groups = cleanCountryIPs && typeof cleanCountryIPs === 'object'
+        ? cleanCountryIPs : {};
+    const grouped = new Set(Object.values(groups).flat());
+    const addrs: ConfigAddress[] = [
+        { addr: domain },
+        ...ipv4.map(addr => ({ addr })),
+        ...ipv6.map((ip: string) => ({ addr: `[${ip}]` })),
+        /* One labeled entry per applied country set (DE/FR/US/AUTO…),
+           only for IPs still present in cleanIPs so a manual clean-IP
+           edit can still remove an address. Same IP in two countries
+           intentionally yields two configs with different remarks. */
+        ...Object.entries(groups).flatMap(([label, ips]) =>
+            (Array.isArray(ips) ? ips : [])
+                .filter(ip => cleanIPs.includes(ip))
+                .map(addr => ({ addr, label }))),
+        ...cleanIPs.filter(ip => !grouped.has(ip)).map(addr => ({ addr }))
     ];
 
-    return addrs.concatIf(!isFragment, customCdnAddrs);
+    return isFragment ? addrs
+        : [...addrs, ...customCdnAddrs.map(addr => ({ addr }))];
 }
 
 export function generateRemark(
@@ -82,7 +101,8 @@ export function generateRemark(
     protocol: string,
     domain: string,
     isFragment: boolean,
-    isChain: boolean
+    isChain: boolean,
+    label?: string
 ): string {
     const { cleanIPs, customCdnAddrs, customDomain, upstreamParams: { upstreamServer } } = getSettings();
 
@@ -95,9 +115,11 @@ export function generateRemark(
     const configType = `${fragmentSign}${customDomainSign}${customCdnSign}`;
 
     let addressType;
-    cleanIPs.includes(address)
-        ? addressType = 'Clean IP'
-        : addressType = isDomain(address) ? 'Domain' : isIPv4(address) ? 'IPv4' : isIPv6(address) ? 'IPv6' : '';
+    label
+        ? addressType = `${label} Clean IP`
+        : cleanIPs.includes(address)
+            ? addressType = 'Clean IP'
+            : addressType = isDomain(address) ? 'Domain' : isIPv4(address) ? 'IPv4' : isIPv6(address) ? 'IPv6' : '';
 
     return address === upstreamServer
         ? `💦 ${index}. ${chainSign}${protoSign} ${configType}- Upstream Proxy`

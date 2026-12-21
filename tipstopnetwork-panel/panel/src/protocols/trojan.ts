@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { getGlobals } from '@settings';
 import { handleTCPOutBound, makeReadableWebSocketStream, safeCloseTcpSocket } from '@protocols/common';
 import { addUserUsage, findUsableUserByTrojanHash, PanelUser } from '@users';
+import { recordLiveConnection } from '@handlers/monitoring';
 
-export async function TrOverWSHandler(request: Request, env: Env): Promise<Response> {
+export async function TrOverWSHandler(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const webSocketPair = new WebSocketPair();
     const [client, webSocket] = Object.values(webSocketPair);
     webSocket.accept();
@@ -21,12 +22,14 @@ export async function TrOverWSHandler(request: Request, env: Env): Promise<Respo
 
     let remoteSocketWapper: { value: any } = { value: null };
     let panelUser: PanelUser | null = null;
+    let authenticated = false;
     const countBytes = (bytes: number) => { if (panelUser) addUserUsage(env, panelUser.id, bytes); };
     let udpStreamWrite: any = null;
 
     const writableStream = new WritableStream({
         async write(chunk, _controller) {
             countBytes(chunk.byteLength ?? 0);
+            if (authenticated) recordLiveConnection(env, request, 'Trojan', ctx);
             if (udpStreamWrite) {
                 return udpStreamWrite(chunk);
             }
@@ -61,6 +64,8 @@ export async function TrOverWSHandler(request: Request, env: Env): Promise<Respo
                 countBytes(chunk.byteLength ?? 0);
             }
 
+            authenticated = true;
+            recordLiveConnection(env, request, 'Trojan', ctx);
             handleTCPOutBound(
                 remoteSocketWapper,
                 addressRemote,

@@ -131,7 +131,7 @@
             <div class="lockicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.3-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.7 12 21 12 21z"/><circle cx="12" cy="10.6" r="2.4"/></svg></div>
             <div class="lockmeta">
                 <h2>Location lock &amp; clean-IP scan</h2>
-                <p class="locksub">Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick a country and the panel scans clean IPs for it right now, from your network, and puts the best ones into your configs. You never type an IP.</p>
+                <p class="locksub">Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick one or several countries (tap to multi-select) and the panel scans clean IPs for each right now, from your network — every applied country gets its own labeled configs in your subscription. You never type an IP.</p>
             </div>
             <span class="lockpill" id="cleanLockPill"><i></i><span id="cleanLockPillText">Auto mode</span></span>
         </div>
@@ -140,6 +140,16 @@
             <span><strong>Turn your VPN OFF before scanning.</strong> Every scan runs in your browser on your own Iranian internet, with no VPN — otherwise the results fit the VPN network, not yours.</span>
         </div>
         <div class="countries" id="cleanCountries" role="group" aria-label="Scan mode and country"></div>
+        <div class="autoapply-row">
+            <div class="autoapply-meta">
+                <strong>Auto-apply to panel</strong>
+                <span>When on, the checked IPs are applied to your configs and subscription right after the scan. When off, nothing changes until you press the apply button yourself.</span>
+            </div>
+            <label class="clean-switch">
+                <input type="checkbox" id="cleanAutoApply" checked aria-label="Auto-apply to panel">
+                <span class="clean-slider" aria-hidden="true"></span>
+            </label>
+        </div>
         <div class="scanrow">
             <button type="button" class="button scanbtn" id="cleanScanBtn">Scan clean IPs automatically</button>
             <button type="button" class="button scan-cancel" id="cleanScanCancel" hidden>Cancel scan</button>
@@ -147,7 +157,18 @@
             <span class="scanstate" id="cleanScanState">No scan yet</span>
         </div>
         <div class="clean-progress" id="cleanProgress" hidden><i id="cleanProgressFill"></i></div>
+        <div class="selectrow" id="cleanSelectRow" hidden>
+            <span class="selecthint" id="cleanSelectHint">Tick the IPs you want — only checked IPs are applied. Ping is shown beside each IP.</span>
+            <span class="selectbtns">
+                <button type="button" class="button scan-reset selectbtn" id="cleanSelectAll">Select all</button>
+                <button type="button" class="button scan-reset selectbtn" id="cleanSelectNone">Select none</button>
+            </span>
+        </div>
         <div class="iplist" id="cleanIpList"></div>
+        <div class="applybar" id="cleanApplyBar" hidden>
+            <button type="button" class="button applybtn" id="cleanApplyBtn">Apply to panel</button>
+            <span class="applystate" id="cleanApplyState"></span>
+        </div>
         <div class="applied" id="cleanApplied" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>
             <span id="cleanAppliedText"></span>
@@ -165,6 +186,21 @@
         <div class="honest">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor"/></svg>
             <span>Honest note: a country lock steers your Cloudflare entry toward the chosen country and greatly raises the chance of exiting there, but Cloudflare picks the actual exit — it is a target, not a 100% guarantee.</span>
+        </div>
+    </section>
+    <section class="container form-container live-card" id="sec-live" aria-label="Live connections">
+        <div class="lockhead">
+            <div class="lockicon liveicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></div>
+            <div class="lockmeta">
+                <h2>Live connections</h2>
+                <p class="locksub">Real client IPs connected through this panel right now. Refreshes automatically every 10 seconds while this page is open.</p>
+            </div>
+            <span class="lockpill" id="liveOnlinePill"><i></i><span id="liveOnlineText">0 online</span></span>
+        </div>
+        <div class="livelist" id="liveList"></div>
+        <div class="honest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="currentColor"/></svg>
+            <span>Honest note: this shows authenticated connections through this worker, updated on connect and activity. An IP disappears after about 10 minutes without activity. No destination or content is recorded.</span>
         </div>
     </section>
     <div class="container form-container" id="sec-admin">
@@ -1512,7 +1548,7 @@
             "Subscription types": "نوع اشتراک",
             "Clean-IP Scan": "اسکن IP تمیز",
             "Location lock & clean-IP scan": "قفل لوکیشن و اسکن IP تمیز",
-            "Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick a country and the panel scans clean IPs for it right now, from your network, and puts the best ones into your configs. You never type an IP.": "حالت خودکار سریع‌ترین IPهای تمیز کلودفلر رو روی اینترنت خودت پیدا می‌کنه. یا کشور رو انتخاب کن؛ پنل همون لحظه از شبکه خودت IPهای تمیز اون کشور رو اسکن می‌کنه و بهترین‌ها رو می‌ذاره توی کانفیگ‌ها. هیچ IPای دستی وارد نمی‌کنی.",
+            "Auto finds the fastest clean Cloudflare IPs on your own internet. Or pick one or several countries (tap to multi-select) and the panel scans clean IPs for each right now, from your network — every applied country gets its own labeled configs in your subscription. You never type an IP.": "حالت خودکار سریع‌ترین IPهای تمیز کلودفلر رو روی اینترنت خودت پیدا می‌کنه. یا یک یا چند کشور رو انتخاب کن (با ضربه چندتایی انتخاب می‌شن)؛ پنل همون لحظه از شبکه خودت برای هر کشور IP تمیز اسکن می‌کنه و هر کشور اعمال‌شده کانفیگ‌های برچسب‌دار خودش رو توی اشتراکت می‌گیره. هیچ IPای دستی وارد نمی‌کنی.",
             "Auto mode": "حالت خودکار",
             "Turn your VPN OFF before scanning.": "قبل از اسکن، VPN رو حتماً خاموش کن.",
             "Every scan runs in your browser on your own Iranian internet, with no VPN — otherwise the results fit the VPN network, not yours.": "همه اسکن‌ها توی مرورگر خودت و با اینترنت ایران خودت و بدون VPN انجام می‌شن؛ وگرنه نتیجه برای شبکه VPN تمیز درمیاد، نه برای خودت.",
@@ -1527,6 +1563,16 @@
             "Download SNI list": "دانلود لیست SNI",
             "SNI Spoofer values will appear here after the scan": "مقادیر SNI Spoofer بعد از اسکن اینجا میان",
             "Honest note: a country lock steers your Cloudflare entry toward the chosen country and greatly raises the chance of exiting there, but Cloudflare picks the actual exit — it is a target, not a 100% guarantee.": "صادقانه: قفل کشور ورودی کلودفلر رو به کشور انتخابی نزدیک می‌کنه و شانس خروجی اون کشور رو خیلی بالا می‌بره، ولی کشور خروجی رو خود کلودفلر انتخاب می‌کنه؛ این یه هدفه، نه تضمین صددرصدی.",
+            "Auto-apply to panel": "اعمال خودکار روی پنل",
+            "When on, the checked IPs are applied to your configs and subscription right after the scan. When off, nothing changes until you press the apply button yourself.": "وقتی روشنه، IPهای تیک‌خورده بلافاصله بعد از اسکن روی کانفیگ‌ها و اشتراکت اعمال می‌شن. وقتی خاموشه، هیچی عوض نمی‌شه تا خودت دکمه اعمال رو بزنی.",
+            "Tick the IPs you want — only checked IPs are applied. Ping is shown beside each IP.": "IPهایی رو که می‌خوای تیک بزن — فقط تیک‌خورده‌ها اعمال می‌شن. پینگ هر IP کنارش نوشته شده.",
+            "Select all": "انتخاب همه",
+            "Select none": "لغو همه",
+            "Apply to panel": "اعمال روی پنل",
+            "Live connections": "اتصال‌های زنده",
+            "Real client IPs connected through this panel right now. Refreshes automatically every 10 seconds while this page is open.": "IP واقعی کاربرهایی که همین الان از طریق این پنل وصلن. تا وقتی این صفحه بازه، هر ۱۰ ثانیه خودکار تازه می‌شه.",
+            "0 online": "۰ آنلاین",
+            "Honest note: this shows authenticated connections through this worker, updated on connect and activity. An IP disappears after about 10 minutes without activity. No destination or content is recorded.": "صادقانه: این لیست اتصال‌های احراز‌شده از طریق همین ورکر رو نشون می‌ده و موقع اتصال و فعالیت به‌روز می‌شه. IP بعد از حدود ۱۰ دقیقه بی‌فعالیتی حذف می‌شه. هیچ مقصد یا محتوایی ثبت نمی‌شه.",
 };
         var prefs = { theme: 'dark', lang: 'fa' };
         try {

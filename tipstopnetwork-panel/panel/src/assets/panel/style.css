@@ -1139,3 +1139,99 @@ html[data-theme="light"] .stat-online{color:#256F47!important}
  .pill-nav a{padding:10px 12px;font-size:13px;gap:5px}
  .pill-nav a .ttn-icon{font-size:17px;width:17px;height:17px}
 }
+
+
+/* ===== TipCloud panel 1.0.6 — clean-IP apply UX (Armin 2026-12-21):
+   auto-apply toggle (default on, persisted), prominent apply/re-apply
+   button, per-IP checkbox + exact ping ms, select all/none.
+   Same approved premium responsive palette; no design change elsewhere. */
+.autoapply-row{display:flex;align-items:center;gap:16px;margin-top:20px;padding:16px 18px;border-radius:19px;
+ background:linear-gradient(180deg,var(--surface-2),var(--surface));border:1px solid var(--border);
+ box-shadow:var(--shadow-sm)}
+.autoapply-meta{flex:1;min-width:0}
+.autoapply-meta strong{display:block;font-size:15px;font-weight:900}
+.autoapply-meta span{display:block;margin-top:3px;color:var(--muted);font-size:13px;line-height:1.85;font-weight:600}
+.clean-switch{position:relative;flex:none;width:64px;height:36px;cursor:pointer}
+.clean-switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.clean-slider{position:absolute;inset:0;border-radius:999px;transition:.25s;
+ background:linear-gradient(180deg,rgba(140,163,191,.35),rgba(92,113,140,.35));
+ border:1px solid var(--border-strong);box-shadow:inset 0 2px 6px rgba(1,6,20,.30)}
+.clean-slider::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:28px;height:28px;border-radius:50%;
+ background:linear-gradient(180deg,#FFFFFF,#D9E4F2);box-shadow:0 4px 10px rgba(1,6,20,.35),inset 0 1px 0 #fff;transition:.25s}
+.clean-switch input:checked+.clean-slider{background:linear-gradient(180deg,#6FC493,#3FA96E 55%,#15803D);
+ border-color:rgba(63,169,110,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 10px 22px rgba(63,169,110,.38)}
+.clean-switch input:checked+.clean-slider::after{transform:translateX(-28px)}
+html[dir="ltr"] .clean-switch input:checked+.clean-slider::after{transform:translateX(28px)}
+.clean-switch input:focus-visible+.clean-slider{outline:3px solid var(--orange);outline-offset:2px}
+.selectrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:20px}
+.selecthint{flex:1;min-width:200px;color:var(--muted);font-size:13px;line-height:1.85;font-weight:700}
+.selectbtns{display:inline-flex;gap:10px;flex-wrap:wrap}
+.selectbtn{min-height:44px;padding:10px 20px!important;border-radius:999px!important;font-weight:900}
+.ipcheck{flex:none;width:26px;height:26px;accent-color:#2E8B57;cursor:pointer;margin:0}
+.iprow:has(.ipcheck:not(:checked)){opacity:.55}
+.iprow .pingpill{font-size:14px;padding:7px 16px;min-width:86px;text-align:center}
+.applybar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:18px;padding:16px 18px;border-radius:19px;
+ background:linear-gradient(180deg,var(--surface-2),var(--surface));border:1.5px solid rgba(63,169,110,.55);
+ box-shadow:var(--shadow-sm)}
+.applybtn{flex:none;min-width:210px;min-height:54px;border-radius:999px!important;font-size:16px;font-weight:900;color:#fff!important;
+ background:linear-gradient(180deg,#6FC493,#3FA96E 55%,#15803D)!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -3px 8px rgba(0,60,25,.35),0 16px 32px rgba(63,169,110,.42)!important}
+.applybtn:disabled{opacity:.45;cursor:not-allowed}
+.applystate{flex:1;min-width:200px;font-size:13.5px;line-height:1.9;font-weight:800;color:var(--muted)}
+.applystate.warn{color:#E3C078}
+html[data-theme="light"] .applystate.warn{color:#92400E}
+.applystate.ok{color:#9AD6B2}
+html[data-theme="light"] .applystate.ok{color:#256F47}
+@media(max-width:640px){
+ .autoapply-row{padding:14px}
+ .applybtn{flex:1;min-width:180px;min-height:56px}
+ .selectbtn{min-height:48px}
+ .ipcheck{width:28px;height:28px}
+ .iprow .pingpill{min-width:74px;font-size:13px;padding:6px 10px}
+}
+@media(min-width:1600px){
+ .clean-switch{width:80px;height:46px}
+ .clean-slider::after{width:36px;height:36px;top:4px}
+ .clean-switch input:checked+.clean-slider::after{transform:translateX(-36px)}
+ html[dir="ltr"] .clean-switch input:checked+.clean-slider::after{transform:translateX(36px)}
+ .ipcheck{width:34px;height:34px}
+ .applybtn{min-height:64px;font-size:18px}
+}
+
+/* multi-country grouped results (1.0.6) */
+.grouphead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:12px 16px;border-radius:17px;
+ background:linear-gradient(180deg,var(--surface-2),var(--surface));border:1px solid var(--border-strong);
+ box-shadow:var(--shadow-sm)}
+.grouphead strong{font-size:15px;font-weight:900;white-space:nowrap}
+.groupmeta{flex:1;min-width:160px;color:var(--muted);font-size:12.5px;font-weight:700;line-height:1.8}
+.groupbtn{min-height:40px;padding:8px 16px!important;border-radius:999px!important;font-weight:900;font-size:12.5px}
+.groupempty{padding:12px 16px;border-radius:17px;color:var(--muted);font-size:13px;font-weight:700;
+ border:1px dashed var(--border-strong)}
+@media(max-width:640px){.groupbtn{min-height:44px}.grouphead{padding:12px}}
+@media(min-width:1600px){.grouphead strong{font-size:18px}.groupbtn{min-height:52px}}
+
+/* live connected-IP monitoring card (1.0.6) */
+.live-card{margin-top:22px}
+.liveicon{background:linear-gradient(180deg,#74A9D8,#407CB4 55%,#306198);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -3px 7px rgba(0,40,90,.35),0 14px 28px rgba(64,124,180,.40)}
+.livelist{display:grid;gap:11px;margin-top:20px}
+.liverow{display:flex;align-items:center;gap:13px;flex-wrap:wrap;padding:14px 17px;border-radius:19px;min-width:0;
+ background:linear-gradient(180deg,var(--surface-2),var(--surface));border:1px solid var(--divider);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 10px 24px rgba(1,6,20,.20)}
+.livedot{flex:none;width:11px;height:11px;border-radius:50%;background:#8CA3BF}
+.liverow.active .livedot{background:#3FA96E;box-shadow:0 0 0 4px rgba(63,169,110,.18),0 0 12px rgba(63,169,110,.7)}
+.liveip{font-family:ui-monospace,Menlo,monospace;font-size:15px;font-weight:800;direction:ltr;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.livegeo{color:var(--muted);font-size:13px;font-weight:700}
+.liveproto{flex:none;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:900;letter-spacing:.5px;direction:ltr;
+ color:#9CC6E4;background:rgba(76,140,198,.16);border:1px solid rgba(76,140,198,.45)}
+html[data-theme="light"] .liveproto{color:#2E6396}
+.liveseen{margin-inline-start:auto;color:var(--muted);font-size:12.5px;font-weight:800;white-space:nowrap}
+.livebadge{flex:none;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:900;color:#9AD6B2;
+ background:rgba(63,169,110,.15);border:1px solid rgba(63,169,110,.5)}
+html[data-theme="light"] .livebadge{color:#256F47}
+.livebadge.idle{color:var(--muted);background:transparent;border-color:var(--border-strong)}
+.liveempty{padding:22px 18px;border-radius:19px;text-align:center;color:var(--muted);
+ font-size:14px;line-height:1.9;font-weight:700;border:1px dashed var(--border-strong)}
+@media(max-width:640px){.liverow{padding:12px;gap:9px}.liveip{font-size:13.5px}.liveseen{margin-inline-start:0}}
+@media(min-width:1600px){.liveip{font-size:18px}.liverow{padding:20px 24px}}

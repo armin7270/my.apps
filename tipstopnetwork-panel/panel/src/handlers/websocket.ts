@@ -4,17 +4,17 @@ import { VlOverWSHandler } from '@protocols/vless';
 import { getGlobals } from '@settings';
 import { fallback } from './utils';
 
-export async function handleWebsocket(request: Request, env: Env): Promise<Response> {
+export async function handleWebsocket(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const { pathname } = getGlobals();
     const protocol = pathname.split('/')[1];
 
     try {
         switch (protocol) {
             case 'vl':
-                return VlOverWSHandler(request, env);
+                return VlOverWSHandler(request, env, ctx);
 
             case 'tr':
-                return TrOverWSHandler(request, env);
+                return TrOverWSHandler(request, env, ctx);
 
             default:
                 return fallback(request);

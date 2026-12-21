@@ -16,6 +16,10 @@ export interface KvSettings {
     cleanScanMode: string;
     cleanScanCountry: string;
     cleanScanLastAt: number;
+    cleanScanAutoApply: boolean;
+    cleanScanAppliedAt: number;
+    cleanScanCountries: string[];
+    cleanCountryIPs: Record<string, string[]>;
     customCdnAddrs: string[];
     customCdnHost: string;
     customCdnSni: string;

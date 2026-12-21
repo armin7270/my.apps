@@ -1,6 +1,7 @@
 import { getGlobals } from '@settings';
 import { addUserUsage, findUsableUserByUuid, PanelUser } from '@users';
 import { isValidUUID } from '@common';
+import { recordLiveConnection } from '@handlers/monitoring';
 import {
     safeCloseTcpSocket,
     handleTCPOutBound,
@@ -8,7 +9,7 @@ import {
     WS_READY_STATE_OPEN
 } from '@protocols/common';
 
-export async function VlOverWSHandler(request: Request, env: Env): Promise<Response> {
+export async function VlOverWSHandler(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const { vlUUID } = getGlobals();
     const webSocketPair = new WebSocketPair();
     const [client, webSocket] = Object.values(webSocketPair);
@@ -27,6 +28,7 @@ export async function VlOverWSHandler(request: Request, env: Env): Promise<Respo
 
     let remoteSocketWapper: { value: Socket | null } = { value: null };
     let panelUser: PanelUser | null = null;
+    let authenticated = false;
     const countBytes = (bytes: number) => { if (panelUser) addUserUsage(env, panelUser.id, bytes); };
     let udpStreamWrite: any = null;
     let isDns = false;
@@ -34,6 +36,7 @@ export async function VlOverWSHandler(request: Request, env: Env): Promise<Respo
     const writableStream = new WritableStream({
         async write(chunk) {
             countBytes(chunk.byteLength ?? 0);
+            if (authenticated) recordLiveConnection(env, request, 'VLESS', ctx);
             if (isDns && udpStreamWrite) {
                 return udpStreamWrite(chunk);
             }
@@ -71,6 +74,8 @@ export async function VlOverWSHandler(request: Request, env: Env): Promise<Respo
                 countBytes(chunk.byteLength ?? 0);
             }
 
+            authenticated = true;
+            recordLiveConnection(env, request, 'VLESS', ctx);
             const VLResponseHeader = new Uint8Array([VLVersion[0], 0]);
             const rawClientData = chunk.slice(rawDataIndex);
 

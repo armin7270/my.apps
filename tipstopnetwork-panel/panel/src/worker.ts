@@ -12,10 +12,10 @@ import { handleWebsocket } from '@handlers/websocket';
 import { init, getGlobals } from '@settings';
 
 export default {
-	async fetch(request: Request, env: Env) {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		try {
 			await init(request, env);
-			if (request.headers.get('Upgrade') === 'websocket') return await handleWebsocket(request, env);
+			if (request.headers.get('Upgrade') === 'websocket') return await handleWebsocket(request, env, ctx);
 			const { securePath, pathname } = getGlobals();
 			const path = pathname.split('/').splice(0, 3).join('/');
 

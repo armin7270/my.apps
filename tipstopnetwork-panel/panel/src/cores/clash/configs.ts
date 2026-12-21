@@ -109,16 +109,16 @@ export async function getClNormalConfig(): Promise<Response> {
         const hosts = await getConfigAddresses(domain, false);
         if (upstreamServer && upstreamPort) {
             totalPorts.unshift(upstreamPort);
-            hosts.unshift(upstreamServer);
+            hosts.unshift({ addr: upstreamServer });
         }
 
         for (const protocol of protocols) {
             let protocolIndex = 1;
             for (const port of totalPorts) {
-                for (const host of hosts) {
+                for (const { addr: host, label } of hosts) {
                     if ((port === upstreamPort) !== (host === upstreamServer)) continue;
 
-                    const tag = generateRemark(protocolIndex, port, host, protocol, domain, false, false);
+                    const tag = generateRemark(protocolIndex, port, host, protocol, domain, false, false, label);
                     const outbound = buildWebsocketOutbound(protocol, tag, host, port, domain);
 
                     if (outbound) {
@@ -130,7 +130,7 @@ export async function getClNormalConfig(): Promise<Response> {
                         }
 
                         if (isChain) {
-                            const chainTag = generateRemark(protocolIndex, port, host, protocol, domain, false, true);
+                            const chainTag = generateRemark(protocolIndex, port, host, protocol, domain, false, true, label);
                             const chain = structuredClone(chainOutbound);
                             chain['name'] = chainTag;
                             chain['dialer-proxy'] = tag;

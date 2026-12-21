@@ -74,22 +74,22 @@ export async function getURLConfigs() {
         const addrs = await getConfigAddresses(domain, false);
         if (upstreamServer && upstreamPort) {
             totalPorts.unshift(upstreamPort);
-            addrs.unshift(upstreamServer);
+            addrs.unshift({ addr: upstreamServer });
         }
 
         for (const port of totalPorts) {
-            for (const addr of addrs) {
+            for (const { addr, label } of addrs) {
                 const { sni, host } = selectSniHost(addr, domain);
                 if ((port === upstreamPort) !== (addr === upstreamServer)) continue;
 
                 if (protocols.includes(_VL_)) {
-                    const remark = generateRemark(proxyIndex, port, addr, _VL_, domain, false, false);
+                    const remark = generateRemark(proxyIndex, port, addr, _VL_, domain, false, false, label);
                     const vlConfig = buildConfig(_VL_, addr, port, host, sni, remark);
                     VLConfs += `${vlConfig}\n`;
                 }
 
                 if (protocols.includes(_TR_)) {
-                    const remark = generateRemark(proxyIndex, port, addr, _TR_, domain, false, false);
+                    const remark = generateRemark(proxyIndex, port, addr, _TR_, domain, false, false, label);
                     const trConfig = buildConfig(_TR_, addr, port, host, sni, remark);
                     TRConfs += `${trConfig}\n`;
                 }

@@ -287,27 +287,27 @@ export async function getXrCustomConfigs(isFragment: boolean): Promise<Response>
         
         if (upstreamServer && upstreamPort && !isFragment) {
             totalPorts.unshift(upstreamPort);
-            hosts.unshift(upstreamServer);
+            hosts.unshift({ addr: upstreamServer });
         }
 
-        totalHosts.push(...hosts);
+        totalHosts.push(...hosts.map(({ addr }) => addr));
         for (const protocol of protocols) {
             let protocolIndex = 1;
 
             for (const port of totalPorts) {
-                for (const host of hosts) {
+                for (const { addr: host, label } of hosts) {
                     if ((port === upstreamPort) !== (host === upstreamServer)) continue;
 
                     const outbound = buildWebsocketOutbound('proxy', protocol, host, port, domain, isFragment);
                     const proxy = modifyOutbound(outbound, `proxy-${index}`);
                     proxies.push(proxy);
 
-                    const remark = generateRemark(protocolIndex, port, host, protocol, domain, isFragment, false);
+                    const remark = generateRemark(protocolIndex, port, host, protocol, domain, isFragment, false, label);
                     const config = await buildConfig(remark, [outbound], false, false, false, false, false, [host]);
                     configs.push(config);
 
                     if (chainOutbound) {
-                        const remark = generateRemark(protocolIndex, port, host, protocol, domain, isFragment, true);
+                        const remark = generateRemark(protocolIndex, port, host, protocol, domain, isFragment, true, label);
                         const chainConfig = await buildConfig(remark, [chainOutbound, outbound], false, true, false, false, false, [host]);
                         configs.push(chainConfig);
 

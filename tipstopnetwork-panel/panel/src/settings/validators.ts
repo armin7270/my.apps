@@ -199,7 +199,7 @@ function validateCleanIPs(form: PanelSettings, errors: ValidationError[]) {
 
 function validateCleanScan(form: PanelSettings, errors: ValidationError[]) {
     const modes = ['auto', 'country', 'sni'];
-    const countries = ['DE', 'NL', 'FI', 'GB', 'US', 'TR', 'AE', 'SG'];
+    const countries = ['DE', 'NL', 'FI', 'GB', 'US', 'TR', 'AE', 'SG', 'FR'];
     if (form.cleanScanMode !== undefined && !modes.includes(form.cleanScanMode)) {
         errors.push({ field: 'Clean-IP scan', message: ['Invalid scan mode.'] });
     }
@@ -209,6 +209,32 @@ function validateCleanScan(form: PanelSettings, errors: ValidationError[]) {
     if (form.cleanScanLastAt !== undefined &&
         (!Number.isFinite(Number(form.cleanScanLastAt)) || Number(form.cleanScanLastAt) < 0)) {
         errors.push({ field: 'Clean-IP scan', message: ['Invalid last scan time.'] });
+    }
+    if (form.cleanScanAutoApply !== undefined && typeof form.cleanScanAutoApply !== 'boolean') {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid auto-apply setting.'] });
+    }
+    if (form.cleanScanAppliedAt !== undefined &&
+        (!Number.isFinite(Number(form.cleanScanAppliedAt)) || Number(form.cleanScanAppliedAt) < 0)) {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid last applied time.'] });
+    }
+    const groups = ['AUTO', ...countries];
+    if (form.cleanScanCountries !== undefined &&
+        (!Array.isArray(form.cleanScanCountries) || !form.cleanScanCountries.length ||
+         form.cleanScanCountries.length > groups.length ||
+         form.cleanScanCountries.some(code => !groups.includes(code)) ||
+         new Set(form.cleanScanCountries).size !== form.cleanScanCountries.length)) {
+        errors.push({ field: 'Clean-IP scan', message: ['Invalid selected countries.'] });
+    }
+    if (form.cleanCountryIPs !== undefined) {
+        const map = form.cleanCountryIPs;
+        const invalid = !map || typeof map !== 'object' || Array.isArray(map) ||
+            Object.entries(map).some(([code, ips]) =>
+                !groups.includes(code) || !Array.isArray(ips) || !ips.length ||
+                ips.length > 20 || ips.some(ip => !isValidHost(ip))) ||
+            Object.values(map).reduce((sum, ips) => sum + (Array.isArray(ips) ? ips.length : 0), 0) > 100;
+        if (invalid) {
+            errors.push({ field: 'Clean-IP scan', message: ['Invalid per-country clean IPs.'] });
+        }
     }
 }
 

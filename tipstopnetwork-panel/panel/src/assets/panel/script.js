@@ -573,12 +573,12 @@ function updateSettings(event, data) {
     event.stopPropagation();
 
     const validatedForm = validateSettings();
-    if (!validatedForm) return false;
+    if (!validatedForm) return Promise.resolve(false);
     const form = data ?? validatedForm;
 
     const icons = startWaiting(null, 'applyButton', 'refresh');
 
-    fetch('./panel/update-settings', {
+    return fetch('./panel/update-settings', {
         method: 'PUT',
         body: JSON.stringify(form),
         credentials: 'include',
@@ -593,7 +593,7 @@ function updateSettings(event, data) {
                     ['Session expired! Please login and try again.']
                 );
                 window.location.href = './login';
-                return;
+                return false;
             }
 
             if (!success) {
@@ -614,8 +614,9 @@ function updateSettings(event, data) {
             );
 
             renderPanel(form);
+            return true;
         })
-        .catch(error => console.error('Update settings error:', error))
+        .catch(error => { console.error('Update settings error:', error); return false; })
         .finally(() => stopWaiting(icons));
 }
 
@@ -1636,7 +1637,8 @@ const CLEAN_COUNTRIES = [
     { code: 'US', fa: 'آمریکا', en: 'United States', colo: 'IAD' },
     { code: 'TR', fa: 'ترکیه', en: 'Turkey', colo: 'IST' },
     { code: 'AE', fa: 'امارات', en: 'UAE', colo: 'DXB' },
-    { code: 'SG', fa: 'سنگاپور', en: 'Singapore', colo: 'SIN' }
+    { code: 'SG', fa: 'سنگاپور', en: 'Singapore', colo: 'SIN' },
+    { code: 'FR', fa: 'فرانسه', en: 'France', colo: 'CDG' }
 ];
 const CLEAN_RANGES = [
     '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '104.16.0.0/13',
@@ -1653,9 +1655,20 @@ const CLEAN_SEEDS = {
     US: ['104.24', '172.68', '198.41.129', '162.158', '104.25'],
     TR: ['104.26', '172.69', '188.114.100', '141.101.66', '104.27'],
     AE: ['104.28', '172.70', '188.114.101', '162.159', '104.29'],
-    SG: ['104.30', '172.71', '103.21.245', '162.158', '104.31']
+    SG: ['104.30', '172.71', '103.21.245', '162.158', '104.31'],
+    FR: ['104.16', '172.64', '188.114.97', '162.159', '104.17']
 };
-const cleanState = { mode: 'auto', country: 'DE', lastAt: 0, running: false, abort: null, sniBest: [] };
+const cleanState = { mode: 'auto', country: 'DE', lastAt: 0, running: false, abort: null, sniBest: [],
+    autoApply: true, appliedAt: 0, pending: null, listKind: 'panel', applying: false,
+    selected: ['AUTO'], appliedGroups: {}, lastGroups: [], lastShowHeaders: true, stateOverride: null };
+function cleanSyncMode() {
+    const countries = cleanState.selected.filter(c => c !== 'AUTO');
+    cleanState.mode = countries.length ? 'country' : 'auto';
+    if (countries.length) cleanState.country = countries[0];
+}
+function cleanGroupName(code) {
+    return code === 'AUTO' ? cleanT('خودکار', 'Auto') : cleanCountryName(code);
+}
 const cleanFa = () => document.documentElement.lang !== 'en';
 const cleanT = (fa, en) => cleanFa() ? fa : en;
 
@@ -1762,17 +1775,24 @@ function renderCleanChips() {
     box.replaceChildren(...CLEAN_COUNTRIES.map(c => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        const active = c.code === 'AUTO' ? cleanState.mode === 'auto'
-            : cleanState.mode === 'country' && cleanState.country === c.code;
+        const active = cleanState.selected.includes(c.code);
         btn.className = 'country' + (active ? ' active' : '');
         const code = document.createElement('span');
         code.className = 'code';
         code.textContent = c.code;
         btn.append(code, document.createTextNode(cleanFa() ? c.fa : c.en));
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         btn.onclick = () => {
             if (cleanState.running) return;
-            if (c.code === 'AUTO') cleanState.mode = 'auto';
-            else { cleanState.mode = 'country'; cleanState.country = c.code; }
+            if (cleanState.selected.includes(c.code)) {
+                if (cleanState.selected.length === 1) return;
+                cleanState.selected = cleanState.selected.filter(x => x !== c.code);
+            } else {
+                cleanState.selected = CLEAN_COUNTRIES.map(x => x.code)
+                    .filter(x => x === c.code || cleanState.selected.includes(x));
+            }
+            cleanSyncMode();
+            cleanState.stateOverride = null;
             renderCleanChips();
             renderCleanHead();
         };
@@ -1785,60 +1805,302 @@ function renderCleanHead() {
     const btn = document.getElementById('cleanScanBtn');
     const state = document.getElementById('cleanScanState');
     if (!pill || !btn || !state) return;
-    if (cleanState.mode === 'auto') {
+    const codes = cleanState.selected;
+    if (codes.length === 1 && codes[0] === 'AUTO') {
         pill.textContent = cleanT('حالت خودکار', 'Auto mode');
         btn.textContent = cleanT('اسکن خودکار IP تمیز', 'Scan clean IPs automatically');
-    } else {
-        const name = cleanCountryName(cleanState.country);
+    } else if (codes.length === 1) {
+        const name = cleanCountryName(codes[0]);
         pill.textContent = cleanT(`هدف: ${name}`, `Target: ${name}`);
         btn.textContent = cleanT(`اسکن آنلاین IP تمیز ${name}`, `Scan clean IPs for ${name} now`);
+    } else {
+        const label = codes.join(' + ');
+        pill.textContent = cleanT(`هدف: ${label}`, `Target: ${label}`);
+        btn.textContent = cleanT(`اسکن IP تمیز ${label}`, `Scan clean IPs for ${label}`);
     }
     if (!cleanState.running) {
-        state.textContent = cleanState.lastAt
-            ? cleanT(`آخرین اسکن: ${new Date(cleanState.lastAt).toLocaleString('fa-IR')}`,
-                     `Last scan: ${new Date(cleanState.lastAt).toLocaleString()}`)
-            : cleanT('هنوز اسکنی انجام نشده', 'No scan yet');
+        if (cleanState.stateOverride) {
+            state.textContent = cleanT(cleanState.stateOverride[0], cleanState.stateOverride[1]);
+            return;
+        }
+        const pending = cleanState.pending;
+        if (pending && cleanState.listKind === 'panel') {
+            state.textContent = pending.applied
+                ? cleanT(`اسکن تموم شد — ${pending.found} IP تمیز از ${pending.total} پیدا شد، ${pending.appliedIps.length} IP تیک‌خورده روی پنل اعمال شد.`,
+                         `Scan done — ${pending.found} clean IPs of ${pending.total} found, ${pending.appliedIps.length} checked IP(s) applied to the panel.`)
+                : cleanT(`اسکن تموم شد — ${pending.found} IP تمیز از ${pending.total} پیدا شد؛ هنوز روی پنل اعمال نشده، دکمه «اعمال روی پنل» رو بزن.`,
+                         `Scan done — ${pending.found} clean IPs of ${pending.total} found; not applied yet, press “Apply to panel”.`);
+        } else {
+            state.textContent = cleanState.lastAt
+                ? cleanT(`آخرین اسکن: ${new Date(cleanState.lastAt).toLocaleString('fa-IR')}`,
+                         `Last scan: ${new Date(cleanState.lastAt).toLocaleString()}`)
+                : cleanT('هنوز اسکنی انجام نشده', 'No scan yet');
+        }
     }
 }
 
-function renderCleanResults(best, colo) {
-    const list = document.getElementById('cleanIpList');
-    if (!list) return;
-    list.replaceChildren(...best.map((r, i) => {
-        const row = document.createElement('div');
-        row.className = 'iprow' + (i === 0 ? ' best' : '');
-        const ip = document.createElement('span');
-        ip.className = 'ip';
-        ip.textContent = r.ip;
-        const coloPill = document.createElement('span');
-        coloPill.className = 'colopill';
-        coloPill.textContent = colo;
-        const ping = document.createElement('span');
-        ping.className = 'pingpill' + (r.ms > 450 ? ' mid' : '');
-        ping.textContent = `${r.ms} ms`;
-        row.append(ip, coloPill, ping);
-        if (i === 0) {
-            const tag = document.createElement('span');
-            tag.className = 'besttag';
-            tag.textContent = cleanT('بهترین', 'Best');
-            row.append(tag);
-        }
-        return row;
-    }));
+function cleanCheckedIps() {
+    return [...new Set([...document.querySelectorAll('#cleanIpList .ipcheck:checked')]
+        .map(el => el.dataset.ip).filter(Boolean))];
 }
 
-function applyCleanSettings(ips, mode, country) {
+function cleanCheckedGroups() {
+    const groups = {};
+    document.querySelectorAll('#cleanIpList .ipcheck:checked').forEach(el => {
+        const code = el.dataset.group || 'AUTO';
+        if (!groups[code]) groups[code] = [];
+        if (!groups[code].includes(el.dataset.ip)) groups[code].push(el.dataset.ip);
+    });
+    return groups;
+}
+
+function renderCleanGroups(groups, preserve = false, showHeaders = true) {
+    const list = document.getElementById('cleanIpList');
+    if (!list) return;
+    cleanState.lastGroups = groups;
+    cleanState.lastShowHeaders = showHeaders;
+    const prevChecked = new Set([...document.querySelectorAll('#cleanIpList .ipcheck:checked')]
+        .map(el => `${el.dataset.group || 'AUTO'}|${el.dataset.ip}`));
+    const children = [];
+    for (const group of groups) {
+        if (showHeaders && groups.length) {
+            const head = document.createElement('div');
+            head.className = 'grouphead';
+            const title = document.createElement('strong');
+            title.textContent = `${cleanGroupName(group.code)} · ${group.code}`;
+            const meta = document.createElement('span');
+            meta.className = 'groupmeta';
+            meta.textContent = cleanT(
+                `${group.best.length} IP تمیز از ${group.total} — کانفیگ ${group.code} توی اشتراک`,
+                `${group.best.length} clean IPs of ${group.total} — ${group.code} configs in subscription`);
+            const all = document.createElement('button');
+            all.type = 'button';
+            all.className = 'button scan-reset groupbtn';
+            all.textContent = cleanT('همه', 'All');
+            all.onclick = () => {
+                document.querySelectorAll(`#cleanIpList .ipcheck[data-group="${group.code}"]`)
+                    .forEach(el => { el.checked = true; });
+                onCleanSelectionChange();
+            };
+            const none = document.createElement('button');
+            none.type = 'button';
+            none.className = 'button scan-reset groupbtn';
+            none.textContent = cleanT('هیچ‌کدام', 'None');
+            none.onclick = () => {
+                document.querySelectorAll(`#cleanIpList .ipcheck[data-group="${group.code}"]`)
+                    .forEach(el => { el.checked = false; });
+                onCleanSelectionChange();
+            };
+            head.append(title, meta, all, none);
+            children.push(head);
+        }
+        group.best.forEach((r, i) => {
+            const row = document.createElement('div');
+            row.className = 'iprow' + (i === 0 ? ' best' : '');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.className = 'ipcheck';
+            check.dataset.ip = r.ip;
+            check.dataset.group = group.code;
+            check.checked = preserve ? prevChecked.has(`${group.code}|${r.ip}`) : true;
+            check.setAttribute('aria-label',
+                cleanT(`انتخاب IP ${r.ip} برای ${group.code}`, `Select IP ${r.ip} for ${group.code}`));
+            check.addEventListener('change', onCleanSelectionChange);
+            const ip = document.createElement('span');
+            ip.className = 'ip';
+            ip.textContent = r.ip;
+            const coloPill = document.createElement('span');
+            coloPill.className = 'colopill';
+            coloPill.textContent = group.colo || group.code;
+            const ping = document.createElement('span');
+            ping.className = 'pingpill' + (r.ms > 450 ? ' mid' : '');
+            ping.textContent = `${r.ms} ms`;
+            ping.title = cleanT(`پینگ دقیق: ${r.ms} میلی‌ثانیه`, `Exact ping: ${r.ms} ms`);
+            row.append(check, ip, coloPill, ping);
+            if (i === 0) {
+                const tag = document.createElement('span');
+                tag.className = 'besttag';
+                tag.textContent = cleanT('بهترین', 'Best');
+                row.append(tag);
+            }
+            children.push(row);
+        });
+        if (!group.best.length && showHeaders) {
+            const empty = document.createElement('div');
+            empty.className = 'groupempty';
+            empty.textContent = cleanT(
+                `برای ${cleanGroupName(group.code)} IP تمیزی پیدا نشد.`,
+                `No clean IP found for ${cleanGroupName(group.code)}.`);
+            children.push(empty);
+        }
+    }
+    list.replaceChildren(...children);
+    const selectRow = document.getElementById('cleanSelectRow');
+    if (selectRow) selectRow.hidden = !groups.some(g => g.best.length);
+}
+
+function renderCleanResults(best, colo, preserve = false) {
+    renderCleanGroups(best.length
+        ? [{ code: 'AUTO', best, colo, found: best.length, total: best.length }] : [],
+        preserve, false);
+}
+
+function cleanTimeText(ts) {
+    return ts ? (cleanFa() ? new Date(ts).toLocaleString('fa-IR')
+        : new Date(ts).toLocaleString()) : '';
+}
+
+function renderCleanApply() {
+    const bar = document.getElementById('cleanApplyBar');
+    const btn = document.getElementById('cleanApplyBtn');
+    const state = document.getElementById('cleanApplyState');
+    if (!bar || !btn || !state) return;
+    const pending = cleanState.pending;
+    if (!pending || cleanState.listKind !== 'panel') { bar.hidden = true; return; }
+    bar.hidden = false;
+    const checked = cleanCheckedIps();
+    btn.textContent = pending.applied
+        ? cleanT('اعمال دوباره روی پنل', 'Re-apply to panel')
+        : cleanT('اعمال روی پنل', 'Apply to panel');
+    btn.disabled = cleanState.applying || cleanState.running || !checked.length;
+    state.className = 'applystate';
+    if (!checked.length) {
+        state.classList.add('warn');
+        state.textContent = cleanT(
+            'هیچ IPای تیک نخورده — حداقل یک IP رو تیک بزن تا بشه روی پنل اعمالش کرد.',
+            'No IP is checked — tick at least one IP to apply it to the panel.');
+    } else if (pending.applied) {
+        state.classList.add('ok');
+        state.textContent = cleanT(
+            `✓ روی پنل اعمال شد (${pending.appliedIps.length} IP) — ${cleanTimeText(pending.appliedAt)}. تیک‌ها رو عوض کردی؟ «اعمال دوباره» رو بزن. اشتراک رو توی برنامه‌ت تازه کن.`,
+            `✓ Applied to the panel (${pending.appliedIps.length} IPs) — ${cleanTimeText(pending.appliedAt)}. Changed the ticks? Press re-apply. Refresh the subscription in your app.`);
+    } else {
+        state.classList.add('warn');
+        state.textContent = cleanT(
+            `${checked.length} IP تیک‌خورده آماده‌ست ولی هنوز روی پنل اعمال نشده — دکمه «اعمال روی پنل» رو بزن.`,
+            `${checked.length} checked IP(s) ready but not applied yet — press “Apply to panel”.`);
+    }
+}
+
+function onCleanSelectionChange() {
+    if (cleanState.listKind === 'sni') { renderCleanSniOutput(); return; }
+    renderCleanApply();
+}
+
+function renderCleanSniOutput() {
+    const out = document.getElementById('cleanSniOut');
+    const copy = document.getElementById('cleanSniCopy');
+    const download = document.getElementById('cleanSniDownload');
+    if (!out) return;
+    const checked = new Set(cleanCheckedIps());
+    const best = cleanState.sniBest.filter(r => checked.has(r.ip));
+    if (!best.length) {
+        out.value = cleanT(
+            'هیچ IPای تیک نخورده — حداقل یک IP رو تیک بزن تا لیست SNI ساخته بشه.',
+            'No IP is checked — tick at least one IP to build the SNI list.');
+        if (copy) copy.disabled = true;
+        if (download) download.disabled = true;
+        return;
+    }
+    const host = window.location.hostname;
+    out.value = [
+        '# TipCloud — Windows SNI Spoofer clean IPs',
+        '# Scanned in your browser on your own internet (VPN OFF).',
+        '# The browser cannot test actual SNI spoofing; test in the Windows app.',
+        `connect_ip = ${best[0].ip}`,
+        `clean_ips = ${best.map(r => r.ip).join(', ')}`,
+        `host = ${host}`,
+        'port = 443',
+        ...best.map(r => `${r.ip}  # ${r.ms} ms`)
+    ].join('\n');
+    if (copy) copy.disabled = false;
+    if (download) download.disabled = false;
+}
+
+async function applyCleanSettings(ips, mode, country, groups = {}) {
     const form = validateSettings();
     if (!form) return false;
     form.cleanIPs = ips;
     form.cleanScanMode = mode;
     form.cleanScanCountry = country;
     form.cleanScanLastAt = Date.now();
-    cleanState.lastAt = form.cleanScanLastAt;
+    form.cleanScanAutoApply = cleanState.autoApply;
+    form.cleanScanAppliedAt = Date.now();
+    form.cleanScanCountries = [...cleanState.selected];
+    form.cleanCountryIPs = groups;
     const ta = document.getElementById('cleanIPs');
     if (ta) { ta.value = ips.join('\r\n'); ta.rows = Math.max(1, ips.length); }
-    updateSettings({ preventDefault() { }, stopPropagation() { } }, form);
-    return true;
+    const ok = await updateSettings({ preventDefault() { }, stopPropagation() { } }, form);
+    if (ok) {
+        cleanState.lastAt = form.cleanScanLastAt;
+        cleanState.appliedAt = form.cleanScanAppliedAt;
+        cleanState.appliedGroups = groups;
+    }
+    return ok;
+}
+
+async function applySelectedClean(auto) {
+    const pending = cleanState.pending;
+    if (!pending || cleanState.applying) return false;
+    const groups = cleanCheckedGroups();
+    const ips = [...new Set(Object.values(groups).flat())];
+    const state = document.getElementById('cleanScanState');
+    if (!ips.length) {
+        renderCleanApply();
+        if (state) state.textContent = cleanT(
+            'هیچ IPای تیک نخورده — حداقل یک IP رو تیک بزن تا بشه روی پنل اعمالش کرد.',
+            'No IP is checked — tick at least one IP to apply it to the panel.');
+        return false;
+    }
+    cleanState.applying = true;
+    renderCleanApply();
+    try {
+        const ok = await applyCleanSettings(ips, pending.mode, pending.country, groups);
+        if (!ok) {
+            if (state) state.textContent = cleanT(
+                'اعمال روی پنل انجام نشد؛ دوباره دکمه «اعمال روی پنل» رو بزن.',
+                'Applying to the panel failed; press “Apply to panel” again.');
+            return false;
+        }
+        pending.applied = true;
+        pending.appliedIps = ips;
+        pending.appliedGroups = groups;
+        pending.appliedAt = cleanState.appliedAt;
+        const applied = document.getElementById('cleanApplied');
+        const text = document.getElementById('cleanAppliedText');
+        if (applied && text) {
+            text.replaceChildren(
+                document.createTextNode(cleanT(
+                    `${auto ? 'اعمال خودکار: ' : ''}${ips.length} IP تیک‌خورده (${Object.keys(groups).join(' + ')}) روی کانفیگ‌ها و لینک اشتراک اعمال شدند: `,
+                    `${auto ? 'Auto-applied: ' : ''}${ips.length} checked IP(s) (${Object.keys(groups).join(' + ')}) applied to the configs and subscription link: `)),
+                Object.assign(document.createElement('code'), { textContent: ips[0] }),
+                document.createTextNode(cleanT(
+                    ` — ${cleanTimeText(pending.appliedAt)} — اشتراک رو توی برنامه‌ت تازه کن تا کانفیگ‌های جدید بیان.`,
+                    ` — ${cleanTimeText(pending.appliedAt)} — refresh the subscription in your app to get the new configs.`)));
+            applied.hidden = false;
+        }
+        if (state) state.textContent = cleanT(
+            `اسکن تموم شد — ${pending.found} IP تمیز از ${pending.total} پیدا شد، ${ips.length} IP تیک‌خورده روی پنل اعمال شد.`,
+            `Scan done — ${pending.found} clean IPs of ${pending.total} found, ${ips.length} checked IP(s) applied to the panel.`);
+        return true;
+    } finally {
+        cleanState.applying = false;
+        renderCleanApply();
+        renderCleanHead();
+    }
+}
+
+async function persistCleanAutoApply() {
+    const form = validateSettings();
+    if (!form) return false;
+    form.cleanScanMode = cleanState.mode;
+    form.cleanScanCountry = cleanState.country;
+    form.cleanScanLastAt = cleanState.lastAt;
+    form.cleanScanAutoApply = cleanState.autoApply;
+    form.cleanScanAppliedAt = cleanState.appliedAt;
+    form.cleanScanCountries = [...cleanState.selected];
+    form.cleanCountryIPs = cleanState.appliedGroups || {};
+    return updateSettings({ preventDefault() { }, stopPropagation() { } }, form);
 }
 
 async function startCleanScan(kind) {
@@ -1848,8 +2110,8 @@ async function startCleanScan(kind) {
         [cleanT('VPN حتماً خاموش باشد؛ اسکن با اینترنت ایران خودت و بدون VPN انجام می‌شود. ادامه می‌دهی؟',
                 'Your VPN must be OFF; the scan runs on your own Iranian internet with no VPN. Continue?')]);
     if (!ok) return;
-    const mode = kind === 'sni' ? 'auto' : cleanState.mode;
-    const country = cleanState.country;
+    cleanState.stateOverride = null;
+    const codes = kind === 'sni' ? ['AUTO'] : [...cleanState.selected];
     cleanState.running = true;
     const btn = document.getElementById('cleanScanBtn');
     const sniBtn = document.getElementById('cleanSniScanBtn');
@@ -1865,63 +2127,80 @@ async function startCleanScan(kind) {
     applied.hidden = true;
     fill.style.width = '0%';
     try {
-        const { results, cancelled, total } = await runCleanScan(mode, country, (done, all, found) => {
-            fill.style.width = `${Math.round(done / all * 100)}%`;
-            state.textContent = cleanT(
-                `در حال اسکن از شبکه تو… ${done} از ${all} IP تست شد، ${found} تمیز پیدا شد`,
-                `Scanning from your network… ${done}/${all} tested, ${found} clean found`);
-        });
-        const best = cleanBest(results, 5);
+        const groups = [];
+        let cancelled = false;
+        for (let gi = 0; gi < codes.length; gi++) {
+            const code = codes[gi];
+            const mode = code === 'AUTO' ? 'auto' : 'country';
+            const name = cleanGroupName(code);
+            const run = await runCleanScan(mode, code, (done, all, found) => {
+                fill.style.width = `${Math.round((gi + done / all) / codes.length * 100)}%`;
+                state.textContent = codes.length > 1
+                    ? cleanT(`در حال اسکن ${name} (${gi + 1} از ${codes.length}) از شبکه تو… ${done} از ${all} IP تست شد، ${found} تمیز پیدا شد`,
+                             `Scanning ${name} (${gi + 1}/${codes.length}) from your network… ${done}/${all} tested, ${found} clean found`)
+                    : cleanT(`در حال اسکن از شبکه تو… ${done} از ${all} IP تست شد، ${found} تمیز پیدا شد`,
+                             `Scanning from your network… ${done}/${all} tested, ${found} clean found`);
+            });
+            if (run.cancelled) { cancelled = true; break; }
+            groups.push({
+                code,
+                best: cleanBest(run.results, 5),
+                colo: code === 'AUTO' ? 'AUTO'
+                    : (CLEAN_COUNTRIES.find(c => c.code === code)?.colo || code),
+                found: cleanScore(run.results).length,
+                total: run.total
+            });
+            if (kind !== 'sni') renderCleanGroups(groups);
+        }
         if (cancelled) {
-            state.textContent = cleanT('اسکن لغو شد؛ تنظیم قبلی دست نخورد.',
-                'Scan cancelled; previous settings kept.');
+            cleanState.stateOverride = ['اسکن لغو شد؛ تنظیم قبلی دست نخورد.',
+                'Scan cancelled; previous settings kept.'];
+            state.textContent = cleanT(...cleanState.stateOverride);
+            if (cleanState.pending) renderCleanGroups(cleanState.pending.groups);
+            renderCleanApply();
             return;
         }
-        if (!best.length) {
-            state.textContent = cleanT(
+        const found = groups.reduce((s, g) => s + g.found, 0);
+        const total = groups.reduce((s, g) => s + g.total, 0);
+        const anyBest = groups.some(g => g.best.length);
+        if (!anyBest) {
+            /* None found anywhere: no settings change at all. */
+            cleanState.pending = null;
+            cleanState.stateOverride = [
                 'هیچ IP تمیزی پیدا نشد؛ تنظیم قبلی دست نخورد. VPN خاموش باشد و دوباره اسکن کن.',
-                'No clean IP found; previous settings kept. Make sure the VPN is off and scan again.');
-            renderCleanResults([], '—');
+                'No clean IP found; previous settings kept. Make sure the VPN is off and scan again.'];
+            state.textContent = cleanT(...cleanState.stateOverride);
+            renderCleanGroups(groups, false, kind !== 'sni');
+            renderCleanApply();
             return;
         }
-        const colo = mode === 'country'
-            ? (CLEAN_COUNTRIES.find(c => c.code === country)?.colo || country) : 'AUTO';
-        renderCleanResults(best, colo);
         if (kind === 'sni') {
-            cleanState.sniBest = best;
-            const host = window.location.hostname;
-            const lines = [
-                '# TipCloud — Windows SNI Spoofer clean IPs',
-                '# Scanned in your browser on your own internet (VPN OFF).',
-                '# The browser cannot test actual SNI spoofing; test in the Windows app.',
-                `connect_ip = ${best[0].ip}`,
-                `clean_ips = ${best.map(r => r.ip).join(', ')}`,
-                `host = ${host}`,
-                'port = 443',
-                ...best.map(r => `${r.ip}  # ${r.ms} ms`)
-            ];
-            document.getElementById('cleanSniOut').value = lines.join('\n');
-            document.getElementById('cleanSniCopy').disabled = false;
-            document.getElementById('cleanSniDownload').disabled = false;
-            state.textContent = cleanT(
-                `اسکن SNI تموم شد — ${best.length} IP آماده کپی و دانلود است.`,
-                `SNI scan done — ${best.length} IPs ready to copy or download.`);
+            cleanState.listKind = 'sni';
+            cleanState.pending = null;
+            cleanState.sniBest = groups[0].best;
+            renderCleanGroups(groups, false, false);
+            renderCleanApply();
+            renderCleanSniOutput();
+            cleanState.stateOverride = [
+                `اسکن SNI تموم شد — ${groups[0].best.length} IP آماده کپی و دانلود است؛ فقط IPهای تیک‌خورده توی لیست میان.`,
+                `SNI scan done — ${groups[0].best.length} IPs ready to copy or download; only checked IPs go into the list.`];
+            state.textContent = cleanT(...cleanState.stateOverride);
             return;
         }
-        if (applyCleanSettings(best.map(r => r.ip), mode, country)) {
-            const text = document.getElementById('cleanAppliedText');
-            text.replaceChildren(
-                document.createTextNode(cleanT(
-                    'بهترین IPها روی همه کانفیگ‌ها و لینک اشتراک اعمال شدند: ',
-                    'Best IPs applied to all configs and the subscription link: ')),
-                Object.assign(document.createElement('code'), { textContent: best[0].ip }),
-                document.createTextNode(cleanT(
-                    ' — اشتراک رو توی برنامه‌ت تازه کن تا کانفیگ‌های جدید بیان.',
-                    ' — refresh the subscription in your app to get the new configs.')));
-            applied.hidden = false;
+        cleanState.listKind = 'panel';
+        renderCleanGroups(groups);
+        cleanState.pending = {
+            groups, mode: cleanState.mode, country: cleanState.country,
+            found, total, applied: false, appliedIps: [], appliedGroups: {}, appliedAt: 0
+        };
+        if (cleanState.autoApply) {
+            await applySelectedClean(true);
+        } else {
+            applied.hidden = true;
             state.textContent = cleanT(
-                `اسکن تموم شد — ${cleanScore(results).length} IP تمیز از ${total} پیدا شد، بهترین‌ها اعمال شدند.`,
-                `Scan done — ${cleanScore(results).length} clean IPs of ${total} found, best ones applied.`);
+                `اسکن تموم شد — ${found} IP تمیز از ${total} پیدا شد؛ هنوز روی پنل اعمال نشده، دکمه «اعمال روی پنل» رو بزن.`,
+                `Scan done — ${found} clean IPs of ${total} found; not applied yet, press “Apply to panel”.`);
+            renderCleanApply();
         }
     } finally {
         cleanState.running = false;
@@ -1942,9 +2221,27 @@ function initCleanScan(settings) {
         }
         if (CLEAN_SEEDS[settings.cleanScanCountry]) cleanState.country = settings.cleanScanCountry;
         cleanState.lastAt = Number(settings.cleanScanLastAt) || 0;
+        cleanState.autoApply = settings.cleanScanAutoApply !== false;
+        cleanState.appliedAt = Number(settings.cleanScanAppliedAt) || 0;
+        const validCodes = CLEAN_COUNTRIES.map(c => c.code);
+        if (Array.isArray(settings.cleanScanCountries) && settings.cleanScanCountries.length
+            && settings.cleanScanCountries.every(c => validCodes.includes(c))) {
+            cleanState.selected = validCodes.filter(c => settings.cleanScanCountries.includes(c));
+        } else if (cleanState.mode === 'country') {
+            cleanState.selected = [cleanState.country];
+        } else {
+            cleanState.selected = ['AUTO'];
+        }
+        cleanSyncMode();
+        cleanState.appliedGroups = settings.cleanCountryIPs
+            && typeof settings.cleanCountryIPs === 'object' && !Array.isArray(settings.cleanCountryIPs)
+            ? settings.cleanCountryIPs : {};
     }
+    const toggle = document.getElementById('cleanAutoApply');
+    if (toggle) toggle.checked = cleanState.autoApply;
     renderCleanChips();
     renderCleanHead();
+    renderCleanApply();
 }
 
 (function wireCleanScan() {
@@ -1953,6 +2250,28 @@ function initCleanScan(settings) {
         if (el) el.addEventListener('click', fn);
     };
     on('cleanScanBtn', () => startCleanScan('panel'));
+    on('cleanApplyBtn', () => applySelectedClean(false));
+    on('cleanSelectAll', () => {
+        document.querySelectorAll('#cleanIpList .ipcheck')
+            .forEach(el => { el.checked = true; });
+        onCleanSelectionChange();
+    });
+    on('cleanSelectNone', () => {
+        document.querySelectorAll('#cleanIpList .ipcheck')
+            .forEach(el => { el.checked = false; });
+        onCleanSelectionChange();
+    });
+    const autoToggle = document.getElementById('cleanAutoApply');
+    if (autoToggle) autoToggle.addEventListener('change', async () => {
+        cleanState.autoApply = autoToggle.checked;
+        if (cleanState.autoApply && cleanState.pending && !cleanState.pending.applied
+            && cleanState.listKind === 'panel' && cleanCheckedIps().length) {
+            await applySelectedClean(true);
+        } else {
+            await persistCleanAutoApply();
+            renderCleanApply();
+        }
+    });
     on('cleanSniScanBtn', () => startCleanScan('sni'));
     on('cleanScanCancel', () => { if (cleanState.abort) cleanState.abort.abort(); });
     on('cleanScanReset', async () => {
@@ -1962,10 +2281,14 @@ function initCleanScan(settings) {
             [cleanT('IP تمیز به www.speedtest.net برگردد؟',
                     'Reset clean IPs to www.speedtest.net?')]);
         if (!ok) return;
-        cleanState.mode = 'auto';
-        if (applyCleanSettings(['www.speedtest.net'], 'auto', cleanState.country)) {
-            renderCleanResults([], '—');
+        cleanState.selected = ['AUTO'];
+        cleanSyncMode();
+        if (await applyCleanSettings(['www.speedtest.net'], 'auto', cleanState.country, {})) {
+            cleanState.pending = null;
+            cleanState.listKind = 'panel';
+            renderCleanGroups([]);
             document.getElementById('cleanApplied').hidden = true;
+            renderCleanApply();
             renderCleanChips();
             renderCleanHead();
         }
@@ -1980,7 +2303,99 @@ function initCleanScan(settings) {
         a.click();
         URL.revokeObjectURL(a.href);
     });
-    new MutationObserver(() => { renderCleanChips(); renderCleanHead(); })
-        .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    new MutationObserver(() => {
+        renderCleanChips();
+        renderCleanHead();
+        if (cleanState.lastGroups && cleanState.lastGroups.length) {
+            renderCleanGroups(cleanState.lastGroups, true, cleanState.lastShowHeaders);
+            if (cleanState.listKind === 'sni') renderCleanSniOutput();
+        }
+        renderCleanApply();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
     initCleanScan(null);
+})();
+
+/* TipCloud live connected-IP monitoring (1.0.6): authenticated panel
+   endpoint, auto-refresh ~10s while the page is visible. */
+let liveLastData = null;
+function liveRelative(ts, now) {
+    const sec = Math.max(0, Math.round((now - ts) / 1000));
+    if (sec < 45) return cleanT('همین الان', 'just now');
+    const min = Math.round(sec / 60);
+    if (min < 60) return cleanT(`${min} دقیقه پیش`, `${min} min ago`);
+    const hr = Math.round(min / 60);
+    return cleanT(`${hr} ساعت پیش`, `${hr} h ago`);
+}
+function renderLiveConnections(data) {
+    liveLastData = data;
+    const list = document.getElementById('liveList');
+    const pill = document.getElementById('liveOnlineText');
+    if (!list || !pill) return;
+    const connections = (data && data.connections) || [];
+    const now = (data && data.now) || Date.now();
+    const online = data && typeof data.online === 'number'
+        ? data.online : new Set(connections.map(c => c.ip)).size;
+    pill.textContent = cleanT(`${online} آنلاین`, `${online} online`);
+    if (!connections.length) {
+        const empty = document.createElement('div');
+        empty.className = 'liveempty';
+        empty.textContent = cleanT(
+            'هنوز اتصال زنده‌ای ثبت نشده — وقتی کاربری با کانفیگ‌های این پنل وصل بشه، IPش اینجا میاد.',
+            'No live connection recorded yet — when a client connects with this panel’s configs, its IP appears here.');
+        list.replaceChildren(empty);
+        return;
+    }
+    list.replaceChildren(...connections.map(c => {
+        const active = now - c.lastSeen < 2 * 60 * 1000;
+        const row = document.createElement('div');
+        row.className = 'liverow' + (active ? ' active' : '');
+        const dot = document.createElement('span');
+        dot.className = 'livedot';
+        const ip = document.createElement('span');
+        ip.className = 'liveip';
+        ip.textContent = c.ip;
+        const geo = document.createElement('span');
+        geo.className = 'livegeo';
+        geo.textContent = [c.country, c.city, c.colo].filter(Boolean).join(' · ')
+            || cleanT('موقعیت نامشخص', 'Unknown location');
+        const proto = document.createElement('span');
+        proto.className = 'liveproto';
+        proto.textContent = c.protocol;
+        const seen = document.createElement('span');
+        seen.className = 'liveseen';
+        seen.textContent = cleanT(
+            `آخرین فعالیت: ${liveRelative(c.lastSeen, now)} · ${c.count} اتصال`,
+            `Last seen: ${liveRelative(c.lastSeen, now)} · ${c.count} connection(s)`);
+        const badge = document.createElement('span');
+        badge.className = 'livebadge' + (active ? '' : ' idle');
+        badge.textContent = active ? cleanT('فعال', 'Active') : cleanT('بی‌فعالیت', 'Idle');
+        row.append(dot, ip, geo, proto, seen, badge);
+        return row;
+    }));
+}
+async function refreshLiveConnections() {
+    if (!document.getElementById('liveList')) return;
+    try {
+        const res = await fetch('./panel/live-connections', {
+            credentials: 'include', cache: 'no-store'
+        });
+        const { success, body } = await res.json();
+        if (success && body) renderLiveConnections(body);
+        else if (!liveLastData) renderLiveConnections({ connections: [], online: 0, now: Date.now() });
+    } catch {
+        if (!liveLastData) renderLiveConnections({ connections: [], online: 0, now: Date.now() });
+    }
+}
+(function wireLiveConnections() {
+    if (!document.getElementById('liveList')) return;
+    renderLiveConnections({ connections: [], online: 0, now: Date.now() });
+    refreshLiveConnections();
+    setInterval(() => {
+        if (document.visibilityState === 'visible') refreshLiveConnections();
+    }, 10000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') refreshLiveConnections();
+    });
+    new MutationObserver(() => { if (liveLastData) renderLiveConnections(liveLastData); })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 })();

@@ -13,6 +13,7 @@ import { getGlobals, getMainSettings, subscriptions, clients } from '@settings';
 import { validateSettings } from '@validators';
 import { fallback } from './utils';
 import { setTelegramBot } from '@api/telegram';
+import { getLiveConnections } from './monitoring';
 
 export async function handlePanel(request: Request, env: Env): Promise<Response> {
     const { pathname } = getGlobals();
@@ -60,12 +61,32 @@ export async function handlePanel(request: Request, env: Env): Promise<Response>
         case 'panel/usage':
             return getUsage(request, env);
 
+        case 'panel/live-connections':
+            return getLiveConnectionsPanel(request, env);
+
         case 'panel/logout':
             return logout();
 
         default:
             return fallback(request);
     }
+}
+
+async function getLiveConnectionsPanel(request: Request, env: Env): Promise<Response> {
+    if (request.method !== 'GET') {
+        return respond(false, HttpStatus.METHOD_NOT_ALLOWED, 'Method not allowed.');
+    }
+    /* Authenticated panel owner only: client IPs are never exposed on
+       subscription or any public route. */
+    const denied = await requireOwner(request, env);
+    if (denied) return denied;
+    const data = await getLiveConnections(env);
+    return respond(true, HttpStatus.OK, undefined, data, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+    });
 }
 
 async function requireOwner(request: Request, env: Env): Promise<Response | null> {

@@ -116,6 +116,10 @@ const panelMock = `<script>
       return new Response(JSON.stringify({ version: 'preview', exportedAt: new Date().toISOString(), users: mockUsers, plans: mockPlans, settings: {} }, null, 2),
         { headers: { 'Content-Type': 'application/json' } });
     }
+    if (u.includes('panel/live-connections')) return ok({ online: 2, now: Date.now(), connections: [
+      { ip: '185.51.200.14', country: 'IR', city: 'Urmia', colo: 'FRA', protocol: 'VLESS', firstSeen: Date.now() - 3600000, lastSeen: Date.now() - 20000, count: 12 },
+      { ip: '91.98.44.201', country: 'IR', city: 'Tehran', colo: 'AMS', protocol: 'Trojan', firstSeen: Date.now() - 7200000, lastSeen: Date.now() - 300000, count: 4 }
+    ] }, 'preview');
     if (u.includes('panel/usage')) return ok({ total: 12345, worker: 6789 }, 'preview');
     if (u.includes('panel/my-ip')) return ok({ country: 'Iran', countryCode: 'IR', city: 'Urmia', isp: 'Preview ISP' }, 'preview');
     if (u.includes('geojs.io')) return json({ ip: '203.0.113.10' });
