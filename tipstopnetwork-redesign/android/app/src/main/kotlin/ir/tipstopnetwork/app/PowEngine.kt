@@ -72,6 +72,7 @@ class PowEngine(
      *  ActiveTunnel notices, never from ConnectingServer attempts. */
     @Volatile private var activeProtocol: String? = null
     @Volatile private var attemptProtocol: String? = null
+    @Volatile private var splitProxy: DomesticSocksSplit? = null
     @Volatile private var connectStartedAtMs: Long = 0
     @Volatile private var connectElapsedMs: Long = 0
 
@@ -577,7 +578,20 @@ class PowEngine(
         // of assuming the Direct outer leg already raised it
         // ("TipsVpnService is not running", device 2026-12-19).
         val service = ensureVpnService(timeoutMs, cancelled)
-        service.startTun(mtu, dns, socksPort)
+        // Domestic split (original log: ".ir names go direct over
+        // the phone network"): TUN forwards into a SOCKS front
+        // that sends Iranian hosts direct and everything else
+        // through Psiphon. Same front Tor already uses.
+        splitProxy?.stop()
+        val split = DomesticSocksSplit(socksPort)
+        val splitPort = split.start()
+        splitProxy = split
+        EngineProgress.emit(
+            name,
+            "TIP PoW split: .ir names go direct over the phone " +
+                "network; rest through Psiphon",
+        )
+        service.startTun(mtu, dns, splitPort)
         outer.markTunOwner(name)
         outer.rememberHealthyRoute()
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
@@ -608,6 +622,8 @@ class PowEngine(
         running = false
         runningLock = null
         traceCache = null
+        splitProxy?.stop()
+        splitProxy = null
         stopPsiphon()
         // Release the shared outer core last; if Direct won the race
         // and owns the TUN/core, its claim keeps everything up.
