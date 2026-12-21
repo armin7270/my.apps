@@ -36,6 +36,7 @@ class XrayEngine(private val context: Context) : NativeEngine {
     @Volatile private var controller: CoreController? = null
     @Volatile private var socksPort = -1
     @Volatile private var running = false
+    @Volatile private var runningProfileRaw: String? = null
     @Volatile private var tunOwner = false
     @Volatile private var selectedProfile: XrayProfile? = null
     @Volatile private var lastPingMs = 0
@@ -195,7 +196,13 @@ class XrayEngine(private val context: Context) : NativeEngine {
     // start: libv2ray core with SOCKS inbound + profile outbound.
     // ------------------------------------------------------------------
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
-        if (running && socksListening(socksPort)) return
+        val wanted = selectedProfile
+        // A core running a different profile (different exit country)
+        // must never be reused after a rescan picks another server.
+        if (running && socksListening(socksPort) &&
+            (wanted == null || runningProfileRaw == wanted.raw)
+        ) return
+        if (running) stop()
         val profile = selectedProfile
             ?: loadProfiles(timeoutMs, cancelled).firstOrNull()
             ?: throw EngineException(
@@ -240,6 +247,7 @@ class XrayEngine(private val context: Context) : NativeEngine {
                 controller = core
                 socksPort = port
                 running = true
+                runningProfileRaw = profile.raw
                 traceCache = null
                 EngineProgress.emit(
                     name, "xray core up profile=${profile.label} socks=$port",
@@ -615,6 +623,7 @@ class XrayEngine(private val context: Context) : NativeEngine {
         controller = null
         socksPort = -1
         running = false
+        runningProfileRaw = null
         traceCache = null
         if (was) ConnectionState.markDisconnected(context, name)
     }

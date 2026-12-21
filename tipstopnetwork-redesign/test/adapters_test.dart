@@ -166,7 +166,7 @@ void main() {
           .firstWhere((e) => e.$1 == 'start')
           .$2['params'] as Map<String, dynamic>;
       expect(startParams['bridges'], ['192.0.2.82:443:CCC:webtunnel']);
-      expect(startParams['exitNodes'], '{US}');
+      expect(startParams['exitNodes'], '{us}');
       final proves = log.where((e) => e.$1 == 'proveExit').toList();
       expect((proves[0].$2['params'] as Map)['newCircuit'], isFalse);
       expect((proves[1].$2['params'] as Map)['newCircuit'], isTrue);
@@ -244,8 +244,32 @@ void main() {
         final startParams = log
             .firstWhere((e) => e.$1 == 'start')
             .$2['params'] as Map<String, dynamic>;
-        expect(startParams['exitNodes'], '{$lock}');
+        expect(startParams['exitNodes'], '{${lock.toLowerCase()}}');
         expect(startParams['lock'], lock);
+      }
+    });
+
+    test('every catalog lock reaches Tor lowercase with fresh circuits',
+        () async {
+      // Armin 2026-12-21 04:23: fresh circuit for EVERY location.
+      const catalog = [
+        'US','DE','NL','GB','FR','CH','SE','CA','AT','PL','FI','RO',
+        'BG','CZ','ES','IT','UA','SG','JP','HK','AU','TR','AE','IR',
+        'NO','DK','IE','BE','PT','HU','GR','KR','IN','BR','MX','ZA','NZ',
+      ];
+      for (final lock in catalog) {
+        final log = <(String, Map<String, dynamic>)>[];
+        final tor = TorAdapter(fakeBridge(log));
+        expect(tor.exitRetryOnMismatch, isTrue, reason: lock);
+        expect(tor.exitProofAttempts, greaterThanOrEqualTo(6),
+            reason: lock);
+        final scan = await tor.scan(lock: lock);
+        await tor.start(scan);
+        final startParams = log
+            .firstWhere((e) => e.$1 == 'start')
+            .$2['params'] as Map<String, dynamic>;
+        expect(startParams['exitNodes'], '{${lock.toLowerCase()}}',
+            reason: lock);
       }
     });
 

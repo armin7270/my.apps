@@ -55,6 +55,7 @@ class GephEngine(private val context: Context) : NativeEngine {
     @Volatile private var controlSocket: String? = null
     @Volatile private var socksPort = -1
     @Volatile private var running = false
+    @Volatile private var runningExit: String? = null
     @Volatile private var tunOwner = false
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
@@ -213,7 +214,10 @@ class GephEngine(private val context: Context) : NativeEngine {
     // ------------------------------------------------------------------
     @Synchronized
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
-        if (running && process?.isAlive == true) return
+        val wantedExit = selected?.takeIf { it.isNotBlank() } ?: selectedExit
+        // A live session on a different exit country/city must never
+        // be reused under a new lock; restart on the wanted exit.
+        if (running && process?.isAlive == true && runningExit == wantedExit) return
         stopInternal()
         val secret = readSecret() ?: throw EngineException(
             "START_FAILED",
@@ -271,6 +275,7 @@ class GephEngine(private val context: Context) : NativeEngine {
                 )
             }
             running = true
+            runningExit = exit
             traceCache = null
             CrashLog.breadcrumb(context, "geph session up exit=${exit ?: "auto"}")
         } catch (e: Exception) {
@@ -370,6 +375,7 @@ class GephEngine(private val context: Context) : NativeEngine {
         controlSocket = null
         socksPort = -1
         running = false
+        runningExit = null
         traceCache = null
     }
 

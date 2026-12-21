@@ -61,6 +61,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var selectedSni: String = "chatgpt.com"
     @Volatile private var acceptedRoutes: List<Pair<String, String>> = emptyList()
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
+    // Fresh-route memory (Armin 2026-12-21 04:20, PoW): peers whose
+    // MASQUE route just died are excluded from the next scan/route
+    // list, and every rescan rotates the candidate pool + SNI order
+    // so a retry is genuinely fresh endpoints, not the same dead
+    // routes in the same order timing out one by one.
+    private val failedPeers = mutableSetOf<String>()
+    @Volatile private var scanRound = 0
 
     // Shared outer core: TIP Direct uses it directly, TIP PoW chains
     // Psiphon over it. In Auto both race; ownership counting keeps the
@@ -103,12 +110,26 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 pool.add("162.159.$subnet.$host")
             }
         }
-        val candidates = (listOfNotNull(remembered?.first) + pool)
+        val round = scanRound++
+        val rotated = if (pool.isEmpty()) pool else {
+            val shift = (round * 97) % pool.size
+            pool.drop(shift) + pool.take(shift)
+        }
+        val freshPool = rotated.filter { "$it:443" !in failedPeers }
+        val candidates = (listOfNotNull(remembered?.first)
+            .filter { "$it:443" !in failedPeers } +
+            freshPool.ifEmpty { rotated })
             .distinct().take(288)
         val storedSni = EngineSettings.powSni(context)
-        val sniPriority = listOfNotNull(
+        val sniBase = listOfNotNull(
             storedSni, remembered?.second, "chatgpt.com", "chess.com",
         ).distinct()
+        // Rotate SNI lead on rescans: if one SNI is filtered on this
+        // network, the fresh scan must not lead with it again.
+        val sniPriority = if (round == 0 || sniBase.size < 2) sniBase else {
+            val shift = round % sniBase.size
+            sniBase.drop(shift) + sniBase.take(shift)
+        }
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
         val scanDeadline = System.currentTimeMillis() + timeoutMs
@@ -288,7 +309,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // peer1/SNI-B, peer3/SNI-A, peer2/SNI-B, ... over up to
         // 8 distinct scan-proven peers.
         val distinctPeers = (listOfNotNull(selectedPeer?.let { it to selectedSni }) +
-            acceptedRoutes).distinctBy { it.first }.take(8)
+            acceptedRoutes).distinctBy { it.first }
+            .filter { it.first !in failedPeers }.take(12)
         val routes = mutableListOf<Pair<String?, String>>()
         for ((i, peerRoute) in distinctPeers.withIndex()) {
             routes.add(peerRoute.first to selectedSni)
@@ -296,7 +318,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 routes.add(distinctPeers[i - 1].first to alternateSni)
             }
         }
-        val routeList = routes.distinct().take(10)
+        val routeList = routes.distinct().take(14)
             .ifEmpty { listOf(null to selectedSni) }
         var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
@@ -318,10 +340,15 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // eat the whole start deadline, and no route gets less
             // than the realistic minimum while routes remain.
             val routesLeft = routeList.size - index
+            // Cap every route: a dead endpoint must be dropped fast
+            // and the next fresh route tried (device 2026-12-21:
+            // WARP routes timed out one by one at the 25s floor
+            // while PoW never connected). Healthy routes prove in
+            // well under the cap; the last route keeps the rest.
             val attemptBudget = if (index < routeList.lastIndex) {
                 maxOf(
                     MIN_ROUTE_BUDGET_MS,
-                    minOf(remaining, remaining / routesLeft),
+                    minOf(MAX_ROUTE_BUDGET_MS, remaining / routesLeft),
                 )
             } else remaining
             selectedPeer = peer
@@ -346,7 +373,13 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 // A peer whose MASQUE candidate just died must not
                 // stay in the clean-hint seed list poisoning the
                 // next attempt's carrier search.
-                peer?.let { pruneCleanHint(it) }
+                peer?.let {
+                    pruneCleanHint(it)
+                    synchronized(failedPeers) {
+                        if (failedPeers.size > 64) failedPeers.clear()
+                        failedPeers.add(it)
+                    }
+                }
                 EngineProgress.emit(
                     name,
                     "Direct/WARP stage: route ${index + 1}/${routeList.size} " +
@@ -546,12 +579,12 @@ class DirectEngine(private val context: Context) : NativeEngine {
                             "stopped before accepting", ignoreCase = true,
                         ))
                 if (deadCandidate &&
-                    System.currentTimeMillis() - routeStartedAt > 8_000
+                    System.currentTimeMillis() - routeStartedAt > 5_000
                 ) {
                     if (deadCandidateSince == 0L) {
                         deadCandidateSince = System.currentTimeMillis()
                     } else if (
-                        System.currentTimeMillis() - deadCandidateSince > 3_000
+                        System.currentTimeMillis() - deadCandidateSince > 2_000
                     ) {
                         throw EngineException(
                             "START_FAILED",
@@ -845,8 +878,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val SERVICE_WAIT_MS = 5_000L
         /** Realistic per-route readiness floor: core start + CONNECT
          *  probe + TLS trace cannot honestly fit in ~5s. */
-        const val MIN_ROUTE_BUDGET_MS = 25_000L
-        const val CONNECT_PROBE_MS = 12_000L
-        const val TLS_PROBE_MS = 12_000L
+        const val MIN_ROUTE_BUDGET_MS = 12_000L
+        const val MAX_ROUTE_BUDGET_MS = 18_000L
+        const val CONNECT_PROBE_MS = 8_000L
+        const val TLS_PROBE_MS = 8_000L
     }
 }

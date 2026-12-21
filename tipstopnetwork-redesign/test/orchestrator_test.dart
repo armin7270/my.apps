@@ -13,6 +13,7 @@ class Fake extends EngineAdapter {
       this.autoEligible = true,
       this.ping = 42,
       this.tunProofFails = false,
+      this.retryMismatch = false,
       this.startDelay = const Duration(milliseconds: 30)});
   @override
   final String name;
@@ -26,12 +27,17 @@ class Fake extends EngineAdapter {
   final bool autoEligible;
   final int ping;
   final bool tunProofFails;
+  final bool retryMismatch;
   final Duration startDelay;
   bool tun = false;
   bool stopped = false;
 
   @override
   bool get networkDecidedExit => networkDecided;
+  @override
+  bool get exitRetryOnMismatch => retryMismatch;
+  @override
+  int get exitProofAttempts => retryMismatch ? 6 : 3;
   @override
   String? get resourceGroup => group;
   @override
@@ -138,6 +144,37 @@ void main() {
     final r = await Orchestrator([tor]).connect(lock: 'US');
     expect(r.connected, isFalse);
     expect(r.reason, contains('unverifiable'));
+    expect(tor.tun, isFalse);
+  });
+
+  test('Tor wrong-country proof retries fresh circuits for any lock',
+      () async {
+    // Device 2026-12-21 04:16: HK lock, first Tor circuit exited US
+    // and was rejected with no retry. Fresh circuits must retry
+    // until the locked country is proven (Armin: every location).
+    final tor = Fake('tor_webtunnel', 'HK',
+        retryMismatch: true,
+        proofs: [
+          const ExitProof(ip: '203.0.113.1', country: 'US'),
+          const ExitProof(ip: '203.0.113.2', country: 'US'),
+          const ExitProof(ip: '203.0.113.3', country: 'HK'),
+        ]);
+    final r = await Orchestrator([tor]).connect(lock: 'HK');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'HK');
+    expect(
+        r.steps.any((s) => s.detail.contains('exit US != HK')), isTrue);
+  });
+
+  test('Tor mismatch rejected honestly after bounded circuits', () async {
+    final tor = Fake('tor_webtunnel', 'HK',
+        retryMismatch: true,
+        proofs: List.filled(
+            6, const ExitProof(ip: '203.0.113.1', country: 'US'),
+            growable: true));
+    final r = await Orchestrator([tor]).connect(lock: 'HK');
+    expect(r.connected, isFalse);
+    expect(r.reason, contains('mismatch'));
     expect(tor.tun, isFalse);
   });
 

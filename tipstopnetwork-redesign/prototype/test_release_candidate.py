@@ -75,7 +75,7 @@ class ReleaseCandidate(unittest.TestCase):
 
     def test_candidate_version(self):
         pub = read(ROOT / "pubspec.yaml")
-        self.assertIn("version: 3.0.27+2028", pub)
+        self.assertIn("version: 3.0.28+2029", pub)
 
 
 if __name__ == "__main__":
@@ -91,7 +91,7 @@ class PowOuterLegBudget(unittest.TestCase):
         pow_ = read(KT / "PowEngine.kt")
         self.assertIn("OUTER_BUDGET_MS = 90_000L", pow_)
         direct = read(KT / "DirectEngine.kt")
-        self.assertIn("MIN_ROUTE_BUDGET_MS = 25_000L", direct)
+        self.assertIn("MIN_ROUTE_BUDGET_MS = 12_000L", direct)
         # deadline extends instead of starting a starved route
         self.assertIn("remaining < MIN_ROUTE_BUDGET_MS", direct)
         self.assertIn("deadline += MIN_ROUTE_BUDGET_MS - remaining", direct)

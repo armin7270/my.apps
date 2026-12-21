@@ -197,6 +197,13 @@ class TorAdapter extends NativeEngineAdapter {
   @override
   Duration? get startTimeout => torStartTimeout;
 
+  /// Fresh Tor circuit (NEWNYM) on every wrong-country/unverifiable
+  /// proof, for every lock (Armin 2026-12-21 04:20).
+  @override
+  bool get exitRetryOnMismatch => true;
+  @override
+  int get exitProofAttempts => 6;
+
   @override
   String get name => 'Tor+WebTunnel';
   @override
@@ -209,7 +216,10 @@ class TorAdapter extends NativeEngineAdapter {
   Map<String, dynamic> startParams(ScanResult scan) => {
         ...super.startParams(scan),
         'bridges': dedupedBridges,
-        if (lock != null) 'exitNodes': '{$lock}',
+        // Tor country codes are lowercase in its GeoIP data; {HK}
+        // uppercase was silently unrecognised and the exit came out
+        // US under an HK lock (device 2026-12-21 04:16).
+        if (lock != null) 'exitNodes': '{${lock!.toLowerCase()}}',
         // UAC video/log lessons: automatic fragment fallback (retry
         // without fragment proxy when PT rejects outgoing proxy),
         // warm healthy-bridge memory, domestic direct/socks split.

@@ -131,6 +131,18 @@ abstract class EngineAdapter {
   /// selection still works. All release engines are eligible.
   bool get autoEligible => true;
 
+  /// True when a wrong-country exit proof can be fixed by asking the
+  /// engine for a fresh route/circuit and proving again (Tor NEWNYM,
+  /// Armin 2026-12-21 04:20: fresh circuits for EVERY country lock,
+  /// not only HK/JP). Engines whose exit is fixed by construction
+  /// (Psiphon region list) keep false: re-proving cannot change it.
+  bool get exitRetryOnMismatch => false;
+
+  /// Total exit proofs (first + fresh-circuit retries) before the
+  /// lock is honestly rejected. Scarce-exit countries (HK ~9 Tor
+  /// exits) need several circuits; the default stays small.
+  int get exitProofAttempts => 3;
+
   /// Visible clean IP/config scan. Mandatory for every engine, every
   /// network, every operator — no exceptions.
   Future<ScanResult> scan({String? lock});

@@ -174,12 +174,27 @@ class Orchestrator {
       phase = StepPhase.exit;
       st(StepPhase.exit, StepState.testing);
       var proof = const ExitProof();
-      for (var attempt = 0; attempt <= maxExitRetries; attempt++) {
+      // Fresh-circuit retries cover BOTH unverifiable proofs and
+      // wrong-country proofs for engines that can rebuild their
+      // route (Tor NEWNYM, every lock — device 2026-12-21 04:16 HK
+      // proof came back US and was rejected on the first circuit
+      // with no retry, while DE only connected because its
+      // unverifiable proofs happened to retry). Bounded: after the
+      // attempts the mismatch is rejected honestly below.
+      final attempts = a.exitProofAttempts > maxExitRetries + 1
+          ? a.exitProofAttempts
+          : maxExitRetries + 1;
+      for (var attempt = 0; attempt < attempts; attempt++) {
         proof = await a.proveExit();
-        if (proof.verifiable) break;
+        final mismatch =
+            lock != null && proof.verifiable && proof.country != lock;
+        if (proof.verifiable && !mismatch) break;
+        if (mismatch && !a.exitRetryOnMismatch) break;
+        if (attempt + 1 >= attempts) break;
         st(StepPhase.exit, StepState.testing,
-            detail:
-                'exit country unverifiable (attempt ${attempt + 1}), new circuit');
+            detail: mismatch
+                ? 'exit ${proof.country} != $lock (attempt ${attempt + 1}), new circuit'
+                : 'exit country unverifiable (attempt ${attempt + 1}), new circuit');
       }
       if (lock != null) {
         if (!proof.verifiable) {
@@ -404,6 +419,7 @@ class Orchestrator {
           steps: [for (final r in results) ...r.steps]);
     }
 
+    final raceStartedAt = DateTime.now();
     final failures = <EngineResult>[...prefiltered];
     final proven = <EngineResult>[];
     final pending = <String, Future<EngineResult>>{
@@ -475,8 +491,16 @@ class Orchestrator {
           pingMs: ping));
       if (pending.isEmpty || window == Duration.zero) break;
       // First proof opens the bounded quality window; it never
-      // extends, even if another engine proves inside it.
-      windowEndsAt ??= DateTime.now().add(window);
+      // extends, even if another engine proves inside it. The
+      // window is also capped by total race elapsed: PoW routes
+      // dying one by one (TLS timeout / SOCKS probe fail, device
+      // 2026-12-21 DE) must not hold a proven Tor for the full
+      // window after PoW already had most of a minute to prove.
+      final elapsed = DateTime.now().difference(raceStartedAt);
+      final cap = const Duration(seconds: 90) - elapsed;
+      final effective = cap < window ? cap : window;
+      if (effective <= Duration.zero) break;
+      windowEndsAt ??= DateTime.now().add(effective);
     }
 
     // Verdict with post-TUN proof + fallback: candidates are tried

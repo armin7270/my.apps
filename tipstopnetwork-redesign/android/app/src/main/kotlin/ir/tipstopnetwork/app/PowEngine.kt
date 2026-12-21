@@ -59,6 +59,7 @@ class PowEngine(
 
     @Volatile private var lock: String? = null
     @Volatile private var running: Boolean = false
+    @Volatile private var runningLock: String? = null
     @Volatile private var socksPort: Int = -1
     @Volatile private var serverRegion: String? = null
     @Volatile private var lastPingMs: Int = 0
@@ -156,7 +157,11 @@ class PowEngine(
     // ------------------------------------------------------------------
 
     override fun start(selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
-        if (running && socksListening(socksPort)) return
+        // A Psiphon session built for a different egress region must
+        // never be reused under a new lock (same root class as the
+        // Tor HK/US device log 2026-12-21): restart it fresh.
+        if (running && socksListening(socksPort) && runningLock == lock) return
+        if (running) stop()
         val deadline = System.currentTimeMillis() + timeoutMs
         fun remaining(): Long = deadline - System.currentTimeMillis()
         connectStartedAtMs = System.currentTimeMillis()
@@ -172,29 +177,36 @@ class PowEngine(
                 "budgetMs=${minOf(remaining(), OUTER_BUDGET_MS)}",
         )
         val outerStartedAt = System.currentTimeMillis()
-        try {
-            outer.acquire(name, selected, minOf(remaining(), OUTER_BUDGET_MS), cancelled)
-        } catch (e: EngineException) {
-            if (e.code == "CANCELLED") throw e
-            // WARP leg instability (device 2026-12-20 22:37): the
-            // first manual attempt lost all routes, the identical
-            // second attempt connected. Do that retry inside one
-            // connect: fresh visible scan (new peers/SNI order),
-            // then acquire again, while budget remains. Never a
-            // silent loop — one rescan, logged.
-            if (remaining() < 60_000) throw e
-            EngineProgress.emit(
-                name,
-                "TIP PoW stage: outer WARP leg failed (${e.message}); " +
-                    "rescanning clean peers and retrying once",
-            )
-            val rescan = outer.scan(lock, 30_000, cancelled)
-            val reselected = rescan["selected"] as? String
-            outer.acquire(
-                name, reselected,
-                minOf(remaining(), OUTER_BUDGET_MS), cancelled,
-            )
+        // Fresh WARP routes for every lock (Armin 2026-12-21 04:20:
+        // PoW is fast but does not connect, routes time out one by
+        // one). Up to three outer rounds inside one connect; each
+        // round is a fresh visible scan with rotated candidates/SNI
+        // and dead peers excluded, never the same routes again.
+        var outerSelected = selected
+        var outerError: EngineException? = null
+        for (round in 1..3) {
+            try {
+                outer.acquire(
+                    name, outerSelected,
+                    minOf(remaining(), OUTER_BUDGET_MS), cancelled,
+                )
+                outerError = null
+                break
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                outerError = e
+                if (round == 3 || remaining() < 45_000) break
+                EngineProgress.emit(
+                    name,
+                    "TIP PoW stage: outer WARP round $round failed " +
+                        "(${e.message}); fresh scan, new endpoints " +
+                        "(round ${round + 1}/3)",
+                )
+                val rescan = outer.scan(lock, 30_000, cancelled)
+                outerSelected = rescan["selected"] as? String
+            }
         }
+        outerError?.let { throw it }
         EngineProgress.emit(
             name,
             "TIP PoW stage: Direct/WARP outer leg ready in " +
@@ -218,6 +230,7 @@ class PowEngine(
                 try {
                     startPsiphon(strategy, outerPort, budget, cancelled)
                     running = true
+                    runningLock = lock
                     connectElapsedMs = System.currentTimeMillis() - connectStartedAtMs
                     return
                 } catch (e: EngineException) {
@@ -548,6 +561,7 @@ class PowEngine(
     override fun stop() {
         val wasRunning = running
         running = false
+        runningLock = null
         traceCache = null
         stopPsiphon()
         // Release the shared outer core last; if Direct won the race

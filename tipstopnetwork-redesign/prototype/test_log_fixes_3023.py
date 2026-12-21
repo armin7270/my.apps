@@ -37,7 +37,7 @@ class LogFixes3023(unittest.TestCase):
         # every route the same way (device 2026-12-20 22:37).
         d = read(KT / "DirectEngine.kt")
         self.assertIn("distinctBy { it.first }", d)
-        self.assertIn(".take(8)", d)
+        self.assertIn(".take(12)", d)
         self.assertIn("routeList", d)
         self.assertIn("candidate stopped", d)
         self.assertIn("pruneCleanHint", d)
@@ -45,15 +45,15 @@ class LogFixes3023(unittest.TestCase):
     def test_connect_probe_retries(self):
         d = read(KT / "DirectEngine.kt")
         self.assertIn("probeDeadline", d)
-        self.assertIn("CONNECT_PROBE_MS = 12_000L", d)
+        self.assertIn("CONNECT_PROBE_MS = 8_000L", d)
 
     def test_tor_faster_bootstrap(self):
         tor = read(KT / "TorEngine.kt")
         self.assertIn("minOf(4, liveBridgeCount)", tor)
-        self.assertIn("if (percent >= 90) 45_000 else 20_000", tor)
+        self.assertIn("percent >= 90 -> 20_000", tor)
         self.assertIn('CircuitBuildTimeout 15', tor)
         self.assertIn("SCAN_WORKERS = 16", tor)
-        self.assertIn("BATCH_BOOTSTRAP_MS = 60_000L", tor)
+        self.assertIn("BATCH_BOOTSTRAP_MS = 45_000L", tor)
 
     def test_no_fake_connected(self):
         # Ready still requires real CONNECT + TLS trace proof.
