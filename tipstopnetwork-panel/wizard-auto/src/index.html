@@ -43,6 +43,25 @@ a.btn,button.btn{border-radius:999px;background:linear-gradient(180deg,#3FA9F5,#
 button.ghost{background:transparent;box-shadow:none}
 .step i{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 18px -8px rgba(0,0,0,.5)}
 input,select{border-radius:999px;padding-inline:18px}
+
+/* TipCloud wizard 1.1.4 — light consistency touch with approved responsive
+   premium preview palette (panel 1.0.5). No wizard redesign. */
+:root{--bg:#1E2E49;--surface:rgba(52,71,101,.92);--text:#EFF3F9;--muted:#ACBACD;
+ --accent:#4C8CC6;--cyan:#63B4C4;--ok:#3FA96E;--warn:#D2983E;--border:rgba(226,234,246,.14)}
+body.light{--bg:#F4F1EB;--surface:#FFFDF8;--text:#1B2735;--muted:#5C6A79;--ok:#256F47;--border:rgba(74,62,44,.16)}
+body{background:radial-gradient(980px 540px at 50% -80px,rgba(114,178,210,.16),transparent 62%),linear-gradient(180deg,var(--bg),#152239)}
+body.light{background:radial-gradient(980px 540px at 50% -80px,rgba(255,252,244,.85),transparent 62%),linear-gradient(180deg,#F4F1EB,#E8E2D6)}
+.card{background:linear-gradient(180deg,rgba(66,86,118,.88),rgba(52,71,101,.92));border:1px solid var(--border);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 28px 56px rgba(5,10,20,.42),0 10px 24px rgba(5,10,20,.30)}
+body.light .card{background:#FFFDF8;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 28px 52px rgba(88,72,48,.16),0 10px 22px rgba(88,72,48,.10)}
+.tc-pill{background:linear-gradient(180deg,#EFA85E,#E0872F 55%,#C46A1D);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 6px rgba(120,58,8,.28),0 12px 26px rgba(196,106,29,.30)}
+a.btn,button.btn{background:linear-gradient(180deg,#74A9D8,#407CB4 55%,#306198);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -3px 8px rgba(0,40,90,.35),0 16px 32px rgba(64,124,180,.40)}
+button.ghost{background:transparent;box-shadow:none}
+.popup{background:linear-gradient(180deg,#74A9D8,#407CB4 60%,#306198);border:1px solid rgba(210,152,62,.55)}
+:focus-visible{outline:3px solid #E0872F;outline-offset:2px}
+@media(max-width:640px){a.btn,button.btn{height:54px;line-height:54px}input,select{min-height:52px}}
 </style></head><body>
 <button class="popup" id="pop" aria-label="theme language">◐</button>
 <div class="popmenu" id="popmenu">
@@ -80,7 +99,7 @@ input,select{border-radius:999px;padding-inline:18px}
 <p data-fa="اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن." data-en="First login: use your account email and set the panel password.">اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن.</p>
 </div>
 </div>
-<p class="sub" style="font-size:12px">TipCloud Wizard v1.1.3 · Panel v1.0.4 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
+<p class="sub" style="font-size:12px">TipCloud Wizard v1.1.4 · Panel v1.0.5 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
 </div>
 <script>
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};

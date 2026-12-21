@@ -344,3 +344,31 @@ textarea{border-radius:20px}
 input{min-height:52px}
 .tc-pills{flex-wrap:nowrap;gap:10px}
 .tc-pill{padding:8px 22px;font-size:15.5px}
+
+/* ===== TipCloud login 1.0.5 — approved responsive premium preview palette ===== */
+html[data-theme="dark"]{--bg:#1E2E49;--bg-2:#152239;
+ --surface:rgba(52,71,101,.92);--surface-2:rgba(66,86,118,.88);
+ --text:#EFF3F9;--muted:#ACBACD;--border:rgba(226,234,246,.14);
+ --border-strong:rgba(226,234,246,.22);--input-bg:rgba(15,25,42,.66);
+ --nav-bg:rgba(30,46,73,.72);
+ --card-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 28px 56px rgba(5,10,20,.42),0 10px 24px rgba(5,10,20,.30)}
+html[data-theme="light"]{--bg:#F4F1EB;--bg-2:#E8E2D6;
+ --surface:#FFFDF8;--surface-2:#FFFDF8;
+ --text:#1B2735;--muted:#5C6A79;--border:rgba(74,62,44,.16);
+ --border-strong:rgba(74,62,44,.26);--input-bg:#FFFFFF;
+ --nav-bg:rgba(244,241,235,.80);
+ --card-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 28px 52px rgba(88,72,48,.16),0 10px 22px rgba(88,72,48,.10)}
+html,body{overflow-x:clip;max-width:100%}
+body{background:linear-gradient(180deg,var(--bg),var(--bg-2));color:var(--text)}
+body::before{background:radial-gradient(980px 540px at 50% -80px,rgba(114,178,210,.16),transparent 62%),radial-gradient(640px 460px at 4% 70%,rgba(224,135,47,.05),transparent 60%)}
+html[data-theme="light"] body::before{background:radial-gradient(980px 540px at 50% -80px,rgba(255,252,244,.85),transparent 62%)}
+:focus-visible{outline:3px solid #E0872F;outline-offset:2px}
+.ttn-wordmark .wm-b{background:linear-gradient(90deg,#72B2D2,#4C8CC6 60%,#7FC4FF);-webkit-background-clip:text;background-clip:text;color:transparent}
+html[data-theme="light"] .ttn-wordmark .wm-a{color:#1B2735}
+.tc-pill-orange{background:linear-gradient(180deg,#EFA85E,#E0872F 55%,#C46A1D)!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 6px rgba(120,58,8,.28),0 12px 26px rgba(196,106,29,.30)!important}
+.button,button[type="submit"]{background:linear-gradient(180deg,#74A9D8,#407CB4 55%,#306198)!important;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -3px 8px rgba(0,40,90,.35),0 16px 32px rgba(64,124,180,.40)!important}
+input{background:var(--input-bg)!important;border:1.5px solid var(--border)!important}
+@media(min-width:1600px){body{font-size:19px}:focus-visible{outline:4px solid #E0872F;outline-offset:3px;box-shadow:0 0 0 8px rgba(224,135,47,.28)}}
+@media(max-width:640px){input,.button,button[type="submit"]{min-height:54px}}
