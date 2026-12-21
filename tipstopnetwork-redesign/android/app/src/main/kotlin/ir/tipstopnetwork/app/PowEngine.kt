@@ -468,20 +468,43 @@ class PowEngine(
 
     override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.nanoTime()
-        val trace = try {
-            SocksTrace.fetch(
-                socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", label,
-                domainConnect = true,
-            )
-        } catch (e: EngineException) {
-            throw e
-        } catch (e: Exception) {
-            throw EngineException(
-                "TRAFFIC_FAILED",
-                "post-TUN domain proof through $label SOCKS failed: " +
-                    "${e.javaClass.simpleName}: ${e.message}",
-            )
+        // TUN coming up changes the active network to VPN; Psiphon
+        // briefly terminates and re-establishes its tunnel then
+        // (LocalProxyError "no active tunnels" in BOTH the original
+        // log and ours, 2026-12-21). A single proof shot landed in
+        // that window and took 5019ms / could fail a healthy
+        // connection. Retry the domain proof until the deadline so
+        // it rides out the re-establish instead of judging it.
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastFailure: Exception? = null
+        var trace: Map<String, String>? = null
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw EngineException("CANCELLED", "$label proof cancelled")
+            try {
+                trace = SocksTrace.fetch(
+                    socksPort,
+                    minOf(4_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(500)),
+                    cancelled, "TRAFFIC_FAILED", label,
+                    domainConnect = true,
+                )
+                if (!trace["ip"].isNullOrBlank()) break
+                lastFailure = EngineException(
+                    "TRAFFIC_FAILED", "post-TUN proof carried no ip=",
+                )
+            } catch (e: EngineException) {
+                if (e.code == "CANCELLED") throw e
+                lastFailure = e
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+            trace = null
+            Thread.sleep(700)
         }
+        val trace = trace ?: throw EngineException(
+            "TRAFFIC_FAILED",
+            "post-TUN domain proof through $label SOCKS failed: " +
+                "${lastFailure?.javaClass?.simpleName}: ${lastFailure?.message}",
+        )
         if (trace["ip"].isNullOrBlank()) {
             throw EngineException(
                 "TRAFFIC_FAILED",
@@ -684,7 +707,12 @@ class PowEngine(
                 // diagnostics can carry server details. The selected
                 // tunnel protocol is safe and needed in the log.
                 if (text.isNotBlank()) {
-                    lastDiagnostic = text.substringBefore(':').take(60)
+                    val kind = text.substringBefore(':').take(60)
+                    // Transient while the tunnel re-establishes
+                    // after TUN up; not the stuck point.
+                    if (!(kind == "LocalProxyError" && activeProtocol != null)) {
+                        lastDiagnostic = kind
+                    }
                     // The Android library (PsiphonTunnel.java
                     // handlePsiphonNotice) forwards diagnostic notices as
                     // "NoticeType: {data-json}" — NOT as JSON with a
@@ -808,20 +836,27 @@ class PowEngine(
         // Behind-WARP ladder from the current app: light direct
         // protocols first, fronted meek (TCP only, SOCKS-chainable)
         // as fallback. QUIC cannot ride the SOCKS upstream.
+        // Single native Psiphon selection, exactly the original
+        // app (device log 2026-12-21 evening: "strategy order
+        // (behind WARP): native Psiphon protocol selection",
+        // connected in ~5s with 50 concurrent candidates). The old
+        // sequential direct-then-fronted ladder restarted the core
+        // and limited protocols/workers (6 workers, 16 candidates),
+        // which is why our inner hop took far longer. All
+        // SOCKS-chainable protocols compete at once; QUIC cannot
+        // ride the SOCKS upstream and stays out.
         val STRATEGIES = listOf(
             Strategy(
-                label = "direct through WARP",
-                timeoutMs = 40_000,
-                protocols = listOf("TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"),
-                workerPool = 6,
-                candidateCount = 16,
-            ),
-            Strategy(
-                label = "domain-fronted (CDN)",
+                label = "native selection through WARP",
                 timeoutMs = 60_000,
-                protocols = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"),
-                workerPool = 12,
-                candidateCount = 24,
+                protocols = listOf(
+                    "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
+                    "UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH",
+                    "UNFRONTED-MEEK-SESSION-TICKET-OSSH",
+                    "FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH",
+                ),
+                workerPool = 50,
+                candidateCount = 50,
             ),
         )
 

@@ -1,7 +1,7 @@
 name: tipstopnetwork
 description: TipsTopNetwork — unified connection orchestration (redesign vertical slice).
 publish_to: "none"
-version: 3.0.32+2033
+version: 3.0.33+2034
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

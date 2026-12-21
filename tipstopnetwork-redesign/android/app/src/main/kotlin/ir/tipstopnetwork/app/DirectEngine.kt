@@ -10,6 +10,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
@@ -58,7 +59,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
     @Volatile private var lastPingMs: Int = 0
     @Volatile private var lastExitIp: String? = null
     @Volatile private var lastExitCountry: String? = null
-    @Volatile private var selectedSni: String = "chatgpt.com"
+    @Volatile private var selectedSni: String = "npmjs.com"
     @Volatile private var acceptedRoutes: List<Pair<String, String>> = emptyList()
     @Volatile private var traceCache: Pair<Long, Map<String, String>>? = null
     // Fresh-route memory (Armin 2026-12-21 04:20, PoW): peers whose
@@ -134,7 +135,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .distinct().take(288)
         val storedSni = EngineSettings.powSni(context)
         val sniBase = listOfNotNull(
-            storedSni, remembered?.second, "chatgpt.com", "chess.com",
+            storedSni, remembered?.second, "npmjs.com", "chatgpt.com", "chess.com",
         ).distinct()
         // Rotate SNI lead on rescans: if one SNI is filtered on this
         // network, the fresh scan must not lead with it again.
@@ -144,6 +145,17 @@ class DirectEngine(private val context: Context) : NativeEngine {
         }
         val accepted = mutableListOf<Triple<String, Long, String>>()
         var checked = 0
+        // Early-exit race (original app, device log 2026-12-21
+        // evening: outer ready ~6s, only 4/300 checked, winner
+        // proven 3/3 samples median 412ms). Probing all 288
+        // candidates before starting cost 13.2s on the same phone,
+        // then the core re-scanned for 39s. Now candidates race in
+        // parallel and the first candidate that passes a 3-sample
+        // verification wins immediately; the rest of the pool is
+        // never waited on. Fallback routes are the other accepted
+        // candidates already seen when the winner proves.
+        var earlyWinner: Triple<String, Long, String>? = null
+        val verifyTried = mutableSetOf<String>()
         val scanDeadline = System.currentTimeMillis() + timeoutMs
         fun probe(ip: String, sni: String, budgetMs: Int): Long? {
             if (cancelled()) return null
@@ -169,26 +181,55 @@ class DirectEngine(private val context: Context) : NativeEngine {
             val targets = if (sniIndex == 0) candidates
                 else candidates.filter { ip -> accepted.none { it.first == ip } }
             if (targets.isEmpty()) break
-            val exec = Executors.newFixedThreadPool(24)
+            val exec = Executors.newFixedThreadPool(32)
             try {
-                val futures = targets.map { ip ->
-                    exec.submit(Callable<Triple<String, Long, String>?> {
-                        probe(ip, sni, 1_800)?.let { Triple(ip, it, sni) }
+                val completion = ExecutorCompletionService<Triple<String, Long, String>?>(exec)
+                for (ip in targets) {
+                    completion.submit(Callable<Triple<String, Long, String>?> {
+                        probe(ip, sni, 1_200)?.let { Triple(ip, it, sni) }
                     })
                 }
-                for (f in futures) {
+                var remaining = targets.size
+                while (remaining > 0 && earlyWinner == null) {
                     if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
                     val left = scanDeadline - System.currentTimeMillis()
                     if (left <= 0) break
-                    val r = try {
-                        f.get(left, TimeUnit.MILLISECONDS)
-                    } catch (_: Exception) { null }
+                    val f = completion.poll(left, TimeUnit.MILLISECONDS) ?: break
+                    remaining--
                     if (sniIndex == 0) checked = minOf(checked + 1, candidates.size)
-                    if (r != null) accepted.add(r)
+                    val r = try { f.get() } catch (_: Exception) { null }
+                    if (r != null) {
+                        accepted.add(r)
+                        // Verify the fastest unverified accepted
+                        // candidate with two more samples (3/3).
+                        val cand = accepted
+                            .filter { it.first !in verifyTried }
+                            .minByOrNull { it.second }
+                        if (cand != null) {
+                            verifyTried.add(cand.first)
+                            val samples = mutableListOf(cand.second)
+                            repeat(2) {
+                                probe(cand.first, cand.third, 1_200)
+                                    ?.let { samples.add(it) }
+                            }
+                            if (samples.size == 3) {
+                                val median = samples.sorted()[1]
+                                earlyWinner = Triple(cand.first, median, cand.third)
+                                EngineProgress.emit(
+                                    name,
+                                    "MASQUE early winner ${cand.first}:443 " +
+                                        "sni=${cand.third} 3/3 samples " +
+                                        "median=${median}ms checked=$checked/" +
+                                        "${candidates.size}",
+                                )
+                            }
+                        }
+                    }
                 }
             } finally {
                 exec.shutdownNow()
             }
+            if (earlyWinner != null) break
         }
         // 3-sample median RTT for the finalists: one lucky fast
         // handshake must not outrank a consistently fast edge.
@@ -196,7 +237,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .sortedBy { it.second }
             .distinctBy { it.first }
             .take(12)
-        val ranked = finalists.map { cand ->
+        val ranked = if (earlyWinner != null) {
+            listOf(earlyWinner!!) + finalists.filter { it.first != earlyWinner!!.first }
+        } else finalists.map { cand ->
             val samples = mutableListOf(cand.second)
             repeat(2) {
                 if (System.currentTimeMillis() < scanDeadline) {
@@ -228,7 +271,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         }
         val winner = diverse.firstOrNull()
         selectedPeer = winner?.let { "${it.first}:443" }
-        selectedSni = winner?.third ?: remembered?.second ?: "chatgpt.com"
+        selectedSni = winner?.third ?: remembered?.second ?: "npmjs.com"
         acceptedRoutes = diverse.map { "${it.first}:443" to it.third }
         EngineProgress.emit(
             name,
@@ -269,9 +312,30 @@ class DirectEngine(private val context: Context) : NativeEngine {
 
     private fun rememberedRoute(): Pair<String, String>? {
         val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
-        val peer = p.getString(networkKey() + "_peer", null) ?: return null
-        val sni = p.getString(networkKey() + "_sni", "chatgpt.com") ?: "chatgpt.com"
+        val key = networkKey()
+        val peer = p.getString(key + "_peer", null) ?: return null
+        // Drop a stale cached endpoint instead of racing it first
+        // forever (original log: "Dropped 1 stale WARP endpoint
+        // cache(s) so the next hop can be measured again").
+        val at = p.getLong(key + "_at", 0L)
+        if (at > 0 && System.currentTimeMillis() - at > CACHE_MAX_AGE_MS) {
+            p.edit().remove(key + "_peer").remove(key + "_sni")
+                .remove(key + "_at").apply()
+            EngineProgress.emit(name, "dropped stale cached WARP endpoint")
+            return null
+        }
+        val sni = p.getString(key + "_sni", "npmjs.com") ?: "npmjs.com"
         return peer.substringBefore(":") to sni
+    }
+
+    /** A cached endpoint that just died must not lead the next race. */
+    private fun forgetRememberedRoute(peer: String) {
+        val p = context.getSharedPreferences("tipstopnetwork_direct_routes", Context.MODE_PRIVATE)
+        val key = networkKey()
+        if (p.getString(key + "_peer", null) == peer) {
+            p.edit().remove(key + "_peer").remove(key + "_sni")
+                .remove(key + "_at").apply()
+        }
     }
 
     /** PoW's healthy outer peer must be remembered too: only the
@@ -283,6 +347,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             .edit()
             .putString(networkKey() + "_peer", peer)
             .putString(networkKey() + "_sni", selectedSni)
+            .putLong(networkKey() + "_at", System.currentTimeMillis())
             .apply()
     }
 
@@ -312,7 +377,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         // peer/SNI falls through to the next accepted route from the
         // visible scan inside the same start, never a full failure
         // on the first route.
-        val alternateSni = if (selectedSni == "chatgpt.com") "chess.com" else "chatgpt.com"
+        val alternateSni = if (selectedSni == "npmjs.com") "chatgpt.com" else "npmjs.com"
         // Device 2026-12-20 22:37: all 6 routes died with
         // "masque candidate stopped before accepting CONNECT-IP",
         // then a fresh attempt's route 3 worked. Route order must
@@ -401,6 +466,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 // next attempt's carrier search.
                 peer?.let {
                     pruneCleanHint(it)
+                    forgetRememberedRoute(it)
                     synchronized(failedPeers) {
                         if (failedPeers.size > 64) failedPeers.clear()
                         failedPeers.add(it)
@@ -473,7 +539,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // carrier config Windows 3.2.4 proved; turbo without
             // hints left the core listening but passing no traffic
             // on every route (device 2026-12-20).
-            .put("scan_mode", "balanced")
+            .put("scan_mode", "thorough")
             .put("endpoint_cache_path", File(directory, "endpoint-cache.json").absolutePath)
             .put("obfuscation_profile", "balanced")
             .put("retry_obfuscation_profiles", true)
@@ -544,7 +610,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         // this core and re-probe until the route
                         // deadline; only then is the route dead.
                         if (System.currentTimeMillis() < deadline - 3_000) {
-                            Thread.sleep(1_000)
+                            Thread.sleep(300)
                             continue
                         }
                         throw EngineException(
@@ -580,7 +646,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     } catch (e: EngineException) {
                         if (e.code == "CANCELLED") throw e
                         if (System.currentTimeMillis() < deadline - 3_000) {
-                            Thread.sleep(1_000)
+                            Thread.sleep(300)
                             continue
                         }
                         throw EngineException(
@@ -590,7 +656,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         )
                     } catch (e: Exception) {
                         if (System.currentTimeMillis() < deadline - 3_000) {
-                            Thread.sleep(1_000)
+                            Thread.sleep(300)
                             continue
                         }
                         throw EngineException(
@@ -933,7 +999,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val MIN_ROUTE_BUDGET_MS = 20_000L
         const val MAX_ROUTE_BUDGET_MS = 20_000L
         const val FIRST_ROUTE_BUDGET_MS = 45_000L
-        const val CONNECT_PROBE_MS = 8_000L
-        const val TLS_PROBE_MS = 8_000L
+        const val CACHE_MAX_AGE_MS = 86_400_000L
+        const val CONNECT_PROBE_MS = 3_000L
+        const val TLS_PROBE_MS = 4_000L
     }
 }

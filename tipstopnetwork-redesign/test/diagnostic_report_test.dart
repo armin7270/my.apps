@@ -35,8 +35,8 @@ void main() {
       pingMs: 321,
       native: const {
         'package': 'ir.tipstopnetwork.app',
-        'versionName': '3.0.32',
-        'versionCode': '2033',
+        'versionName': '3.0.33',
+        'versionCode': '2034',
         'manufacturer': 'Xiaomi',
         'brand': 'Redmi',
         'model': 'Note',
@@ -75,7 +75,7 @@ void main() {
       'TipFree diagnostic report for Ana',
       'generated: 2026-12-21 11:30:05',
       '[app and cores]',
-      'app-version: 3.0.32+2033',
+      'app-version: 3.0.33+2034',
       'core-classes: psi.Psi=present',
       '[device and OS]',
       'model: Note',
@@ -105,6 +105,6 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.32-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.33-20261221-113005.txt');
   });
 }
