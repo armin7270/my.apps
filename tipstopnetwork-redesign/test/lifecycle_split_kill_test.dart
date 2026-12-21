@@ -58,7 +58,7 @@ void main() {
     expect(ui, contains('split-pick'));
     expect(ui, contains('kill-switch-toggle'));
     expect(ui, contains('MIUI/HyperOS'));
-    expect(ui, contains('برنامه‌های بیرون از VPN'));
+    expect(ui, contains('برنامه‌های دور زدن'));
   });
 
   test('Windows close lifecycle stops engines before messenger dies', () {

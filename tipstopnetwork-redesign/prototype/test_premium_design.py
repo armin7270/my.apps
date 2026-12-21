@@ -1,9 +1,9 @@
-"""Contract tests for the approved preview Android design (3.0.26,
-preview approved 2026-12-20, implemented after Armin device report).
+"""Contract tests for the approved Stitch-based Android design
+(3.0.34, preview approved by Armin 2026-12-21).
 
-Visual layer only: tokens, raised disc, round buttons, FA/EN, and the
-behaviours that must survive (cancel while connecting, engine switch,
-engine grid, four tabs, floating nav).
+Visual layer only: preview tokens, raised disc + three-state halo,
+single-row brand header, five-tab nav, FA/EN, and the behaviours
+that must survive (cancel while connecting, diagnostic report).
 """
 import pathlib
 import unittest
@@ -13,21 +13,19 @@ MAIN = (pathlib.Path(__file__).resolve().parent.parent / "lib" / "main.dart").re
 
 class PremiumDesignContract(unittest.TestCase):
     def test_light_and_dark_tokens(self):
-        for token in ("0xFFF7FAFF", "0xFFEAF1FF", "0xFFE3ECFF",
-                      "0xFF0D1530", "0xFF0A0F24", "0xFF120B2E",
-                      "alpha: 0.72", "alpha: 0.06"):
+        for token in ("0xFFF6F8FB", "0xFF0E2A5C", "0xFF0A1F44",
+                      "0xFF2196F3", "0xFFFF8A1E"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
-        # Fixed blue preview disc in every state; only halo recolours.
-        for token in ("0xFF7DD3FC", "0xFF2563EB", "0xFF1E3A8A",
-                      "_discTitle", "_discSubtitle", "وصل شو"):
+        for token in ("0xFFBDE6FF", "0xFF7FC4FF", "0xFF2F7FE0",
+                      "0xFF174A9E", "Icons.power_settings_new"):
             self.assertIn(token, MAIN)
 
     def test_round_lang_and_theme_buttons(self):
         self.assertIn("_roundDeco", MAIN)
-        self.assertIn("0xFF2FA5F8", MAIN)
-        self.assertIn("0xFF1773C9", MAIN)
+        self.assertIn("0xFF42A5F5", MAIN)
+        self.assertIn("0xFF1976D2", MAIN)
         self.assertIn("_circleLabel(widget.fa ? 'EN' : 'فا'", MAIN)
         self.assertIn("Icons.light_mode", MAIN)
         self.assertIn("Icons.dark_mode", MAIN)
@@ -39,40 +37,26 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("connect cancelled by user", MAIN)
 
     def test_structure_survives(self):
-        for token in ("engine-grid", "power-disc", "disc-sheen",
-                      "_connectChecklist", "_enginesCard", "_magicCard",
-                      "_countryLockCard", "_homeLogCard", "_locationCard",
-                      "_trafficRow", "_navBar", "DoublePeakPainter",
-                      "BackdropFilter"):
+        for token in ("power-disc", "_connectChecklist", "_enginesTab",
+                      "_configsTab", "_magicCard", "_countryLockCard",
+                      "_navBar", "DoublePeakPainter", "BackdropFilter",
+                      "گزارش تشخیصی برای آنا"):
             self.assertIn(token, MAIN)
 
     def test_state_halo_three_states(self):
-        # Armin 2026-12-20: disconnected clean calm red halo,
-        # connecting spinning amber, connected luminous green slow
-        # pulse; light and dark.
         self.assertIn("ValueKey('state-halo')", MAIN)
-        self.assertIn("connected ? tk.green : (busy ? tk.amber : tk.red)", MAIN)
-        self.assertIn("0xFFFF3344", MAIN)  # clean red
-        self.assertIn("0xFFF59E0B", MAIN)  # amber
-        self.assertIn("scale: connected ? 1 + 0.04 * _breathe.value : 1.0", MAIN)
-        # Spinning particle halo only while connecting.
-        self.assertIn("if (busy)\n                CustomPaint(", MAIN)
-        # Expanding pulse rings only once connected.
-        self.assertIn("if (connected)\n                for (final phase", MAIN)
-        # Preview halo ring: 10px ring at 16% + soft coloured glow.
-        self.assertIn("alpha: 0.32), width: 10", MAIN)
-        self.assertIn("blurRadius: 42", MAIN)
+        self.assertIn("0xFFFF3344", MAIN)
+        self.assertIn("0xFFF59E0B", MAIN)
+        self.assertIn("0xFF22C55E", MAIN)
+        self.assertIn("0xFF16A34A", MAIN)
 
     def test_brand_header_tipfree_vivid(self):
-        # Armin 2026-12-20: TipFree under TipsTopNetwork must be
-        # clear, vivid and brand-level, not cramped or dull.
         self.assertIn("ValueKey('brand-header')", MAIN)
         self.assertIn("ValueKey('brand-subheader')", MAIN)
-        self.assertIn("text: 'TipsTop'", MAIN)
-        self.assertIn("text: 'Network'", MAIN)
-        # Preview TipFree pill: orange -> rose gradient, one row.
-        self.assertIn("0xFFFB923C", MAIN)
-        self.assertIn("0xFFF43F5E", MAIN)
+        self.assertIn("'TipsTop'", MAIN)
+        self.assertIn("'Network'", MAIN)
+        self.assertIn("0xFFFFA040", MAIN)
+        self.assertIn("0xFFF57C00", MAIN)
         self.assertNotIn("'AUTO ENGINE'", MAIN)
 
     def test_no_icon_font(self):

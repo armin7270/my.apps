@@ -57,7 +57,7 @@ void main() {
 
   testWidgets('settings extras card: toggles, gps, ledger render',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.physicalSize = const Size(390, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TipsTopApp(

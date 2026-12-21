@@ -75,7 +75,7 @@ class ReleaseCandidate(unittest.TestCase):
 
     def test_candidate_version(self):
         pub = read(ROOT / "pubspec.yaml")
-        self.assertIn("version: 3.0.33+2034", pub)
+        self.assertIn("version: 3.0.34+2035", pub)
 
 
 if __name__ == "__main__":
