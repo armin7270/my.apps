@@ -26,9 +26,9 @@ function safeMessage(message, secrets = []) {
   return out.replace(/Bearer\s+[A-Za-z0-9_\-]+/gi, 'Bearer [redacted]').replace(/\b[a-f0-9]{32}\b/gi, '[account-id]').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[uuid]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost) {
+async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts = 6) {
   let lastError = 'Panel did not respond yet';
-  for (let attempt = 1; attempt <= 6; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const panel = await fetch(panelUrl, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
       const panelText = await panel.text();
@@ -48,7 +48,7 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost) {
       }
       if (!vless && !trojan) throw new Error('Config subscription returned no valid VLESS/Trojan WebSocket configs');
       return { attempts: attempt, total: lines.length, vless, trojan };
-    } catch (e) { lastError = e.message; if (attempt < 6) await sleep(2000); }
+    } catch (e) { lastError = e.message; if (attempt < maxAttempts) await sleep(2000); }
   }
   throw new Error(lastError);
 }
@@ -90,7 +90,7 @@ async function verifyAndAccounts(token) {
   return { email: (user?.email || '').toLowerCase(), accounts: (accounts || []).map(a => ({ id: a.id, name: a.name })) };
 }
 
-async function deploy(token, accountId, emit) {
+async function deploy(token, accountId, emit, target = 'workers') {
   const secrets = [token, accountId];
   const step = async (id, runningMessage, fn, doneMessage) => {
     emit({ type: 'step', step: id, status: 'running', message: runningMessage });
@@ -100,6 +100,37 @@ async function deploy(token, accountId, emit) {
   const { email, accounts } = await step('verify-token', 'Verifying Cloudflare token', () => verifyAndAccounts(token), 'Cloudflare token verified');
   secrets.push(email);
   await step('select-account', 'Checking selected Cloudflare account', async () => { if (!accounts.find(a => a.id === accountId)) throw new Error('Selected account not found for this token'); }, 'Selected account confirmed');
+  if (target === 'pages') {
+    let name = 'tipstopnetwork-panel-' + randStr(6).toLowerCase();
+    const kv = await step('kv', 'Creating KV namespace', () => cf(token, `/accounts/${accountId}/storage/kv/namespaces`, { method: 'POST', body: JSON.stringify({ title: `${name}-kv-${new Date().toISOString()}` }) }), 'KV namespace created');
+    const project = await step('pages-project', 'Creating Pages project', async () => {
+      for (let i = 0; i < 3; i++) {
+        try { return await cf(token, `/accounts/${accountId}/pages/projects`, { method: 'POST', body: JSON.stringify({ name, production_branch: 'main' }) }); }
+        catch (e) { if (i === 2 || !/already exists|taken|duplicate/i.test(e.message)) throw e; name = 'tipstopnetwork-panel-' + randStr(6).toLowerCase(); }
+      }
+    }, () => `Pages project ready: ${name}`);
+    const panelScript = await step('panel-script', 'Downloading TipsTopNetwork Panel script', fetchPanelScript, value => `Panel script downloaded from ${value.source} (${value.bytes} bytes)`);
+    const securePath = randStr(16), uuid = crypto.randomUUID(), trPass = randStr(20); secrets.push(securePath, uuid, trPass);
+    await step('pages-config', 'Configuring Pages KV, secrets and compatibility', () => cf(token, `/accounts/${accountId}/pages/projects/${name}`, { method: 'PATCH', body: JSON.stringify({ name, production_branch: 'main', deployment_configs: { production: { compatibility_date: '2026-12-11', compatibility_flags: ['nodejs_compat'], kv_namespaces: { kv: { namespace_id: kv.id } }, env_vars: { PANEL_EMAIL: { type: 'secret_text', value: email }, SECURE_PATH: { type: 'secret_text', value: securePath }, UUID: { type: 'secret_text', value: uuid }, TR_PASS: { type: 'secret_text', value: trPass }, CF_PAGES: { type: 'plain_text', value: '1' } } } } }) }), 'Pages KV, secret bindings and compatibility configured');
+    await step('upload-panel', 'Uploading panel to Pages (direct upload)', async () => {
+      // Cloudflare Pages direct-upload API: `manifest` maps static-asset paths to
+      // content hashes (none here, the panel is a single advanced-mode Worker), and
+      // the Worker itself is the dedicated `_worker.js` multipart field. A manifest
+      // entry for /_worker.js would point at an asset that was never uploaded.
+      const form = new FormData(); form.append('manifest', '{}'); form.append('branch', 'main'); form.append('_worker.js', new Blob([panelScript.script], { type: 'application/javascript+module' }), '_worker.js');
+      const up = await fetch(`${CF}/accounts/${accountId}/pages/projects/${name}/deployments`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form });
+      if (!up.ok) { let m = `Pages deployment upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(m); }
+    }, 'Panel uploaded to Pages');
+    // The API returns the real *.pages.dev host in `subdomain`; it can carry a
+    // suffix when the project name is already taken globally, so prefer it.
+    const host = project?.subdomain || `${name}.pages.dev`;
+    const base = `https://${host}`;
+    const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, pagesUrl: base, target: 'pages', email };
+    try {
+      result.configCheck = await step('panel-health', 'Checking panel page and generated configs', () => verifyPanelAndConfigs(result.panelUrl, result.subUrl, host, 15), value => `Panel page OK; configs generated: ${value.total} total, ${value.vless} VLESS, ${value.trojan} Trojan (attempt ${value.attempts})`);
+    } catch (e) { e.partial = result; throw e; }
+    return result;
+  }
   const subdomain = await step('subdomain', 'Checking workers.dev subdomain', async () => {
     let found = null; try { found = (await cf(token, `/accounts/${accountId}/workers/subdomain`))?.subdomain; } catch {}
     if (!found) { const errors = []; for (let i = 0; i < 3 && !found; i++) { try { found = (await cf(token, `/accounts/${accountId}/workers/subdomain`, { method: 'PUT', body: JSON.stringify({ subdomain: 'ttn-' + randStr(10).toLowerCase() }) }))?.subdomain; } catch (e) { errors.push(safeMessage(e.message, secrets)); } } if (!found) throw new Error('Could not create workers.dev subdomain' + (errors.length ? ': ' + errors.at(-1) : '')); }
@@ -119,7 +150,7 @@ async function deploy(token, accountId, emit) {
     if (!up.ok) { let m = `Upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(m); }
   }, 'Panel uploaded with KV and secret bindings');
   const base = `https://${name}.${subdomain}.workers.dev`;
-  const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, email };
+  const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, target: 'workers', email };
   try {
     await step('enable-subdomain', 'Enabling panel workers.dev address', () => cf(token, `/accounts/${accountId}/workers/scripts/${name}/subdomain`, { method: 'POST', body: JSON.stringify({ enabled: true, previews_enabled: false }) }), 'Panel workers.dev address enabled');
     result.configCheck = await step('panel-health', 'Checking panel page and generated configs', () => verifyPanelAndConfigs(result.panelUrl, result.subUrl, `${name}.${subdomain}.workers.dev`), value => `Panel page OK; configs generated: ${value.total} total, ${value.vless} VLESS, ${value.trojan} Trojan (attempt ${value.attempts})`);
@@ -144,11 +175,13 @@ async function handle(req) {
       }
       if (url.pathname === '/api/deploy' && req.method === 'POST') {
         if (body.confirm !== true || !/^[a-f0-9]{32}$/i.test(body.accountId || '')) return json({ error: 'Account confirmation required' }, 400);
+        const target = body.target === undefined ? 'workers' : body.target;
+        if (target !== 'workers' && target !== 'pages') return json({ error: 'Invalid install target' }, 400);
         const stream = new ReadableStream({
           async start(controller) {
             const enc = new TextEncoder();
             const emit = event => controller.enqueue(enc.encode(JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n'));
-            try { const result = await deploy(body.token, body.accountId, emit); emit({ type: 'complete', message: 'Panel installed and configs verified', result }); }
+            try { const result = await deploy(body.token, body.accountId, emit, target); emit({ type: 'complete', message: 'Panel installed and configs verified', result }); }
             catch (e) { if (e.partial) emit({ type: 'partial', message: 'Panel was uploaded, but final verification failed', result: e.partial }); emit({ type: 'error', step: e.step || 'deploy', status: 'error', message: safeMessage(e.message, [body.token, body.accountId]) }); }
             controller.close();
           },

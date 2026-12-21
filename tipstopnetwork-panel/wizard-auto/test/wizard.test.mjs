@@ -5,8 +5,10 @@ import worker from '../src/worker.js';
 const TOKEN = 'test_token_1234567890abcdef';
 const ACCT = 'a'.repeat(32);
 let uploads = [];
+let calls = [];
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
+  calls.push({ url: u, method: init.method || 'GET', init });
   const ok = result => new Response(JSON.stringify({ success: true, result }), { headers: { 'content-type': 'application/json' } });
   if (u.endsWith('/user/tokens/verify')) return ok({ status: 'active' });
   if (u.endsWith('/user')) return ok({ email: 'User@Example.com' });
@@ -14,6 +16,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.endsWith('/workers/subdomain') && !init.method) return ok({ subdomain: 'myname' });
   if (u.includes('/workers/scripts/') && !init.method) return new Response('{}', { status: 404 });
   if (u.endsWith('/storage/kv/namespaces')) return ok({ id: 'kv123' });
+  if (/\/pages\/projects\/[^/]+\/deployments$/.test(u) && init.method === 'POST') { uploads.push(init); return ok({ id: 'dep123', environment: 'production' }); }
+  if (/\/pages\/projects\/[^/]+$/.test(u) && init.method === 'PATCH') return ok({});
+  if (u.endsWith('/pages/projects') && init.method === 'POST') { const name = JSON.parse(init.body).name; return ok({ name, subdomain: name + '.pages.dev' }); }
   if (u.includes('/workers/scripts/') && init.method === 'PUT') { uploads.push(init); return ok({}); }
   if (u.endsWith('/subdomain') && init.method === 'POST') return ok({});
   if (u.includes('tipstopnetwork-panel/deploy/worker.js')) return new Response('x'.repeat(100001));
@@ -26,7 +31,7 @@ const req = (path, body) => new Request('https://wizard.example' + path, { metho
 test('homepage renders branded wizard', async () => {
   const r = await worker.fetch(new Request('https://wizard.example/'));
   const t = await r.text();
-  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
+  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.2\.0 · Panel v1\.1\.0/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
 });
 test('verify returns accounts, no token echo', async () => {
   const r = await worker.fetch(req('/api/verify', { token: TOKEN }));
@@ -47,6 +52,7 @@ test('full deploy stream installs panel with secret bindings', async () => {
   const complete = events.at(-1); assert.equal(complete.type, 'complete');
   const result = complete.result;
   assert.deepEqual(result.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1 });
+  assert.equal(result.target, 'workers');
   assert.match(result.panelUrl, /^https:\/\/tipstopnetwork-panel-[a-z0-9]+\.myname\.workers\.dev\/[A-Za-z0-9]{16}\/panel$/);
   assert.match(result.subUrl, /\/sub\/raw\?app=xray$/);
   assert.ok(!t.includes(TOKEN));
@@ -58,4 +64,52 @@ test('full deploy stream installs panel with secret bindings', async () => {
 test('deploy requires confirmation', async () => {
   const r = await worker.fetch(req('/api/deploy', { token: TOKEN, accountId: ACCT }));
   assert.equal(r.status, 400);
+});
+test('deploy rejects unknown install target', async () => {
+  const r = await worker.fetch(req('/api/deploy', { token: TOKEN, accountId: ACCT, confirm: true, target: 'vps' }));
+  assert.equal(r.status, 400);
+});
+test('pages deploy stream installs panel via Pages direct upload', async () => {
+  const start = calls.length;
+  const r = await worker.fetch(req('/api/deploy', { token: TOKEN, accountId: ACCT, confirm: true, target: 'pages' }));
+  const t = await r.text();
+  const events = t.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.type === 'step' && e.status === 'done').map(e => e.step), ['verify-token','select-account','kv','pages-project','panel-script','pages-config','upload-panel','panel-health']);
+  const complete = events.at(-1); assert.equal(complete.type, 'complete');
+  const result = complete.result;
+  assert.equal(result.target, 'pages');
+  assert.deepEqual(result.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1 });
+  assert.match(result.panelUrl, /^https:\/\/tipstopnetwork-panel-[a-z0-9]+\.pages\.dev\/[A-Za-z0-9]{16}\/panel$/);
+  assert.match(result.subUrl, /^https:\/\/tipstopnetwork-panel-[a-z0-9]+\.pages\.dev\/[A-Za-z0-9]{16}\/sub\/raw\?app=xray$/);
+  assert.ok(!t.includes(TOKEN));
+  const mine = calls.slice(start);
+  assert.ok(!mine.some(c => c.url.includes('/workers/')), 'pages flow must not call Workers APIs');
+  const create = mine.find(c => c.url.endsWith('/pages/projects') && c.method === 'POST');
+  const createBody = JSON.parse(create.init.body);
+  assert.match(createBody.name, /^tipstopnetwork-panel-[a-z0-9]{6}$/);
+  assert.equal(createBody.production_branch, 'main');
+  const patch = mine.find(c => c.method === 'PATCH');
+  assert.ok(patch.url.endsWith('/pages/projects/' + createBody.name));
+  const prod = JSON.parse(patch.init.body).deployment_configs.production;
+  assert.equal(prod.compatibility_date, '2026-12-11');
+  assert.deepEqual(prod.compatibility_flags, ['nodejs_compat']);
+  assert.deepEqual(prod.kv_namespaces, { kv: { namespace_id: 'kv123' } });
+  assert.deepEqual(Object.keys(prod.env_vars), ['PANEL_EMAIL', 'SECURE_PATH', 'UUID', 'TR_PASS', 'CF_PAGES']);
+  for (const key of ['PANEL_EMAIL', 'SECURE_PATH', 'UUID', 'TR_PASS']) assert.equal(prod.env_vars[key].type, 'secret_text');
+  assert.equal(prod.env_vars.PANEL_EMAIL.value, 'user@example.com');
+  assert.deepEqual(prod.env_vars.CF_PAGES, { type: 'plain_text', value: '1' });
+  assert.ok(Object.values(prod.env_vars).every(v => v.value !== TOKEN));
+  const deployment = mine.find(c => /\/pages\/projects\/[^/]+\/deployments$/.test(c.url) && c.method === 'POST');
+  assert.ok(deployment.url.endsWith('/pages/projects/' + createBody.name + '/deployments'));
+  assert.equal(deployment.init.body.get('manifest'), '{}');
+  assert.equal(deployment.init.body.get('branch'), 'main');
+  const workerPart = deployment.init.body.get('_worker.js');
+  assert.ok(workerPart, 'deployment carries the _worker.js part');
+  assert.equal((await workerPart.text()).length, 100001);
+  // API sequence: KV -> create project -> PATCH config -> deployment upload.
+  const seq = mine.filter(c => c.url.includes('api.cloudflare.com')).map(c => c.method + ' ' + new URL(c.url).pathname.replace(/^.*\/accounts\/[^/]+/, ''));
+  const idx = needle => seq.findIndex(s => s.includes(needle));
+  assert.ok(idx('/storage/kv/namespaces') < idx('POST /pages/projects'));
+  assert.ok(idx('POST /pages/projects') < idx('PATCH /pages/projects/'));
+  assert.ok(idx('PATCH /pages/projects/') < idx('/deployments'));
 });

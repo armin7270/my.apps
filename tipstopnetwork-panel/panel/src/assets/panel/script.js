@@ -1406,12 +1406,13 @@ function applyPanelRole(role) {
     const isOwner = ttnRole === 'owner';
     const adminsSec = document.getElementById('sec-admins');
     const adminsNav = document.getElementById('nav-admins');
-    if (adminsSec) adminsSec.hidden = !isOwner;
+    if (adminsSec) { adminsSec.dataset.tcAllowed = isOwner ? '1' : '0'; adminsSec.hidden = !isOwner; }
     if (adminsNav) adminsNav.hidden = !isOwner;
     const apiSec = document.getElementById('sec-api');
     const apiNav = document.getElementById('nav-api');
-    if (apiSec) apiSec.hidden = !isOwner;
+    if (apiSec) { apiSec.dataset.tcAllowed = isOwner ? '1' : '0'; apiSec.hidden = !isOwner; }
     if (apiNav) apiNav.hidden = !isOwner;
+    if (typeof tcShowView === 'function' && document.querySelector('.tc-navbtn')) tcShowView(tcCurrentView || 'dashboard');
     loadPanelUsers();
     loadPlanPresets();
     if (isOwner) { loadPanelAdmins(); loadApiKeyStatus(); }
@@ -2399,3 +2400,129 @@ async function refreshLiveConnections() {
     new MutationObserver(() => { if (liveLastData) renderLiveConnections(liveLastData); })
         .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 })();
+
+/* ===== TipCloud Superset: 9-section views, live log, in-panel update ===== */
+const TC_VIEWS = {
+    dashboard: ['.tc-stats-wrap', '#sec-admin', '#subscriptions', '#sec-myip'],
+    configs: ['#subscriptions', '#sec-clients'],
+    cleanip: ['#sec-cleanip'],
+    live: ['#sec-live'],
+    users: ['#sec-users', '#sec-admins'],
+    sales: ['#sec-api'],
+    network: ['#sec-proxy', '#sec-doh'],
+    bot: ['#sec-botbackup'],
+    settings: ['#sec-settings-new']
+};
+const TC_ALL_BLOCKS = ['.tc-stats-wrap','#sec-admin','#subscriptions','#sec-myip','#sec-clients','#sec-cleanip','#sec-live','#sec-users','#sec-admins','#sec-api','#sec-proxy','#sec-doh','#sec-botbackup','#sec-settings-new'];
+let tcCurrentView = 'dashboard';
+function tcShowView(view) {
+    if (!TC_VIEWS[view]) view = 'dashboard';
+    tcCurrentView = view;
+    const show = new Set(TC_VIEWS[view]);
+    for (const sel of TC_ALL_BLOCKS) {
+        document.querySelectorAll(sel).forEach(el => {
+            if (el.id === 'sec-admins' || el.id === 'sec-api') {
+                el.hidden = !(show.has(sel) && el.dataset.tcAllowed === '1');
+            } else {
+                el.hidden = !show.has(sel);
+            }
+        });
+    }
+    document.querySelectorAll('.tc-navbtn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    try { history.replaceState(null, '', '#' + view); } catch {}
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (view === 'settings') tcRefreshLog();
+}
+function tcInitSuperset() {
+    // Move Telegram + Import/Export accordions into Bot & Backup; Settings accordion into Settings.
+    const botSlot = document.getElementById('tcBotSlot');
+    const setSlot = document.getElementById('tcSettingsSlot');
+    document.querySelectorAll('.accordion-item').forEach(item => {
+        const h = item.querySelector('summary h3')?.textContent?.trim();
+        if (h === 'Telegram Bot' || h === 'Import - Export') botSlot?.appendChild(item);
+        if (h === 'Settings') setSlot?.appendChild(item);
+    });
+    document.querySelectorAll('.tc-navbtn').forEach(b => b.addEventListener('click', () => tcShowView(b.dataset.view)));
+    const fromHash = location.hash.replace('#', '');
+    tcShowView(TC_VIEWS[fromHash] ? fromHash : 'dashboard');
+    tcInitLog();
+    tcInitUpdate();
+}
+let tcLogTimer = null;
+async function tcRefreshLog() {
+    const view = document.getElementById('tcLogView');
+    if (!view) return;
+    try {
+        const res = await fetch('./panel/logs');
+        const data = await res.json();
+        const entries = data?.body?.entries ?? data?.entries ?? [];
+        view.textContent = entries.length
+            ? entries.map(e => `[${new Date(e.ts).toLocaleTimeString('en-GB')}] ${String(e.level || 'INFO').toUpperCase()}  ${e.msg}`).join('\n')
+            : 'No log lines yet.';
+        view.scrollTop = view.scrollHeight;
+    } catch { view.textContent = 'Log is not available right now.'; }
+}
+function tcLogText() { return document.getElementById('tcLogView')?.textContent || ''; }
+function tcInitLog() {
+    const live = document.getElementById('tcLogLive');
+    const arm = () => {
+        clearInterval(tcLogTimer);
+        if (live?.checked) tcLogTimer = setInterval(() => { if (tcCurrentView === 'settings') tcRefreshLog(); }, 5000);
+    };
+    live?.addEventListener('change', arm); arm();
+    document.getElementById('tcLogCopy')?.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(tcLogText()); tcLogState('Log copied.'); }
+        catch { tcLogState('Copy failed — select the text manually.'); }
+    });
+    document.getElementById('tcLogSave')?.addEventListener('click', () => {
+        const blob = new Blob([tcLogText()], { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'tipcloud-live-log.txt';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        tcLogState('Log saved.');
+    });
+    document.getElementById('tcLogClear')?.addEventListener('click', async () => {
+        await fetch('./panel/logs/clear', { method: 'POST' }).catch(() => {});
+        tcRefreshLog(); tcLogState('Log cleared.');
+    });
+}
+function tcLogState(msg) { const el = document.getElementById('tcLogState'); if (el) el.textContent = msg; }
+window.tcClientLog = (level, msg) => {
+    fetch('./panel/logs/client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level, msg: String(msg).slice(0, 300) }) }).catch(() => {});
+};
+function tcInitUpdate() {
+    const state = document.getElementById('tcUpdateState');
+    document.getElementById('tcCheckUpdate')?.addEventListener('click', async () => {
+        if (state) state.textContent = 'Checking…';
+        try {
+            const res = await fetch('./panel/update-check');
+            const data = await res.json();
+            const body = data?.body ?? data;
+            if (!data.success) throw new Error(data.message || 'check failed');
+            const latest = document.getElementById('tcLatestVersion');
+            if (latest) latest.textContent = 'v' + body.latest;
+            if (state) state.textContent = body.updateAvailable ? 'Update available.' : 'Panel is up to date.';
+        } catch (e) { if (state) state.textContent = 'Update check failed.'; }
+    });
+    document.getElementById('tcApplyUpdate')?.addEventListener('click', async () => {
+        const tokenEl = document.getElementById('tcUpdateToken');
+        const apiToken = tokenEl?.value?.trim() || '';
+        if (!apiToken) { if (state) state.textContent = 'Paste your Cloudflare token first (one-time, not stored).'; return; }
+        if (state) state.textContent = 'Updating… do not close this page.';
+        try {
+            const res = await fetch('./panel/update-panel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiToken }) });
+            const data = await res.json();
+            if (tokenEl) tokenEl.value = '';
+            if (!data.success) throw new Error(data.message || 'update failed');
+            if (state) state.textContent = 'Updated. Reloading…';
+            setTimeout(() => location.reload(), 3000);
+        } catch (e) {
+            if (tokenEl) tokenEl.value = '';
+            if (state) state.textContent = 'Update failed — old panel is untouched. Check the live log.';
+            tcRefreshLog();
+        }
+    });
+}
+document.addEventListener('DOMContentLoaded', tcInitSuperset);

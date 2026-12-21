@@ -1235,3 +1235,17 @@ html[data-theme="light"] .livebadge{color:#256F47}
  font-size:14px;line-height:1.9;font-weight:700;border:1px dashed var(--border-strong)}
 @media(max-width:640px){.liverow{padding:12px;gap:9px}.liveip{font-size:13.5px}.liveseen{margin-inline-start:0}}
 @media(min-width:1600px){.liveip{font-size:18px}.liverow{padding:20px 24px}}
+
+/* ===== TipCloud Superset nav/log/update ===== */
+.tc-mainnav{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.tc-navbtn{border:1px solid var(--border,rgba(255,255,255,.12));background:var(--surface,rgba(255,255,255,.06));color:inherit;border-radius:999px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer;min-height:44px}
+.tc-navbtn.active{background:linear-gradient(180deg,#3d9be9,#1f6fd0);color:#fff;box-shadow:0 8px 20px rgba(31,111,208,.35)}
+.tc-navbtn:focus-visible{outline:3px solid #FF8A1E;outline-offset:2px}
+#tcLogView{background:#0a1424;color:#cfe3ff;border-radius:16px;padding:16px;min-height:220px;max-height:420px;overflow:auto;font:13px/1.7 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;text-align:left}
+.tc-field{display:block;margin:12px 0}
+.tc-field input{width:100%;margin-top:6px;padding:12px 14px;border-radius:14px;border:1px solid var(--border,rgba(255,255,255,.14));background:rgba(0,0,0,.18);color:inherit;font:inherit}
+@media (max-width:640px){.tc-mainnav{position:sticky;bottom:10px;z-index:50;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:8px;border-radius:24px;backdrop-filter:blur(14px)} .tc-navbtn{flex:0 0 auto}}
+@media (min-width:1600px){.tc-navbtn{padding:16px 28px;font-size:20px}}
+
+.tc-update-card .dashboard-info{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.tc-log-card .autoapply-row{margin:12px 0}

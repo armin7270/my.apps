@@ -28,7 +28,7 @@
     <div class="header">
         <div class="header-title">
             <span class="brand-chip" aria-hidden="true"><svg class="brand-peak" viewBox="55 78 400 356" role="img" aria-label="TipsTopNetwork Logo"><defs><linearGradient id="pkS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient><linearGradient id="pkB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient><filter id="pkGlow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="27.0" result="b"/><feFlood flood-color="#38BDF8" flood-opacity="0.75"/><feComposite in2="b" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g filter="url(#pkGlow)"><polygon points="83.5,406.0 187.0,226.0 269.8,406.0" fill="url(#pkS)"/><polygon points="200.8,406.0 283.6,106.0 428.5,406.0" fill="url(#pkB)"/></g></svg></span>
-            <h1><span class="ttn-wordmark" dir="ltr"><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span><span class="tc-pill tc-pill-orange tc-pill-sm" dir="ltr">TipCloud</span><span class="panel-version">v__VERSION__</span></h1>
+            <h1><span class="ttn-wordmark" dir="ltr" data-ttn-noi18n><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span><span class="tc-pill tc-pill-orange tc-pill-sm" dir="ltr">TipCloud</span><span class="panel-version">v__VERSION__</span></h1>
         </div>
         <a class="link" id="github-link" href="https://github.com/bia-pain-bache/BPB-Worker-Panel" target="_blank">
             <span>
@@ -77,24 +77,23 @@
 
     <section class="app-hero container" aria-label="TipsTopNetwork Panel">
         <div class="hero-main">
-            <div class="hero-brand"><span class="tc-peakbox" aria-hidden="true"><svg viewBox="55 78 400 356"><defs><linearGradient id="pkS2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient><linearGradient id="pkB2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient></defs><polygon points="83.5,406 187,226 269.8,406" fill="url(#pkS2)"/><polygon points="200.8,406 283.6,106 428.5,406" fill="url(#pkB2)"/></svg></span><span class="ttn-wordmark" dir="ltr"><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span></div>
-            <div class="tc-pills"><span class="tc-pill tc-pill-orange" dir="ltr">TipCloud</span><span class="tc-pill tc-pill-green"><i aria-hidden="true"></i>Panel active</span></div>
+            <div class="hero-brand"><span class="tc-peakbox" aria-hidden="true"><svg viewBox="55 78 400 356"><defs><linearGradient id="pkS2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9BE7FB"/><stop offset="1" stop-color="#35B6E9"/></linearGradient><linearGradient id="pkB2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9EFFF"/></linearGradient></defs><polygon points="83.5,406 187,226 269.8,406" fill="url(#pkS2)"/><polygon points="200.8,406 283.6,106 428.5,406" fill="url(#pkB2)"/></svg></span><span class="ttn-wordmark" dir="ltr" data-ttn-noi18n><span class="wm-a">T<span class="wm-i">i</span>psTop</span><span class="wm-b">Network</span></span></div>
+            <div class="tc-pills"><span class="tc-pill tc-pill-orange" dir="ltr">TipCloud</span><span class="tc-pill tc-pill-green"><i aria-hidden="true"></i><span>Panel active</span><span dir="ltr"> · v__VERSION__ Superset</span></span></div>
             <div class="hero-line" aria-hidden="true"></div>
             <p class="hero-copy">Manage proxy and subscriptions in one place</p><div class="tc-wave" aria-hidden="true"></div>
 
         </div>
     </section>
-    <nav class="pill-nav" aria-label="Panel sections">
-        <a href="#sec-admin"><svg class="ttn-icon" data-icon="dashboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Admin</a>
-        <a href="#sec-users"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/></svg>Users</a>
-        <a href="#sec-admins" id="nav-admins" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Managers</a>
-        <a href="#sec-api" id="nav-api" hidden><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h4M12 21h3"/></svg>Sales API</a>
-        <a href="#sec-cleanip"><svg class="ttn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 21s-6.5-5.3-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.7 12 21 12 21z"/><circle cx="12" cy="10.6" r="2.4"/></svg>Clean-IP Scan</a>
-        <a href="#sec-proxy"><svg class="ttn-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Proxy Settings</a>
-        <a href="#subscriptions"><svg class="ttn-icon" data-icon="link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Subscriptions</a>
-        <a href="#sec-doh"><svg class="ttn-icon" data-icon="dns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>DNS over HTTPS</a>
-        <a href="#sec-myip"><svg class="ttn-icon" data-icon="fingerprint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5.5 10a7 7 0 0 1 13 0c0 3-.5 5-1.5 7M8.5 10a3.5 3.5 0 0 1 7 0c0 4-.8 6.5-2 9M12 10v5c0 2-.3 3.5-1 5"/></svg>My IP</a>
-        <a href="#sec-clients"><svg class="ttn-icon" data-icon="verified" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l2.2 2 2.9-.4 1 2.8 2.7 1.2-1.1 2.7 1.1 2.7-2.7 1.2-1 2.8-2.9-.4L12 20l-2.2-2-2.9.4-1-2.8L3.2 14l1.1-2.7L3.2 8.6 5.9 7.4l1-2.8 2.9.4z"/><path d="m9 12 2 2 4-4"/></svg>Supported Clients</a>
+    <nav class="pill-nav tc-mainnav" aria-label="Panel sections">
+        <button type="button" data-view="dashboard" class="tc-navbtn active">Dashboard</button>
+        <button type="button" data-view="configs" class="tc-navbtn">Configs</button>
+        <button type="button" data-view="cleanip" class="tc-navbtn">Clean-IP Scan</button>
+        <button type="button" data-view="live" class="tc-navbtn">Live connections</button>
+        <button type="button" data-view="users" class="tc-navbtn">Users</button>
+        <button type="button" data-view="sales" class="tc-navbtn" id="nav-api" hidden>Sales API</button>
+        <button type="button" data-view="network" class="tc-navbtn">Network</button>
+        <button type="button" data-view="bot" class="tc-navbtn">Bot &amp; Backup</button>
+        <button type="button" data-view="settings" class="tc-navbtn">Settings</button>
     </nav>
     <section class="container tc-stats-wrap" aria-label="Panel stats">
             <div class="hero-stats">
@@ -230,7 +229,7 @@
                 <div class="section">
                     <div class="dashboard-action">
                         <span>Update Panel</span>
-                        <button id="updatePanel" class="button" onclick="updatePanel(this)" disabled>
+                        <button id="updatePanel" class="button" onclick="tcShowView('settings')">
                             <svg class="ttn-icon" data-icon="upgrade" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M6 11l6-6 6 6M5 21h14"/></svg>
                             Update
                         </button>
@@ -299,6 +298,43 @@
 
     </div>
 
+    
+    <div class="form-container container" id="sec-settings-new" hidden>
+        <h2>Settings</h2>
+        <div class="container section tc-update-card">
+            <h3>Panel update</h3>
+            <p class="locksub">Update from inside the panel — no reinstall. Works on Workers and Pages. Your Cloudflare token is used once for the update and is never stored or logged.</p>
+            <div class="dashboard-info"><span>Current version</span><b dir="ltr">v__VERSION__ Superset</b></div>
+            <div class="dashboard-info"><span>Latest version</span><b id="tcLatestVersion" dir="ltr">—</b></div>
+            <label class="tc-field"><span>Cloudflare API token (one-time, not stored)</span>
+            <input type="password" id="tcUpdateToken" dir="ltr" autocomplete="off" placeholder="Paste token only when updating"></label>
+            <div class="scanrow">
+                <button type="button" class="button scan-reset" id="tcCheckUpdate">Check for update</button>
+                <button type="button" class="button" id="tcApplyUpdate">Update now</button>
+                <span class="scanstate" id="tcUpdateState"></span>
+            </div>
+        </div>
+        <div class="container section tc-log-card">
+            <h3>Live log</h3>
+            <p class="locksub">Safe diagnostic log for troubleshooting — token, password, UUID, secure path and configs are always masked. Copy it or save it and send it to Ana.</p>
+            <div class="autoapply-row">
+                <div class="autoapply-meta"><strong>Live stream</strong><span>New lines arrive here as they happen.</span></div>
+                <label class="clean-switch"><input type="checkbox" id="tcLogLive" checked aria-label="Live stream"><span class="clean-slider" aria-hidden="true"></span></label>
+            </div>
+            <pre id="tcLogView" dir="ltr" aria-label="Live log"></pre>
+            <div class="scanrow">
+                <button type="button" class="button" id="tcLogCopy">Copy log</button>
+                <button type="button" class="button" id="tcLogSave">Save log</button>
+                <button type="button" class="button scan-reset" id="tcLogClear">Clear log</button>
+                <span class="scanstate" id="tcLogState"></span>
+            </div>
+        </div>
+        <div id="tcSettingsSlot"></div>
+    </div>
+    <div class="form-container container" id="sec-botbackup" hidden>
+        <h2>Bot &amp; Backup</h2>
+        <div id="tcBotSlot"></div>
+    </div>
     <div class="form-container container" id="sec-proxy">
         <h2><svg class="ttn-icon" data-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>Proxy Settings</h2>
         <form id="configForm" class="configForm" onsubmit="updateSettings(event)">
@@ -1375,6 +1411,24 @@
             "days": "روز",
             "GB": "گیگ",
 
+                        "Dashboard": "داشبورد",
+            "Configs": "کانفیگ‌ها",
+            "Network": "شبکه",
+            "Bot & Backup": "ربات و بکاپ",
+            "Panel update": "آپدیت پنل",
+            "Update from inside the panel — no reinstall. Works on Workers and Pages. Your Cloudflare token is used once for the update and is never stored or logged.": "آپدیت از داخل خود پنل، بدون نصب دوباره. روی Workers و Pages هر دو کار می‌کند. توکن کلودفلر فقط یک بار برای آپدیت استفاده می‌شود و هیچ‌وقت ذخیره یا لاگ نمی‌شود.",
+            "Current version": "نسخه فعلی",
+            "Latest version": "آخرین نسخه",
+            "Cloudflare API token (one-time, not stored)": "توکن API کلودفلر (یک‌بارمصرف، ذخیره نمی‌شود)",
+            "Check for update": "بررسی آپدیت",
+            "Update now": "همین حالا آپدیت کن",
+            "Live log": "لاگ زنده",
+            "Safe diagnostic log for troubleshooting — token, password, UUID, secure path and configs are always masked. Copy it or save it and send it to Ana.": "لاگ امن برای عیب‌یابی — توکن و رمز و UUID و مسیر امن و کانفیگ‌ها همیشه پوشیده‌اند. کپی یا ذخیره‌اش کن و برای آنا بفرست.",
+            "Live stream": "پخش زنده",
+            "New lines arrive here as they happen.": "خط‌های تازه همان لحظه اینجا می‌آیند.",
+            "Copy log": "کپی لاگ",
+            "Save log": "ذخیره لاگ",
+            "Clear log": "پاک کردن لاگ",
             "Last 24h Requests": "درخواست‌های ۲۴ ساعت اخیر",
             "Total": "مجموع",
             "Settings": "تنظیمات",

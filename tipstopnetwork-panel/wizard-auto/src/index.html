@@ -44,8 +44,8 @@ button.ghost{background:transparent;box-shadow:none}
 .step i{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 18px -8px rgba(0,0,0,.5)}
 input,select{border-radius:999px;padding-inline:18px}
 
-/* TipCloud wizard 1.1.5 — light consistency touch with approved responsive
-   premium preview palette (panel 1.0.6). No wizard redesign. */
+/* TipCloud wizard 1.2.0 — light consistency touch with approved responsive
+   premium preview palette (panel 1.1.0). No wizard redesign. */
 :root{--bg:#1E2E49;--surface:rgba(52,71,101,.92);--text:#EFF3F9;--muted:#ACBACD;
  --accent:#4C8CC6;--cyan:#63B4C4;--ok:#3FA96E;--warn:#D2983E;--border:rgba(226,234,246,.14)}
 body.light{--bg:#F4F1EB;--surface:#FFFDF8;--text:#1B2735;--muted:#5C6A79;--ok:#256F47;--border:rgba(74,62,44,.16)}
@@ -88,6 +88,8 @@ button.ghost{background:transparent;box-shadow:none}
 <p id="who"></p>
 <label data-fa="اکانتی که پنل در آن نصب می‌شود:" data-en="Account to install on:">اکانتی که پنل در آن نصب می‌شود:</label>
 <select id="account"></select>
+<label data-fa="روش نصب پنل:" data-en="Install target:">روش نصب پنل:</label>
+<select id="target"><option value="workers" selected data-fa="Workers (پیشنهادی)" data-en="Workers (recommended)">Workers (پیشنهادی)</option><option value="pages" data-fa="Pages (pages.dev)" data-en="Pages (pages.dev)">Pages (pages.dev)</option></select>
 <label class="check"><input type="checkbox" id="confirm"><span data-fa="تأیید می‌کنم پنل روی همین اکانت جدای انتخاب‌شده نصب شود." data-en="I confirm installing on this selected separate account.">تأیید می‌کنم پنل روی همین اکانت جدای انتخاب‌شده نصب شود.</span></label>
 <button class="btn" id="install" data-fa="🚀 نصب خودکار پنل" data-en="🚀 Install panel automatically">🚀 نصب خودکار پنل</button>
 </div>
@@ -99,7 +101,7 @@ button.ghost{background:transparent;box-shadow:none}
 <p data-fa="اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن." data-en="First login: use your account email and set the panel password.">اولین ورود: با ایمیل اکانتت وارد شو و رمز پنل را تعیین کن.</p>
 </div>
 </div>
-<p class="sub" style="font-size:12px">TipCloud Wizard v1.1.5 · Panel v1.0.6 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
+<p class="sub" style="font-size:12px">TipCloud Wizard v1.2.0 · Panel v1.1.0 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
 </div>
 <script>
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
@@ -110,7 +112,9 @@ function renderSteps(n){const s=lang==='fa'?stepsFa:stepsEn;$('steps').innerHTML
 function applyLang(){document.documentElement.lang=lang;document.documentElement.dir=lang==='fa'?'rtl':'ltr';
 document.querySelectorAll('[data-fa]').forEach(e=>e.textContent=e.dataset[lang]);renderSteps(cur);if($('liveLog').style.display==='block')renderLiveLog()}
 let cur=1;
-const installSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['subdomain','ساب‌دامین workers.dev','workers.dev subdomain'],['worker-name','نام ورکر پنل','Panel Worker name'],['kv','ساخت KV','Create KV'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['upload-panel','آپلود پنل و سکرت‌ها','Upload panel and secrets'],['enable-subdomain','فعال‌کردن آدرس پنل','Enable panel address'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
+const workersSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['subdomain','ساب‌دامین workers.dev','workers.dev subdomain'],['worker-name','نام ورکر پنل','Panel Worker name'],['kv','ساخت KV','Create KV'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['upload-panel','آپلود پنل و سکرت‌ها','Upload panel and secrets'],['enable-subdomain','فعال‌کردن آدرس پنل','Enable panel address'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
+const pagesSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['kv','ساخت KV','Create KV'],['pages-project','ساخت پروژه Pages','Create Pages project'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['pages-config','تنظیم KV و سکرت‌های Pages','Configure Pages KV and secrets'],['upload-panel','آپلود پنل روی Pages','Upload panel to Pages'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
+let installSteps=workersSteps;
 const stepState={};let safeLogLines=[];
 function stateLabel(st){return lang==='fa'?({queued:'در صف',running:'در حال انجام',done:'انجام شد',error:'خطا'}[st]||st):({queued:'Queued',running:'Running',done:'Done',error:'Error'}[st]||st)}
 function renderLiveLog(){const list=$('stepList');list.replaceChildren(...installSteps.map(([id,fa,en])=>{const st=stepState[id]||'queued';const li=document.createElement('li');li.className='stepRow '+st;const icon=document.createElement('span');icon.textContent=st==='done'?'✓':st==='error'?'✗':st==='running'?'…':'○';const name=document.createElement('b');name.textContent=lang==='fa'?fa:en;const state=document.createElement('span');state.className='state';state.textContent=stateLabel(st);li.append(icon,name,state);return li}));$('log').textContent=safeLogLines.join('\n');$('log').scrollTop=$('log').scrollHeight}
@@ -133,9 +137,11 @@ $('who').textContent=(lang==='fa'?'توکن تأیید شد برای: ':'Verifie
 $('account').replaceChildren(...d.accounts.map(a=>{const o=document.createElement('option');o.value=a.id;o.textContent=a.name;return o}));addLog(lang==='fa'?'توکن تأیید شد و حساب‌ها بارگذاری شدند':'Token verified and accounts loaded','verify-token','done');addLog(lang==='fa'?'حساب مقصد را انتخاب و تأیید کن':'Select and confirm the destination account','select-account','running');
 $('s1').style.display='none';$('s2').style.display='block';cur=2;renderSteps(cur);
 }catch(e){addLog(e.message,'verify-token','error');const span=document.createElement('span');span.className='err';span.textContent='✗ '+e.message;$('msg').replaceChildren(span)}};
+$('target').onchange=()=>{installSteps=$('target').value==='pages'?pagesSteps:workersSteps;if($('liveLog').style.display==='block')renderLiveLog()};
 $('install').onclick=async()=>{if(!$('confirm').checked){alert(lang==='fa'?'اول تیک تأیید اکانت را بزن':'Confirm the account first');return}
+installSteps=$('target').value==='pages'?pagesSteps:workersSteps;
 $('install').disabled=true;showLiveLog();addLog(lang==='fa'?'نصب شروع شد؛ توکن در لاگ نمایش داده نمی‌شود':'Install started; token is never shown in this log','select-account','done');
-try{const r=await fetch('/api/deploy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:$('token').value.trim(),accountId:$('account').value,confirm:true})});
+try{const r=await fetch('/api/deploy',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:$('token').value.trim(),accountId:$('account').value,confirm:true,target:$('target').value})});
 const reader=r.body.getReader(),dec=new TextDecoder();let buf='';
 while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
 let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line)continue;const m=JSON.parse(line);

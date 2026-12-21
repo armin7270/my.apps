@@ -1,14 +1,23 @@
 import { PanelSettings, TelegramBot } from '#types/settings';
-import { deployPages, deletePagesProject } from '@api/pages';
+import { deletePagesProject } from '@api/pages';
 import { getUsage } from '@api/usage';
 import { fetchWarpAccounts } from '@api/warp';
-import { deployWorkers, deleteWorker } from '@api/workers';
+import { deleteWorker } from '@api/workers';
 import { resetPassword, logout, authenticate, getSession } from '@auth';
 import { handleAdmins, handleUsers } from './users';
 import { handleCommercialPanel } from './commercial';
 import { decompressGzipBase64, respond, HttpStatus, safeError } from '@common';
 import { getDataset, updateDataset } from '@kv';
-import { buildScript, updateMainSettings } from '@main';
+import { updateMainSettings } from '@main';
+import {
+    appendLog,
+    handleClearLogs,
+    handleClientLog,
+    handleGetLogs,
+    redact,
+    requireOwner
+} from './logs';
+import { handleUpdateCheck, handleUpdatePanel } from './update';
 import { getGlobals, getMainSettings, subscriptions, clients } from '@settings';
 import { validateSettings } from '@validators';
 import { fallback } from './utils';
@@ -52,8 +61,20 @@ export async function handlePanel(request: Request, env: Env): Promise<Response>
         case 'panel/update-warp':
             return updateWarpConfigs(request, env);
 
+        case 'panel/update-check':
+            return handleUpdateCheck(request, env);
+
         case 'panel/update-panel':
-            return updatePanel(request, env);
+            return handleUpdatePanel(request, env);
+
+        case 'panel/logs':
+            return handleGetLogs(request, env);
+
+        case 'panel/logs/clear':
+            return handleClearLogs(request, env);
+
+        case 'panel/logs/client':
+            return handleClientLog(request, env);
 
         case 'panel/delete-panel':
             return deletePanel(request, env);
@@ -89,17 +110,6 @@ async function getLiveConnectionsPanel(request: Request, env: Env): Promise<Resp
     });
 }
 
-async function requireOwner(request: Request, env: Env): Promise<Response | null> {
-    const session = await getSession(request, env);
-    if (!session) {
-        return respond(false, HttpStatus.UNAUTHORIZED, 'Unauthorized or expired session.');
-    }
-    if (session.role !== 'owner') {
-        return respond(false, HttpStatus.FORBIDDEN, 'Only the panel owner can do this.');
-    }
-    return null;
-}
-
 async function renderPanel(request: Request, env: Env): Promise<Response> {
     const pwd = await env.kv.get('pwd');
     if (pwd) {
@@ -123,34 +133,6 @@ async function renderPanel(request: Request, env: Env): Promise<Response> {
             'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
         }
     });
-}
-
-async function updatePanel(request: Request, env: Env): Promise<Response> {
-    if (request.method !== 'POST') {
-        return respond(false, HttpStatus.METHOD_NOT_ALLOWED, 'Method not allowed.');
-    }
-
-    try {
-        const denied = await requireOwner(request, env);
-        if (denied) return denied;
-
-        const { deployType, apiToken } = getGlobals();
-        if (!apiToken) throw new Error('Panel update is done by redeploying from GitHub/dashboard in this install mode.');
-        const script = await buildScript(true);
-        if (deployType === 'pages') {
-            await deployPages(script);
-        } else {
-            await deployWorkers(script);
-        }
-
-        return respond(true, HttpStatus.OK);
-    } catch (error) {
-        return respond(
-            false,
-            HttpStatus.INTERNAL_SERVER_ERROR,
-            `Error occurred while upgrading panel: ${safeError(error)}`
-        );
-    }
 }
 
 async function deletePanel(request: Request, env: Env): Promise<Response> {
@@ -217,10 +199,11 @@ async function getPanelSettings(request: Request, env: Env): Promise<Response> {
         });
     } catch (error) {
         console.log(error);
+        await appendLog(env, 'error', `Fetching settings failed: ${safeError(error)}`);
         return respond(
             false,
             HttpStatus.INTERNAL_SERVER_ERROR,
-            `Error occurred while fetching settings: ${safeError(error)}`
+            `Error occurred while fetching settings: ${redact(safeError(error))}`
         );
     }
 }
@@ -236,7 +219,10 @@ async function updatePanelSettings(request: Request, env: Env): Promise<Response
 
         const newSettings: PanelSettings = await request.json();
         const errors = validateSettings(newSettings);
-        if (errors) return respond(false, HttpStatus.BAD_REQUEST, 'Validation Error', errors);
+        if (errors) {
+            await appendLog(env, 'warn', 'Settings update rejected: validation error.');
+            return respond(false, HttpStatus.BAD_REQUEST, 'Validation Error', errors);
+        }
 
         await Promise.all([
             updateDataset(env, newSettings),
@@ -251,10 +237,12 @@ async function updatePanelSettings(request: Request, env: Env): Promise<Response
             }
         }
 
+        await appendLog(env, 'info', 'Panel settings updated by owner.');
         return respond(true, HttpStatus.OK, '');
     } catch (error) {
         console.log(error);
-        return respond(false, HttpStatus.INTERNAL_SERVER_ERROR, safeError(error));
+        await appendLog(env, 'error', `Settings update failed: ${safeError(error)}`);
+        return respond(false, HttpStatus.INTERNAL_SERVER_ERROR, redact(safeError(error)));
     }
 }
 
@@ -272,13 +260,15 @@ async function resetPanelSettings(request: Request, env: Env): Promise<Response>
             updateMainSettings(null, env)
         ]);
 
+        await appendLog(env, 'warn', 'Panel settings reset to defaults by owner.');
         return respond(true, HttpStatus.OK, '', { ...kvSettings, ...mainSettings });
     } catch (error) {
         console.log(error);
+        await appendLog(env, 'error', `Settings reset failed: ${safeError(error)}`);
         return respond(
             false,
             HttpStatus.INTERNAL_SERVER_ERROR,
-            `Error occurred while resetting settings: ${safeError(error)}`
+            `Error occurred while resetting settings: ${redact(safeError(error))}`
         );
     }
 }

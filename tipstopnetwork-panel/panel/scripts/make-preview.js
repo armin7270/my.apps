@@ -120,6 +120,15 @@ const panelMock = `<script>
       { ip: '185.51.200.14', country: 'IR', city: 'Urmia', colo: 'FRA', protocol: 'VLESS', firstSeen: Date.now() - 3600000, lastSeen: Date.now() - 20000, count: 12 },
       { ip: '91.98.44.201', country: 'IR', city: 'Tehran', colo: 'AMS', protocol: 'Trojan', firstSeen: Date.now() - 7200000, lastSeen: Date.now() - 300000, count: 4 }
     ] }, 'preview');
+    if (u.includes('panel/logs/clear')) return ok({ cleared: true });
+    if (u.includes('panel/logs/client')) return ok({ logged: true });
+    if (u.includes('panel/logs')) return ok({ entries: [
+      { ts: Date.now()-60000, level:'info', msg:'panel started · v${pkg.version} Superset' },
+      { ts: Date.now()-30000, level:'ok', msg:'settings loaded from KV' },
+      { ts: Date.now()-5000, level:'info', msg:'clean-IP scan applied · countries=DE,FR,US' }
+    ]});
+    if (u.includes('panel/update-check')) return ok({ current:'${pkg.version}', latest:'${pkg.version}', updateAvailable:false, notes:'preview', wizardVersion:'1.2.0' });
+    if (u.includes('panel/update-panel')) return ok({ updated:true, version:'${pkg.version}' });
     if (u.includes('panel/usage')) return ok({ total: 12345, worker: 6789 }, 'preview');
     if (u.includes('panel/my-ip')) return ok({ country: 'Iran', countryCode: 'IR', city: 'Urmia', isp: 'Preview ISP' }, 'preview');
     if (u.includes('geojs.io')) return json({ ip: '203.0.113.10' });
