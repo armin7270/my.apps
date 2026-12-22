@@ -1,4 +1,4 @@
-"""Contract tests for the EXACT Stitch Android design (3.0.35,
+"""Contract tests for the EXACT Stitch Android design (3.0.36,
 exact preview approved by Armin 2026-12-21 23:50 Tehran).
 
 Stitch output exactly: raw design-system tokens, 160 disc with

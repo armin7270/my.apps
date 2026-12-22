@@ -195,6 +195,9 @@ class Orchestrator {
         final mismatch =
             lock != null && proof.verifiable && proof.country != lock;
         if (proof.verifiable && !mismatch) break;
+        // No lock: T1/unverifiable country needs no extra circuit
+        // (2026-12-22 Tor wasted a rebuild proving nothing needed).
+        if (lock == null && !proof.verifiable) break;
         if (mismatch && !a.exitRetryOnMismatch) break;
         if (attempt + 1 >= attempts) break;
         st(StepPhase.exit, StepState.testing,

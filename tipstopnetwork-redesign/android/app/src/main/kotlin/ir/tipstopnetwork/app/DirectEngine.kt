@@ -190,7 +190,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     })
                 }
                 var remaining = targets.size
-                while (remaining > 0 && earlyWinner == null) {
+                while (remaining > 0 && (earlyWinner == null || (accepted.size < 6 && checked < 96))) {
                     if (cancelled()) throw EngineException("CANCELLED", "direct scan cancelled")
                     val left = scanDeadline - System.currentTimeMillis()
                     if (left <= 0) break
@@ -202,7 +202,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                         accepted.add(r)
                         // Verify the fastest unverified accepted
                         // candidate with two more samples (3/3).
-                        val cand = accepted
+                        val cand = if (earlyWinner != null) null else accepted
                             .filter { it.first !in verifyTried }
                             .minByOrNull { it.second }
                         if (cand != null) {
@@ -451,7 +451,16 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     "sni=$sni budgetMs=$attemptBudget",
             )
             try {
-                acquireOnce(owner, attemptBudget, cancelled)
+                // Root cause 2026-12-22: thorough makes the core sweep
+                // its whole range + 24s validation before listening
+                // (original budget for thorough MASQUE is 180s); our
+                // 45s route cap killed it mid-scan every time
+                // (ready=false listening=false), so PoW never reached
+                // Psiphon and Tor won US. Our own scan already proved
+                // these peers: turbo races known/sampled carriers at
+                // once. Balanced only as a later fallback.
+                acquireOnce(owner, attemptBudget, cancelled,
+                    if (index == 1) "balanced" else "turbo")
                 EngineProgress.emit(
                     name,
                     "Direct/WARP stage: outer leg ready route " +
@@ -487,7 +496,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         throw lastError ?: EngineException("TIMEOUT", "Direct core not ready within ${timeoutMs}ms")
     }
 
-    private fun acquireOnce(owner: String, timeoutMs: Long, cancelled: () -> Boolean) {
+    private fun acquireOnce(owner: String, timeoutMs: Long, cancelled: () -> Boolean, scanMode: String = "turbo") {
         if (running && worker?.isAlive == true && DirectNative.isReady()) {
             owners.add(owner)
             return
@@ -539,7 +548,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // carrier config Windows 3.2.4 proved; turbo without
             // hints left the core listening but passing no traffic
             // on every route (device 2026-12-20).
-            .put("scan_mode", "thorough")
+            .put("scan_mode", scanMode)
             .put("endpoint_cache_path", File(directory, "endpoint-cache.json").absolutePath)
             .put("obfuscation_profile", "balanced")
             .put("retry_obfuscation_profiles", true)
@@ -998,7 +1007,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
          *  probe + TLS trace cannot honestly fit in ~5s. */
         const val MIN_ROUTE_BUDGET_MS = 20_000L
         const val MAX_ROUTE_BUDGET_MS = 20_000L
-        const val FIRST_ROUTE_BUDGET_MS = 45_000L
+        const val FIRST_ROUTE_BUDGET_MS = 30_000L
         const val CACHE_MAX_AGE_MS = 86_400_000L
         const val CONNECT_PROBE_MS = 3_000L
         const val TLS_PROBE_MS = 4_000L

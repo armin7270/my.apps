@@ -124,7 +124,9 @@ class GameDnsEngine(private val context: Context) : NativeEngine {
         // an IP-literal CONNECT bypasses it and hits the filtered
         // direct path (SSLHandshake closed, device 2026-12-21).
         val trace = SocksTrace.fetch(
-            socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "GameDNS",
+            // 26s proof (2026-12-22) is not a usable game route;
+            // cap proof at 8s so Auto moves on honestly.
+            socksPort, minOf(timeoutMs, 8_000L), cancelled, "TRAFFIC_FAILED", "GameDNS",
             domainConnect = true,
         )
         if (trace["ip"].isNullOrBlank()) {
