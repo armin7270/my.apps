@@ -4,7 +4,7 @@ def read(p): return (R/p).read_text()
 class Diag3032(unittest.TestCase):
     def test_direct_core_matures(self):
         d=read("android/app/src/main/kotlin/ir/tipstopnetwork/app/DirectEngine.kt")
-        self.assertIn("FIRST_ROUTE_BUDGET_MS = 45_000L",d)
+        self.assertIn("FIRST_ROUTE_BUDGET_MS = 30_000L",d)
         self.assertIn("scanCache",d)
         self.assertIn('File(directory, "endpoint-cache.json").delete()',d)
         self.assertGreaterEqual(d.count("deadline - 3_000"),3)

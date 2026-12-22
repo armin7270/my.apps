@@ -8,7 +8,7 @@ class PowParity3033(unittest.TestCase):
         self.assertIn("earlyWinner",d)
         self.assertIn("3/3 samples",d)
         self.assertIn('"npmjs.com", "chatgpt.com"',d)
-        self.assertIn('"scan_mode", "thorough"',d)
+        self.assertIn('"scan_mode", scanMode',d)
         self.assertIn("CACHE_MAX_AGE_MS",d)
         self.assertIn("forgetRememberedRoute",d)
         self.assertIn("dropped stale cached WARP endpoint",d)
