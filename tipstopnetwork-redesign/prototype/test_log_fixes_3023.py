@@ -21,7 +21,7 @@ class LogFixes3023(unittest.TestCase):
     def test_warp_carrier_config_parity(self):
         d = read(KT / "DirectEngine.kt")
         for needle in ('"direct_h2_sni"', '"pow_h2_sni"',
-                       '"scan_mode", "thorough"',
+                       '"scan_mode", scanMode',
                        '"endpoint_cache_path"',
                        '"obfuscation_profile", "balanced"',
                        '"retry_obfuscation_profiles", true',
