@@ -58,6 +58,7 @@ class TipsVpnService : VpnService() {
         private set
     @Volatile private var tunDisallowOwnPackage = false
     @Volatile private var tunUdpBlocked = false
+    @Volatile private var tunPowThroughput = false
     @Volatile private var tunMtu = 1400
 
     /**
@@ -211,6 +212,7 @@ class TipsVpnService : VpnService() {
         socksPort: Int,
         disallowOwnPackage: Boolean = false,
         udpBlocked: Boolean = false,
+        powThroughput: Boolean = false,
     ) {
         if (tunFd != null && hevRunning) {
             // Idempotent ONLY for the same route: a stale TUN from a
@@ -219,6 +221,7 @@ class TipsVpnService : VpnService() {
             if (tunSocksPort == socksPort &&
                 tunDisallowOwnPackage == disallowOwnPackage &&
                 tunUdpBlocked == udpBlocked &&
+                tunPowThroughput == powThroughput &&
                 killMode == KillMode.NONE
             ) return
             // Different route: stop forwarding only. stopTun()
@@ -251,7 +254,9 @@ class TipsVpnService : VpnService() {
         // Relay MTU: hev rebuilds TCP locally but forwards UDP whole
         // through the SOCKS hop + outer MASQUE encapsulation; 1500 made
         // full-size QUIC vanish on Iranian mobile paths (current app).
-        val relayMtu = mtu.coerceIn(1280, 1500)
+        // Original PoW chain ceiling is 1400; the shared 1500 default
+        // fragments through MASQUE+Psiphon and hurts real throughput.
+        val relayMtu = if (powThroughput) 1400 else mtu.coerceIn(1280, 1500)
         val builder = Builder()
             .setSession("TipFree")
             .setBlocking(false)
@@ -296,7 +301,7 @@ class TipsVpnService : VpnService() {
 
         val configFile = File(filesDir, "hev-direct.yaml")
         try {
-            configFile.writeText(hevYaml(relayMtu, socksPort, udpBlocked))
+            configFile.writeText(hevYaml(relayMtu, socksPort, udpBlocked, powThroughput))
         } catch (e: Exception) {
             throw EngineException(
                 "TUN_FAILED",
@@ -339,6 +344,7 @@ class TipsVpnService : VpnService() {
         tunSocksPort = socksPort
         tunDisallowOwnPackage = disallowOwnPackage
         tunUdpBlocked = udpBlocked
+        tunPowThroughput = powThroughput
         tunMtu = relayMtu
         clearPause()
         TrafficLedger.record(this)
@@ -422,6 +428,7 @@ class TipsVpnService : VpnService() {
         val port = tunSocksPort
         val disallow = tunDisallowOwnPackage
         val udp = tunUdpBlocked
+        val pow = tunPowThroughput
         val mtu = tunMtu
         isPaused = false
         ExtrasStore.setPauseDeadlineMs(this, 0L)
@@ -434,7 +441,7 @@ class TipsVpnService : VpnService() {
             return false
         }
         return try {
-            startTun(mtu, emptyList(), port, disallow, udp)
+            startTun(mtu, emptyList(), port, disallow, udp, pow)
             CrashLog.breadcrumb(this, "VPN resumed from pause")
             true
         } catch (e: Exception) {
@@ -614,6 +621,7 @@ class TipsVpnService : VpnService() {
                 val port = tunSocksPort
                 val disallow = tunDisallowOwnPackage
                 val udp = tunUdpBlocked
+                val pow = tunPowThroughput
                 val mtu = tunMtu
                 // Force re-establish with the new split set:
                 // startTun's same-route idempotence would no-op.
@@ -626,7 +634,7 @@ class TipsVpnService : VpnService() {
                 val oldFd = tunFd
                 tunFd = null
                 try {
-                    startTun(mtu, emptyList(), port, disallow, udp)
+                    startTun(mtu, emptyList(), port, disallow, udp, pow)
                 } catch (e: Exception) {
                     CrashLog.note(this, "split rebuild failed: ${e.message}")
                     if (SplitKill.killSwitch(this)) engageKillSwitch()
@@ -655,7 +663,31 @@ class TipsVpnService : VpnService() {
      * UDP through WARP; only Tor needed the 1 s dead-session timeout)
      * and big TCP buffers for the main tunnel.
      */
-    private fun hevYaml(mtu: Int, socksPort: Int, udpBlocked: Boolean = false): String = """
+    private fun hevYaml(
+        mtu: Int,
+        socksPort: Int,
+        udpBlocked: Boolean = false,
+        powThroughput: Boolean = false,
+    ): String {
+        // PoW values mirror the original PowTunRelayConfig exactly:
+        // 256KiB TCP buffers, 4096 sessions, 32K mapdns cache,
+        // UDP-over-TCP through the SOCKS chain. The shared profile
+        // (64KiB/512) was the throughput bottleneck on device.
+        val cache = if (powThroughput) 32768 else 10000
+        val udpMode = if (powThroughput) "tcp" else "udp"
+        val connect = if (powThroughput) 2000 else 15000
+        val tcpTimeout = if (powThroughput) 300000 else 120000
+        val udpTimeout = when {
+            udpBlocked -> 1000
+            powThroughput -> 20000
+            else -> 15000
+        }
+        val sessions = if (powThroughput) 4096 else 512
+        val buffer = if (powThroughput) 262144 else 65536
+        val extra = if (powThroughput)
+            "          task-stack-size: 262144\n          keepalive-timeout: 180000\n"
+        else ""
+        return """
         tunnel:
           name: tun0
           mtu: $mtu
@@ -664,21 +696,22 @@ class TipsVpnService : VpnService() {
         socks5:
           port: ${socksPort.coerceIn(1024, 65_535)}
           address: '127.0.0.1'
-          udp: 'udp'
+          udp: '$udpMode'
         mapdns:
           address: '$MAP_DNS'
           port: 53
           network: '100.64.0.0'
           netmask: '255.192.0.0'
-          cache-size: 10000
+          cache-size: $cache
         misc:
           log-level: warn
-          connect-timeout: 15000
-          tcp-read-write-timeout: 120000
-          udp-read-write-timeout: ${if (udpBlocked) 1000 else 15000}
-          max-session-count: 512
-          tcp-buffer-size: 65536
-    """.trimIndent() + "\n"
+          connect-timeout: $connect
+          tcp-read-write-timeout: $tcpTimeout
+          udp-read-write-timeout: $udpTimeout
+          max-session-count: $sessions
+          tcp-buffer-size: $buffer
+${extra}    """.trimIndent() + "\n"
+    }
 
     private fun startForegroundCompat() {
         val manager = getSystemService(NotificationManager::class.java)
