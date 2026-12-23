@@ -105,7 +105,7 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.39-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.40-20261221-113005.txt');
   });
   test('benign LocalProxyError and eligibility skips are not errors', () {
     final text = buildDiagnosticReport(
