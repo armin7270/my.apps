@@ -550,6 +550,20 @@ class Orchestrator {
         }
         try {
           await adapter.startTun();
+          // Winner TUN is up: slower-class racers (Tor bootstrap
+          // to 95% in the 2026-12-23 log) can no longer win and
+          // only burn battery; stop them now instead of after
+          // the proof. Same/better-class backups stay for the
+          // post-TUN fallback law.
+          for (final a in pool.where((a) =>
+              a.name != candidate.engine &&
+              classFactor(a.name) >= 3.0 &&
+              classFactor(a.name) > classFactor(candidate.engine))) {
+            onStep?.call(ConnectionStep(
+                a.name, StepPhase.start, StepState.skipped,
+                detail: 'cancelled — ${candidate.engine} TUN is up'));
+            unawaited(a.stop());
+          }
           final tunPing = await adapter.probeThroughTun();
           st(StepState.done,
               detail: 'post-TUN domain proof ok ping=${tunPing}ms');

@@ -446,7 +446,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
             selectedSni = sni
             EngineProgress.emit(
                 name,
-                "Direct/WARP stage: preparing outer leg candidate route " +
+                "Direct/WARP stage: preparing outer leg, route candidate " +
                     "${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
                     "sni=$sni budgetMs=$attemptBudget",
             )

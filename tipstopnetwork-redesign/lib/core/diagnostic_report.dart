@@ -55,6 +55,16 @@ bool _isProblem(String line) {
   // in Auto (cannot deliver / no exit / no profile) are normal race
   // outcomes, not errors. Neither may pose as stuck-point/last-error.
   if (s.contains('core notice: localproxyerror')) return false;
+  // Normal Auto eligibility outcomes (device 2026-12-23: Geph
+  // no-US rejection posed as last-error beside a healthy PoW).
+  if (s.contains('has no exit in') ||
+      s.contains('geph-no-exit') ||
+      s.contains('cannot deliver') ||
+      s.contains('no xray profile') ||
+      s.contains('skipped — cancelled') ||
+      s.contains('rejected before start')) {
+    return false;
+  }
   return s.contains('rejected') ||
       s.contains('failed') ||
       s.contains('error') ||
@@ -168,7 +178,7 @@ String buildDiagnosticReport({
     ..writeln('https-ok: ${_v(selfTest['httpsOk'])}')
     ..writeln('https-ms: ${_v(selfTest['httpsMs'])}')
     ..writeln('verdict: ${_v(selfTest['verdict'])}')
-    ..writeln('error: ${_v(selfTest['error'])}')
+    ..writeln('error: ${selfTest['error'] ?? 'none'}')
     ..writeln()
     ..writeln('[configs - counts only, no secrets]')
     ..writeln('total: $totalConfigs');

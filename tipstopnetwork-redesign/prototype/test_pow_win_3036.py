@@ -15,4 +15,4 @@ class PowWin3036(unittest.TestCase):
         assert "lock == null && !proof.verifiable" in read("lib/core/orchestrator.dart")
         assert "npmjs.com (default)" in read("lib/main.dart")
     def test_version(self):
-        assert "3.0.37+2038" in read("pubspec.yaml")
+        assert "3.0.38+2039" in read("pubspec.yaml")
