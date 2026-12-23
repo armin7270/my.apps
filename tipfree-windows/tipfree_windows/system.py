@@ -457,7 +457,14 @@ def ana_report(*, settings: dict | None = None,
     out.append("")
     out.append("[error]")
     last_error = str(merged.get("last_error") or "")
-    error_lines = [ln for ln in log_lines
+    # Only errors from the CURRENT attempt count: an old log error
+    # from a previous connect must not resurrect as "last error"
+    # after a later clean connect (Android 3.0.38/39).
+    attempt_start = 0
+    for i, ln in enumerate(log_lines):
+        if "connect attempt" in ln or "connected via" in ln:
+            attempt_start = i
+    error_lines = [ln for ln in log_lines[attempt_start:]
                    if "[ERROR]" in ln or "error" in ln.lower()][-5:]
     if not last_error and error_lines:
         last_error = error_lines[-1]
