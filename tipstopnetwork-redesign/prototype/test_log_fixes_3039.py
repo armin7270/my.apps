@@ -1,4 +1,4 @@
-"""3.0.39 contracts: every fault from the 3.0.38 device log.
+"""3.0.40 contracts: every fault from the 3.0.38 device log.
 
 1. TUN tunnel reconnect + LocalProxyError: Psiphon must run in VPN
    mode (NetworkMonitor NOT_VPN capability), own package still
@@ -31,10 +31,10 @@ def read(p):
 
 class LogFixes3039(unittest.TestCase):
     def test_version(self):
-        self.assertIn("version: 3.0.39+2040", read(R / "pubspec.yaml"))
-        self.assertIn("const currentVersion = '3.0.39';",
+        self.assertIn("version: 3.0.40+2041", read(R / "pubspec.yaml"))
+        self.assertIn("const currentVersion = '3.0.40';",
                       read(R / "lib/core/updater.dart"))
-        self.assertIn("const currentVersionCode = 2040;",
+        self.assertIn("const currentVersionCode = 2041;",
                       read(R / "lib/core/updater.dart"))
 
     def test_psiphon_vpn_mode_is_the_tun_root_fix(self):
