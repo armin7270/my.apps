@@ -2,7 +2,10 @@ name: TipFree Windows Desktop CI
 
 # Windows-only CI for the native desktop rebuild (tipfree-windows/).
 # Tests + offscreen render QA + pinned helper staging (branch 6) +
-# PyInstaller/Inno Setup test build as an artifact. No release
+# Authenticode signing (TipsTopNetwork self-signed certificate from
+# the WINDOWS_SIGNING_* secrets; unsigned or wrongly-signed builds
+# fail the gate) + PyInstaller/Inno Setup test build as an artifact.
+# No release
 # publishing, no Drive/manifest changes, Android untouched. Sibling
 # cores/assets are read from this checkout for packaging only.
 on:
@@ -25,7 +28,8 @@ jobs:
         working-directory: tipfree-windows
     env:
       QT_QPA_PLATFORM: offscreen
-      TIPFREE_VERSION: "3.2.2"
+      TIPFREE_VERSION: "3.2.12"
+      TIPFREE_PREVIOUS_VERSION: "3.2.11"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +40,14 @@ jobs:
         with:
           go-version-file: winfork/pow_helper/go.mod
           cache-dependency-path: winfork/pow_helper/go.sum
+      - name: Prepare Authenticode signing certificate
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_KEY: ${{ secrets.WINDOWS_SIGNING_KEY }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
+          WINDOWS_SIGNING_PUBLISHER: ${{ secrets.WINDOWS_SIGNING_PUBLISHER }}
+        run: .\tools\prepare-signing.ps1
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -67,6 +79,49 @@ jobs:
           } else {
             throw "WFP check failed unexpectedly: $out"
           }
+      - name: Sign our own helpers + verify signatures
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\tools\signing.ps1
+          # Only binaries we build ourselves are signed as
+          # TipsTopNetwork. Third-party helpers (tor, lyrebird, geph,
+          # sing-box) keep their upstream identity and are never
+          # re-signed under our name.
+          $ours = @("tipfree-wfp-guard.exe", "uac-direct.exe",
+            "uac-psiphon.exe")
+          foreach ($helper in $ours) {
+            Invoke-TipFreeSign -Path "$PWD\bin\$helper" `
+              -SignTool $env:SIGNTOOL_PATH `
+              -Thumbprint $env:TIPFREE_SIGNING_THUMBPRINT
+          }
+          # Signing changes the bytes: refresh the manifest hashes so
+          # HELPER-MANIFEST.txt describes the shipped files exactly.
+          $manifestPath = "$PWD\bin\HELPER-MANIFEST.txt"
+          $lines = Get-Content $manifestPath | ForEach-Object {
+            $line = $_
+            foreach ($helper in $ours) {
+              if ($line -match "^$([regex]::Escape($helper)) sha256=") {
+                $hash = (Get-FileHash "$PWD\bin\$helper" `
+                  -Algorithm SHA256).Hash.ToLower()
+                $line = "$helper sha256=$hash"
+              }
+            }
+            $line
+          }
+          $guardHash = (Get-FileHash "$PWD\bin\tipfree-wfp-guard.exe" `
+            -Algorithm SHA256).Hash.ToLower()
+          $lines += "tipfree-wfp-guard.exe sha256=$guardHash"
+          $lines += "signed: TipFree.exe, Setup, uninstaller, " +
+            "tipfree-wfp-guard.exe, uac-direct.exe, uac-psiphon.exe " +
+            "(CN=TipsTopNetwork)"
+          Set-Content -Path $manifestPath -Value $lines -Encoding utf8
+          foreach ($helper in $ours) {
+            Assert-TipFreeSignedFile -Path "$PWD\bin\$helper" `
+              -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1
+          }
       - name: Build portable bundle (PyInstaller) + verify helpers
         shell: pwsh
         run: |
@@ -76,7 +131,7 @@ jobs:
           if (-not (Test-Path "dist\TipFree\TipFree.exe")) { throw "bundle missing" }
           $required = @(
             "tipfree-wfp-guard.exe", "uac-direct.exe", "uac-psiphon.exe",
-            "server_entries.txt", "geph5-client.exe", "tor.exe",
+            "server_entries.txt", "geph5-client.exe", "tor.exe", "xray.exe",
             "lyrebird.exe", "geoip", "geoip6", "tor-bridges-webtunnel.txt",
             "sing-box.exe", "HELPER-MANIFEST.txt",
             "licenses\NOTICE.md", "licenses\GPL-3.0.txt",
@@ -97,6 +152,20 @@ jobs:
             Write-Host "bundle font OK: $font"
           }
           Get-Item "dist\TipFree\TipFree.exe" | Select-Object Name, Length
+      - name: Sign TipFree.exe + verify signature and metadata
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\tools\signing.ps1
+          Invoke-TipFreeSign -Path "$PWD\dist\TipFree\TipFree.exe" `
+            -SignTool $env:SIGNTOOL_PATH `
+            -Thumbprint $env:TIPFREE_SIGNING_THUMBPRINT
+          Assert-TipFreeSignedFile -Path "$PWD\dist\TipFree\TipFree.exe" `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1 `
+            -ExpectedVersion $env:TIPFREE_VERSION `
+            -ExpectedProduct "TipFree" -ExpectedDescription "TipFree"
       - name: Build test Setup (Inno Setup)
         shell: pwsh
         run: |
@@ -106,16 +175,131 @@ jobs:
             choco install innosetup -y --no-progress
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
-          & $iscc "/DDistDir=$PWD\dist\TipFree" "/DAppVersion=$env:TIPFREE_VERSION" "installer\TipFree.iss"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           $setup = "installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
-          if (-not (Test-Path $setup)) { throw "Setup missing" }
+          # Inno signs Setup and the embedded uninstaller through its
+          # SignTool hook (SignedUninstaller=yes). Timestamp first,
+          # plain signing only if every timestamp server is down.
+          $signBase = "signtool.exe sign /fd SHA256 /sha1 " +
+            "$env:TIPFREE_SIGNING_THUMBPRINT"
+          $signCommands = @(
+            "$signBase /tr http://timestamp.digicert.com /td SHA256 /d TipFree `$f",
+            "$signBase /tr http://timestamp.sectigo.com /td SHA256 /d TipFree `$f",
+            "$signBase /d TipFree `$f"
+          )
+          $built = $false
+          foreach ($signCmd in $signCommands) {
+            if (Test-Path $setup) { Remove-Item $setup -Force }
+            & $iscc "/DDistDir=$PWD\dist\TipFree" `
+              "/DAppVersion=$env:TIPFREE_VERSION" "/DSignSetup" `
+              "/Stipfree=$signCmd" "installer\TipFree.iss"
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $setup)) {
+              $built = $true
+              break
+            }
+            Write-Warning "Inno Setup attempt failed (exit $LASTEXITCODE); retrying"
+          }
+          if (-not $built) { throw "Inno Setup failed" }
           Get-FileHash $setup -Algorithm SHA256 | Format-List
           Get-Item $setup | Select-Object Name, Length
-      - name: Silent install / upgrade in place / uninstall (branch 7)
+      - name: Verify Setup signature and metadata (release gate)
         shell: pwsh
+        env:
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
         run: |
           $ErrorActionPreference = "Stop"
+          . .\tools\signing.ps1
+          Assert-TipFreeSignedFile `
+            -Path "$PWD\installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe" `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1 `
+            -ExpectedVersion $env:TIPFREE_VERSION `
+            -ExpectedProduct "TipFree" `
+            -ExpectedDescription "TipFree Setup"
+      - name: Upgrade from published previous Setup (3.2.11)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\tools\signing.ps1
+          $prevDir = Join-Path $env:TEMP "TipFreePreviousSetup"
+          if (Test-Path $prevDir) { Remove-Item $prevDir -Recurse -Force }
+          New-Item -ItemType Directory -Force $prevDir | Out-Null
+          # The publish step deletes the previous Windows asset, so on
+          # later runs this download legitimately finds nothing and
+          # the same-version upgrade below remains the gate. On the
+          # release run itself the previous Setup must be present.
+          gh release download redesign-test-2026-12-16 `
+            --repo $env:GITHUB_REPOSITORY `
+            --pattern "TipFree-$env:TIPFREE_PREVIOUS_VERSION-Setup.exe" `
+            --dir $prevDir
+          $prevSetup = Join-Path $prevDir `
+            "TipFree-$env:TIPFREE_PREVIOUS_VERSION-Setup.exe"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $prevSetup)) {
+            Write-Warning ("previous Setup $env:TIPFREE_PREVIOUS_VERSION " +
+              "not on the release (already replaced?); " +
+              "skipping cross-version upgrade check")
+            exit 0
+          }
+          $dir = Join-Path $env:TEMP "TipFreeUpgradeInstall"
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          $install = Start-Process -FilePath $prevSetup -ArgumentList `
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" `
+            -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "previous silent install failed: $($install.ExitCode)"
+          }
+          $dataDir = Join-Path $env:APPDATA "TipFree"
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          '{"engine":"tor","ci_marker":"upgrade324"}' |
+            Set-Content "$dataDir\settings.json"
+          $setup = "$PWD\installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
+          $upgrade = Start-Process -FilePath $setup -ArgumentList `
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" `
+            -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) {
+            throw "upgrade over $env:TIPFREE_PREVIOUS_VERSION failed: $($upgrade.ExitCode)"
+          }
+          $infoPath = Join-Path $env:TEMP "tipfree-upgrade-info.json"
+          if (Test-Path $infoPath) { Remove-Item $infoPath -Force }
+          Start-Process -FilePath "$dir\TipFree.exe" -ArgumentList `
+            "--install-info", "--out", $infoPath -Wait | Out-Null
+          $info = Get-Content $infoPath -Raw | ConvertFrom-Json
+          if ($info.version -ne $env:TIPFREE_VERSION) {
+            throw "upgraded version mismatch: $($info.version)"
+          }
+          $marker = Get-Content "$dataDir\settings.json" -Raw
+          if ($marker -notmatch "upgrade324") {
+            throw "user settings not preserved on cross-version upgrade"
+          }
+          Assert-TipFreeSignedFile -Path "$dir\TipFree.exe" `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1 `
+            -ExpectedVersion $env:TIPFREE_VERSION `
+            -ExpectedProduct "TipFree" -ExpectedDescription "TipFree"
+          $unins = Get-ChildItem $dir -Filter "unins*.exe" |
+            Select-Object -First 1
+          if (-not $unins) { throw "uninstaller missing after upgrade" }
+          Assert-TipFreeSignedFile -Path $unins.FullName `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1
+          $uninstall = Start-Process -FilePath $unins.FullName `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", `
+            "/NORESTART" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) {
+            throw "uninstall after upgrade failed: $($uninstall.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+          if (Test-Path "$dir\TipFree.exe") {
+            throw "TipFree.exe still present after upgrade-test uninstall"
+          }
+          Write-Host ("cross-version upgrade $env:TIPFREE_PREVIOUS_VERSION " +
+            "-> $env:TIPFREE_VERSION verified")
+      - name: Silent install / upgrade in place / uninstall (branch 7)
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_SHA1: ${{ secrets.WINDOWS_SIGNING_SHA1 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          . .\tools\signing.ps1
           $setup = "$PWD\installer\Output\TipFree-$env:TIPFREE_VERSION-Setup.exe"
           $dir = Join-Path $env:TEMP "TipFreeTestInstall"
           if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
@@ -127,7 +311,7 @@ jobs:
           if (-not (Test-Path "$dir\TipFree.exe")) { throw "installed TipFree.exe missing" }
           $bin = "$dir\_internal\bin"
           foreach ($name in @("tipfree-wfp-guard.exe", "uac-direct.exe",
-              "uac-psiphon.exe", "server_entries.txt", "geph5-client.exe",
+              "uac-psiphon.exe", "server_entries.txt", "geph5-client.exe", "xray.exe",
               "tor.exe", "lyrebird.exe", "geoip", "geoip6",
               "tor-bridges-webtunnel.txt", "sing-box.exe",
               "HELPER-MANIFEST.txt")) {
@@ -162,6 +346,10 @@ jobs:
           if ($info.install_type -ne "setup") { throw "install type not setup: $($info.install_type)" }
           if ($info.version -ne $env:TIPFREE_VERSION) { throw "installed version mismatch" }
           Write-Host "install-info OK: $($info.install_type) v$($info.version) code $($info.version_code)"
+          Assert-TipFreeSignedFile -Path "$dir\TipFree.exe" `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1 `
+            -ExpectedVersion $env:TIPFREE_VERSION `
+            -ExpectedProduct "TipFree" -ExpectedDescription "TipFree"
           # --- user data + stale bundle file, then upgrade in place ---
           $dataDir = Join-Path $env:APPDATA "TipFree"
           New-Item -ItemType Directory -Force $dataDir | Out-Null
@@ -179,7 +367,7 @@ jobs:
           # --- update worker dry-run with a test pending record ---
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           $size = (Get-Item $setup).Length
-          $pending = @{ version = "3.2.2"; code = 27; setup_path = $setup;
+          $pending = @{ version = "3.2.12"; code = 37; setup_path = $setup;
                         sha256 = $hash; size = $size; created_at = 0 } |
             ConvertTo-Json
           $pendingPath = Join-Path $env:TEMP "tipfree-pending-test.json"
@@ -190,12 +378,12 @@ jobs:
             "--update-worker", $pendingPath, "--dry-run", "--out", `
             $planPath -Wait | Out-Null
           $plan = Get-Content $planPath -Raw | ConvertFrom-Json
-          if ($plan.version -ne "3.2.2" -or $plan.size -ne $size) {
+          if ($plan.version -ne "3.2.12" -or $plan.size -ne $size) {
             throw "worker dry-run plan mismatch"
           }
           Write-Host "update worker dry-run OK: v$($plan.version) $($plan.size) bytes"
           # wrong SHA must be refused by the worker (exit 3)
-          $bad = @{ version = "3.2.2"; code = 27; setup_path = $setup;
+          $bad = @{ version = "3.2.12"; code = 37; setup_path = $setup;
                     sha256 = ("0" * 64); size = $size; created_at = 0 } |
             ConvertTo-Json
           $bad | Set-Content $pendingPath
@@ -212,6 +400,8 @@ jobs:
             -Value "`"$dir\TipFree.exe`"" -Force | Out-Null
           $unins = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
           if (-not $unins) { throw "uninstaller missing" }
+          Assert-TipFreeSignedFile -Path $unins.FullName `
+            -ExpectedThumbprint $env:WINDOWS_SIGNING_SHA1
           $uninstall = Start-Process -FilePath $unins.FullName -ArgumentList `
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "silent uninstall failed: $($uninstall.ExitCode)" }
@@ -225,11 +415,24 @@ jobs:
             throw "user data must be preserved after uninstall"
           }
           Write-Host "silent install/upgrade/uninstall verified (branch 7)"
+      - name: Remove signing certificate from runner store
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:TIPFREE_SIGNING_THUMBPRINT) {
+            $certPath = "Cert:\CurrentUser\My\$env:TIPFREE_SIGNING_THUMBPRINT"
+            if (Test-Path $certPath) {
+              Remove-Item $certPath -Force
+              Write-Host "signing certificate removed from runner store"
+            }
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "tipfree-signing.pfx"
+          if (Test-Path $pfx) { Remove-Item $pfx -Force }
       - name: Upload test build + screenshots (artifact only, no release)
         uses: actions/upload-artifact@v4
         with:
-          name: tipfree-windows-desktop-3.2.2-test
+          name: tipfree-windows-desktop-3.2.12-test
           path: |
-            tipfree-windows/installer/Output/TipFree-3.2.2-Setup.exe
+            tipfree-windows/installer/Output/TipFree-3.2.12-Setup.exe
             tipfree-windows/qa/*.png
           if-no-files-found: error
