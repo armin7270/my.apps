@@ -1,5 +1,5 @@
 # TipFree Windows desktop build: stage helpers, PyInstaller bundle,
-# Inno Setup. Usage: .\build.ps1 [-Version 3.2.12] [-SkipHelpers] [-Sign]
+# Inno Setup. Usage: .\build.ps1 [-Version 3.2.13] [-SkipHelpers] [-Sign]
 # -SkipHelpers is a dev-only skeleton build: engines then fail
 # honestly at runtime instead of pretending to connect.
 # -Sign Authenticode-signs TipFree.exe, our own helpers, Setup and
@@ -9,7 +9,7 @@
 # semantics (see tipfree-windows-desktop-ci.yml); an unsigned local
 # build must never be published.
 param(
-    [string]$Version = "3.2.12",
+    [string]$Version = "3.2.13",
     [switch]$SkipHelpers,
     [switch]$Sign
 )
