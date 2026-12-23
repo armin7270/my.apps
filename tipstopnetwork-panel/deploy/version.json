@@ -1,6 +1,6 @@
 {
   "bundle": "deploy/main/modules.json",
-  "notes": "Exact Google Stitch design implemented across wizard, login and panel (dark/light, FA/EN, desktop/tablet/mobile/TV). Sample data replaced with real bindings; all features preserved. Panel 1.2.0, wizard 1.3.0.",
-  "panelVersion": "1.2.0",
-  "wizardVersion": "1.3.0"
+  "notes": "1101 fix: wizard module-fetch cache-buster + import integrity check, page-app try/catch, kv guard, CSS minified. Panel 1.2.1, wizard 1.3.1.",
+  "panelVersion": "1.2.1",
+  "wizardVersion": "1.3.1"
 }

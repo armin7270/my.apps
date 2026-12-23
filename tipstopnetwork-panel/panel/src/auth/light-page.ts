@@ -1,6 +1,12 @@
 import { LightIdentity, lightSession } from './light-core';
 
 const htmlCache = new Map<string, string>();
+function base64Bytes(base64: string): Uint8Array<ArrayBuffer> {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
 async function decompress(base64: string): Promise<string> {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -37,16 +43,14 @@ async function pageResponse(request: Request, kind: 'panel' | 'login'): Promise<
     // gzip (every browser does). Decompressing 264KB of panel HTML on
     // a cold isolate blew the Workers Free CPU budget mid-response.
     if ((request.headers.get('Accept-Encoding') ?? '').includes('gzip')) {
-        const bytes = await (await fetch(
-            'data:application/octet-stream;base64,' + await pageContent(kind)
-        )).arrayBuffer();
+        const bytes = base64Bytes(await pageContent(kind));
         return new Response(bytes, { headers: htmlHeaders(true) });
     }
     return new Response(await pageHtml(kind), { headers: htmlHeaders(false) });
 }
 
 export async function lightRenderPanel(request: Request, env: Env, identity: LightIdentity): Promise<Response> {
-    const pwd = await env.kv.get('pwd').catch(() => null);
+    const pwd = await env.kv?.get('pwd').catch(() => null) ?? null;
     if (pwd && !await lightSession(request, env, identity.accEmail)) {
         return Response.redirect(new URL('./login', request.url), 302);
     }
@@ -67,7 +71,7 @@ export async function lightAsset(request: Request, kind: string): Promise<Respon
         : (await import('ttn:login-js')).LOGIN_JS_CONTENT;
     const type = kind.endsWith('-css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8';
     if ((request.headers.get('Accept-Encoding') ?? '').includes('gzip')) {
-        const bytes = await (await fetch('data:application/octet-stream;base64,' + content)).arrayBuffer();
+        const bytes = base64Bytes(content);
         return new Response(bytes, { headers: {
             'Content-Type': type, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding',
             'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff'

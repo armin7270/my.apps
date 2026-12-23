@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname as pathDirname } from 'path';
 import { fileURLToPath } from 'url';
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 import { globSync } from 'glob';
 import { minify as jsMinify } from 'terser';
 import { minify as htmlMinify } from 'html-minifier';
@@ -39,7 +39,7 @@ async function processHtmlPages() {
             const css = readFileSync(base('style.css'), 'utf8');
             const script = readFileSync(base('script.js'), 'utf8');
             const { code } = await jsMinify(script);
-            result[dir + '-css'] = gzipSync(css, { level: 9 }).toString('base64');
+            result[dir + '-css'] = gzipSync(transformSync(css, { loader: 'css', minify: true }).code, { level: 9 }).toString('base64');
             result[dir + '-js'] = gzipSync(code, { level: 9 }).toString('base64');
             html = html
                 .replace('<style>\n        /* CSS_PLACEHOLDER */\n    </style>',

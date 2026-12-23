@@ -271,7 +271,7 @@ select:disabled{opacity:.6}
         </div>
       </section>
     </main>
-    <p class="ttn-footer">TipCloud Wizard v1.3.0 · Panel v1.2.0 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
+    <p class="ttn-footer">TipCloud Wizard v1.3.1 · Panel v1.2.1 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
   </div>
 <script>
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
@@ -345,7 +345,7 @@ const reader=r.body.getReader(),dec=new TextDecoder();let buf='';
 while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
 let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line)continue;const m=JSON.parse(line);
 if(m.type==='step'){addLog(m.message,m.step,m.status)}
-else if(m.type==='partial'||m.type==='complete'){const d=m.result;$('panelLink').href=$('panelLink').textContent=d.panelUrl;$('subLink').href=$('subLink').textContent=d.subUrl;$('result').hidden=false;$('result').style.display='flex';addLog(m.message);if(m.type==='complete'){renderSteps(3);$('token').value='';$('token').type='password';setNotice('پنل با موفقیت روی کلودفلر مستقر شد!','Panel successfully deployed to Cloudflare!')}}
+else if(m.type==='partial'||m.type==='complete'){const d=m.result;$('panelLink').href=$('panelLink').textContent=d.panelUrl;$('subLink').href=$('subLink').textContent=d.subUrl;$('result').hidden=false;$('result').style.display='flex';addLog(m.message);if(m.type==='partial'){setNotice('نصب کامل نشد؛ پنل هنوز آماده نیست، دوباره نصب کن','Install incomplete; panel is not ready yet, please reinstall')}if(m.type==='complete'){renderSteps(3);$('token').value='';$('token').type='password';setNotice('پنل با موفقیت روی کلودفلر مستقر شد!','Panel successfully deployed to Cloudflare!')}}
 else if(m.type==='error'){addLog(m.message,m.step,'error')}}}}
 catch(e){addLog(e.message,'panel-health','error')}$('install').disabled=false};
 

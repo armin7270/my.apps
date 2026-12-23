@@ -8,7 +8,11 @@ const PANEL_BASES = [
   'https://cdn.jsdelivr.net/gh/armin7270/my.apps@main/tipstopnetwork-panel/deploy/',
 ];
 async function fetchPanelFile(base, name) {
-  const r = await fetch(base + name, { signal: AbortSignal.timeout(15000) });
+  // Cache-buster: raw/jsDelivr cache each file independently, so a
+  // fresh modules.json can pair with a stale worker.js whose dynamic
+  // imports name hashed modules that were never uploaded — the panel
+  // then dies at startup with Cloudflare 1101. Bust + verify below.
+  const r = await fetch(base + name + '?v=' + Date.now(), { signal: AbortSignal.timeout(15000), cache: 'no-store' });
   if (!r.ok) throw new Error(`${new URL(base).host}/${name}: HTTP ${r.status}`);
   return await r.text();
 }
@@ -33,6 +37,14 @@ async function fetchPanelModules() {
           bytes += content.length; modules++;
         }
         if (!list.some(m => m.name === 'worker.js')) throw new Error(bundle + ' bundle has no worker.js');
+        // Integrity: every relative import in every module must exist
+        // in this bundle's module list, else startup throws (1101).
+        const names = new Set(list.map(m => m.name));
+        for (const m of list) {
+          for (const hit of m.content.matchAll(/(?:from\s*|import\s*\(?\s*)["']\.\/([A-Za-z0-9._-]+)["']/g)) {
+            if (!names.has(hit[1])) throw new Error(bundle + ' bundle inconsistent: ' + m.name + ' imports missing ' + hit[1]);
+          }
+        }
         bundles[bundle] = list;
       }
       if (bytes > 100000) return { bundles, modules, source: new URL(base).host, bytes };
@@ -70,6 +82,10 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts =
       const probe = await fetch(resetUrl, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15000) });
       const probeBody = await probe.json().catch(() => null);
       if (!probeBody || typeof probeBody.success !== 'boolean') throw new Error(`Set-password endpoint check failed (HTTP ${probe.status})`);
+      for (const asset of ['panel-assets/style.css', 'panel-assets/script.js']) {
+        const a = await fetch(panelUrl.replace(/\/panel$/, '/' + asset), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        if (!a.ok || (await a.text()).length < 1000) throw new Error(`Panel asset check failed (${asset} HTTP ${a.status})`);
+      }
       const sub = await fetch(subUrl, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const encoded = (await sub.text()).trim();
       if (!sub.ok) throw new Error(`Config subscription check failed (HTTP ${sub.status})`);
