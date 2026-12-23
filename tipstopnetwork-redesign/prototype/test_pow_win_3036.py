@@ -12,7 +12,7 @@ class PowWin3036(unittest.TestCase):
         assert "accepted.size < 6 && checked < 96" in d
     def test_other_log_fixes(self):
         assert "minOf(timeoutMs, 8_000L)" in read("android/app/src/main/kotlin/ir/tipstopnetwork/app/CleanGameEngines.kt")
-        assert "lock == null && !proof.verifiable" in read("lib/core/orchestrator.dart")
+        assert "lock == null && !foreignOnly && !proof.verifiable" in read("lib/core/orchestrator.dart")
         assert "npmjs.com (default)" in read("lib/main.dart")
     def test_version(self):
-        assert "3.0.40+2041" in read("pubspec.yaml")
+        assert "3.0.41+2042" in read("pubspec.yaml")

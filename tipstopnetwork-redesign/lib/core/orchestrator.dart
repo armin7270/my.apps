@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'adapters.dart';
+import 'country_ping_cache.dart';
 import 'engine_contract.dart';
 import 'native_bridge.dart';
 
@@ -32,11 +33,14 @@ class Orchestrator {
       this.onStep,
       this.fastPingMs = 2500,
       this.raceWindow = const Duration(seconds: 12),
-      this.raceWindowMid = const Duration(seconds: 8)})
-      : memory = memory ?? ConnectionMemory();
+      this.raceWindowMid = const Duration(seconds: 8),
+      CountryPingCache? countryPings})
+      : memory = memory ?? ConnectionMemory(),
+        countryPings = countryPings ?? CountryPingCache();
 
   final List<EngineAdapter> adapters;
   final ConnectionMemory memory;
+  final CountryPingCache countryPings;
   final int maxExitRetries;
   final void Function(ConnectionStep step)? onStep;
 
@@ -106,6 +110,7 @@ class Orchestrator {
       EngineAdapter a, String? lock, String networkFp,
       {required bool auto,
       bool deferTun = false,
+      bool foreignOnly = false,
       bool Function()? isCancelled}) async {
     final steps = <ConnectionStep>[];
     void st(StepPhase phase, StepState state,
@@ -203,13 +208,26 @@ class Orchestrator {
         if (proof.verifiable && !mismatch) break;
         // No lock: T1/unverifiable country needs no extra circuit
         // (2026-12-22 Tor wasted a rebuild proving nothing needed).
-        if (lock == null && !proof.verifiable) break;
+        // Foreign-only Auto is the exception: the exit country
+        // must be proven foreign, so T1 rebuilds like a lock.
+        if (lock == null && !foreignOnly && !proof.verifiable) break;
         if (mismatch && !a.exitRetryOnMismatch) break;
         if (attempt + 1 >= attempts) break;
         st(StepPhase.exit, StepState.testing,
             detail: mismatch
                 ? 'exit ${proof.country} != $lock (attempt ${attempt + 1}), new circuit'
                 : 'exit country unverifiable (attempt ${attempt + 1}), new circuit');
+      }
+      if (foreignOnly &&
+          (!proof.verifiable || proof.country == 'IR')) {
+        st(StepPhase.exit, StepState.rejected,
+            detail: 'foreign exit not proven (${proof.country})');
+        await a.stop();
+        return EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'foreign exit not proven',
+            steps: steps);
       }
       if (lock != null) {
         if (!proof.verifiable) {
@@ -277,6 +295,11 @@ class Orchestrator {
           detail: 'via ${a.name}', pingMs: tunPing);
       memory.store(networkFp, lock,
           engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
+      countryPings.record(
+          country: proof.country,
+          engine: a.name,
+          pingMs: tunPing,
+          score: qualityScore);
       return EngineResult(
           engine: a.name,
           connected: true,
@@ -363,6 +386,36 @@ class Orchestrator {
       String networkFp = 'default',
       String? manualEngine,
       CancelToken? cancelToken}) async {
+    final auto = manualEngine == null;
+    // Auto with no country lock = best foreign country by ping
+    // (Armin, 2026-12-23), excluding direct/IR exits: TIP
+    // Direct, Clean IP and GameDNS never enter this race, and
+    // every winner must prove a foreign exit. The target
+    // country comes from the recent-ping cache (bounded
+    // one-per-connect exploration while a near country is
+    // unmeasured) — no extra engines or probes are added; the
+    // existing race then runs exactly as under a manual lock.
+    // An explicit lock (including IR) is always honoured as-is.
+    final autoForeign = auto && lock == null;
+    String? effectiveLock = lock;
+    if (autoForeign) {
+      final deliverable = <String>{
+        for (final a in adapters)
+          if (a.name == 'TIP PoW') ...?a.deliverableCountries,
+      };
+      final target = countryPings.target(
+          deliverable: deliverable.isEmpty
+              ? CountryPingCache.exploreCountries.toSet()
+              : deliverable,
+          score: qualityScore);
+      effectiveLock = target?.country;
+      onStep?.call(ConnectionStep('Auto', StepPhase.scan, StepState.testing,
+          detail: target == null
+              ? 'best-country: foreign only, no cached ping yet'
+              : 'best-country: target ${target.country}'
+                  '${target.exploring ? ' (exploring, one country per connect)' : ' (best cached ping ${target.pingMs}ms)'}'
+                  '; direct/IR excluded'));
+    }
     final pool = adapters
         .where((a) => manualEngine == null
             ? a.autoEligible
@@ -371,16 +424,16 @@ class Orchestrator {
     for (final a in pool) {
       if (a is NativeEngineAdapter) a.cancelToken = cancelToken;
     }
-    final remembered = memory.lookup(networkFp, lock)?['engine'];
+    final remembered = memory.lookup(networkFp, effectiveLock)?['engine'];
     int rank(EngineAdapter a) {
       if (a.name == remembered) return 0;
       final deliverable = a.deliverableCountries;
       final canDeliver =
-          lock == null || deliverable == null || deliverable.contains(lock);
+          effectiveLock == null || deliverable == null || deliverable.contains(effectiveLock);
       if (!canDeliver) return 3;
       // Foreign lock: only lock-capable engines matter, try them first.
       // No/IR lock: the plain outer engine (Direct) is the fast path.
-      if (lock != null && lock != 'IR') return a.networkDecidedExit ? 2 : 1;
+      if (effectiveLock != null && effectiveLock != 'IR') return a.networkDecidedExit ? 2 : 1;
       return a.networkDecidedExit ? 1 : 2;
     }
 
@@ -395,19 +448,43 @@ class Orchestrator {
     // first: under a US lock the log must visibly say Direct was
     // skipped (cannot deliver US), not silently absent.
     final prefiltered = <EngineResult>[];
-    if (lock != null) {
+    if (autoForeign) {
+      // Direct/IR engines are out by name and by construction
+      // (deliverable IR-only or empty), shown visibly.
       pool.removeWhere((a) {
-        final deliverable = a.deliverableCountries;
-        if (deliverable == null || deliverable.contains(lock)) return false;
+        final d = a.deliverableCountries;
+        final direct = const {'TIP Direct', 'Clean IP', 'GameDNS'}
+                .contains(a.name) ||
+            (d != null && (d.isEmpty || (d.length == 1 && d.contains('IR'))));
+        if (!direct) return false;
         onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
-            detail: 'cannot deliver $lock'));
+            detail: 'direct/IR excluded from best-country Auto'));
         prefiltered.add(EngineResult(
             engine: a.name,
             connected: false,
-            reason: 'cannot deliver $lock',
+            reason: 'direct/IR excluded',
             steps: [
               ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
-                  detail: 'cannot deliver $lock')
+                  detail: 'direct/IR excluded from best-country Auto')
+            ]));
+        return true;
+      });
+    }
+    if (effectiveLock != null) {
+      pool.removeWhere((a) {
+        final deliverable = a.deliverableCountries;
+        if (deliverable == null || deliverable.contains(effectiveLock)) {
+          return false;
+        }
+        onStep?.call(ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
+            detail: 'cannot deliver $effectiveLock'));
+        prefiltered.add(EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: 'cannot deliver $effectiveLock',
+            steps: [
+              ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
+                  detail: 'cannot deliver $effectiveLock')
             ]));
         return true;
       });
@@ -419,15 +496,17 @@ class Orchestrator {
     for (final a in pool) {
       groups.putIfAbsent(a.resourceGroup ?? a.name, () => []).add(a);
     }
-    final auto = manualEngine == null;
     var raceOver = false;
     bool cancelled() => raceOver || (cancelToken?.isCancelled ?? false);
     Future<EngineResult> runGroup(List<EngineAdapter> members) async {
       final results = <EngineResult>[];
       for (final a in members) {
         if (raceOver) break;
-        final r = await _runEngine(a, lock, networkFp,
-            auto: auto, deferTun: auto, isCancelled: cancelled);
+        final r = await _runEngine(a, effectiveLock, networkFp,
+            auto: auto,
+            deferTun: auto,
+            foreignOnly: autoForeign,
+            isCancelled: cancelled);
         if (r.connected) return r;
         results.add(r);
       }
@@ -500,6 +579,11 @@ class Orchestrator {
         return first.result;
       }
       proven.add(first.result);
+      countryPings.record(
+          country: first.result.exitCountry,
+          engine: first.result.engine,
+          pingMs: first.result.pingMs,
+          score: qualityScore);
       final ping = first.result.pingMs;
       final firstEngine = first.result.engine;
       final pendingNames = [
@@ -538,9 +622,60 @@ class Orchestrator {
     // winner, Tor was cancelled, and no app opened anything).
     final byName = {for (final a in pool) a.name: a};
     EngineResult? winner;
+    var reprobedTop = false;
+    var switchedForDegradation = false;
+    EngineAdapter? degradedFallback;
     while (winner == null) {
       proven.sort((x, y) => qualityScore(x.engine, x.pingMs)
           .compareTo(qualityScore(y.engine, y.pingMs)));
+      // One bounded second probe of the top two proven engines
+      // when their scores are close (device NL 2026-12-23: PoW
+      // proved 739ms, won over Geph 779ms, then degraded to
+      // 1420ms post-TUN). A single lucky sample must not decide
+      // a close race; the conservative max of the two samples
+      // re-sorts. 4s cap, failure keeps the first sample, and
+      // it never runs when the winner is clear — no heaviness
+      // on the normal path.
+      if (auto && !reprobedTop && proven.length >= 2) {
+        reprobedTop = true;
+        final top = proven.take(2).toList();
+        final topScore = qualityScore(top[0].engine, top[0].pingMs);
+        final secondScore = qualityScore(top[1].engine, top[1].pingMs);
+        if (secondScore <= topScore * 2) {
+          final samples = await Future.wait([
+            for (final c in top)
+              () async {
+                try {
+                  return await byName[c.engine]!
+                      .probeTraffic()
+                      .timeout(const Duration(seconds: 4));
+                } catch (_) {
+                  return null;
+                }
+              }(),
+          ]);
+          for (var i = 0; i < top.length; i++) {
+            final sample = samples[i];
+            if (sample == null || sample <= (top[i].pingMs ?? 0)) continue;
+            final c = top[i];
+            onStep?.call(ConnectionStep(
+                c.engine, StepPhase.traffic, StepState.done,
+                detail: 'race re-probe ping=${sample}ms '
+                    '(first ${c.pingMs}ms); conservative ping used',
+                pingMs: sample));
+            proven[proven.indexOf(c)] = EngineResult(
+                engine: c.engine,
+                connected: true,
+                reason: c.reason,
+                exitIp: c.exitIp,
+                exitCountry: c.exitCountry,
+                pingMs: sample,
+                steps: c.steps);
+          }
+          proven.sort((x, y) => qualityScore(x.engine, x.pingMs)
+              .compareTo(qualityScore(y.engine, y.pingMs)));
+        }
+      }
       while (proven.isNotEmpty && winner == null) {
         final candidate = proven.removeAt(0);
         final adapter = byName[candidate.engine];
@@ -599,6 +734,36 @@ class Orchestrator {
               detail: 'post-TUN domain proof ok ping=${tunPing}ms '
                   '(pre-TUN ping=${candidate.pingMs}ms)',
               pingMs: tunPing);
+          // Post-TUN degradation switch, once only (NL log:
+          // 739ms pre-TUN -> 1420ms post-TUN while proven Geph
+          // sat at 779ms). If the in-TUN quality is now worse
+          // than a proven backup's and the drop is real (>1.5x
+          // its own pre-TUN ping), tear this TUN down and let
+          // the backup win; this engine stays as a re-run
+          // fallback if the backup then fails its own proof.
+          if (auto &&
+              !switchedForDegradation &&
+              proven.isNotEmpty &&
+              candidate.pingMs != null &&
+              tunPing > candidate.pingMs! * 1.5 &&
+              qualityScore(candidate.engine, tunPing) >
+                  qualityScore(proven.first.engine, proven.first.pingMs) *
+                      1.1) {
+            switchedForDegradation = true;
+            degradedFallback = adapter;
+            st(StepState.rejected,
+                detail: 'post-TUN ping degraded ${candidate.pingMs}ms'
+                    '->${tunPing}ms; switching to proven backup '
+                    '${proven.first.engine} ${proven.first.pingMs}ms',
+                pingMs: tunPing);
+            countryPings.record(
+                country: candidate.exitCountry,
+                engine: candidate.engine,
+                pingMs: tunPing,
+                score: qualityScore);
+            await adapter.stop();
+            continue;
+          }
         } catch (e) {
           // Winner failed inside the TUN: honest rejection, tear it
           // down, and fall back to the next proven/racing backup —
@@ -619,10 +784,15 @@ class Orchestrator {
             pingMs: tunPing);
         steps.add(connectedStep);
         onStep?.call(connectedStep);
-        memory.store(networkFp, lock,
+        memory.store(networkFp, effectiveLock,
             engine: candidate.engine,
             exitCountry: candidate.exitCountry,
             exitIp: candidate.exitIp);
+        countryPings.record(
+            country: candidate.exitCountry,
+            engine: candidate.engine,
+            pingMs: tunPing,
+            score: qualityScore);
         winner = EngineResult(
             engine: candidate.engine,
             connected: true,
@@ -633,7 +803,23 @@ class Orchestrator {
             pingMs: tunPing,
             steps: steps);
       }
-      if (winner != null || pending.isEmpty) break;
+      if (winner != null) break;
+      if (pending.isEmpty) {
+        // Backup failed after a degradation switch: re-run the
+        // degraded-but-working engine once rather than fail a
+        // connect that had already proven traffic.
+        final fallback = degradedFallback;
+        if (fallback == null) break;
+        degradedFallback = null;
+        final r = await _runEngine(fallback, effectiveLock, networkFp,
+            auto: auto,
+            deferTun: true,
+            foreignOnly: autoForeign,
+            isCancelled: cancelled);
+        if (!r.connected) break;
+        proven.add(r);
+        continue;
+      }
       // No proven candidate survived the TUN proof, but backups are
       // still racing: wait for the next one instead of giving up.
       final tagged = <Future<({String name, EngineResult result})?>>[

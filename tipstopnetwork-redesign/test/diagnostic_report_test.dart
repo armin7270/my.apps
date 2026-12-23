@@ -35,8 +35,8 @@ void main() {
       pingMs: 321,
       native: const {
         'package': 'ir.tipstopnetwork.app',
-        'versionName': '3.0.40',
-        'versionCode': '2041',
+        'versionName': '3.0.41',
+        'versionCode': '2042',
         'manufacturer': 'Xiaomi',
         'brand': 'Redmi',
         'model': 'Note',
@@ -75,7 +75,7 @@ void main() {
       'TipFree diagnostic report for Ana',
       'generated: 2026-12-21 11:30:05',
       '[app and cores]',
-      'app-version: 3.0.40+2041',
+      'app-version: 3.0.41+2042',
       'core-classes: psi.Psi=present',
       '[device and OS]',
       'model: Note',
@@ -105,7 +105,7 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.40-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.41-20261221-113005.txt');
   });
   test('benign LocalProxyError and eligibility skips are not errors', () {
     final text = buildDiagnosticReport(
@@ -169,5 +169,31 @@ void main() {
     expect(text, contains('sim-operator: Irancell'));
     expect(text, contains('network-type: wifi'));
     expect(text, contains('ping-ms: 954'));
+  });
+
+  test('3.0.41: stale error before latest connect is not last-error', () {
+    final text = buildDiagnosticReport(
+      generatedAt: DateTime(2026, 12, 23, 11, 27, 53),
+      platform: 'android',
+      selectedEngine: 'Auto',
+      lastAttemptEngine: 'Auto',
+      lock: 'BG',
+      status: 'connected',
+      connected: true,
+      busy: false,
+      connectedEngine: 'Tor+WebTunnel',
+      exitIp: '45.9.156.22',
+      exitCountry: 'BG',
+      pingMs: 721,
+      native: const {},
+      settings: const {},
+      selfTest: const {},
+      configCounts: const {},
+      lines: const [
+        '[2026-12-23 11:27:05] Tor+WebTunnel · traffic · rejected — EngineException(nativeError/INTERNAL): SocketException: Connection reset',
+        '[2026-12-23 11:27:41] connected engine=Tor+WebTunnel exit=BG 45.9.156.22',
+      ],
+    );
+    expect(text, contains('[last error]\nnone recorded'));
   });
 }
