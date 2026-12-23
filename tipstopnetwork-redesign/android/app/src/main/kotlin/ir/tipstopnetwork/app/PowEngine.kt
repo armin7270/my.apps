@@ -293,6 +293,7 @@ class PowEngine(
         val workerPool: Int,
         val candidateCount: Int,
         val disableTactics: Boolean = false,
+        val networkLatencyMultiplier: Double? = null,
     )
 
     private fun startPsiphon(
@@ -458,6 +459,9 @@ class PowEngine(
         put("LimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocolsCandidateCount", strategy.candidateCount)
+        strategy.networkLatencyMultiplier?.let {
+            put("NetworkLatencyMultiplier", it)
+        }
     }.toString()
 
     private fun socksListening(port: Int): Boolean =
@@ -639,7 +643,7 @@ class PowEngine(
         // reports our TUN as a network change and re-dials
         // (PowPsiphonService.setVpnMode(true)). The post-TUN proof
         // goes through the SOCKS explicitly, so it stays honest.
-        service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)
+        service.startTun(mtu, dns, splitPort, disallowOwnPackage = true, powThroughput = true)
         outer.markTunOwner(name)
         outer.rememberHealthyRoute()
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
@@ -973,12 +977,12 @@ class PowEngine(
                 protocols = listOf(
                     "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
                 ),
-                // 50 concurrent candidates through one WARP leg
-                // contend and inflate latency (ping 1193ms,
-                // 2026-12-23); 24 is plenty to find a fast server.
-                workerPool = 24,
-                candidateCount = 24,
+                // Original chain values: a wider race shares one
+                // MASQUE/H2 session and inflates latency/throughput.
+                workerPool = 6,
+                candidateCount = 16,
                 disableTactics = true,
+                networkLatencyMultiplier = 1.0,
             ),
             Strategy(
                 label = "native selection through WARP",

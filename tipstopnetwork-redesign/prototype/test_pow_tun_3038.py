@@ -3,7 +3,7 @@ R = pathlib.Path(__file__).resolve().parent.parent
 def read(p): return (R/p).read_text()
 class T(unittest.TestCase):
     def test_pow_tun_disallows_own_package(self):
-        self.assertIn("service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)",
+        self.assertIn("service.startTun(mtu, dns, splitPort, disallowOwnPackage = true, powThroughput = true)",
                       read("android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt"))
     def test_fast_stage_disables_tactics(self):
         s=read("android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt")
@@ -19,5 +19,5 @@ class T(unittest.TestCase):
     def test_diagnostic_skips_not_errors(self):
         self.assertIn("has no exit in",read("lib/core/diagnostic_report.dart"))
     def test_version(self):
-        self.assertIn("version: 3.0.39+2040",read("pubspec.yaml"))
+        self.assertIn("version: 3.0.40+2041",read("pubspec.yaml"))
 if __name__=="__main__": unittest.main()
