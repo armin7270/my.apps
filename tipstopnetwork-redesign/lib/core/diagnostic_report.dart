@@ -47,12 +47,18 @@ String _v(Object? value) {
 
 bool _isProblem(String line) {
   final s = line.toLowerCase();
+  // Benign by design, proven on device 2026-12-23 (3.0.36, PoW won
+  // Auto US and connected): Psiphon briefly re-establishes its tunnel
+  // when TUN changes the active network and emits LocalProxyError
+  // notices while doing so (the original app does the same); the
+  // post-TUN proof retries across it and succeeds. Eligibility skips
+  // in Auto (cannot deliver / no exit / no profile) are normal race
+  // outcomes, not errors. Neither may pose as stuck-point/last-error.
+  if (s.contains('core notice: localproxyerror')) return false;
   return s.contains('rejected') ||
       s.contains('failed') ||
       s.contains('error') ||
       s.contains('exception') ||
-      s.contains('skipped') ||
-      s.contains('cannot deliver') ||
       s.contains('no answer') ||
       s.contains('not ready') ||
       s.contains('timeout') ||
@@ -87,7 +93,9 @@ String buildDiagnosticReport({
   final lastProblem = problems.isEmpty ? null : problems.last;
   final stuckPoint = busy
       ? (recent.isEmpty ? 'connecting (no step logged yet)' : recent.last)
-      : (lastProblem ?? 'none recorded');
+      : connected
+          ? 'none (connected)'
+          : (lastProblem ?? 'none recorded');
   final totalConfigs =
       configCounts.values.fold<int>(0, (sum, n) => sum + n);
   final b = StringBuffer()

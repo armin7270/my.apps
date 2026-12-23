@@ -35,8 +35,8 @@ void main() {
       pingMs: 321,
       native: const {
         'package': 'ir.tipstopnetwork.app',
-        'versionName': '3.0.36',
-        'versionCode': '2037',
+        'versionName': '3.0.37',
+        'versionCode': '2038',
         'manufacturer': 'Xiaomi',
         'brand': 'Redmi',
         'model': 'Note',
@@ -75,13 +75,13 @@ void main() {
       'TipFree diagnostic report for Ana',
       'generated: 2026-12-21 11:30:05',
       '[app and cores]',
-      'app-version: 3.0.36+2037',
+      'app-version: 3.0.37+2038',
       'core-classes: psi.Psi=present',
       '[device and OS]',
       'model: Note',
       'android: 14 (sdk 34)',
       '[current state]',
-      'stuck-point:',
+      'stuck-point: none (connected)',
       '[last error]',
       'TIP PoW',
       '[network]',
@@ -105,6 +105,34 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.36-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.37-20261221-113005.txt');
+  });
+  test('benign LocalProxyError and eligibility skips are not errors', () {
+    final text = buildDiagnosticReport(
+      generatedAt: DateTime(2026, 12, 23, 4, 24, 5),
+      platform: 'android',
+      selectedEngine: 'Auto',
+      lastAttemptEngine: 'Auto',
+      lock: 'US',
+      status: 'connected',
+      connected: true,
+      busy: false,
+      connectedEngine: 'TIP PoW',
+      exitIp: '104.236.216.106',
+      exitCountry: 'US',
+      pingMs: 1399,
+      native: const {},
+      settings: const {},
+      selfTest: const {},
+      configCounts: const {},
+      lines: const [
+        '[2026-12-23 04:23:24] GameDNS · scan · skipped — cannot deliver US',
+        '[2026-12-23 04:23:44] TIP PoW · tun · testing ping=1399ms — race winner',
+        '[2026-12-23 04:23:44] TIP PoW · start · testing — TIP PoW core notice: LocalProxyError',
+        '[2026-12-23 04:23:53] connected engine=TIP PoW exit=US',
+      ],
+    );
+    expect(text, contains('stuck-point: none (connected)'));
+    expect(text, contains('[last error]\nnone recorded'));
   });
 }

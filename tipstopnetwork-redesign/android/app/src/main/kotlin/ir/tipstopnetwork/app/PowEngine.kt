@@ -861,10 +861,27 @@ class PowEngine(
         // which is why our inner hop took far longer. All
         // SOCKS-chainable protocols compete at once; QUIC cannot
         // ride the SOCKS upstream and stays out.
+        // Fast protocols first (2026-12-23 device log: PoW won Auto
+        // US but ping 1399ms and the post-TUN re-establish took
+        // 9415ms re-dialling every protocol including meek). Meek
+        // is HTTP polling and adds latency; with it in the first
+        // race a slow meek server can win and every TUN-triggered
+        // re-establish re-races it. Stage 1 offers only the
+        // low-latency protocols; stage 2 (fresh process) restores
+        // the full set so reachability never regresses.
         val STRATEGIES = listOf(
             Strategy(
+                label = "fast protocols through WARP",
+                timeoutMs = 30_000,
+                protocols = listOf(
+                    "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
+                ),
+                workerPool = 50,
+                candidateCount = 50,
+            ),
+            Strategy(
                 label = "native selection through WARP",
-                timeoutMs = 60_000,
+                timeoutMs = 45_000,
                 protocols = listOf(
                     "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
                     "UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH",
