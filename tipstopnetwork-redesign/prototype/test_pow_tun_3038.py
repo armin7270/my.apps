@@ -3,7 +3,7 @@ R = pathlib.Path(__file__).resolve().parent.parent
 def read(p): return (R/p).read_text()
 class T(unittest.TestCase):
     def test_pow_tun_disallows_own_package(self):
-        self.assertIn("service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)",
+        self.assertIn("service.startTun(mtu, dns, splitPort, disallowOwnPackage = true, powThroughput = true)",
                       read("android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt"))
     def test_fast_stage_disables_tactics(self):
         s=read("android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt")

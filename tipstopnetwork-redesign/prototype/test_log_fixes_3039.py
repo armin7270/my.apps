@@ -44,7 +44,7 @@ class LogFixes3039(unittest.TestCase):
         self.assertIn("NET_CAPABILITY_NOT_VPN", svc)
         pow_ = read(KT / "PowEngine.kt")
         self.assertIn(
-            "service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)",
+            "service.startTun(mtu, dns, splitPort, disallowOwnPackage = true, powThroughput = true)",
             pow_)
 
     def test_post_tun_proof_is_bounded_and_fast(self):
