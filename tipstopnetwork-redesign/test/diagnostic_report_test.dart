@@ -35,8 +35,8 @@ void main() {
       pingMs: 321,
       native: const {
         'package': 'ir.tipstopnetwork.app',
-        'versionName': '3.0.38',
-        'versionCode': '2039',
+        'versionName': '3.0.39',
+        'versionCode': '2040',
         'manufacturer': 'Xiaomi',
         'brand': 'Redmi',
         'model': 'Note',
@@ -75,7 +75,7 @@ void main() {
       'TipFree diagnostic report for Ana',
       'generated: 2026-12-21 11:30:05',
       '[app and cores]',
-      'app-version: 3.0.38+2039',
+      'app-version: 3.0.39+2040',
       'core-classes: psi.Psi=present',
       '[device and OS]',
       'model: Note',
@@ -105,7 +105,7 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.38-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.39-20261221-113005.txt');
   });
   test('benign LocalProxyError and eligibility skips are not errors', () {
     final text = buildDiagnosticReport(
@@ -134,5 +134,40 @@ void main() {
     );
     expect(text, contains('stuck-point: none (connected)'));
     expect(text, contains('[last error]\nnone recorded'));
+  });
+
+  test('3.0.39: cancelled Tor is not last-error; wifi vs SIM split', () {
+    final text = buildDiagnosticReport(
+      generatedAt: DateTime(2026, 12, 23, 6, 2, 43),
+      platform: 'android',
+      selectedEngine: 'Auto',
+      lastAttemptEngine: 'Auto',
+      lock: 'US',
+      status: 'connected',
+      connected: true,
+      busy: false,
+      connectedEngine: 'TIP PoW',
+      exitIp: '104.131.183.182',
+      exitCountry: 'US',
+      pingMs: 954,
+      native: const {
+        'operator': 'Wi-Fi',
+        'simOperator': 'Irancell',
+        'networkType': 'wifi',
+      },
+      settings: const {},
+      selfTest: const {},
+      configCounts: const {},
+      lines: const [
+        '[2026-12-23 06:02:09] Tor+WebTunnel · start · skipped — cancelled — TIP PoW TUN is up',
+        '[2026-12-23 06:02:09] Tor+WebTunnel · start · rejected — EngineException(nativeError/CANCELLED): phase start cancelled',
+        '[2026-12-23 06:02:14] connected engine=TIP PoW exit=US',
+      ],
+    );
+    expect(text, contains('[last error]\nnone recorded'));
+    expect(text, contains('operator: Wi-Fi'));
+    expect(text, contains('sim-operator: Irancell'));
+    expect(text, contains('network-type: wifi'));
+    expect(text, contains('ping-ms: 954'));
   });
 }

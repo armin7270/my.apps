@@ -89,7 +89,18 @@ class PowPsiphonService : Service() {
                 .bufferedReader().use { it.readText().trim() }
             require(serverEntries.isNotBlank()) { "server_entries.txt asset is empty" }
             val next = PsiphonTunnel.newPsiphonTunnel(host)
-            next.setVpnMode(false)
+            // Root cause of the post-TUN drop/redial in the
+            // 3.0.36-3.0.38 device logs: Psiphon's NetworkMonitor
+            // adds NET_CAPABILITY_NOT_VPN only when vpnMode=true.
+            // With false it removes that capability, so our own
+            // TUN is reported to the core as a network change and
+            // Psiphon tears down and re-dials the tunnel
+            // (LocalProxyError + a second ActiveTunnel). We always
+            // raise a TUN for PoW, so this must be true. The TUN
+            // also disallows our own package (PowEngine.startTun);
+            // that was necessary but, as the 3.0.38 log proved,
+            // not sufficient on its own.
+            next.setVpnMode(true)
             tunnel = next
             next.startTunneling(serverEntries)
             Log.i(TAG, "Psiphon tunneling started entries=${serverEntries.length}")

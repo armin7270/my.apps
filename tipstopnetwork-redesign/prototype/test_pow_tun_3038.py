@@ -19,5 +19,5 @@ class T(unittest.TestCase):
     def test_diagnostic_skips_not_errors(self):
         self.assertIn("has no exit in",read("lib/core/diagnostic_report.dart"))
     def test_version(self):
-        self.assertIn("version: 3.0.38+2039",read("pubspec.yaml"))
+        self.assertIn("version: 3.0.39+2040",read("pubspec.yaml"))
 if __name__=="__main__": unittest.main()

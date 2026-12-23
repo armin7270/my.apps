@@ -446,8 +446,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
             selectedSni = sni
             EngineProgress.emit(
                 name,
-                "Direct/WARP stage: preparing outer leg, route candidate " +
-                    "${index + 1}/${routeList.size} peer=${peer ?: "auto"} " +
+                "Direct/WARP stage: preparing outer leg, " +
+                    "fallback route ${index + 1} of ${routeList.size} " +
+                    "candidates peer=${peer ?: "auto"} " +
                     "sni=$sni budgetMs=$attemptBudget",
             )
             try {
@@ -463,8 +464,9 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     if (index == 1) "balanced" else "turbo")
                 EngineProgress.emit(
                     name,
-                    "Direct/WARP stage: outer leg ready route " +
-                        "${index + 1}/${routeList.size} peer=${peer ?: "auto"} sni=$sni",
+                    "Direct/WARP stage: outer leg ready on fallback " +
+                        "route ${index + 1} of ${routeList.size} candidates " +
+                        "peer=${peer ?: "auto"} sni=$sni",
                 )
                 return
             } catch (e: EngineException) {
@@ -483,7 +485,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 }
                 EngineProgress.emit(
                     name,
-                    "Direct/WARP stage: route ${index + 1}/${routeList.size} " +
+                    "Direct/WARP stage: fallback route ${index + 1} " +
+                        "of ${routeList.size} candidates " +
                         "failed (${e.message}); " +
                         if (index < routeList.lastIndex) {
                             "trying next scan endpoint"

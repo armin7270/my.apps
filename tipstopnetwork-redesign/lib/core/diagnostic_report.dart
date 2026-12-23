@@ -55,6 +55,10 @@ bool _isProblem(String line) {
   // in Auto (cannot deliver / no exit / no profile) are normal race
   // outcomes, not errors. Neither may pose as stuck-point/last-error.
   if (s.contains('core notice: localproxyerror')) return false;
+  // Cancellation is a normal race/user outcome, however it is
+  // worded. The 3.0.38 report's last-error was a cancelled Tor
+  // beside a healthy connected PoW.
+  if (s.contains('cancelled') || s.contains('canceled')) return false;
   // Normal Auto eligibility outcomes (device 2026-12-23: Geph
   // no-US rejection posed as last-error beside a healthy PoW).
   if (s.contains('has no exit in') ||
@@ -150,6 +154,7 @@ String buildDiagnosticReport({
     ..writeln()
     ..writeln('[network]')
     ..writeln('operator: ${_v(native['operator'])}')
+    ..writeln('sim-operator: ${_v(native['simOperator'])}')
     ..writeln('network-type: ${_v(native['networkType'])}')
     ..writeln('network-validated: ${_v(native['networkValidated'])}')
     ..writeln('vpn-transport-active: ${_v(native['vpnTransportActive'])}')
