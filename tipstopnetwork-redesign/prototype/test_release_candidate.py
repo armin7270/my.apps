@@ -75,7 +75,7 @@ class ReleaseCandidate(unittest.TestCase):
 
     def test_candidate_version(self):
         pub = read(ROOT / "pubspec.yaml")
-        self.assertIn("version: 3.0.36+2037", pub)
+        self.assertIn("version: 3.0.37+2038", pub)
 
 
 if __name__ == "__main__":
@@ -105,7 +105,7 @@ class PowOuterLegBudget(unittest.TestCase):
                       "starting Psiphon strategy"):
             self.assertIn(stage, pow_)
         direct = read(KT / "DirectEngine.kt")
-        self.assertIn("Direct/WARP stage: preparing outer leg route", direct)
+        self.assertIn("Direct/WARP stage: preparing outer leg candidate route", direct)
         # cancel still honoured inside acquire/acquireOnce loops
         self.assertIn('throw EngineException("CANCELLED", "direct start cancelled")',
                       direct)

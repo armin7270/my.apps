@@ -754,9 +754,24 @@ class PowEngine(
                     // Sanitized:
                     // notice type + protocol + region only — never
                     // server IPs, hosts or raw notice JSON.
-                    if (noticeType != null) {
+                    // Purely informational notices are log noise
+                    // (ClientUpgradeAvailable etc., 2026-12-23 log).
+                    if (noticeType != null && noticeType !in setOf(
+                            "Info", "Homepage", "ClientUpgradeAvailable",
+                            "ServerTimestamp", "ActiveAuthorizationIDs",
+                            "TrafficRateLimits", "BuildInfo", "SessionId",
+                            "NetworkID", "AvailableEgressRegions",
+                            "CandidateServers", "Tunnels",
+                            "TotalBytesTransferred", "ClientRegion",
+                            "ConnectedServerRegion", "SkipServerEntry",
+                            "ListeningSocksProxyPort",
+                            "ListeningHttpProxyPort",
+                            "ApplicationParameters", "RequestedTactics",
+                            "RequestingTactics", "Warning",
+                        )) {
                         val region = REGION_REGEX.find(text)
                             ?.groupValues?.getOrNull(1)
+                        // never raw notice JSON
                         val line = "$label core notice: $noticeType" +
                             (proto?.let { " protocol=$it" } ?: "") +
                             (region?.let { " region=$it" } ?: "")
