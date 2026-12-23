@@ -281,6 +281,7 @@ class PowEngine(
         val protocols: List<String>,
         val workerPool: Int,
         val candidateCount: Int,
+        val disableTactics: Boolean = false,
     )
 
     private fun startPsiphon(
@@ -439,6 +440,10 @@ class PowEngine(
         put("InproxyAllowClient", false)
         put("InproxyEnableProxy", false)
         put("EstablishTunnelServerAffinityGracePeriodMilliseconds", 1_500)
+        // Tactics dials use meek regardless of LimitTunnelProtocols
+        // (device 2026-12-23: meek attempts inside the fast stage).
+        // Fast stage disables tactics; fallback restores them.
+        put("DisableTactics", strategy.disableTactics)
         put("LimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocols", JSONArray(strategy.protocols))
         put("InitialLimitTunnelProtocolsCandidateCount", strategy.candidateCount)
@@ -479,8 +484,10 @@ class PowEngine(
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastFailure: Exception? = null
         var proven: Map<String, String>? = null
+        var attemptMs = 0
         while (System.currentTimeMillis() < deadline) {
             if (cancelled()) throw EngineException("CANCELLED", "$label proof cancelled")
+            val attemptT0 = System.nanoTime()
             try {
                 proven = SocksTrace.fetch(
                     socksPort,
@@ -488,7 +495,12 @@ class PowEngine(
                     cancelled, "TRAFFIC_FAILED", label,
                     domainConnect = true,
                 )
-                if (!proven!!["ip"].isNullOrBlank()) break
+                if (!proven!!["ip"].isNullOrBlank()) {
+                    attemptMs =
+                        ((System.nanoTime() - attemptT0) / 1_000_000).toInt()
+                            .coerceAtLeast(1)
+                    break
+                }
                 lastFailure = EngineException(
                     "TRAFFIC_FAILED", "post-TUN proof carried no ip=",
                 )
@@ -512,10 +524,16 @@ class PowEngine(
                 "post-TUN domain proof through $label SOCKS carried no ip=",
             )
         }
-        val ms = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        val totalMs = ((System.nanoTime() - t0) / 1_000_000).toInt()
+            .coerceAtLeast(1)
+        // pingMs is the successful attempt's own latency, not the
+        // whole retry window (device 2026-12-23: proof 5266ms vs
+        // displayed ping 1193ms confused the report). Total stays
+        // visible as proofMs.
+        val ms = if (attemptMs > 0) attemptMs else totalMs
         EngineProgress.emit(
             name,
-            "$label post-TUN domain proof ok pingMs=$ms " +
+            "$label post-TUN domain proof ok pingMs=$ms proofMs=$totalMs " +
                 "exit=${trace["loc"] ?: "unknown"} protocol=${activeProtocol ?: "unknown"}",
         )
         return ms
@@ -591,7 +609,16 @@ class PowEngine(
             "TIP PoW split: .ir names go direct over the phone " +
                 "network; rest through Psiphon",
         )
-        service.startTun(mtu, dns, splitPort)
+        // Root cause (device 2026-12-23, 3.0.36/3.0.37): PoW was
+        // the only engine whose TUN did not disallow our own
+        // package, so establish() flipped our UID's default
+        // network to the VPN and Psiphon treated it as a network
+        // change: LocalProxyError, tunnel drop, ~5s re-dial
+        // (OSSH -> TLS-OSSH). Every other engine disallows the
+        // package; Psiphon (same UID, upstream = localhost SOCKS,
+        // sockets protect()ed) must too. The post-TUN proof goes
+        // through the SOCKS explicitly, so it stays honest.
+        service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)
         outer.markTunOwner(name)
         outer.rememberHealthyRoute()
         ConnectionState.markConnected(context, name, lastExitIp, lastExitCountry, lastPingMs)
@@ -782,7 +809,7 @@ class PowEngine(
                     }
                     if (proto != null) {
                         when (noticeType) {
-                            "ConnectedServer", "ActiveTunnel" -> {
+                            "ActiveTunnel" -> {
                                 if (proto != activeProtocol) {
                                     activeProtocol = proto
                                     EngineProgress.emit(
@@ -891,8 +918,12 @@ class PowEngine(
                 protocols = listOf(
                     "SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
                 ),
-                workerPool = 50,
-                candidateCount = 50,
+                // 50 concurrent candidates through one WARP leg
+                // contend and inflate latency (ping 1193ms,
+                // 2026-12-23); 24 is plenty to find a fast server.
+                workerPool = 24,
+                candidateCount = 24,
+                disableTactics = true,
             ),
             Strategy(
                 label = "native selection through WARP",

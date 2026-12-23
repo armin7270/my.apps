@@ -90,8 +90,12 @@ class GephEngine(private val context: Context) : NativeEngine {
         // If the last scan proved this lock unsupported, skip at once.
         val cache = context.getSharedPreferences("geph-cache", Context.MODE_PRIVATE)
         val wantedLock = this.lock
+        val cachedCountries = cache.getString("allowedCountries", null)
+            ?.split(",")?.filter { it.isNotBlank() }?.toSet()
         if (wantedLock != null &&
-            cache.getString("unsupportedLock", null) == wantedLock) {
+            (cache.getString("unsupportedLock", null) == wantedLock ||
+                (cachedCountries != null &&
+                    wantedLock !in cachedCountries))) {
             progress("Geph cached: no exit in $wantedLock for this account; skipped scan")
             return mapOf(
                 "checked" to 0, "total" to 0, "accepted" to 0,
@@ -127,6 +131,10 @@ class GephEngine(private val context: Context) : NativeEngine {
             }
             val allowed = exits.filter { it.allows(plus) }
             val countries = allowed.map { it.country }.distinct().sorted()
+            cache.edit()
+                .putString("allowedCountries", countries.joinToString(","))
+                .putBoolean("plus", plus)
+                .apply()
             // Visible scan facts: lightest exits first.
             allowed.sortedBy { it.load }.distinctBy { it.country to it.city }.take(6).forEach {
                 progress(

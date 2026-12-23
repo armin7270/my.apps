@@ -319,7 +319,15 @@ class GameDnsAdapter extends NativeEngineAdapter {
 /// returns accepted=0 and Auto skips it; with one it races on
 /// real TCP-probed latency and proves exit through its own SOCKS.
 class XrayAdapter extends NativeEngineAdapter {
-  XrayAdapter(super.bridge);
+  XrayAdapter(super.bridge, {this.hasProfile = true});
+
+  /// False when no profile/subscription is saved: Xray must not
+  /// enter the Auto race at all (device 2026-12-23 log: scanned
+  /// and skipped every Auto connect). Manual Xray still runs and
+  /// reports the honest no-profile reason.
+  final bool hasProfile;
+  @override
+  bool get autoEligible => hasProfile;
   @override
   String get name => 'Xray';
   @override
@@ -334,10 +342,11 @@ class XrayAdapter extends NativeEngineAdapter {
 /// set restored by Armin's explicit order (2026-12-20 22:47):
 /// Xray, TIP PoW, TIP Direct, Tor+WebTunnel, Geph, Clean IP and
 /// GameDNS. The earlier clean-version removal is revoked.
-List<EngineAdapter> buildAdapters({NativeBridge? bridge}) {
+List<EngineAdapter> buildAdapters(
+    {NativeBridge? bridge, bool xrayHasProfile = true}) {
   final b = bridge ?? NativeBridge();
   return [
-    XrayAdapter(b),
+    XrayAdapter(b, hasProfile: xrayHasProfile),
     PowAdapter(b),
     DirectAdapter(b),
     TorAdapter(b),
