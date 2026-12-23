@@ -387,7 +387,7 @@ class Orchestrator {
       String? manualEngine,
       CancelToken? cancelToken}) async {
     final auto = manualEngine == null;
-    // Auto with no country lock = best foreign country by ping
+    // Separate BEST lock = Auto with best-ping country lock
     // (Armin, 2026-12-23), excluding direct/IR exits: TIP
     // Direct, Clean IP and GameDNS never enter this race, and
     // every winner must prove a foreign exit. The target
@@ -396,9 +396,10 @@ class Orchestrator {
     // unmeasured) — no extra engines or probes are added; the
     // existing race then runs exactly as under a manual lock.
     // An explicit lock (including IR) is always honoured as-is.
-    final autoForeign = auto && lock == null;
-    String? effectiveLock = lock;
-    if (autoForeign) {
+    final bestPing = lock == 'BEST';
+    final autoForeign = auto && bestPing;
+    String? effectiveLock = bestPing ? null : lock;
+    if (bestPing) {
       final deliverable = <String>{
         for (final a in adapters)
           if (a.name == 'TIP PoW') ...?a.deliverableCountries,

@@ -10,4 +10,4 @@ def test_pow_speed_profile():
         assert v in svc, v
     assert 'workerPool = 6' in pow and 'candidateCount = 16' in pow
     assert 'NetworkLatencyMultiplier' in pow
-    assert 'version: 3.0.41+2042' in read('pubspec.yaml')
+    assert 'version: 3.0.42+2043' in read('pubspec.yaml')
