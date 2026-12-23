@@ -1,4 +1,4 @@
-// Render QA harness (3.0.38 exact Stitch): captures all 11
+// Render QA harness (3.0.39 exact Stitch): captures all 11
 // Stitch screens light+dark FA (connect disconnected light,
 // connected dark, connecting checklist, engines, activity,
 // configs, settings, bypass sheet, QR sheet, add-config sheet,
@@ -26,7 +26,7 @@ Future<UpdateInfo> _upToDate() async => UpdateInfo(
     size: 1);
 
 Future<UpdateInfo> _newer() async => UpdateInfo(
-    version: '3.0.38',
+    version: '3.0.39',
     code: currentVersionCode + 1,
     apkFileId: 'id',
     sha256: 'a' * 64,

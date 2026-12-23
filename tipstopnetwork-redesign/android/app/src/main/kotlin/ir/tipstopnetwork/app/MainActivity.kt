@@ -166,14 +166,11 @@ class MainActivity : FlutterActivity() {
             } else if (call.method == "killSwitchBlocking") {
                 result.success(TipsVpnService.instance?.killSwitchBlocking == true)
             } else if (call.method == "getOperator") {
-                // Operator detection (original app wizard/connect
-                // steps): SIM/network operator name, honest empty
-                // when the system reports none.
-                val tm = getSystemService(TelephonyManager::class.java)
-                val operator = listOfNotNull(
-                    tm?.simOperatorName, tm?.networkOperatorName,
-                ).firstOrNull { it.isNotBlank() } ?: ""
-                result.success(operator)
+                // Active-network operator: on Wi-Fi/Ethernet the
+                // SIM operator is NOT the network in use (3.0.38
+                // log: network-type wifi beside operator
+                // Irancell). Cellular reports the SIM operator.
+                result.success(activeOperatorName())
             } else if (call.method == "sniScan") {
                 Thread {
                     val results = SniScanner.scan(45_000)
@@ -297,11 +294,41 @@ class MainActivity : FlutterActivity() {
      * whether the engine core classes are really in the APK. No
      * config, credential or identifier is ever included.
      */
-    private fun diagnosticInfo(): Map<String, Any?> {
+    private fun simOperatorName(): String {
         val tm = getSystemService(TelephonyManager::class.java)
-        val operator = listOfNotNull(
-            tm?.simOperatorName, tm?.networkOperatorName,
-        ).firstOrNull { it.isNotBlank() } ?: ""
+        return listOfNotNull(tm?.simOperatorName, tm?.networkOperatorName)
+            .firstOrNull { it.isNotBlank() } ?: ""
+    }
+
+    /** Operator of the network actually carrying traffic. */
+    private fun activeOperatorName(): String {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        fun label(caps: NetworkCapabilities?): String? = when {
+            caps == null -> null
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                "Ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                simOperatorName().ifBlank { "Cellular" }
+            else -> null
+        }
+        val active = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        label(active)?.let { return it }
+        // Active network is our own VPN: label the underlay.
+        val underlay = cm?.allNetworks?.firstNotNullOfOrNull { net ->
+            val caps = cm.getNetworkCapabilities(net)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                null
+            } else {
+                label(caps)
+            }
+        }
+        return underlay ?: simOperatorName()
+    }
+
+    private fun diagnosticInfo(): Map<String, Any?> {
+        val operator = activeOperatorName()
+        val simOperator = simOperatorName()
         val cm = getSystemService(ConnectivityManager::class.java)
         val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         val networkType = when {
@@ -341,6 +368,7 @@ class MainActivity : FlutterActivity() {
             "sdkInt" to Build.VERSION.SDK_INT,
             "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
             "operator" to operator,
+            "simOperator" to simOperator,
             "networkType" to networkType,
             "networkValidated" to
                 (caps?.hasCapability(

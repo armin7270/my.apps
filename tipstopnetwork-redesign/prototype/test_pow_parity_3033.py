@@ -23,7 +23,7 @@ class PowParity3033(unittest.TestCase):
         self.assertNotIn("direct through WARP",p)
     def test_post_tun_retry(self):
         p=read("android/app/src/main/kotlin/ir/tipstopnetwork/app/PowEngine.kt")
-        self.assertIn("rides out the re-establish",p)
+        self.assertIn("VPN mode (PowPsiphonService)",p)  # 3.0.39 VPN-mode root fix
         self.assertIn('kind == "LocalProxyError"',p)
     def test_no_customer_uac(self):
         for f in ["DirectEngine.kt","PowEngine.kt"]:

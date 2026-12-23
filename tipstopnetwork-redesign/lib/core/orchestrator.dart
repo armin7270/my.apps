@@ -31,8 +31,8 @@ class Orchestrator {
       this.maxExitRetries = 2,
       this.onStep,
       this.fastPingMs = 2500,
-      this.raceWindow = const Duration(seconds: 40),
-      this.raceWindowMid = const Duration(seconds: 20)})
+      this.raceWindow = const Duration(seconds: 12),
+      this.raceWindowMid = const Duration(seconds: 8)})
       : memory = memory ?? ConnectionMemory();
 
   final List<EngineAdapter> adapters;
@@ -55,6 +55,12 @@ class Orchestrator {
   /// it closes early when the faster engines fail, so the user is
   /// never held for a dead racer. TUN is deferred until the
   /// winner is chosen; no loser ever raises the TUN.
+  ///
+  /// Window size (3.0.38 device log): Tor was proven with a
+  /// 1406ms ping and then held for the old 40s window while PoW
+  /// raced; the user cancelled by hand. 12s (8s mid) still gives
+  /// a healthy PoW — outer leg ~3.5s + Psiphon ~4s on that log —
+  /// a real chance to prove, without parking a ready Tor.
   final int fastPingMs;
   final Duration raceWindow;
   final Duration raceWindowMid;
@@ -76,8 +82,8 @@ class Orchestrator {
     if (!fasterClassPending) return Duration.zero;
     final factor = classFactor(engine);
     if (factor >= 4.0) {
-      // Slow Tor (ping >2s, device US 2780ms) must not hold the
-      // user the full window for a PoW whose routes are dying.
+      // Slow Tor (ping >2s, device US 2780ms) gets only the mid
+      // window; even a fast Tor is capped at raceWindow (12s).
       return (pingMs != null && pingMs > 2000)
           ? raceWindowMid
           : raceWindow;
@@ -264,9 +270,11 @@ class Orchestrator {
       // IP-literal probe never exercised DNS/domain CONNECT.
       final tunPing = await a.probeThroughTun();
       st(StepPhase.tun, StepState.done,
-          detail: 'post-TUN domain proof ok ping=${tunPing}ms',
+          detail: 'post-TUN domain proof ok ping=${tunPing}ms '
+              '(pre-TUN ping=${ping}ms)',
           pingMs: tunPing);
-      st(StepPhase.connected, StepState.done, detail: 'via ${a.name}');
+      st(StepPhase.connected, StepState.done,
+          detail: 'via ${a.name}', pingMs: tunPing);
       memory.store(networkFp, lock,
           engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
       return EngineResult(
@@ -275,10 +283,20 @@ class Orchestrator {
           reason: 'connected',
           exitIp: proof.ip,
           exitCountry: proof.country,
-          pingMs: ping,
+          // Displayed ping is the post-TUN proof latency, never
+          // the pre-TUN probe (3.0.38 showed 788 while the TUN
+          // proof measured 954).
+          pingMs: tunPing,
           steps: steps);
     } catch (e) {
-      if (isCancelled?.call() == true) {
+      // A cancelled phase is a normal race outcome however it
+      // surfaces (user tap, winner TUN up, loser stop). The
+      // 3.0.38 log recorded Tor twice: 'skipped — cancelled'
+      // plus 'rejected — EngineException(CANCELLED)', and the
+      // rejected line then posed as diagnostic last-error.
+      if (isCancelled?.call() == true ||
+          (e is EngineException &&
+              e.code == EngineErrorCode.cancelled)) {
         st(phase, StepState.skipped, detail: 'cancelled');
         try {
           await a.stop();
@@ -506,7 +524,7 @@ class Orchestrator {
       // 2026-12-21 DE) must not hold a proven Tor for the full
       // window after PoW already had most of a minute to prove.
       final elapsed = DateTime.now().difference(raceStartedAt);
-      final cap = const Duration(seconds: 60) - elapsed;
+      final cap = const Duration(seconds: 30) - elapsed;
       final effective = cap < window ? cap : window;
       if (effective <= Duration.zero) break;
       windowEndsAt ??= DateTime.now().add(effective);
@@ -528,14 +546,15 @@ class Orchestrator {
         final adapter = byName[candidate.engine];
         if (adapter == null) continue;
         final steps = [...candidate.steps];
-        void st(StepState state, {String detail = ''}) {
+        void st(StepState state, {String detail = '', int? pingMs}) {
           final step = ConnectionStep(candidate.engine, StepPhase.tun, state,
-              detail: detail, pingMs: candidate.pingMs);
+              detail: detail, pingMs: pingMs ?? candidate.pingMs);
           steps.add(step);
           onStep?.call(step);
         }
 
-        st(StepState.testing, detail: 'race winner ping=${candidate.pingMs}ms');
+        st(StepState.testing,
+            detail: 'race winner pre-TUN ping=${candidate.pingMs}ms');
         if (cancelToken?.isCancelled ?? false) {
           st(StepState.skipped, detail: 'cancelled by user');
           raceOver = true;
@@ -548,6 +567,7 @@ class Orchestrator {
               reason: 'cancelled',
               steps: steps);
         }
+        int? tunPing;
         try {
           await adapter.startTun();
           // Winner TUN is up: slower-class racers (Tor bootstrap
@@ -555,18 +575,30 @@ class Orchestrator {
           // only burn battery; stop them now instead of after
           // the proof. Same/better-class backups stay for the
           // post-TUN fallback law.
+          final pendingNames = <String>{
+            for (final e in groups.entries)
+              if (pending.containsKey(e.key))
+                for (final a in e.value) a.name,
+          };
           for (final a in pool.where((a) =>
               a.name != candidate.engine &&
+              // Already-failed/cancelled engines logged their one
+              // skipped step; never log a second cancellation.
+              !failures.any((f) => f.engine == a.name) &&
               classFactor(a.name) >= 3.0 &&
               classFactor(a.name) > classFactor(candidate.engine))) {
-            onStep?.call(ConnectionStep(
-                a.name, StepPhase.start, StepState.skipped,
-                detail: 'cancelled — ${candidate.engine} TUN is up'));
+            if (!pendingNames.contains(a.name)) {
+              onStep?.call(ConnectionStep(
+                  a.name, StepPhase.start, StepState.skipped,
+                  detail: 'cancelled — ${candidate.engine} TUN is up'));
+            }
             unawaited(a.stop());
           }
-          final tunPing = await adapter.probeThroughTun();
+          tunPing = await adapter.probeThroughTun();
           st(StepState.done,
-              detail: 'post-TUN domain proof ok ping=${tunPing}ms');
+              detail: 'post-TUN domain proof ok ping=${tunPing}ms '
+                  '(pre-TUN ping=${candidate.pingMs}ms)',
+              pingMs: tunPing);
         } catch (e) {
           // Winner failed inside the TUN: honest rejection, tear it
           // down, and fall back to the next proven/racing backup —
@@ -583,7 +615,8 @@ class Orchestrator {
         }
         final connectedStep = ConnectionStep(
             candidate.engine, StepPhase.connected, StepState.done,
-            detail: 'via ${candidate.engine}', pingMs: candidate.pingMs);
+            detail: 'via ${candidate.engine}',
+            pingMs: tunPing);
         steps.add(connectedStep);
         onStep?.call(connectedStep);
         memory.store(networkFp, lock,
@@ -596,7 +629,8 @@ class Orchestrator {
             reason: 'connected',
             exitIp: candidate.exitIp,
             exitCountry: candidate.exitCountry,
-            pingMs: candidate.pingMs,
+            // One displayed ping: the post-TUN proof latency.
+            pingMs: tunPing,
             steps: steps);
       }
       if (winner != null || pending.isEmpty) break;

@@ -59,9 +59,10 @@ object SocksTrace {
         notRunningCode: String,
         engineLabel: String,
     ): Map<String, String> {
-        val hosts = listOf(
-            "one.one.one.one", "one.one.one.one", "www.cloudflare.com",
-        )
+        // Two independent hosts are enough; repeating the first
+        // host only added a full failed attempt + settle to the
+        // post-TUN proof (3.0.38: proofMs=5168, pingMs=954).
+        val hosts = listOf("one.one.one.one", "www.cloudflare.com")
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastError: Exception? = null
         for ((index, host) in hosts.withIndex()) {
@@ -70,8 +71,9 @@ object SocksTrace {
             }
             val left = deadline - System.currentTimeMillis()
             if (left <= 1_000) break
-            // Reserve budget for the remaining hosts.
-            val budget = maxOf(4_000L, left / (hosts.size - index))
+            // Bound the first host so a hung CONNECT cannot eat
+            // the whole proof; the fallback host keeps the rest.
+            val budget = if (index == 0) minOf(2_500L, left) else left
             try {
                 val trace = fetchOnce(
                     socksPort, minOf(budget, left), cancelled,
@@ -95,7 +97,7 @@ object SocksTrace {
             if (index < hosts.lastIndex) {
                 // Brief settle: exit DNS/tunnel state that just
                 // refused one CONNECT often answers the next.
-                val settleUntil = System.currentTimeMillis() + 1_500
+                val settleUntil = System.currentTimeMillis() + 150
                 while (System.currentTimeMillis() < settleUntil) {
                     if (cancelled()) {
                         throw EngineException(

@@ -2,6 +2,8 @@ package ir.tipstopnetwork.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Base64
 import java.io.BufferedReader
 import java.io.File
@@ -13,6 +15,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -79,6 +82,14 @@ class TorEngine(private val context: Context) : NativeEngine {
     @Volatile private var liveBridgeCount = 0
     @Volatile private var runningLock: String? = null
     @Volatile private var lastNewnymAt = 0L
+    // Bridge handshake scan cache: the 3.0.38 log paid the full
+    // ~5s 48-bridge scan on every attempt. Live results are
+    // reused for 10 minutes on the same network; a changed
+    // network (transport/handle hash) rescans for real.
+    @Volatile private var scanCacheAt = 0L
+    @Volatile private var scanCacheKey = ""
+    @Volatile private var scanCacheLive: List<Pair<Bridge, Long>> = emptyList()
+    @Volatile private var scanCacheProbed = 0
 
     // ------------------------------------------------------------------
     // Scan: visible WebTunnel bridge handshake check.
@@ -100,7 +111,31 @@ class TorEngine(private val context: Context) : NativeEngine {
         val warm = lastGoodBridge()
         val ordered = orderBridges(bridges, warm)
         val probeSet = ordered.take(MAX_PROBE)
-        val live = handshakeScan(probeSet, timeoutMs, cancelled)
+        val cacheKey = networkCacheKey()
+        val cacheHit = scanCacheLive.isNotEmpty() &&
+            scanCacheKey == cacheKey &&
+            System.currentTimeMillis() - scanCacheAt < SCAN_CACHE_MS &&
+            scanCacheLive.all { cached ->
+                ordered.any { it.line == cached.first.line }
+            }
+        val live = if (cacheHit) {
+            // Rebind cached measurements to this load's Bridge
+            // objects, fastest first, no network probes at all.
+            val byLine = ordered.associateBy { it.line }
+            scanCacheLive.mapNotNull { (bridge, ms) ->
+                byLine[bridge.line]?.let { it to ms }
+            }.sortedBy { it.second }
+        } else {
+            handshakeScan(probeSet, timeoutMs, cancelled).also { fresh ->
+                if (fresh.isNotEmpty()) {
+                    scanCacheAt = System.currentTimeMillis()
+                    scanCacheKey = cacheKey
+                    scanCacheLive = fresh
+                    scanCacheProbed = probeSet.size
+                }
+            }
+        }
+        val probedCount = if (cacheHit) scanCacheProbed else probeSet.size
         // Ranked launch order: live bridges fastest-first, then the
         // unprobed remainder (a probe miss on a filtered network does
         // not prove the bridge dead — fragment may still get through).
@@ -113,13 +148,21 @@ class TorEngine(private val context: Context) : NativeEngine {
         liveBridgeCount = liveRanked.size
         ranked = liveRanked + ordered.filter { it.line !in liveLines }
         val detail = buildString {
-            append("bridges=${ordered.size} probed=${probeSet.size} live=${live.size}")
+            append("bridges=${ordered.size} probed=$probedCount live=${live.size}")
+            if (cacheHit) append(" scan-cache=hit")
             if (warm != null) append(" warm=last-good-first")
             if (live.isEmpty()) append(" probe found none live; launching unprobed batch")
         }
-        progress("bridges ${probeSet.size}/${ordered.size} checked, ${live.size} live")
+        progress(
+            if (cacheHit) {
+                "bridges scan cache hit: ${live.size} live " +
+                    "(probed $probedCount/${ordered.size} earlier)"
+            } else {
+                "bridges ${probeSet.size}/${ordered.size} checked, ${live.size} live"
+            },
+        )
         return mapOf(
-            "checked" to probeSet.size,
+            "checked" to probedCount,
             "total" to ordered.size,
             // accepted==0 would make the orchestrator drop Tor even
             // though unprobed bridges may work; when the probe found
@@ -244,6 +287,23 @@ class TorEngine(private val context: Context) : NativeEngine {
         prefs.edit().putString(KEY_LAST_GOOD, line).apply()
     }
 
+    /** Hashed per-network key; no raw SSID/IP is stored. */
+    private fun networkCacheKey(): String {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val net = cm?.activeNetwork
+        val caps = net?.let { cm.getNetworkCapabilities(it) }
+        val transport = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cell"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "eth"
+            else -> "other"
+        }
+        val raw = "$transport|${net?.networkHandle ?: 0}"
+        return MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+            .take(24)
+    }
+
     companion object {
         private const val PREFS = "tor_engine"
         private const val KEY_LAST_GOOD = "last_good_bridge"
@@ -251,6 +311,7 @@ class TorEngine(private val context: Context) : NativeEngine {
         private const val MAX_PROBE = 48
         private const val SCAN_WORKERS = 16
         private const val SCAN_BUDGET_MS = 5_000L
+        private const val SCAN_CACHE_MS = 10 * 60_000L
         private const val PROBE_TIMEOUT_MS = 2_500
         private const val BATCH = 8
         private const val MAX_BATCHES = 3
@@ -699,21 +760,31 @@ class TorEngine(private val context: Context) : NativeEngine {
         var trace = traceCache ?: SocksTrace.fetch(
             daemonSocksPort, timeoutMs, cancelled, "START_FAILED", "Tor",
         ).also { traceCache = it }
+        var source = "cloudflare-trace"
         val loc = trace["loc"]
         if (loc.isNullOrBlank() || loc == "T1") {
-            progress("exit proof cloudflare loc=${loc ?: "missing"}; trying ipwho.is")
+            // Cloudflare reports T1 for Tor exits it cannot place.
+            // Exactly one second-source check through the same Tor
+            // SOCKS; if that also cannot place the exit, T1 is
+            // returned as measured and never satisfies a lock.
+            // (3.0.38 log then mislabeled the ipwho result as
+            // cloudflare-trace in a third progress line.)
             runCatching {
                 SocksTrace.fetchIpWho(daemonSocksPort, timeoutMs, cancelled)
             }.onSuccess { alt ->
-                progress("exit proof source=ipwho.is loc=${alt["loc"] ?: "missing"}")
                 if (!alt["loc"].isNullOrBlank() && alt["loc"] != "T1") {
-                    trace = alt; traceCache = alt
+                    trace = alt; traceCache = alt; source = "ipwho.is"
                 }
-            }.onFailure { progress("exit proof ipwho.is failed: ${it.message}") }
+            }.onFailure {
+                progress("exit proof ipwho.is unavailable: ${it.message}")
+            }
         }
         lastExitIp = trace["ip"]
         lastExitCountry = trace["loc"]?.ifBlank { null }
-        progress("exit proof source=cloudflare-trace loc=${trace["loc"] ?: "missing"}")
+        progress(
+            "exit proof source=$source loc=${trace["loc"] ?: "missing"}" +
+                if (trace["loc"] == "T1") " (unverifiable, lock not satisfied)" else "",
+        )
         return mapOf("ip" to trace["ip"], "country" to trace["loc"])
     }
 

@@ -19,5 +19,5 @@ class Diag3032(unittest.TestCase):
     def test_race_window(self):
         o=read("lib/core/orchestrator.dart")
         self.assertIn("pingMs > 2000",o)
-        self.assertIn("Duration(seconds: 60) - elapsed",o)
+        self.assertIn("Duration(seconds: 30) - elapsed",o)  # 3.0.39: 40s window parked ready Tor
 if __name__=="__main__": unittest.main()

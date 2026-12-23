@@ -72,6 +72,13 @@ class PowEngine(
      *  ActiveTunnel notices, never from ConnectingServer attempts. */
     @Volatile private var activeProtocol: String? = null
     @Volatile private var attemptProtocol: String? = null
+    // Log hygiene (3.0.38 log): ConnectingServer notices arrive in
+    // bursts (SSH/OSSH/TLS-OSSH...). Count them and report one
+    // summary on connect instead of a core-notice + attempt line
+    // for every dial. Exact core notices are emitted once/session.
+    private val attemptCounts = mutableMapOf<String, Int>()
+    private val emittedNoticeLines = mutableSetOf<String>()
+    @Volatile private var attemptSummaryEmitted = false
     @Volatile private var splitProxy: DomesticSocksSplit? = null
     @Volatile private var connectStartedAtMs: Long = 0
     @Volatile private var connectElapsedMs: Long = 0
@@ -169,6 +176,10 @@ class PowEngine(
         connectElapsedMs = 0
         activeProtocol = null
         attemptProtocol = null
+        synchronized(attemptCounts) { attemptCounts.clear() }
+        synchronized(emittedNoticeLines) { emittedNoticeLines.clear() }
+        attemptSummaryEmitted = false
+        lastNoticeLine = null
 
         // Outer leg: reuse the shared core if Direct already raised it
         // in the Auto race; otherwise start it with the scan winner.
@@ -474,24 +485,28 @@ class PowEngine(
 
     override fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int {
         val t0 = System.nanoTime()
-        // TUN coming up changes the active network to VPN; Psiphon
-        // briefly terminates and re-establishes its tunnel then
-        // (LocalProxyError "no active tunnels" in BOTH the original
-        // log and ours, 2026-12-21). A single proof shot landed in
-        // that window and took 5019ms / could fail a healthy
-        // connection. Retry the domain proof until the deadline so
-        // it rides out the re-establish instead of judging it.
+        // With Psiphon in VPN mode (PowPsiphonService) TUN up no
+        // longer triggers a tunnel re-establish, so the healthy
+        // path proves on the first attempt. Retry only for a real
+        // transient failure, with a short first budget and a tiny
+        // settle: the 3.0.38 proof burned 5168ms (4s attempt +
+        // 700ms sleep) while its successful attempt was 954ms.
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastFailure: Exception? = null
         var proven: Map<String, String>? = null
         var attemptMs = 0
+        var attempts = 0
         while (System.currentTimeMillis() < deadline) {
             if (cancelled()) throw EngineException("CANCELLED", "$label proof cancelled")
+            attempts++
             val attemptT0 = System.nanoTime()
             try {
                 proven = SocksTrace.fetch(
                     socksPort,
-                    minOf(4_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(500)),
+                    minOf(
+                        if (attempts == 1) 3_000L else 4_000L,
+                        (deadline - System.currentTimeMillis()).coerceAtLeast(500),
+                    ),
                     cancelled, "TRAFFIC_FAILED", label,
                     domainConnect = true,
                 )
@@ -511,7 +526,7 @@ class PowEngine(
                 lastFailure = e
             }
             proven = null
-            Thread.sleep(700)
+            Thread.sleep(150)
         }
         val trace = proven ?: throw EngineException(
             "TRAFFIC_FAILED",
@@ -531,10 +546,17 @@ class PowEngine(
         // displayed ping 1193ms confused the report). Total stays
         // visible as proofMs.
         val ms = if (attemptMs > 0) attemptMs else totalMs
+        // The post-TUN attempt latency is the one displayed ping;
+        // keep native state in lockstep with the orchestrator.
+        lastPingMs = ms
+        lastExitIp = trace["ip"]?.ifBlank { null }
+        lastExitCountry = trace["loc"]?.ifBlank { null }
+        ConnectionState.updateProof(context, lastExitIp, lastExitCountry, ms)
         EngineProgress.emit(
             name,
             "$label post-TUN domain proof ok pingMs=$ms proofMs=$totalMs " +
-                "exit=${trace["loc"] ?: "unknown"} protocol=${activeProtocol ?: "unknown"}",
+                "attempts=$attempts exit=${trace["loc"] ?: "unknown"} " +
+                "protocol=${activeProtocol ?: "unknown"}",
         )
         return ms
     }
@@ -609,15 +631,14 @@ class PowEngine(
             "TIP PoW split: .ir names go direct over the phone " +
                 "network; rest through Psiphon",
         )
-        // Root cause (device 2026-12-23, 3.0.36/3.0.37): PoW was
-        // the only engine whose TUN did not disallow our own
-        // package, so establish() flipped our UID's default
-        // network to the VPN and Psiphon treated it as a network
-        // change: LocalProxyError, tunnel drop, ~5s re-dial
-        // (OSSH -> TLS-OSSH). Every other engine disallows the
-        // package; Psiphon (same UID, upstream = localhost SOCKS,
-        // sockets protect()ed) must too. The post-TUN proof goes
-        // through the SOCKS explicitly, so it stays honest.
+        // Disallow our own package like every other engine so
+        // Psiphon dials (upstream = localhost SOCKS, sockets
+        // protect()ed) bypass the TUN. Necessary, but the 3.0.38
+        // log proved it was not the whole root: Psiphon also has
+        // to be told it is in VPN mode or its NetworkMonitor
+        // reports our TUN as a network change and re-dials
+        // (PowPsiphonService.setVpnMode(true)). The post-TUN proof
+        // goes through the SOCKS explicitly, so it stays honest.
         service.startTun(mtu, dns, splitPort, disallowOwnPackage = true)
         outer.markTunOwner(name)
         outer.rememberHealthyRoute()
@@ -783,7 +804,15 @@ class PowEngine(
                     // server IPs, hosts or raw notice JSON.
                     // Purely informational notices are log noise
                     // (ClientUpgradeAvailable etc., 2026-12-23 log).
-                    if (noticeType != null && noticeType !in setOf(
+                    // ConnectingServer is summarized below, never a
+                    // core-notice line of its own; LocalProxyError
+                    // after a tunnel is active is the re-establish
+                    // notice, not a fresh error line.
+                    if (noticeType != null &&
+                        noticeType != "ConnectingServer" &&
+                        !(noticeType == "LocalProxyError" &&
+                            activeProtocol != null) &&
+                        noticeType !in setOf(
                             "Info", "Homepage", "ClientUpgradeAvailable",
                             "ServerTimestamp", "ActiveAuthorizationIDs",
                             "TrafficRateLimits", "BuildInfo", "SessionId",
@@ -802,7 +831,10 @@ class PowEngine(
                         val line = "$label core notice: $noticeType" +
                             (proto?.let { " protocol=$it" } ?: "") +
                             (region?.let { " region=$it" } ?: "")
-                        if (line != lastNoticeLine) {
+                        val firstTime = synchronized(emittedNoticeLines) {
+                            emittedNoticeLines.add(line)
+                        }
+                        if (firstTime && line != lastNoticeLine) {
                             lastNoticeLine = line
                             EngineProgress.emit(name, line)
                         }
@@ -810,20 +842,43 @@ class PowEngine(
                     if (proto != null) {
                         when (noticeType) {
                             "ActiveTunnel" -> {
+                                val attempts = synchronized(attemptCounts) {
+                                    val text = attemptCounts.entries
+                                        .sortedBy { it.key }
+                                        .joinToString(",") {
+                                            "${it.key}x${it.value}"
+                                        }
+                                    attemptCounts.clear()
+                                    text
+                                }
+                                val suffix = if (attempts.isEmpty()) ""
+                                    else " attempts=$attempts"
                                 if (proto != activeProtocol) {
                                     activeProtocol = proto
                                     EngineProgress.emit(
                                         name,
-                                        "$label protocol connected: $proto",
+                                        "$label protocol connected: $proto$suffix",
                                     )
-                                }
-                            }
-                            "ConnectingServer" -> {
-                                if (proto != attemptProtocol) {
-                                    attemptProtocol = proto
+                                } else if (attempts.isNotEmpty()) {
                                     EngineProgress.emit(
                                         name,
-                                        "$label protocol attempt: $proto",
+                                        "$label protocol reconnected: $proto$suffix",
+                                    )
+                                }
+                                attemptSummaryEmitted = false
+                            }
+                            "ConnectingServer" -> {
+                                attemptProtocol = proto
+                                synchronized(attemptCounts) {
+                                    attemptCounts[proto] =
+                                        (attemptCounts[proto] ?: 0) + 1
+                                }
+                                if (!attemptSummaryEmitted) {
+                                    attemptSummaryEmitted = true
+                                    EngineProgress.emit(
+                                        name,
+                                        "$label protocol attempts summarized " +
+                                            "(counts on connect)",
                                     )
                                 }
                             }

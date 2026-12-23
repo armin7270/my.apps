@@ -12,6 +12,8 @@ class Fake extends EngineAdapter {
       this.tracker,
       this.autoEligible = true,
       this.ping = 42,
+      this.tunPing,
+      this.cancelOnStart = false,
       this.tunProofFails = false,
       this.retryMismatch = false,
       this.startDelay = const Duration(milliseconds: 30)});
@@ -26,6 +28,8 @@ class Fake extends EngineAdapter {
   @override
   final bool autoEligible;
   final int ping;
+  final int? tunPing;
+  final bool cancelOnStart;
   final bool tunProofFails;
   final bool retryMismatch;
   final Duration startDelay;
@@ -50,6 +54,10 @@ class Fake extends EngineAdapter {
   @override
   Future<void> start(ScanResult scan) async {
     tracker?.add('start:$name');
+    if (cancelOnStart) {
+      throw const EngineException(
+          EngineErrorCode.cancelled, "phase 'start' cancelled");
+    }
     await Future<void>.delayed(startDelay);
     tracker?.add('started:$name');
   }
@@ -70,7 +78,7 @@ class Fake extends EngineAdapter {
     if (tunProofFails) {
       throw StateError('domain CONNECT dead inside TUN');
     }
-    return ping;
+    return tunPing ?? ping;
   }
 
   @override
@@ -463,6 +471,53 @@ void qualityRaceContracts() {
         .connect(lock: 'DE');
     expect(r.engine, 'TIP PoW',
         reason: 'score Tor 300x4=1200 > PoW 900x1=900');
+  });
+
+  test('3.0.39: default quality window is 12s/8s, not 40s/20s', () {
+    final o = Orchestrator(const []);
+    expect(o.raceWindow, const Duration(seconds: 12));
+    expect(o.raceWindowMid, const Duration(seconds: 8));
+    // Ready Tor at the 3.0.38 log's 1406ms ping: bounded 12s.
+    expect(
+        o.windowFor('Tor+WebTunnel', 1406, fasterClassPending: true),
+        const Duration(seconds: 12));
+    expect(
+        o.windowFor('Tor+WebTunnel', 2780, fasterClassPending: true),
+        const Duration(seconds: 8));
+  });
+
+  test('3.0.39: displayed ping is post-TUN proof ping (Auto+manual)',
+      () async {
+    // 3.0.38 log: pre-TUN 788 shown, TUN proof measured 954.
+    final pow = Fake('TIP PoW', 'US', ping: 788, tunPing: 954);
+    final auto = await Orchestrator([pow]).connect(lock: 'US');
+    expect(auto.connected, isTrue);
+    expect(auto.pingMs, 954);
+    final pow2 = Fake('TIP PoW', 'US', ping: 788, tunPing: 954);
+    final manual = await Orchestrator([pow2])
+        .connect(lock: 'US', manualEngine: 'TIP PoW');
+    expect(manual.connected, isTrue);
+    expect(manual.pingMs, 954);
+  });
+
+  test('3.0.39: cancelled engine is one skipped step, never rejected',
+      () async {
+    final tor = Fake('Tor+WebTunnel', 'US', cancelOnStart: true);
+    final pow = Fake('TIP PoW', 'US', ping: 700);
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([tor, pow], onStep: seen.add)
+        .connect(lock: 'US');
+    expect(r.connected, isTrue);
+    final torSteps = seen.where((s) => s.engine == 'Tor+WebTunnel');
+    expect(
+        torSteps.any((s) => s.state == StepState.rejected), isFalse);
+    expect(
+        torSteps
+            .where((s) =>
+                s.state == StepState.skipped &&
+                s.detail.contains('cancelled'))
+            .length,
+        1);
   });
 
   test('Auto quality window closes early when PoW fails', () async {
