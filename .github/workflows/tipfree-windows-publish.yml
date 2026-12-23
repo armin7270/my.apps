@@ -9,7 +9,7 @@ on:
       version:
         description: Windows version to publish
         required: true
-        default: 3.2.0
+        default: 3.2.12
         type: string
 permissions:
   contents: write
@@ -22,6 +22,23 @@ jobs:
       TAG: redesign-test-2026-12-16
       VERSION: ${{ inputs.version }}
     steps:
+      - name: Verify CI run passed the signing gate
+        shell: bash
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          # Only a successful TipFree Windows Desktop CI run on main
+          # may be published: that run is where the Authenticode
+          # signature/metadata gate and the silent install / upgrade /
+          # uninstall checks live. Anything else is refused here.
+          read -r conclusion path branch < <(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
+            --jq '[.conclusion, .path, .head_branch] | @tsv')
+          echo "CI run ${RUN_ID}: conclusion=${conclusion} path=${path} branch=${branch}"
+          test "$conclusion" = "success"
+          test "$path" = ".github/workflows/tipfree-windows-desktop-ci.yml"
+          test "$branch" = "main"
       - name: Download Windows artifact from CI run
         uses: actions/download-artifact@v4
         with:
