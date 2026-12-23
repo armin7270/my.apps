@@ -1,4 +1,4 @@
-"""3.2.11: UI exactly as Armin's Google Stitch output (frames
+"""3.2.12: UI exactly as Armin's Google Stitch output (frames
 01-12) — 264px sidebar, 8 engine pills, 8 pages, three-state disc,
 no existing control removed."""
 import os
@@ -10,7 +10,7 @@ from tipfree_windows.version import VERSION, VERSION_CODE
 
 
 def test_version():
-    assert (VERSION, VERSION_CODE) == ("3.2.11", 36)
+    assert (VERSION, VERSION_CODE) == ("3.2.12", 37)
 
 
 def test_eight_preview_pages():
