@@ -576,6 +576,43 @@ class MainWindow(QMainWindow):
             self._last_head_row.addWidget(
                 widget, alignment=Qt.AlignmentFlag.AlignVCenter)
 
+    def _lock_chip_btn(self, value: str, label: str) -> QPushButton:
+        btn = QPushButton(label, objectName="lockChip")
+        btn.setCheckable(True)
+        btn.setFixedHeight(28)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(
+            lambda _=False, v=value: self._pick_lock_chip(v))
+        return btn
+
+    def _pick_lock_chip(self, value: str):
+        s = self.store.settings
+        if value == "none":
+            s.country = "auto"
+            s.country_lock = False
+        else:
+            s.country = value
+            s.country_lock = True
+            if value == "BEST" and s.engine != "auto":
+                s.engine = "auto"
+                self.state.engine = "auto"
+                self._refresh_engine_labels()
+        # Sync combo/toggle without re-entering their handlers.
+        combo = getattr(self, "country_combo", None)
+        if combo is not None:
+            idx = combo.findData(s.country)
+            if idx >= 0:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(idx)
+                combo.blockSignals(False)
+        toggle = getattr(self, "country_lock_toggle", None)
+        if toggle is not None:
+            toggle.blockSignals(True)
+            toggle.setChecked(s.country_lock)
+            toggle.blockSignals(False)
+        self.save_settings(f"country={s.country} lock={s.country_lock}")
+        self.refresh_connect_tiles()
+
     # ---------- connect page (Stitch frames 01-05) ----------
     def _page_connect(self) -> QWidget:
         s = self.store.settings
@@ -594,7 +631,19 @@ class MainWindow(QMainWindow):
         self.mode_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.mode_pill.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.mode_pill.clicked.connect(self._cycle_mode)
-        self._head_actions(self.lock_chip, self.mode_pill)
+        self.home_lock_chips = {
+            "none": self._lock_chip_btn("none", self.t("no_lock")),
+            "BEST": self._lock_chip_btn("BEST", self.t("best_ping")),
+        }
+        home_group = QButtonGroup(self)
+        chip_row = QHBoxLayout()
+        chip_row.setSpacing(4)
+        for btn in self.home_lock_chips.values():
+            home_group.addButton(btn)
+            chip_row.addWidget(btn)
+        chip_wrap = QWidget()
+        chip_wrap.setLayout(chip_row)
+        self._head_actions(self.lock_chip, chip_wrap, self.mode_pill)
 
         hero, hero_lay = _card(hero=True)
         hero.setFixedHeight(612)
@@ -2020,22 +2069,24 @@ class MainWindow(QMainWindow):
         hint = QLabel(self.t("country_lock_hint2"), objectName="cardHint")
         hint.setWordWrap(True)
         country_lay.addWidget(hint)
-        pills = QHBoxLayout()
-        pills.setSpacing(8)
         self.country_pills: dict[str, QPushButton] = {}
         country_names = {code: (fa if self.lang == "fa" else en)
                          for code, fa, en in COUNTRIES}
-        for code in ("DE", "NL", "FI", "TR"):
-            btn = QPushButton(f"{country_names.get(code, code)} · {code}",
-                              objectName="choiceCard")
-            btn.setCheckable(True)
-            btn.setFixedHeight(34)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(
-                lambda _=False, c=code: self._pick_country_code(c))
-            self.country_pills[code] = btn
-            pills.addWidget(btn)
-        country_lay.addLayout(pills)
+        chip_values = [("none", self.t("no_lock")),
+                       ("BEST", self.t("best_ping"))] + [
+            (code, f"{code} · {country_names.get(code, code)}")
+            for code in ("DE", "NL", "FI", "TR")]
+        engine_group = QButtonGroup(self)
+        for row_values in (chip_values[:3], chip_values[3:]):
+            pills = QHBoxLayout()
+            pills.setSpacing(4)
+            for code, label in row_values:
+                btn = self._lock_chip_btn(code, label)
+                engine_group.addButton(btn)
+                self.country_pills[code] = btn
+                pills.addWidget(btn)
+            pills.addStretch(1)
+            country_lay.addLayout(pills)
         lock_row = QHBoxLayout()
         lock_row.setSpacing(10)
         self.country_combo = QComboBox()
@@ -2208,6 +2259,9 @@ class MainWindow(QMainWindow):
         return page
 
     def _pick_country_code(self, code: str):
+        if code in ("none", "BEST"):
+            self._pick_lock_chip(code)
+            return
         idx = self.country_combo.findData(code)
         if idx >= 0:
             self.country_combo.setCurrentIndex(idx)
@@ -4482,14 +4536,18 @@ class MainWindow(QMainWindow):
         if hasattr(self, "lock_chip"):
             names = {code: (fa if self.lang == "fa" else en)
                      for code, fa, en in COUNTRIES}
-            if s.country_lock and s.country != "auto":
+            if s.country_lock and s.country == "BEST":
+                self.lock_chip.setText(
+                    f"{self.t('country_lock_pill')}: "
+                    f"{self.t('best_ping')}")
+            elif s.country_lock and s.country != "auto":
                 self.lock_chip.setText(
                     f"{self.t('country_lock_pill')}: "
                     f"{names.get(s.country, s.country)} ({s.country})")
             else:
                 self.lock_chip.setText(
                     f"{self.t('country_lock_pill')}: "
-                    f"{self.t('country_auto')} (Auto)")
+                    f"{self.t('no_lock')} (Auto)")
         if hasattr(self, "mode_pill"):
             self.mode_pill.setText(
                 f"{mode_label} · ACTIVE" if connected
@@ -4515,8 +4573,12 @@ class MainWindow(QMainWindow):
                 self.mode_chip.setText(
                     f"{self.t('local_network_pill')}: {mode_label}")
         # country pills + routing pill sync
-        for code, btn in getattr(self, "country_pills", {}).items():
-            btn.setChecked(s.country == code and s.country_lock)
+        for chips in (getattr(self, "country_pills", {}),
+                      getattr(self, "home_lock_chips", {})):
+            for code, btn in chips.items():
+                btn.setChecked(
+                    (not s.country_lock) if code == "none"
+                    else s.country == code and s.country_lock)
         if hasattr(self, "routing_pill"):
             self.routing_pill.setText(
                 self.t("routing_smart") if s.routing_mode == "bypass"
