@@ -538,7 +538,20 @@ void qualityRaceContracts() {
         reason: 'never hold the user for a dead racer');
   });
 
-  test('3.0.41: Auto no-lock is best-country foreign, direct excluded',
+  test('3.0.42: Auto no-lock is normal, IR direct can win', () async {
+    final direct = Fake('TIP Direct', 'IR',
+        ping: 1, deliverable: const {'IR'}, networkDecided: true);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 564,
+        deliverable: const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([direct, pow], onStep: seen.add).connect();
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'IR');
+    expect(seen.any((s) => s.detail.contains('best-country')), isFalse);
+  });
+
+  test('3.0.42: BEST lock is best-country foreign, direct excluded',
       () async {
     final direct = Fake('TIP Direct', 'IR',
         ping: 1, deliverable: const {'IR'}, networkDecided: true);
@@ -550,7 +563,7 @@ void qualityRaceContracts() {
     final cache = CountryPingCache();
     final r = await Orchestrator([direct, game, pow],
             countryPings: cache, onStep: seen.add)
-        .connect();
+        .connect(lock: 'BEST');
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP PoW');
     expect(r.exitCountry, 'GB');

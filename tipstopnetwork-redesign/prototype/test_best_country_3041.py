@@ -7,7 +7,9 @@ def test_best_country_auto_contract():
     cache = read('lib/core/country_ping_cache.dart')
     main = read('lib/main.dart')
     # Auto no-lock: foreign only, direct/IR excluded, cached target
-    assert 'autoForeign = auto && lock == null' in orch
+    assert "bestPing = lock == 'BEST'" in orch
+    assert 'autoForeign = auto && bestPing' in orch
+    assert 'auto && lock == null' not in orch
     assert "'TIP Direct', 'Clean IP', 'GameDNS'" in orch
     assert 'direct/IR excluded from best-country Auto' in orch
     assert 'foreignOnly: autoForeign' in orch
@@ -19,6 +21,9 @@ def test_best_country_auto_contract():
     assert 'Duration(seconds: 4)' in orch
     assert 'switchedForDegradation' in orch
     assert 'post-TUN ping degraded' in orch
+    # Separate chips exactly as preview: No lock beside Best ping
+    assert "'BEST'," in main and "t('بدون قفل', 'No lock')" in main
+    assert "t('بهترین پینگ', 'Best ping')" in main
     # Persistence wiring
     assert 'getCountryPingCache' in main and 'setCountryPingCache' in main
     assert 'countryPingCache' in read(
@@ -26,4 +31,4 @@ def test_best_country_auto_contract():
     # Stale last-error scoped to after latest connect
     diag = read('lib/core/diagnostic_report.dart')
     assert "connected engine=" in diag and 'problemLines' in diag
-    assert 'version: 3.0.41+2042' in read('pubspec.yaml')
+    assert 'version: 3.0.42+2043' in read('pubspec.yaml')
