@@ -570,9 +570,11 @@ void qualityRaceContracts() {
   test('3.0.41: NL post-TUN degradation switches to proven Geph',
       () async {
     final pow = Fake('TIP PoW', 'NL',
-        ping: 739, tunPing: 1420, probePings: [739, 739]);
+        ping: 739, tunPing: 1420, probePings: [739, 739],
+        startDelay: const Duration(milliseconds: 60));
     final geph = Fake('Geph', 'NL',
-        ping: 779, tunPing: 779, probePings: [779, 779]);
+        ping: 779, tunPing: 779, probePings: [779, 779],
+        startDelay: const Duration(milliseconds: 10));
     final r = await Orchestrator([pow, geph]).connect(lock: 'NL');
     expect(r.connected, isTrue);
     expect(r.engine, 'Geph');
@@ -583,9 +585,11 @@ void qualityRaceContracts() {
   test('3.0.41: close-race re-probe stops a lucky sample winning',
       () async {
     final pow = Fake('TIP PoW', 'NL',
-        ping: 739, tunPing: 739, probePings: [739, 1500]);
+        ping: 739, tunPing: 739, probePings: [739, 1500],
+        startDelay: const Duration(milliseconds: 60));
     final geph = Fake('Geph', 'NL',
-        ping: 779, tunPing: 779, probePings: [779, 779]);
+        ping: 779, tunPing: 779, probePings: [779, 779],
+        startDelay: const Duration(milliseconds: 10));
     final r = await Orchestrator([pow, geph]).connect(lock: 'NL');
     expect(r.connected, isTrue);
     expect(r.engine, 'Geph');
