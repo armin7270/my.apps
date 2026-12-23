@@ -19,13 +19,13 @@ import 'package:crypto/crypto.dart';
 // MUST match pubspec.yaml version (contract-tested): the log header
 // and update check read these constants, and 3.0.22 shipped with the
 // stale 3.0.21+22 pair, making device logs ambiguous.
-const currentVersion = '3.0.36';
+const currentVersion = '3.0.37';
 // Unified install code: every APK variant (universal/arm64/armeabi)
 // carries this exact versionCode. Split-per-ABI builds used to add
 // +1000/+2000, so the Drive universal (24) was a DOWNGRADE over an
 // installed arm64 build (2023) and Android refused the install
 // (2026-12-20 device). 2025 > every previously shipped code.
-const currentVersionCode = 2037;
+const currentVersionCode = 2038;
 
 /// Windows keeps its own code line (3.2.4 = 29); comparing a Windows
 /// manifest code against the Android install code would hide every

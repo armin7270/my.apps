@@ -85,6 +85,20 @@ class GephEngine(private val context: Context) : NativeEngine {
             )
         }
         val deadline = System.currentTimeMillis() + timeoutMs
+        // Cached account facts (2026-12-23 log): under a US lock the
+        // full Geph scan ran 1.4s only to reject Free/no-US again.
+        // If the last scan proved this lock unsupported, skip at once.
+        val cache = context.getSharedPreferences("geph-cache", Context.MODE_PRIVATE)
+        val wantedLock = this.lock
+        if (wantedLock != null &&
+            cache.getString("unsupportedLock", null) == wantedLock) {
+            progress("Geph cached: no exit in $wantedLock for this account; skipped scan")
+            return mapOf(
+                "checked" to 0, "total" to 0, "accepted" to 0,
+                "selected" to null,
+                "detail" to "geph-no-exit lock=$wantedLock cached=true",
+            )
+        }
         var secret = readSecret()
         // Query engine (dry run, dummy credential) for account work +
         // net_status; stopped before scan returns.
@@ -114,7 +128,7 @@ class GephEngine(private val context: Context) : NativeEngine {
             val allowed = exits.filter { it.allows(plus) }
             val countries = allowed.map { it.country }.distinct().sorted()
             // Visible scan facts: lightest exits first.
-            allowed.sortedBy { it.load }.take(6).forEach {
+            allowed.sortedBy { it.load }.distinctBy { it.country to it.city }.take(6).forEach {
                 progress(
                     "exit ${it.country}/${it.city.ifBlank { "-" }} " +
                         "load=${"%.2f".format(it.load)} category=${it.category}",
@@ -128,6 +142,10 @@ class GephEngine(private val context: Context) : NativeEngine {
             val pool = if (wanted == null) allowed
                 else allowed.filter { it.country == wanted }
             if (pool.isEmpty()) {
+                if (wanted != null) {
+                    context.getSharedPreferences("geph-cache", Context.MODE_PRIVATE)
+                        .edit().putString("unsupportedLock", wanted).apply()
+                }
                 // Honest up-front rejection: locked country is not in
                 // the allowed exits for this account.
                 progress(
