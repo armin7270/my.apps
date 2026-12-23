@@ -50,6 +50,7 @@ def _as_bool(value: object, default: bool) -> bool:
 
 COUNTRIES = (
     ("auto", "خودکار", "Auto"),
+    ("BEST", "بهترین پینگ", "Best ping"),
     ("DE", "آلمان", "Germany"),
     ("NL", "هلند", "Netherlands"),
     ("FI", "فنلاند", "Finland"),
