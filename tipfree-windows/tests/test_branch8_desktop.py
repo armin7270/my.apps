@@ -120,7 +120,7 @@ def test_last_session_roundtrip(tmp_path):
 
 def test_preview_tiles_present_in_ui_source():
     """Every Stitch-frame tile has a real UI home (branch 8 audit,
-    updated for the exact-Stitch layout 3.2.12)."""
+    updated for the exact-Stitch layout 3.2.13)."""
     ui = (ROOT / "tipfree_windows" / "ui.py").read_text(encoding="utf-8")
     i18n = (ROOT / "tipfree_windows" / "i18n.py").read_text(encoding="utf-8")
     for key in ("country_lock_pill", "ping_title", "traffic_down",
