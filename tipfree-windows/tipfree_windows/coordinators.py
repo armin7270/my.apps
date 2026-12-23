@@ -648,12 +648,23 @@ class CleanIpCoordinator(DirectCoordinator):
 # TIP PoW: outer core + Psiphon inner hop
 # ---------------------------------------------------------------------
 POW_STRATEGIES = (
-    {"label": "direct through WARP", "timeout": 28,
-     "protocols": ["TLS-OSSH", "OSSH", "SSH", "SHADOWSOCKS-OSSH"],
-     "pool": 6, "candidates": 16},
+    # Android 3.0.40 fast stage: low-latency protocols only, meek
+    # (HTTP polling) and tactics-meek dials stay out of the first
+    # race so a slow meek server cannot win and inflate ping.
+    {"label": "fast protocols through WARP", "timeout": 30,
+     "protocols": ["SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH"],
+     "pool": 6, "candidates": 16, "attempts": 1,
+     "disable_tactics": True, "network_latency_multiplier": 1.0},
+    # Fallback restores the full SOCKS-chainable set incl. meek.
+    {"label": "native selection through WARP", "timeout": 45,
+     "protocols": ["SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH",
+                   "UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH",
+                   "UNFRONTED-MEEK-SESSION-TICKET-OSSH",
+                   "FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"],
+     "pool": 50, "candidates": 50, "attempts": 1},
     {"label": "domain-fronted (CDN)", "timeout": 40,
      "protocols": ["FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH"],
-     "pool": 12, "candidates": 24},
+     "pool": 12, "candidates": 24, "attempts": 2},
 )
 
 # Psiphon public keys / ids from the current Windows core config
@@ -693,7 +704,12 @@ def psiphon_config(strategy: dict, outer_port: int, socks_port: int,
         "InitialLimitTunnelProtocols": list(strategy["protocols"]),
         "InitialLimitTunnelProtocolsCandidateCount":
             int(strategy["candidates"]),
+        # Tactics dials use meek regardless of LimitTunnelProtocols.
+        "DisableTactics": bool(strategy.get("disable_tactics", False)),
     })
+    if strategy.get("network_latency_multiplier") is not None:
+        config["NetworkLatencyMultiplier"] = float(
+            strategy["network_latency_multiplier"])
     if outer_port:
         # Chained leg: Psiphon dials through the WARP outer SOCKS.
         # outer_port=0 is the Psiphon-alone fallback (original:
@@ -833,7 +849,7 @@ class PowCoordinator(BaseCoordinator):
             # Each strategy gets a second attempt with a fresh
             # core/port, inside the same overall deadline; the
             # original ladder budgets are A 40s -> F 28s.
-            for attempt in (1, 2):
+            for attempt in range(1, int(strategy.get("attempts", 2)) + 1):
                 if cancel.is_set():
                     raise EngineError("PoW start cancelled",
                                       code="CANCELLED")
@@ -868,7 +884,8 @@ class PowCoordinator(BaseCoordinator):
                         f"Psiphon {strategy['label']} attempt "
                         f"{attempt}/2 failed: {last_error}")
                     self._stop_psiphon()
-                    if attempt == 1 and not cancel.wait(2.0):
+                    if attempt < int(strategy.get("attempts", 2)) \
+                            and not cancel.wait(2.0):
                         continue
         raise EngineError(f"TIP PoW Psiphon inner hop failed: "
                           f"{last_error}", code="START_FAILED")
@@ -919,7 +936,8 @@ class PowCoordinator(BaseCoordinator):
                 f"{outer_error}); Psiphon will connect on its own")
         try:
             if outer_port:
-                strategies = list(POW_STRATEGIES)
+                strategies = [st for st in POW_STRATEGIES
+                              if "domain-fronted" not in st["label"]]
                 if self.store.settings.get("direct_psiphon_first"):
                     strategies.reverse()
                 try:
@@ -1252,8 +1270,12 @@ class TorCoordinator(BaseCoordinator):
             seen = {b.line for b in self._bridges}
             self._bridges = parsed + [b for b in self._bridges
                                       if b.line not in seen]
+        fingerprint = network_fingerprint()
         warm = str(self.store.memory.get("last_good_bridge") or "")
-        cached = self.store.memory.get("live_bridges") or []
+        by_network = self.store.memory.get("live_bridges_by_network")
+        cached = (by_network.get(fingerprint)
+                  if isinstance(by_network, dict) else None) \
+            or self.store.memory.get("live_bridges") or []
         if cached:
             order = {line: i for i, line in enumerate(cached)}
             self._bridges.sort(key=lambda b: order.get(b.line, 999))
@@ -1261,8 +1283,14 @@ class TorCoordinator(BaseCoordinator):
                                    progress=self.progress, cancel=cancel)
         self._ranked = result.ranked
         if result.live:
-            self.store.remember(
-                live_bridges=[b.line for b, _ms in result.live[:16]])
+            live = [b.line for b, _ms in result.live[:16]]
+            by_network = self.store.memory.get(
+                "live_bridges_by_network")
+            if not isinstance(by_network, dict):
+                by_network = {}
+            by_network[fingerprint] = live
+            self.store.remember(live_bridges=live,
+                                live_bridges_by_network=by_network)
         accepted = len(result.live) if result.live else min(
             len(result.ranked), int(self.store.settings.get(
                 "batch_size", 8)))
@@ -1872,6 +1900,19 @@ class GephCoordinator(BaseCoordinator):
 
     def scan(self, lock, cancel):
         self.set_phase("scan", "Geph exit scan")
+        wanted = (lock or "").upper()
+        cached_countries = self.store.memory.get("countries") or []
+        cached_at = float(self.store.memory.get("countries_at") or 0)
+        if wanted and cached_countries and \
+                wanted not in cached_countries and \
+                time.time() - cached_at < 72 * 3600:
+            detail = (f"no allowed Geph exit in {wanted} for this "
+                      f"account (cached: {','.join(cached_countries)}); "
+                      "rejected without scan")
+            self.progress(detail)
+            self.store.update_status(checked=0, total=0, accepted=0,
+                                     selected="")
+            return ScanOutcome(0, 0, 0, "", detail)
         deadline = time.monotonic() + self.scan_timeout
         secret = self._read_secret()
         proc, control, config_file = self._launch(
@@ -1973,7 +2014,8 @@ class GephCoordinator(BaseCoordinator):
                                      accepted=min(len(pool), len(exits)),
                                      selected=selected)
             self.store.remember(selected_exit=selected,
-                                countries=countries)
+                                countries=countries,
+                                countries_at=int(time.time()))
             return ScanOutcome(
                 len(exits), len(exits), min(len(pool), len(exits)),
                 selected,
@@ -2375,6 +2417,7 @@ class EngineCoordinator:
         self._monitor: threading.Thread | None = None
         self._kill_armed = False
         self._kill_error = ""
+        self._race_backups: list = []
 
     # -- status for UI tiles --
     def kill_switch_status(self) -> str:
@@ -2448,8 +2491,10 @@ class EngineCoordinator:
         self._kill_error = ""
         engine_key = settings.engine
         get_engine(engine_key)  # forbidden engines never start
-        lock = settings.country.upper() if (
-            settings.country_lock and settings.country != "auto") else None
+        best_mode = (engine_key == "auto"
+                     and settings.country == "BEST")
+        lock = None if settings.country in ("auto", "BEST") else \
+            settings.country.upper() if settings.country_lock else None
         mode = settings.connection_mode
         # Deliverability preflight BEFORE arming the Kill Switch or
         # touching the network in any way (3.2.0 device log: PoW+TR
@@ -2475,7 +2520,8 @@ class EngineCoordinator:
         try:
             self._arm_kill_switch(settings)
             if engine_key == "auto":
-                proven = self._auto_race(settings, lock, cancel, on_step)
+                proven = self._auto_race(settings, lock, cancel, on_step,
+                                         best=best_mode)
             else:
                 coord = self.coordinators[engine_key]
                 proven = self._run_engine(coord, lock, cancel, on_step,
@@ -2674,7 +2720,68 @@ class EngineCoordinator:
                 pass
             raise
 
-    def _auto_race(self, settings, lock, cancel, on_step) -> _Proven:
+    # -- Auto quality + country ping cache (Android 3.0.41/42) --
+    @staticmethod
+    def _class_factor(key: str) -> float:
+        if key == "tor":
+            return 4.0
+        if key == "gamedns":
+            return 3.0
+        if key == "geph":
+            return 1.6
+        return 1.0
+
+    @classmethod
+    def _quality_score(cls, key: str, ping_ms: float) -> float:
+        return float(ping_ms) * cls._class_factor(key)
+
+    def _record_country_ping(self, country, engine, ping_ms) -> None:
+        country = str(country or "").upper()
+        if len(country) != 2 or country in ("IR", "T1") \
+                or not ping_ms or ping_ms <= 0:
+            return
+        cache = self.auto_store.memory.get("country_pings")
+        if not isinstance(cache, dict):
+            cache = {}
+        old = cache.get(country)
+        now = int(time.time())
+        if isinstance(old, dict) and \
+                now - int(old.get("at") or 0) < 72 * 3600 and \
+                self._quality_score(str(old.get("engine") or ""),
+                                    float(old.get("ping") or 1e9)) \
+                <= self._quality_score(engine, float(ping_ms)):
+            return
+        cache[country] = {"engine": engine, "ping": float(ping_ms),
+                          "at": now}
+        if len(cache) > 32:
+            for k in sorted(cache, key=lambda k: cache[k].get("at", 0)
+                            )[:len(cache) - 32]:
+                del cache[k]
+        self.auto_store.memory["country_pings"] = cache
+        self.auto_store.save()
+
+    def _best_target(self):
+        """(country, exploring, cached_ping) — GB/FR/DE/NL bounded
+        exploration, one country per connect, else best fresh."""
+        cache = self.auto_store.memory.get("country_pings")
+        if not isinstance(cache, dict):
+            cache = {}
+        now = int(time.time())
+        def fresh(code):
+            e = cache.get(code)
+            return isinstance(e, dict) and \
+                now - int(e.get("at") or 0) < 72 * 3600
+        for code in ("GB", "FR", "DE", "NL"):
+            if not fresh(code):
+                e = cache.get(code) or {}
+                return code, True, e.get("ping")
+        best = min(cache.items(), key=lambda kv: self._quality_score(
+            str(kv[1].get("engine") or ""),
+            float(kv[1].get("ping") or 1e9)))
+        return best[0], False, best[1].get("ping")
+
+    def _auto_race(self, settings, lock, cancel, on_step,
+                   best: bool = False) -> _Proven:
         fingerprint = network_fingerprint()
         remembered = self.memory.lookup(fingerprint, lock)
         remembered_engine = (remembered or {}).get("engine", "")
@@ -2684,9 +2791,29 @@ class EngineCoordinator:
             self.log(f"[auto] remembered healthy route: "
                      f"{remembered_engine} (re-proving, never trusted)")
             self.detail_cb("auto", f"remembered route {remembered_engine}")
-        candidates = [self.coordinators[key] for key in
-                      ("xray", "direct", "pow", "tor", "geph",
-                       "clean_ip") if key in self.coordinators]
+        if best:
+            target, exploring, cached_ping = self._best_target()
+            lock = target
+            self.log(
+                f"[auto] best-country: target {target} "
+                + ("(exploring, one country per connect)"
+                   if exploring else
+                   f"(best cached ping {float(cached_ping):.0f}ms)")
+                + "; direct/IR excluded")
+            self.detail_cb("auto", f"best-country target {target}")
+        candidate_keys = (("xray", "pow", "tor", "geph") if best else
+                          ("xray", "direct", "pow", "tor", "geph",
+                           "clean_ip"))
+        candidates = [self.coordinators[key] for key in candidate_keys
+                      if key in self.coordinators]
+        if best:
+            for key in ("direct", "clean_ip", "gamedns"):
+                coord = self.coordinators.get(key)
+                if coord is not None:
+                    detail = "direct/IR excluded from best-country Auto"
+                    coord.set_phase("error", detail)
+                    self.detail_cb(key, detail)
+                    self.log(f"[auto] {coord.label}: {detail}")
         # Visible lock prefilter for every engine, even ones that
         # would never run because a group-mate won first.
         runnable: list[BaseCoordinator] = []
@@ -2756,24 +2883,41 @@ class EngineCoordinator:
                 fresh = [v for v in results.values()
                          if isinstance(v, _Proven)
                          and v not in proven_list]
+                done_keys = set(results)
             proven_list.extend(fresh)
             alive = any(t.is_alive() for t in threads)
             if proven_list and window_end is None:
-                first_ping = min(p.ping_ms for p in proven_list)
-                if first_ping <= fast_ping or not alive:
+                first = min(proven_list, key=lambda p: self._quality_score(
+                    p.coordinator.key, p.ping_ms))
+                factor = self._class_factor(first.coordinator.key)
+                pending = [c for c in runnable if c.key not in done_keys]
+                faster_pending = any(
+                    self._class_factor(c.key) < factor for c in pending)
+                if not alive or (not faster_pending
+                                 and first.ping_ms <= fast_ping):
                     break
-                # Cap the quality window: a proven engine must not
-                # sit waiting ~40s for PoW (Android 3.0.38 Auto).
-                window = min(8.0, float(self.auto_store.settings.get(
-                    "race_window_s", 8)) if first_ping > 4000 else
-                    float(self.auto_store.settings.get(
-                        "race_window_mid_s", 5)))
+                # Android quality window: Tor first proof waits for a
+                # faster class (12s, 8s when slow), Geph 8s, slow
+                # full-throughput 8s; never the old ~40s park.
+                win_full = float(self.auto_store.settings.get(
+                    "race_window_s", 12))
+                win_mid = float(self.auto_store.settings.get(
+                    "race_window_mid_s", 8))
+                if factor >= 4.0:
+                    window = win_mid if first.ping_ms > 2000 else win_full
+                elif factor > 1.0 or first.ping_ms > fast_ping:
+                    window = win_mid
+                else:
+                    break
                 window_end = time.monotonic() + window
-                self.log(f"[auto] first proof ping={first_ping:.0f}ms; "
-                         f"waiting {window:.0f}s for a faster engine")
+                self.log(
+                    f"[auto] first proof {first.coordinator.label} "
+                    f"ping={first.ping_ms:.0f}ms score="
+                    f"{self._quality_score(first.coordinator.key, first.ping_ms):.0f}; "
+                    f"quality window {window:.0f}s")
                 self.detail_cb(
                     "auto",
-                    f"proven ping={first_ping:.0f}ms; race window "
+                    f"proven ping={first.ping_ms:.0f}ms; race window "
                     f"{window:.0f}s")
             if proven_list and (not alive or (
                     window_end is not None
@@ -2790,16 +2934,43 @@ class EngineCoordinator:
                 "حالت خودکار وصل نشد؛ هیچ موتوری ترافیک واقعی ثابت نکرد"
                 + (f" — {'؛ '.join(errors[:4])}" if errors else ""),
                 code="AUTO_FAILED")
-        proven_list.sort(key=lambda p: p.ping_ms)
+        proven_list.sort(key=lambda p: self._quality_score(
+            p.coordinator.key, p.ping_ms))
+        # One bounded second probe of the top two when close, so a
+        # single lucky/unlucky sample does not decide the winner.
+        if len(proven_list) >= 2:
+            top = proven_list[:2]
+            scores = [self._quality_score(p.coordinator.key, p.ping_ms)
+                      for p in top]
+            if scores[1] <= scores[0] * 2:
+                for proven in top:
+                    try:
+                        sample = proven.coordinator.probe_traffic(
+                            timeout=4.0)
+                        proven.ping_ms = (proven.ping_ms + sample) / 2
+                        self.log(
+                            f"[auto] race re-probe "
+                            f"{proven.coordinator.label} "
+                            f"ping={sample:.0f}ms")
+                    except Exception:
+                        pass
+                proven_list.sort(key=lambda p: self._quality_score(
+                    p.coordinator.key, p.ping_ms))
         winner = proven_list[0]
+        for proven in proven_list:
+            self._record_country_ping(proven.trace.country,
+                                      proven.coordinator.key,
+                                      proven.ping_ms)
         self.log(f"[auto] winner {winner.coordinator.label} "
                  f"ping={winner.ping_ms:.0f}ms exit="
                  f"{winner.trace.country}")
         self.detail_cb("auto", f"winner {winner.coordinator.label} "
                                f"ping={winner.ping_ms:.0f}ms")
-        # Losers stop completely; winner keeps its session for output.
+        # Backups stay proven until post-TUN proof passes; other
+        # losers stop completely.
+        self._race_backups = proven_list[1:]
         for coord in candidates:
-            if coord is not winner.coordinator:
+            if all(coord is not p.coordinator for p in proven_list):
                 try:
                     coord.stop()
                 except Exception:
@@ -2836,6 +3007,62 @@ class EngineCoordinator:
         # Owner record: merge engine helpers before output mutation.
         self._record_helpers(coord)
         self._start_output(request)
+        # Post-TUN proof through the output itself (original:
+        # "TUN verified: DNS .., HTTPS .., exit .. (US)"): the
+        # displayed ping is this in-tunnel proof, and a proven
+        # backup engine is kept until it passes.
+        display_ping = proven.ping_ms
+        try:
+            dns_started = time.monotonic()
+            with proof.socks_connect(request.listen_port,
+                                     "one.one.one.one", 443,
+                                     timeout=6.0):
+                pass
+            dns_ms = (time.monotonic() - dns_started) * 1000
+            https_started = time.monotonic()
+            trace = proof.fetch_exit_via_socks(request.listen_port,
+                                               timeout=6.0)
+            https_ms = (time.monotonic() - https_started) * 1000
+            if trace.verifiable:
+                display_ping = https_ms
+                proven.trace = trace
+                self.log(
+                    f"{settings.connection_mode.upper()} verified: "
+                    f"DNS {dns_ms:.0f} ms, HTTPS {https_ms:.0f} ms, "
+                    f"exit {trace.ip} ({trace.country})")
+                self._record_country_ping(trace.country, coord.key,
+                                          https_ms)
+            else:
+                raise proof.ProofError(
+                    f"exit unverifiable ({trace.country or 'missing'})")
+        except Exception as exc:
+            self.log(f"output verify note: {exc}")
+            backups = getattr(self, "_race_backups", [])
+            # A refused local inbound is an output problem, not an
+            # engine problem: switching engines cannot fix it.
+            if backups and "refused" not in str(exc).lower():
+                backup = backups.pop(0)
+                self._race_backups = backups
+                self.log(
+                    f"[auto] post-TUN proof failed; switching to "
+                    f"proven backup {backup.coordinator.label}")
+                try:
+                    coord.stop()
+                except Exception:
+                    pass
+                try:
+                    self.output.stop()
+                except Exception:
+                    pass
+                return self._finish_connect(settings, backup, lock,
+                                            on_step)
+        # Proof passed (or no backup): collect backups now.
+        for backup in getattr(self, "_race_backups", []):
+            try:
+                backup.coordinator.stop()
+            except Exception:
+                pass
+        self._race_backups = []
         if self._kill_armed:
             if settings.connection_mode == "tun":
                 # Proof done + TUN up: atomically drop the TipFree.exe
@@ -2851,48 +3078,28 @@ class EngineCoordinator:
         self.active = coord
         self.active_result = ConnectResult(
             engine=coord.key, exit_country=proven.trace.country,
-            exit_ip=proven.trace.ip, ping_ms=proven.ping_ms,
+            exit_ip=proven.trace.ip, ping_ms=display_ping,
             detail=session.detail)
         self._connected_at = time.monotonic()
+        self._connected_ping = display_ping
         self._start_monitor()
         return self.active_result
 
     def _post_connect_warm(self, coord, request, proven) -> None:
-        """Original post-connect stages, off the connect path.
-
-        TUN/output verification (DNS+HTTPS through the output
-        SOCKS, exit re-read), then Page Turbo priming and DNS
-        warm at the exit. Background and best-effort: a warm
-        failure never tears down a proven connection, and the
-        result is logged with the same shape as the original
-        ("TUN verified: ...", "DNS warm: N/M names primed").
-        """
+        """Page Turbo + DNS warm at the exit (original stages),
+        background and best-effort after post-TUN proof."""
         socks_port = coord.session.socks_port if coord.session else 0
-        listen_port = getattr(request, "listen_port", 0)
-        mode = getattr(request, "mode", "")
+        if not socks_port:
+            return
 
         def work():
-            time.sleep(3.0)  # let TUN settle; don't contend proof
-            try:
-                if listen_port:
-                    started = time.monotonic()
-                    trace = proof.fetch_exit_via_socks(
-                        listen_port, timeout=8.0)
-                    https_ms = (time.monotonic() - started) * 1000
-                    self.log(
-                        f"{mode.upper()} verified: HTTPS "
-                        f"{https_ms:.0f} ms, exit {trace.ip} "
-                        f"({trace.country})")
-            except Exception as exc:
-                self.log(f"output verify note: {exc}")
-            if not socks_port:
-                return
             try:
                 primed, total = proof.warm_exit(
                     socks_port, names=proof.WARM_NAMES[:6])
                 if primed:
-                    self.log("Page Turbo primed the exit "
-                             f"({primed}/{total} hot names)")
+                    self.log("Page Turbo primed the "
+                             + ("PoW exit" if coord.key == "pow"
+                                else "exit"))
                 primed, total = proof.warm_exit(socks_port)
                 self.log(f"DNS warm: {primed}/{total} names "
                          "primed at the exit")
@@ -3009,7 +3216,32 @@ class EngineCoordinator:
         stop_event = self._monitor_stop
 
         def watch() -> None:
+            degraded = 0
+            ticks = 0
             while not stop_event.wait(1.0):
+                ticks += 1
+                # Degradation switch (Android Auto): a tunnel whose
+                # in-tunnel ping collapses vs its proven ping twice
+                # in a row re-races instead of limping forever.
+                if ticks % 60 == 0 and self.active is not None \
+                        and not self._user_stop:
+                    try:
+                        ping = self.active.probe_traffic(timeout=6.0)
+                        base = getattr(self, "_connected_ping", 0) or 0
+                        if ping > max(3000.0, base * 3):
+                            degraded += 1
+                            self.log(
+                                f"quality degraded ping={ping:.0f}ms "
+                                f"(proven {base:.0f}ms) "
+                                f"{degraded}/2")
+                        else:
+                            degraded = 0
+                    except Exception:
+                        degraded += 1
+                    if degraded >= 2 and self._last_settings is not None:
+                        self.log("quality degraded twice; re-racing")
+                        self._start_heal("quality degraded")
+                        return
                 coord = self.active
                 if coord is None:
                     return
