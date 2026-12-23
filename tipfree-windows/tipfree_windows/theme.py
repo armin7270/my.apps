@@ -202,6 +202,13 @@ QPushButton#choiceCard {{ text-align: {"right" if lang == "fa" else "left"};
 QPushButton#choiceCard:hover {{ color: {t['text']}; }}
 QPushButton#choiceCard:checked {{ color: white; font-weight: 700;
     border: 1px solid rgba(255,255,255,0.35); background: {primary_grad}; }}
+QPushButton#lockChip {{ background: {t['surface2']};
+    border: 1px solid {t['border2']}; border-radius: 13px;
+    padding: 4px 12px; font-size: 12px; font-weight: 600;
+    color: {t['text']}; text-align: center; }}
+QPushButton#lockChip:hover {{ border-color: rgba(0,102,135,0.5); }}
+QPushButton#lockChip:checked {{ color: white; font-weight: 600;
+    border: 1px solid rgba(255,255,255,0.35); background: {primary_grad}; }}
 QPushButton#pillBtn {{ background: {sel_bg};
     border: 1px solid {t['border']}; border-radius: 15px;
     padding: 6px 16px; font-size: 12.5px; font-weight: 700;
