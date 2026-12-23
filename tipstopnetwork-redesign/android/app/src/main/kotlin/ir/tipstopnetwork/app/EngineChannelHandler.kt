@@ -49,7 +49,7 @@ class EngineChannelHandler(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "scan", "start", "probeTraffic", "proveExit", "startTun",
-            "probeThroughTun" ->
+            "probeThroughTun", "probeSpeed" ->
                 runPhase(call, result)
             "stop" -> stopEngine(call, result)
             "connectionStatus" -> result.success(ConnectionState.snapshot(context))
@@ -146,6 +146,9 @@ class EngineChannelHandler(
                 "proveExit" -> engine.proveExit(timeoutMs, cancelled::get)
                 "probeThroughTun" -> mapOf(
                     "pingMs" to engine.probeThroughTun(timeoutMs, cancelled::get),
+                )
+                "probeSpeed" -> mapOf(
+                    "mbps" to engine.probeSpeed(timeoutMs, cancelled::get),
                 )
                 "startTun" -> {
                     engine.startTun(

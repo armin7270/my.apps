@@ -18,6 +18,11 @@ class Fake extends EngineAdapter {
       this.tunProofFails = false,
       this.retryMismatch = false,
       this.probePings,
+      this.speed,
+      this.tunPings,
+      this.speeds,
+      this.exitFollowsLock = false,
+      this.speedThrows = false,
       this.startDelay = const Duration(milliseconds: 30)});
   @override
   final String name;
@@ -35,7 +40,13 @@ class Fake extends EngineAdapter {
   final bool tunProofFails;
   final bool retryMismatch;
   final List<int>? probePings;
+  final double? speed;
+  final Map<String, int>? tunPings;
+  final Map<String, double>? speeds;
+  final bool exitFollowsLock;
+  final bool speedThrows;
   final Duration startDelay;
+  String? lastLock;
   bool tun = false;
   bool stopped = false;
 
@@ -51,8 +62,11 @@ class Fake extends EngineAdapter {
   Set<String>? get deliverableCountries => deliverable;
 
   @override
-  Future<ScanResult> scan({String? lock}) async =>
-      const ScanResult(checked: 48, total: 48, accepted: 15, selected: 'peer');
+  Future<ScanResult> scan({String? lock}) async {
+    lastLock = lock;
+    return const ScanResult(
+        checked: 48, total: 48, accepted: 15, selected: 'peer');
+  }
 
   @override
   Future<void> start(ScanResult scan) async {
@@ -70,8 +84,11 @@ class Fake extends EngineAdapter {
       probePings?.isNotEmpty == true ? probePings!.removeAt(0) : ping;
 
   @override
-  Future<ExitProof> proveExit() async =>
-      proofs?.isNotEmpty == true ? proofs!.removeAt(0) : ExitProof(ip: '203.0.113.7', country: country);
+  Future<ExitProof> proveExit() async => proofs?.isNotEmpty == true
+      ? proofs!.removeAt(0)
+      : ExitProof(
+          ip: '203.0.113.7',
+          country: exitFollowsLock ? (lastLock ?? country) : country);
 
   @override
   Future<void> startTun() async => tun = true;
@@ -82,7 +99,14 @@ class Fake extends EngineAdapter {
     if (tunProofFails) {
       throw StateError('domain CONNECT dead inside TUN');
     }
-    return tunPing ?? ping;
+    return tunPings?[lastLock] ?? tunPing ?? ping;
+  }
+
+  @override
+  Future<double?> probeSpeed() async {
+    tracker?.add('speed:$name:$lastLock');
+    if (speedThrows) throw StateError('speed probe dead');
+    return speeds?[lastLock] ?? speed;
   }
 
   @override
@@ -577,7 +601,7 @@ void qualityRaceContracts() {
     // Measured ping is cached for the next connect.
     expect(cache.best(
         deliverable: const {'GB', 'FR', 'DE', 'NL'},
-        score: Orchestrator.qualityScore)?.country, 'GB');
+        score: Orchestrator.countryScore)?.country, 'GB');
   });
 
   test('3.0.41: NL post-TUN degradation switches to proven Geph',
@@ -607,5 +631,156 @@ void qualityRaceContracts() {
     expect(r.connected, isTrue);
     expect(r.engine, 'Geph');
     expect(pow.tun, isFalse);
+  });
+
+  CountryPingCache bestCache(Map<String, int> pings,
+      {Map<String, double> speeds = const {}}) {
+    final c = CountryPingCache();
+    pings.forEach((country, ping) => c.record(
+        country: country,
+        engine: 'TIP PoW',
+        pingMs: ping,
+        speedMbps: speeds[country]));
+    return c;
+  }
+
+  const poolPings = {
+    'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060,
+    'US': 900, 'PL': 950, 'LT': 980,
+  };
+  const powDeliverable = {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'};
+
+  test('3.0.43: BEST bad post-TUN ping switches country once', () async {
+    // Device 2026-12-23 19:08: GB cached 628, real 1989, Telegram dead.
+    final cache = bestCache(poolPings);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 1059,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 1989, 'FR': 700},
+        speeds: const {'GB': 20, 'FR': 20});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow], countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'FR');
+    expect(r.pingMs, 700);
+    expect(seen.any((s) => s.detail.contains('switching once')), isTrue);
+    // Degraded GB recorded latest, so it cannot win next time.
+    expect(
+        cache.best(
+            deliverable: const {'GB'},
+            score: Orchestrator.countryScore)?.pingMs,
+        1989);
+  });
+
+  test('3.0.43: BEST slow real speed switches country once', () async {
+    final cache = bestCache(poolPings);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 600,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 600, 'FR': 700},
+        speeds: const {'GB': 1.0, 'FR': 25});
+    final r = await Orchestrator([pow], countryPings: cache)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'FR');
+    expect(r.speedMbps, 25);
+  });
+
+  test('3.0.43: BEST switches at most once, second country is final',
+      () async {
+    final cache = bestCache(poolPings);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 900,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 1989, 'FR': 1900},
+        speeds: const {'GB': 20, 'FR': 20});
+    final r = await Orchestrator([pow], countryPings: cache)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'FR');
+    expect(r.pingMs, 1900);
+  });
+
+  test('3.0.43: manual lock never switches and never probes speed',
+      () async {
+    final tracker = <String>[];
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 1059, tunPing: 1989, speed: 1, tracker: tracker);
+    final r = await Orchestrator([pow])
+        .connect(lock: 'GB', manualEngine: 'TIP PoW');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'GB');
+    expect(r.pingMs, 1989);
+    expect(tracker.any((t) => t.startsWith('speed:')), isFalse);
+  });
+
+  test('3.0.43: plain Auto no-lock never switches or probes speed',
+      () async {
+    final tracker = <String>[];
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 1059, tunPing: 1989, speed: 1, tracker: tracker);
+    final r = await Orchestrator([pow]).connect();
+    expect(r.connected, isTrue);
+    expect(r.pingMs, 1989);
+    expect(tracker.any((t) => t.startsWith('speed:')), isFalse);
+  });
+
+  test('3.0.43: BEST explores US after fast Europe is measured', () async {
+    final cache = bestCache({'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060});
+    final pow = Fake('TIP PoW', 'US',
+        ping: 800,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'US': 817},
+        speeds: const {'US': 30});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow], countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'US');
+    expect(seen.any((s) => s.detail.contains('target US')), isTrue);
+  });
+
+  test('3.0.43: BEST explores PL via Geph, PoW honestly skipped', () async {
+    final cache =
+        bestCache({'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060, 'US': 900});
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 600, deliverable: powDeliverable, exitFollowsLock: true);
+    final geph = Fake('Geph', 'PL',
+        ping: 700,
+        exitFollowsLock: true,
+        tunPings: const {'PL': 750},
+        speeds: const {'PL': 15});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow, geph],
+            countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'Geph');
+    expect(r.exitCountry, 'PL');
+    expect(
+        seen.any((s) =>
+            s.engine == 'TIP PoW' && s.detail.contains('cannot deliver PL')),
+        isTrue);
+  });
+
+  test('3.0.43: failed speed probe never rejects a healthy BEST winner',
+      () async {
+    final cache = bestCache(poolPings);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 600,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 650},
+        speedThrows: true);
+    final r = await Orchestrator([pow], countryPings: cache)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'GB');
+    expect(r.speedMbps, isNull);
   });
 }

@@ -565,6 +565,9 @@ class PowEngine(
         return ms
     }
 
+    override fun probeSpeed(timeoutMs: Long, cancelled: () -> Boolean): Double =
+        SocksTrace.downloadSpeed(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "TIP PoW")
+
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         val trace = fetchTrace(timeoutMs, cancelled, "EXIT_UNVERIFIABLE")
         // Unknown/'T1' country is returned exactly as measured; it

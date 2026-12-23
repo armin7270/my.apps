@@ -1,44 +1,57 @@
 import 'dart:convert';
 
-/// Lightweight recent country-ping memory for Auto (Armin,
-/// 2026-12-23): best foreign country by measured ping, excluding
-/// direct/IR exits, without probing extra countries on every
-/// connect. Only pings the existing race/proof already measured
-/// are recorded — no extra engines, no background probes.
+/// Lightweight recent country-quality memory for Best-ping Auto
+/// (Armin, 2026-12-23): best foreign country by measured ping AND
+/// real download speed, excluding direct/IR exits, without probing
+/// extra countries on every connect.
 ///
-/// Exploration is bounded and one-country-per-connect: while a
-/// near candidate has no fresh measurement, Auto targets the
-/// first unexplored one (GB, FR, DE, NL — the full-throughput
-/// PoW regions nearest Iran); once all four are fresh it simply
-/// targets the lowest quality score. A measurement goes stale
-/// after [freshFor], so a country is re-measured at most once
-/// per freshness window instead of on every connect.
+/// Device lesson 2026-12-23 19:08 (3.0.42): GB was targeted from a
+/// cached 628ms ping while the real post-TUN ping was 1989ms and
+/// Telegram never opened. The old cache kept only the BEST ping
+/// for 72h and rejected the fresh bad measurement, so a degraded
+/// country kept winning forever. Now the LATEST real measurement
+/// always replaces the old one, freshness is 24h, the winner's
+/// ping is recorded post-TUN together with a real in-tunnel
+/// download-speed sample, and selection scores ping x speed.
+///
+/// Exploration is bounded and one-country-per-connect over the
+/// fast pool: near full-throughput Europe first (GB, FR, DE, NL),
+/// then US, then the Geph-free European exits (PL, LT). Tor-only
+/// European countries are deliberately not in the pool: Tor
+/// throughput would make the speed problem worse, not better.
 class CountryPing {
   const CountryPing(
       {required this.country,
       required this.engine,
       required this.pingMs,
-      required this.atMs});
+      required this.atMs,
+      this.speedMbps});
   final String country;
   final String engine;
   final int pingMs;
   final int atMs;
+
+  /// Real in-tunnel download speed measured through the winner's
+  /// own SOCKS after TUN. Null = not measured (old cache entries,
+  /// manual connects, failed speed probe): scored neutrally.
+  final double? speedMbps;
 }
 
 class CountryPingCache {
   CountryPingCache([Map<String, CountryPing>? entries])
       : _entries = {...?entries};
 
-  static const freshFor = Duration(hours: 72);
+  static const freshFor = Duration(hours: 24);
   static const maxEntries = 32;
 
-  /// Bounded exploration set, nearest full-throughput regions
-  /// first. Deliberately not every PoW region: US/CA/JP/SG are
-  /// far enough from Iran that they cannot win on ping against a
-  /// healthy European exit, and probing them would only add
-  /// connects. A fresh measurement for one of them (from a
-  /// manual lock) still competes in [best] below.
-  static const exploreCountries = ['GB', 'FR', 'DE', 'NL'];
+  /// Best-ping pool, exploration order: fast Europe, US, then
+  /// Geph-free Europe. One unmeasured/stale country per connect.
+  static const exploreCountries = ['GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT'];
+  static const bestPool = {'GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT'};
+
+  /// Geph free-account exits (device-proven CA/LT/NL/PL); the
+  /// European ones join the BEST pool alongside the PoW regions.
+  static const gephFreeCountries = {'CA', 'LT', 'NL', 'PL'};
 
   final Map<String, CountryPing> _entries;
   bool _dirty = false;
@@ -51,30 +64,37 @@ class CountryPingCache {
       country != 'IR' &&
       country != 'T1';
 
-  /// Record one already-measured ping. IR/T1/unverifiable and
-  /// non-positive pings never enter. Keeps the better (lower
-  /// quality) measurement per country while fresh, so one bad
-  /// sample cannot evict a proven good one; a stale entry is
-  /// always replaced by the new measurement.
+  /// Record the latest real measurement for a country. The fresh
+  /// sample ALWAYS replaces the old entry — a degraded country
+  /// must stop winning on a stale good ping (3.0.42 GB lesson).
+  /// IR/T1/unverifiable and non-positive pings never enter.
+  ///
+  /// [speedMbps] is the measured in-tunnel download speed. When it
+  /// is null the previous speed is kept only while still fresh
+  /// (manual connect without a speed probe), unless [clearSpeed]
+  /// is set — the BEST winner always probes speed, so a failed
+  /// probe honestly resets speed to unknown/neutral instead of
+  /// keeping an old good number.
   void record(
       {required String? country,
       required String engine,
       required int? pingMs,
-      required double Function(String engine, int pingMs) score,
+      double? speedMbps,
+      bool clearSpeed = false,
       DateTime? now}) {
     if (!_usable(country) || pingMs == null || pingMs <= 0) return;
     final at = now ?? DateTime.now();
     final old = _entries[country];
-    if (old != null &&
-        _fresh(old, at) &&
-        score(old.engine, old.pingMs) <= score(engine, pingMs)) {
-      return;
-    }
+    final speed = speedMbps ??
+        (clearSpeed || old == null || !_fresh(old, at)
+            ? null
+            : old.speedMbps);
     _entries[country!] = CountryPing(
         country: country,
         engine: engine,
         pingMs: pingMs,
-        atMs: at.millisecondsSinceEpoch);
+        atMs: at.millisecondsSinceEpoch,
+        speedMbps: (speed != null && speed > 0) ? speed : null);
     _dirty = true;
     if (_entries.length > maxEntries) {
       final sorted = _entries.values.toList()
@@ -88,48 +108,71 @@ class CountryPingCache {
   bool _fresh(CountryPing e, DateTime now) =>
       now.millisecondsSinceEpoch - e.atMs <= freshFor.inMilliseconds;
 
-  /// Lowest quality score among fresh entries the caller can
-  /// actually deliver ([deliverable] = PoW region list), or null.
+  /// Lowest selection score among fresh entries the caller can
+  /// actually deliver, skipping [exclude]d countries, or null.
   CountryPing? best(
       {required Set<String> deliverable,
-      required double Function(String engine, int pingMs) score,
+      required double Function(CountryPing entry) score,
+      Set<String> exclude = const {},
       DateTime? now}) {
     final at = now ?? DateTime.now();
     CountryPing? winner;
     for (final e in _entries.values) {
-      if (!deliverable.contains(e.country) || !_fresh(e, at)) continue;
-      if (winner == null ||
-          score(e.engine, e.pingMs) < score(winner.engine, winner.pingMs)) {
+      if (!deliverable.contains(e.country) ||
+          exclude.contains(e.country) ||
+          !_fresh(e, at)) {
+        continue;
+      }
+      if (winner == null || score(e) < score(winner)) {
         winner = e;
       }
     }
     return winner;
   }
 
-  /// Country Auto should target on this connect: the first
-  /// exploration country without a fresh measurement, else the
-  /// best fresh one. Null only when nothing is known and the
-  /// exploration set is somehow empty.
-  ({String country, bool exploring, int? pingMs})? target(
+  /// Country Best-ping Auto should target on this connect: the
+  /// first pool country without a fresh measurement (bounded
+  /// one-per-connect exploration), else the best fresh one by
+  /// ping+speed score. [exclude] removes countries already tried
+  /// in this connect (the one automatic switch). Null only when
+  /// no pool country is deliverable at all.
+  ({String country, bool exploring, int? pingMs, double? speedMbps})? target(
       {required Set<String> deliverable,
-      required double Function(String engine, int pingMs) score,
+      required double Function(CountryPing entry) score,
+      Set<String> exclude = const {},
       DateTime? now}) {
     final at = now ?? DateTime.now();
     for (final c in exploreCountries) {
-      if (!deliverable.contains(c)) continue;
+      if (!deliverable.contains(c) || exclude.contains(c)) continue;
       final e = _entries[c];
       if (e == null || !_fresh(e, at)) {
-        return (country: c, exploring: true, pingMs: e?.pingMs);
+        return (
+          country: c,
+          exploring: true,
+          pingMs: e?.pingMs,
+          speedMbps: e?.speedMbps
+        );
       }
     }
-    final b = best(deliverable: deliverable, score: score, now: at);
+    final b =
+        best(deliverable: deliverable, score: score, exclude: exclude, now: at);
     if (b == null) return null;
-    return (country: b.country, exploring: false, pingMs: b.pingMs);
+    return (
+      country: b.country,
+      exploring: false,
+      pingMs: b.pingMs,
+      speedMbps: b.speedMbps
+    );
   }
 
   String encode() => jsonEncode({
         for (final e in _entries.values)
-          e.country: {'e': e.engine, 'p': e.pingMs, 't': e.atMs}
+          e.country: {
+            'e': e.engine,
+            'p': e.pingMs,
+            't': e.atMs,
+            if (e.speedMbps != null) 's': e.speedMbps,
+          }
       });
 
   static CountryPingCache decode(String? raw) {
@@ -145,11 +188,14 @@ class CountryPingCache {
         final ping = (v['p'] as num?)?.toInt();
         final at = (v['t'] as num?)?.toInt();
         if (ping == null || ping <= 0 || at == null) continue;
+        // Old caches have no 's' speed field: reads as unknown.
+        final speed = (v['s'] as num?)?.toDouble();
         entries[country] = CountryPing(
             country: country,
             engine: v['e']?.toString() ?? '',
             pingMs: ping,
-            atMs: at);
+            atMs: at,
+            speedMbps: (speed != null && speed > 0) ? speed : null);
       }
       return CountryPingCache(entries);
     } on FormatException {

@@ -81,6 +81,15 @@ interface NativeEngine {
     fun probeThroughTun(timeoutMs: Long, cancelled: () -> Boolean): Int =
         probeTraffic(timeoutMs, cancelled)
 
+    /**
+     * Real download speed (Mbps) through THIS engine's own SOCKS,
+     * bounded ~2MB / ~8s, for Best-ping country scoring after TUN.
+     * Null = not measurable on this engine. Implementations must
+     * answer inside the budget: a watchdog timeout stops the
+     * engine, which must never happen over a speed sample.
+     */
+    fun probeSpeed(timeoutMs: Long, cancelled: () -> Boolean): Double? = null
+
     /** Idempotent cleanup; safe after any failure/cancel, safe twice. */
     fun stop()
 }

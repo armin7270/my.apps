@@ -81,6 +81,8 @@ class EngineResult {
       this.exitIp,
       this.exitCountry,
       this.pingMs,
+      this.speedMbps,
+      this.switchCountry,
       this.steps = const []});
   final String engine;
   final bool connected;
@@ -97,6 +99,16 @@ class EngineResult {
   /// Measured real-traffic ping (probeTraffic) that proved this
   /// engine; the Auto race winner is the lowest proven ping.
   final int? pingMs;
+
+  /// Real in-tunnel download speed (Mbps) measured through the
+  /// winner's own SOCKS in Best-ping mode; null when not measured.
+  final double? speedMbps;
+
+  /// Internal Best-ping signal: this country proved too slow
+  /// (post-TUN ping/speed) and the orchestrator must retry once
+  /// with the next pool country, excluding this one. Never a
+  /// user-facing connected result.
+  final String? switchCountry;
   final List<ConnectionStep> steps;
 }
 
@@ -167,6 +179,14 @@ abstract class EngineAdapter {
   /// opened (Auto US, 2026-12-18). Default: probeTraffic again;
   /// native adapters override with the domain variant.
   Future<int> probeThroughTun() => probeTraffic();
+
+  /// Real download speed in Mbps through THIS engine's own SOCKS
+  /// (bounded ~2MB, ~8s cap), measured after TUN in Best-ping
+  /// mode only. The app bypasses its own TUN, so a direct Dart
+  /// download would measure the underlay, never the tunnel.
+  /// Null = not measurable on this engine; a failed probe must
+  /// never reject an otherwise healthy connection by itself.
+  Future<double?> probeSpeed() async => null;
 
   /// Idempotent cleanup; safe to call after any failure or cancellation.
   Future<void> stop();
