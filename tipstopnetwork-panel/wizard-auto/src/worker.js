@@ -1,68 +1,52 @@
 // TipsTopNetwork Wizard backend — BPB-Wizard-style structure, own implementation.
 // Token is used only in request memory to call api.cloudflare.com; never stored or logged.
 import { INDEX_HTML } from './frontend.js';
+import { PANEL_PACKED } from './panel-bundles.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
-const PANEL_BASES = [
-  'https://raw.githubusercontent.com/armin7270/my.apps/main/tipstopnetwork-panel/deploy/',
-  'https://cdn.jsdelivr.net/gh/armin7270/my.apps@main/tipstopnetwork-panel/deploy/',
-];
-async function fetchPanelFile(base, name) {
-  // Cache-buster: raw/jsDelivr cache each file independently, so a
-  // fresh modules.json can pair with a stale worker.js whose dynamic
-  // imports name hashed modules that were never uploaded — the panel
-  // then dies at startup with Cloudflare 1101. Bust + verify below.
-  const r = await fetch(base + name + '?v=' + Date.now(), { signal: AbortSignal.timeout(15000), cache: 'no-store' });
-  if (!r.ok) throw new Error(`${new URL(base).host}/${name}: HTTP ${r.status}`);
-  return await r.text();
-}
-// v1.2.2: Workers target installs five split panel workers (main
-// light auth/pages + panel-app + sub-app + ws-app + misc-app bound by
-// service bindings). One bundle with every handler+contents module
-// died at isolate startup on Workers Free (1101 before fetch), so
-// set-password never answered. Pages keeps the single-file bundle.
+// Panel bundles are embedded in this wizard (see build.mjs). The old
+// design fetched 31 modules + 6 manifests from GitHub inside ONE
+// install invocation: verify(3)+subdomain(1)+name(1)+kv(1)+fetch(37)
+// +uploads(6)+enable(1) = 50, exactly the Workers Free subrequest
+// limit, so the health check died with "Too many subrequests" and a
+// broken panel was delivered. Embedded = 0 fetch subrequests and no
+// per-file CDN cache skew between modules.
 const PANEL_BUNDLES = ['main', 'panel-app', 'page-app', 'sub-app', 'ws-app', 'misc-app'];
+let packedCache = null;
+async function unpackPanel() {
+  if (packedCache) return packedCache;
+  const bin = atob(PANEL_PACKED);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  packedCache = JSON.parse(text);
+  return packedCache;
+}
 async function fetchPanelModules() {
-  const failures = [];
-  for (const base of PANEL_BASES) {
-    try {
-      const bundles = {};
-      let bytes = 0, modules = 0;
-      for (const bundle of PANEL_BUNDLES) {
-        const manifest = JSON.parse(await fetchPanelFile(base, bundle + '/modules.json'));
-        const list = [];
-        for (const name of manifest.modules) {
-          const content = await fetchPanelFile(base, bundle + '/' + name);
-          list.push({ name, content });
-          bytes += content.length; modules++;
-        }
-        if (!list.some(m => m.name === 'worker.js')) throw new Error(bundle + ' bundle has no worker.js');
-        // Integrity: every relative import in every module must exist
-        // in this bundle's module list, else startup throws (1101).
-        const names = new Set(list.map(m => m.name));
-        for (const m of list) {
-          for (const hit of m.content.matchAll(/(?:from\s*|import\s*\(?\s*)["']\.\/([A-Za-z0-9._-]+)["']/g)) {
-            if (!names.has(hit[1])) throw new Error(bundle + ' bundle inconsistent: ' + m.name + ' imports missing ' + hit[1]);
-          }
-        }
-        bundles[bundle] = list;
+  const { bundles } = await unpackPanel();
+  let bytes = 0, modules = 0;
+  for (const bundle of PANEL_BUNDLES) {
+    const list = bundles[bundle];
+    if (!list || !list.some(m => m.name === 'worker.js')) throw new Error(bundle + ' bundle has no worker.js');
+    const names = new Set(list.map(m => m.name));
+    for (const m of list) {
+      bytes += m.content.length; modules++;
+      for (const hit of m.content.matchAll(/(?:from\s*|import\s*\(?\s*)["']\.\/([A-Za-z0-9._-]+)["']/g)) {
+        if (!names.has(hit[1])) throw new Error(bundle + ' bundle inconsistent: ' + m.name + ' imports missing ' + hit[1]);
       }
-      if (bytes > 100000) return { bundles, modules, source: new URL(base).host, bytes };
-      failures.push(`${new URL(base).host}: bundles too small (${bytes} bytes)`);
-    } catch (e) { failures.push(e.message); }
+    }
+    // worker.js first: if metadata were ever ignored, the first
+    // module part must still be the entrypoint, not a chunk whose
+    // exports are not a handler (that startup error is a raw 1101).
+    list.sort((a, b) => (a.name === 'worker.js' ? -1 : b.name === 'worker.js' ? 1 : 0));
   }
-  throw new Error('Panel bundles download failed: ' + failures.join('; '));
+  if (bytes <= 100000) throw new Error('Embedded panel bundles too small (' + bytes + ' bytes)');
+  return { bundles, modules, source: 'embedded', bytes };
 }
 async function fetchPanelScript() {
-  const failures = [];
-  for (const base of PANEL_BASES) {
-    try {
-      const t = await fetchPanelFile(base, 'worker-single.js');
-      if (t.length > 100000) return { script: t, source: new URL(base).host, bytes: t.length };
-      failures.push(`${new URL(base).host}: script too small (${t.length} bytes)`);
-    } catch (e) { failures.push(e.message); }
-  }
-  throw new Error('Panel script download failed: ' + failures.join('; '));
+  const { single } = await unpackPanel();
+  if (single.length <= 100000) throw new Error('Embedded panel script too small (' + single.length + ' bytes)');
+  return { script: single, source: 'embedded', bytes: single.length };
 }
 function safeMessage(message, secrets = []) {
   let out = String(message || 'Unknown error');
@@ -70,7 +54,7 @@ function safeMessage(message, secrets = []) {
   return out.replace(/Bearer\s+[A-Za-z0-9_\-]+/gi, 'Bearer [redacted]').replace(/\b[a-f0-9]{32}\b/gi, '[account-id]').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[uuid]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts = 6) {
+async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts = 1) {
   let lastError = 'Panel did not respond yet';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -178,11 +162,7 @@ async function deploy(token, accountId, emit, target = 'workers') {
     // suffix when the project name is already taken globally, so prefer it.
     const host = project?.subdomain || `${name}.pages.dev`;
     const base = `https://${host}`;
-    const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, pagesUrl: base, target: 'pages', email };
-    try {
-      result.configCheck = await step('panel-health', 'Checking panel page and generated configs', () => verifyPanelAndConfigs(result.panelUrl, result.subUrl, host, 15), value => `Panel page OK; configs generated: ${value.total} total, ${value.vless} VLESS, ${value.trojan} Trojan (attempt ${value.attempts})`);
-    } catch (e) { e.partial = result; throw e; }
-    return result;
+    return { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, pagesUrl: base, target: 'pages', email, host };
   }
   const subdomain = await step('subdomain', 'Checking workers.dev subdomain', async () => {
     let found = null; try { found = (await cf(token, `/accounts/${accountId}/workers/subdomain`))?.subdomain; } catch {}
@@ -200,7 +180,7 @@ async function deploy(token, accountId, emit, target = 'workers') {
     const baseBindings = [ { type: 'kv_namespace', name: 'kv', namespace_id: kv.id }, { type: 'secret_text', name: 'PANEL_EMAIL', text: email }, { type: 'secret_text', name: 'SECURE_PATH', text: securePath }, { type: 'secret_text', name: 'UUID', text: uuid }, { type: 'secret_text', name: 'TR_PASS', text: trPass } ];
     const upload = async (scriptName, modules, bindings) => {
       const metadata = { main_module: 'worker.js', compatibility_date: '2026-12-11', compatibility_flags: ['nodejs_compat'], bindings };
-      const form = new FormData(); form.append('metadata', JSON.stringify(metadata));
+      const form = new FormData(); form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
       for (const m of modules) form.append(m.name, new Blob([m.content], { type: 'application/javascript+module' }), m.name);
       const up = await fetch(`${CF}/accounts/${accountId}/workers/scripts/${scriptName}`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: form });
       if (!up.ok) { let m = `Upload failed (${up.status})`; try { m = (await up.json())?.errors?.[0]?.message || m; } catch {} throw new Error(`${scriptName}: ${m}`); }
@@ -216,10 +196,18 @@ async function deploy(token, accountId, emit, target = 'workers') {
       { type: 'service', name: 'MISC_APP', service: `${name}-misc-app` }]);
   }, 'Panel workers uploaded with KV, secret and service bindings');
   const base = `https://${name}.${subdomain}.workers.dev`;
-  const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, target: 'workers', email };
+  const result = { panelUrl: `${base}/${securePath}/panel`, subUrl: `${base}/${securePath}/sub/raw?app=xray`, workerUrl: base, target: 'workers', email, host: `${name}.${subdomain}.workers.dev` };
   try {
+    // Prove metadata was applied: bindings must exist on the main
+    // worker, otherwise the panel would 1101/503 on first open and
+    // we must not deliver it as installed.
+    await step('verify-bindings', 'Verifying panel bindings', async () => {
+      const settings = await cf(token, `/accounts/${accountId}/workers/scripts/${name}/settings`);
+      const names = new Set((settings?.bindings || []).map(b => b.name));
+      for (const need of ['kv', 'PANEL_EMAIL', 'SECURE_PATH', 'UUID', 'TR_PASS', 'PANEL_APP', 'PAGE_APP', 'SUB_APP', 'WS_APP', 'MISC_APP'])
+        if (!names.has(need)) throw new Error('Panel binding missing after upload: ' + need);
+    }, 'Panel bindings verified');
     await step('enable-subdomain', 'Enabling panel workers.dev address', () => cf(token, `/accounts/${accountId}/workers/scripts/${name}/subdomain`, { method: 'POST', body: JSON.stringify({ enabled: true, previews_enabled: false }) }), 'Panel workers.dev address enabled');
-    result.configCheck = await step('panel-health', 'Checking panel page and generated configs', () => verifyPanelAndConfigs(result.panelUrl, result.subUrl, `${name}.${subdomain}.workers.dev`), value => `Panel page OK; configs generated: ${value.total} total, ${value.vless} VLESS, ${value.trojan} Trojan (attempt ${value.attempts})`);
   } catch (e) { e.partial = result; throw e; }
   return result;
 }
@@ -234,10 +222,19 @@ async function handle(req) {
       const ip = req.headers.get('cf-connecting-ip') || 'local';
       if (rateLimited(ip)) return json({ error: 'Too many requests, wait a minute' }, 429);
       let body; try { body = await req.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
-      if (!validToken(body?.token)) return json({ error: 'Invalid token format' }, 400);
+      if (url.pathname !== '/api/health' && !validToken(body?.token)) return json({ error: 'Invalid token format' }, 400);
       if (url.pathname === '/api/verify' && req.method === 'POST') {
         try { return json(await verifyAndAccounts(body.token)); }
         catch (e) { return json({ error: safeMessage(e.message, [body.token]) }, 400); }
+      }
+      if (url.pathname === '/api/health' && req.method === 'POST') {
+        // One attempt per call (5 subrequests); the browser retries,
+        // so health never shares the install invocation's budget.
+        const { panelUrl, subUrl, host } = body || {};
+        if (!/^https:\/\/[a-z0-9.-]+\/(?:[A-Za-z0-9]+)\/panel$/.test(panelUrl || '') || !/^https:\/\/[a-z0-9.-]+\/(?:[A-Za-z0-9]+)\/sub\/raw\?app=xray$/.test(subUrl || '') || !/^[a-z0-9.-]+$/.test(host || ''))
+          return json({ error: 'Invalid health target' }, 400);
+        try { return json({ ok: true, configCheck: await verifyPanelAndConfigs(panelUrl, subUrl, host, 1) }); }
+        catch (e) { return json({ ok: false, error: safeMessage(e.message) }); }
       }
       if (url.pathname === '/api/deploy' && req.method === 'POST') {
         if (body.confirm !== true || !/^[a-f0-9]{32}$/i.test(body.accountId || '')) return json({ error: 'Account confirmation required' }, 400);

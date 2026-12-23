@@ -271,7 +271,7 @@ select:disabled{opacity:.6}
         </div>
       </section>
     </main>
-    <p class="ttn-footer">TipCloud Wizard v1.3.1 · Panel v1.2.1 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
+    <p class="ttn-footer">TipCloud Wizard v1.3.2 · Panel v1.2.1 — by TipsTopNetwork — Based on BPB Panel / BPB Wizard (bia-pain-bache) — GPL-3.0</p>
   </div>
 <script>
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
@@ -294,7 +294,7 @@ $('themeToggle').onclick=()=>applyTheme(document.documentElement.classList.conta
 $('langToggle').onclick=()=>{lang=lang==='fa'?'en':'fa';store.set('ttn-lang',lang);applyLang()};
 $('toggleCfToken').onclick=()=>{const i=$('token');i.type=i.type==='password'?'text':'password';if(i.type==='text')i.focus()};
 window.addEventListener('pageshow',()=>{$('token').type='password'});
-const workersSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['subdomain','ساب‌دامین workers.dev','workers.dev subdomain'],['worker-name','نام ورکر پنل','Panel Worker name'],['kv','ساخت KV','Create KV'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['upload-panel','آپلود پنل و سکرت‌ها','Upload panel and secrets'],['enable-subdomain','فعال‌کردن آدرس پنل','Enable panel address'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
+const workersSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['subdomain','ساب‌دامین workers.dev','workers.dev subdomain'],['worker-name','نام ورکر پنل','Panel Worker name'],['kv','ساخت KV','Create KV'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['upload-panel','آپلود پنل و سکرت‌ها','Upload panel and secrets'],['verify-bindings','بررسی بایندینگ‌های پنل','Verify panel bindings'],['enable-subdomain','فعال‌کردن آدرس پنل','Enable panel address'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
 const pagesSteps=[['verify-token','تأیید توکن','Verify token'],['select-account','انتخاب و تأیید حساب','Select and confirm account'],['kv','ساخت KV','Create KV'],['pages-project','ساخت پروژه Pages','Create Pages project'],['panel-script','دانلود اسکریپت پنل','Download panel script'],['pages-config','تنظیم KV و سکرت‌های Pages','Configure Pages KV and secrets'],['upload-panel','آپلود پنل روی Pages','Upload panel to Pages'],['panel-health','بررسی صفحه پنل و کانفیگ‌ها','Check panel page and configs']];
 let installSteps=workersSteps;
 const stepState={};let safeLogLines=[];
@@ -345,8 +345,8 @@ const reader=r.body.getReader(),dec=new TextDecoder();let buf='';
 while(true){const{done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
 let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);if(!line)continue;const m=JSON.parse(line);
 if(m.type==='step'){addLog(m.message,m.step,m.status)}
-else if(m.type==='partial'||m.type==='complete'){const d=m.result;$('panelLink').href=$('panelLink').textContent=d.panelUrl;$('subLink').href=$('subLink').textContent=d.subUrl;$('result').hidden=false;$('result').style.display='flex';addLog(m.message);if(m.type==='partial'){setNotice('نصب کامل نشد؛ پنل هنوز آماده نیست، دوباره نصب کن','Install incomplete; panel is not ready yet, please reinstall')}if(m.type==='complete'){renderSteps(3);$('token').value='';$('token').type='password';setNotice('پنل با موفقیت روی کلودفلر مستقر شد!','Panel successfully deployed to Cloudflare!')}}
-else if(m.type==='error'){addLog(m.message,m.step,'error')}}}}
-catch(e){addLog(e.message,'panel-health','error')}$('install').disabled=false};
+else if(m.type==='partial'||m.type==='complete'){const d=m.result;$('panelLink').href=$('panelLink').textContent=d.panelUrl;$('subLink').href=$('subLink').textContent=d.subUrl;$('result').hidden=false;$('result').style.display='flex';addLog(m.message);if(m.type==='partial'){setNotice('نصب کامل نشد؛ پنل هنوز آماده نیست، دوباره نصب کن','Install incomplete; panel is not ready yet, please reinstall')}if(m.type==='complete'){window.__healthTarget=d;addLog(lang==='fa'?'بررسی صفحه پنل و کانفیگ‌ها':'Checking panel page and configs','panel-health','running')}}
+else if(m.type==='error'){addLog(m.message,m.step,'error')}}}
+if(window.__healthTarget){const d=window.__healthTarget;window.__healthTarget=null;let ok=false,lastErr='';for(let a=1;a<=15&&!ok;a++){try{const hr=await fetch('/api/health',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({panelUrl:d.panelUrl,subUrl:d.subUrl,host:d.host})});const hd=await hr.json();if(hd.ok){ok=true;addLog('Panel page OK; configs generated: '+hd.configCheck.total+' total, '+hd.configCheck.vless+' VLESS, '+hd.configCheck.trojan+' Trojan (attempt '+a+')','panel-health','done')}else lastErr=hd.error||'health check failed'}catch(e){lastErr=e.message}if(!ok)await new Promise(r=>setTimeout(r,3000))}if(ok){renderSteps(3);$('token').value='';$('token').type='password';setNotice('پنل با موفقیت روی کلودفلر مستقر شد!','Panel successfully deployed to Cloudflare!')}else{addLog(lastErr,'panel-health','error');setNotice('نصب کامل نشد؛ پنل هنوز آماده نیست، دوباره نصب کن','Install incomplete; panel is not ready yet, please reinstall')}}}catch(e){addLog(e.message,'panel-health','error')}$('install').disabled=false};
 
 </script></body></html>
