@@ -1,12 +1,12 @@
 {
   "main": "worker.js",
   "modules": [
-    "ttn_login-css-YSL2ZNF2.js",
-    "ttn_login-html-LTUBR5KO.js",
-    "ttn_login-js-D5CEK45A.js",
-    "ttn_panel-css-73ON4XSW.js",
-    "ttn_panel-html-TK3GR5TH.js",
-    "ttn_panel-js-2TEI4AHJ.js",
+    "ttn_login-css-2YTCDC4H.js",
+    "ttn_login-html-USOWX4CG.js",
+    "ttn_login-js-H7DY7YWW.js",
+    "ttn_panel-css-JTQLLIYR.js",
+    "ttn_panel-html-YGXCCC6E.js",
+    "ttn_panel-js-PSHSXIEI.js",
     "worker.js"
   ]
 }

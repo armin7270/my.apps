@@ -2499,7 +2499,7 @@ async function refreshLiveConnections() {
 
 /* ===== TipCloud Superset: 9-section views, live log, in-panel update ===== */
 const TC_VIEWS = {
-    dashboard: ['.tc-stats-wrap', '#sec-admin', '#subscriptions', '#sec-myip'],
+    dashboard: ['.app-hero', '.tc-stats-wrap', '#sec-admin', '#subscriptions', '#sec-myip'],
     configs: ['#subscriptions', '#sec-clients'],
     cleanip: ['#sec-cleanip'],
     live: ['#sec-live'],
@@ -2509,7 +2509,7 @@ const TC_VIEWS = {
     bot: ['#sec-botbackup'],
     settings: ['#sec-settings-new']
 };
-const TC_ALL_BLOCKS = ['.tc-stats-wrap','#sec-admin','#subscriptions','#sec-myip','#sec-clients','#sec-cleanip','#sec-live','#sec-users','#sec-admins','#sec-api','#sec-proxy','#sec-doh','#sec-botbackup','#sec-settings-new'];
+const TC_ALL_BLOCKS = ['.app-hero','.tc-stats-wrap','#sec-admin','#subscriptions','#sec-myip','#sec-clients','#sec-cleanip','#sec-live','#sec-users','#sec-admins','#sec-api','#sec-proxy','#sec-doh','#sec-botbackup','#sec-settings-new'];
 let tcCurrentView = 'dashboard';
 function tcShowView(view) {
     if (!TC_VIEWS[view]) view = 'dashboard';
