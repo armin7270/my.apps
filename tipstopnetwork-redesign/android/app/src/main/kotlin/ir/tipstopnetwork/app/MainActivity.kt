@@ -176,6 +176,15 @@ class MainActivity : FlutterActivity() {
                     val results = SniScanner.scan(45_000)
                     runOnUiThread { result.success(results) }
                 }.start()
+            } else if (call.method == "getCountryPingCache") {
+                result.success(ExtrasStore.countryPingCache(applicationContext))
+            } else if (call.method == "setCountryPingCache") {
+                result.success(
+                    ExtrasStore.setCountryPingCache(
+                        applicationContext,
+                        call.argument<String>("cache") ?: "",
+                    ),
+                )
             } else if (call.method == "getPowSni") {
                 result.success(EngineSettings.powSni(applicationContext))
             } else if (call.method == "setPowSni") {

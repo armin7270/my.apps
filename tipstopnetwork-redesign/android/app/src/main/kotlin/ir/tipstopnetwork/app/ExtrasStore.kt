@@ -80,6 +80,13 @@ object ExtrasStore {
 
     fun echFor(context: Context, host: String): String? =
         echCache(context)[host.lowercase()]
+
+    // -- best-country Auto ping cache (opaque JSON from Dart) ----------
+    fun countryPingCache(context: Context): String =
+        prefs(context).getString("country_ping_cache", "") ?: ""
+
+    fun setCountryPingCache(context: Context, raw: String): Boolean =
+        prefs(context).edit().putString("country_ping_cache", raw).commit()
 }
 
 /**

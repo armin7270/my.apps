@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tipstopnetwork/core/engine_contract.dart';
 import 'package:tipstopnetwork/core/native_bridge.dart';
+import 'package:tipstopnetwork/core/country_ping_cache.dart';
 import 'package:tipstopnetwork/core/orchestrator.dart';
 
 class Fake extends EngineAdapter {
@@ -16,6 +17,7 @@ class Fake extends EngineAdapter {
       this.cancelOnStart = false,
       this.tunProofFails = false,
       this.retryMismatch = false,
+      this.probePings,
       this.startDelay = const Duration(milliseconds: 30)});
   @override
   final String name;
@@ -32,6 +34,7 @@ class Fake extends EngineAdapter {
   final bool cancelOnStart;
   final bool tunProofFails;
   final bool retryMismatch;
+  final List<int>? probePings;
   final Duration startDelay;
   bool tun = false;
   bool stopped = false;
@@ -63,7 +66,8 @@ class Fake extends EngineAdapter {
   }
 
   @override
-  Future<int> probeTraffic() async => ping;
+  Future<int> probeTraffic() async =>
+      probePings?.isNotEmpty == true ? probePings!.removeAt(0) : ping;
 
   @override
   Future<ExitProof> proveExit() async =>
@@ -188,7 +192,7 @@ void main() {
 
   test('Auto quietly skips unconfigured/unwired engines', () async {
     final panel = _Unconfigured('Geph');
-    final direct = Fake('EngineA', 'IR');
+    final direct = Fake('EngineA', 'GB');
     final steps = <ConnectionStep>[];
     final r = await Orchestrator([panel, direct], onStep: steps.add).connect();
     expect(r.connected, isTrue);
@@ -199,11 +203,11 @@ void main() {
 
   test('live steps emit queued/testing before done', () async {
     final steps = <ConnectionStep>[];
-    final r = await Orchestrator([Fake('EngineA', 'IR')],
+    final r = await Orchestrator([Fake('EngineA', 'GB')],
             onStep: steps.add)
         .connect();
     expect(r.connected, isTrue);
-    expect(steps.first.state, StepState.queued);
+    expect(steps.any((s) => s.state == StepState.queued), isTrue);
     expect(
         steps.any((s) =>
             s.phase == StepPhase.scan && s.state == StepState.testing),
@@ -268,7 +272,7 @@ void main() {
     final direct = Fake('EngineA', 'IR',
         networkDecided: true, group: 'warp-outer', tracker: tracker);
     final pow = Fake('TIP PoW', 'US', group: 'warp-outer', tracker: tracker);
-    final r = await Orchestrator([pow, direct]).connect();
+    final r = await Orchestrator([pow, direct]).connect(lock: 'IR');
     expect(r.connected, isTrue);
     expect(r.engine, 'EngineA');
     expect(tracker, ['start:EngineA', 'started:EngineA', 'tunProof:EngineA']);
@@ -532,5 +536,59 @@ void qualityRaceContracts() {
     expect(r.engine, 'Tor+WebTunnel');
     expect(sw.elapsed, lessThan(const Duration(seconds: 5)),
         reason: 'never hold the user for a dead racer');
+  });
+
+  test('3.0.41: Auto no-lock is best-country foreign, direct excluded',
+      () async {
+    final direct = Fake('TIP Direct', 'IR',
+        ping: 1, deliverable: const {'IR'}, networkDecided: true);
+    final game = Fake('GameDNS', 'IR', ping: 2, deliverable: const {});
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 564,
+        deliverable: const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'});
+    final seen = <ConnectionStep>[];
+    final cache = CountryPingCache();
+    final r = await Orchestrator([direct, game, pow],
+            countryPings: cache, onStep: seen.add)
+        .connect();
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    expect(r.exitCountry, 'GB');
+    expect(direct.tun, isFalse);
+    expect(game.tun, isFalse);
+    expect(
+        seen.any((s) => s.detail.contains('best-country: target GB')),
+        isTrue);
+    expect(
+        seen.any((s) => s.detail.contains('direct/IR excluded')), isTrue);
+    // Measured ping is cached for the next connect.
+    expect(cache.best(
+        deliverable: const {'GB', 'FR', 'DE', 'NL'},
+        score: Orchestrator.qualityScore)?.country, 'GB');
+  });
+
+  test('3.0.41: NL post-TUN degradation switches to proven Geph',
+      () async {
+    final pow = Fake('TIP PoW', 'NL',
+        ping: 739, tunPing: 1420, probePings: [739, 739]);
+    final geph = Fake('Geph', 'NL',
+        ping: 779, tunPing: 779, probePings: [779, 779]);
+    final r = await Orchestrator([pow, geph]).connect(lock: 'NL');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'Geph');
+    expect(r.pingMs, 779);
+    expect(pow.stopped, isTrue);
+  });
+
+  test('3.0.41: close-race re-probe stops a lucky sample winning',
+      () async {
+    final pow = Fake('TIP PoW', 'NL',
+        ping: 739, tunPing: 739, probePings: [739, 1500]);
+    final geph = Fake('Geph', 'NL',
+        ping: 779, tunPing: 779, probePings: [779, 779]);
+    final r = await Orchestrator([pow, geph]).connect(lock: 'NL');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'Geph');
+    expect(pow.tun, isFalse);
   });
 }

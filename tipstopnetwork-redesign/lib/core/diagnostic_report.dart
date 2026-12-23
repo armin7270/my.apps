@@ -103,7 +103,17 @@ String buildDiagnosticReport({
   required List<String> lines,
 }) {
   final recent = lines.length > 40 ? lines.sublist(lines.length - 40) : lines;
-  final problems = lines.where(_isProblem).toList();
+  // Stale last-error (device 2026-12-23 BG report): a Tor reset
+  // from an earlier JP attempt posed as last-error beside a
+  // healthy connected BG tunnel. While connected, only
+  // problems after the latest successful connect count.
+  var problemLines = lines;
+  if (connected) {
+    final idx = lines.lastIndexWhere(
+        (l) => l.contains('connected engine=') || l.contains('· connected · done'));
+    if (idx >= 0) problemLines = lines.sublist(idx + 1);
+  }
+  final problems = problemLines.where(_isProblem).toList();
   final lastProblem = problems.isEmpty ? null : problems.last;
   final stuckPoint = busy
       ? (recent.isEmpty ? 'connecting (no step logged yet)' : recent.last)
