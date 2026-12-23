@@ -336,6 +336,9 @@ class GephEngine(private val context: Context) : NativeEngine {
         return ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
     }
 
+    override fun probeSpeed(timeoutMs: Long, cancelled: () -> Boolean): Double =
+        SocksTrace.downloadSpeed(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Geph")
+
     override fun proveExit(
         timeoutMs: Long,
         cancelled: () -> Boolean,

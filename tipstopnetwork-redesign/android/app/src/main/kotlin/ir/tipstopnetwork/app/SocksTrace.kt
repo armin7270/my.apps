@@ -1,6 +1,7 @@
 package ir.tipstopnetwork.app
 
 import java.io.InputStream
+import java.net.SocketTimeoutException
 import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.ssl.SNIHostName
@@ -244,6 +245,119 @@ object SocksTrace {
             val ip = Regex("\"ip\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
             val cc = Regex("\"country_code\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
             return mapOf("ip" to (ip ?: ""), "loc" to (cc ?: ""))
+        }
+    }
+
+    /**
+     * Real download speed (Mbps) through the engine's OWN SOCKS:
+     * bounded ~2MB from speed.cloudflare.com/__down, hard ~8s cap.
+     * The app bypasses its own TUN, so this SOCKS path is the only
+     * honest in-tunnel speed sample (Best-ping country scoring).
+     * A slow trickle that hits the deadline still returns its real
+     * measured Mbps; only a dead path (no body bytes) throws.
+     */
+    fun downloadSpeed(
+        socksPort: Int,
+        timeoutMs: Long,
+        cancelled: () -> Boolean,
+        notRunningCode: String,
+        engineLabel: String,
+    ): Double {
+        if (socksPort <= 0) {
+            throw EngineException(notRunningCode, "$engineLabel core is not running")
+        }
+        val budgetMs = minOf(timeoutMs, 8_000L)
+        val deadline = System.currentTimeMillis() + budgetMs
+        fun remaining(): Int {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) throw EngineException("TIMEOUT", "$engineLabel speed probe exceeded ${budgetMs}ms")
+            if (cancelled()) throw EngineException("CANCELLED", "$engineLabel speed probe cancelled")
+            return left.toInt()
+        }
+        val host = "speed.cloudflare.com"
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", socksPort), remaining())
+            socket.soTimeout = remaining()
+            val out = socket.getOutputStream()
+            val input = socket.getInputStream()
+            out.write(byteArrayOf(5, 1, 0)); out.flush()
+            val greeting = readExactly(input, 2)
+            check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
+                "$engineLabel SOCKS greeting rejected"
+            }
+            val hostBytes = host.toByteArray(Charsets.US_ASCII)
+            out.write(
+                byteArrayOf(5, 1, 0, 3, hostBytes.size.toByte()) + hostBytes +
+                    byteArrayOf(1, 0xBB.toByte()),
+            ); out.flush()
+            val head = readExactly(input, 4)
+            check(head[0].toInt() == 5 && head[1].toInt() == 0) {
+                "$engineLabel SOCKS CONNECT failed, reply code ${head[1].toInt()}"
+            }
+            val boundLength = when (head[3].toInt()) {
+                1 -> 4 + 2
+                3 -> readExactly(input, 1)[0].toInt() + 2
+                4 -> 16 + 2
+                else -> error("$engineLabel SOCKS CONNECT: unknown address type ${head[3].toInt()}")
+            }
+            readExactly(input, boundLength)
+            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(socket, host, 443, true) as SSLSocket
+            ssl.sslParameters = SSLParameters().apply {
+                serverNames = listOf(SNIHostName(host))
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
+            ssl.soTimeout = remaining()
+            ssl.startHandshake()
+            val tlsOut = ssl.outputStream
+            tlsOut.write(
+                ("GET /__down?bytes=2000000 HTTP/1.1\r\n" +
+                    "Host: $host\r\n" +
+                    "User-Agent: TipsTopNetwork\r\n" +
+                    "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
+            )
+            tlsOut.flush()
+            val tlsIn = ssl.inputStream
+            // Skip response headers; count body bytes only.
+            val header = StringBuilder()
+            var statusOk = false
+            while (!header.endsWith("\r\n\r\n")) {
+                ssl.soTimeout = remaining()
+                val b = tlsIn.read()
+                check(b >= 0) { "$engineLabel speed probe closed in headers" }
+                header.append(b.toChar())
+                check(header.length <= 16_384) { "$engineLabel speed probe headers too large" }
+            }
+            statusOk = header.lineSequence().firstOrNull()?.contains(" 200") == true
+            check(statusOk) { "$engineLabel speed probe HTTP status: ${header.lineSequence().firstOrNull()}" }
+            val buffer = ByteArray(32_768)
+            var received = 0L
+            var firstByteAt = 0L
+            while (received < 2_000_000L) {
+                if (cancelled()) {
+                    throw EngineException("CANCELLED", "$engineLabel speed probe cancelled")
+                }
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) break
+                // Enough sample: 1.5MB, or 512KB over 4s on a slow path.
+                if (received >= 1_500_000L) break
+                if (firstByteAt > 0 && received >= 512_000L &&
+                    System.currentTimeMillis() - firstByteAt >= 4_000L) break
+                ssl.soTimeout = left.toInt().coerceAtLeast(1)
+                val read = try {
+                    tlsIn.read(buffer)
+                } catch (e: SocketTimeoutException) {
+                    break
+                }
+                if (read < 0) break
+                if (firstByteAt == 0L) firstByteAt = System.currentTimeMillis()
+                received += read
+            }
+            check(received > 0 && firstByteAt > 0) {
+                "$engineLabel speed probe carried no body bytes"
+            }
+            val elapsedMs = (System.currentTimeMillis() - firstByteAt).coerceAtLeast(1)
+            return received * 8.0 / elapsedMs / 1000.0
         }
     }
 

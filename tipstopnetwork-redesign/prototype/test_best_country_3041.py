@@ -13,8 +13,15 @@ def test_best_country_auto_contract():
     assert "'TIP Direct', 'Clean IP', 'GameDNS'" in orch
     assert 'direct/IR excluded from best-country Auto' in orch
     assert 'foreignOnly: autoForeign' in orch
-    assert "exploreCountries = ['GB', 'FR', 'DE', 'NL']" in cache
-    assert 'freshFor = Duration(hours: 72)' in cache
+    # 3.0.43: US + fast Europe pool, 24h freshness, latest wins
+    assert "exploreCountries = ['GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT']" in cache
+    assert 'freshFor = Duration(hours: 24)' in cache
+    assert 'gephFreeCountries' in cache and 'speedMbps' in cache
+    assert 'countryScore' in orch and 'probeSpeed' in orch
+    assert 'bestMaxPingMs = 1200' in orch and 'bestMinMbps = 3.0' in orch
+    assert 'switchCountry' in orch
+    socks = read('android/app/src/main/kotlin/ir/tipstopnetwork/app/SocksTrace.kt')
+    assert 'downloadSpeed' in socks and 'speed.cloudflare.com' in socks
     assert "country != 'IR'" in cache and "country != 'T1'" in cache
     # No extra engines/probes: only bounded re-probe + one switch
     assert 'race re-probe ping=' in orch
@@ -31,4 +38,4 @@ def test_best_country_auto_contract():
     # Stale last-error scoped to after latest connect
     diag = read('lib/core/diagnostic_report.dart')
     assert "connected engine=" in diag and 'problemLines' in diag
-    assert 'version: 3.0.42+2043' in read('pubspec.yaml')
+    assert 'version: 3.0.43+2044' in read('pubspec.yaml')

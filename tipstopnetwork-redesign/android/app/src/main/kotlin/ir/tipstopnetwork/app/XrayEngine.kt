@@ -570,6 +570,9 @@ class XrayEngine(private val context: Context) : NativeEngine {
         return lastPingMs
     }
 
+    override fun probeSpeed(timeoutMs: Long, cancelled: () -> Boolean): Double =
+        SocksTrace.downloadSpeed(socksPort, timeoutMs, cancelled, "TRAFFIC_FAILED", "Xray")
+
     override fun proveExit(timeoutMs: Long, cancelled: () -> Boolean): Map<String, Any?> {
         val trace = traceCache ?: SocksTrace.fetch(
             socksPort, timeoutMs, cancelled, "EXIT_UNVERIFIABLE", "Xray",

@@ -80,6 +80,24 @@ class Orchestrator {
   static double qualityScore(String engine, int? pingMs) =>
       (pingMs ?? 1 << 30) * classFactor(engine);
 
+  /// Best-ping country selection score: ping x throughput class x
+  /// real-speed factor. A fast measured download improves the
+  /// score, a slow one worsens it hard, unknown speed is neutral
+  /// (factor 1.0, like ~8Mbps). Ping alone picked GB at a cached
+  /// 628ms while real speed was unusable (device 2026-12-23).
+  static double countryScore(CountryPing e) {
+    final mbps = e.speedMbps;
+    final speedFactor =
+        mbps == null ? 1.0 : (10 / (mbps + 2)).clamp(0.6, 3.5).toDouble();
+    return qualityScore(e.engine, e.pingMs) * speedFactor;
+  }
+
+  /// Best-ping switch thresholds: a winner slower than this is
+  /// not delivered as "connected" when another pool country can
+  /// be tried once instead (Telegram dead at 1989ms post-TUN).
+  static const bestMaxPingMs = 1200;
+  static const bestMinMbps = 3.0;
+
   /// Bounded wait for a better engine after the first proof.
   Duration windowFor(String engine, int? pingMs,
       {required bool fasterClassPending}) {
@@ -296,10 +314,7 @@ class Orchestrator {
       memory.store(networkFp, lock,
           engine: a.name, exitCountry: proof.country, exitIp: proof.ip);
       countryPings.record(
-          country: proof.country,
-          engine: a.name,
-          pingMs: tunPing,
-          score: qualityScore);
+          country: proof.country, engine: a.name, pingMs: tunPing);
       return EngineResult(
           engine: a.name,
           connected: true,
@@ -386,36 +401,88 @@ class Orchestrator {
       String networkFp = 'default',
       String? manualEngine,
       CancelToken? cancelToken}) async {
+    // Best-ping Auto gets ONE automatic country switch inside the
+    // same connect: if the winner's real post-TUN ping/speed is
+    // unusable, that country is recorded degraded first and the
+    // race re-runs once targeting the next pool country. Manual
+    // engines, plain Auto and explicit locks never switch.
+    if (manualEngine != null || lock != 'BEST') {
+      return _connectRace(
+          lock: lock,
+          networkFp: networkFp,
+          manualEngine: manualEngine,
+          cancelToken: cancelToken);
+    }
+    final exclude = <String>{};
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final r = await _connectRace(
+          lock: lock,
+          networkFp: networkFp,
+          cancelToken: cancelToken,
+          excludeCountries: exclude,
+          allowBestSwitch: attempt == 0);
+      final bad = r.switchCountry;
+      if (bad == null) return r;
+      exclude.add(bad);
+      if (cancelToken?.isCancelled ?? false) {
+        return EngineResult(
+            engine: 'auto',
+            connected: false,
+            reason: 'cancelled',
+            steps: r.steps);
+      }
+      onStep?.call(ConnectionStep('Auto', StepPhase.scan, StepState.testing,
+          detail: 'best-country: $bad too slow '
+              '(ping=${r.pingMs}ms speed='
+              '${r.speedMbps?.toStringAsFixed(1) ?? 'unknown'}Mbps); '
+              'switching once to the next pool country'));
+    }
+    // Unreachable: the second race never asks for a switch.
+    return const EngineResult(
+        engine: 'auto', connected: false, reason: 'best-country switch');
+  }
+
+  Future<EngineResult> _connectRace(
+      {String? lock,
+      String networkFp = 'default',
+      String? manualEngine,
+      CancelToken? cancelToken,
+      Set<String> excludeCountries = const {},
+      bool allowBestSwitch = false}) async {
     final auto = manualEngine == null;
     // Separate BEST lock = Auto with best-ping country lock
     // (Armin, 2026-12-23), excluding direct/IR exits: TIP
     // Direct, Clean IP and GameDNS never enter this race, and
-    // every winner must prove a foreign exit. The target
-    // country comes from the recent-ping cache (bounded
-    // one-per-connect exploration while a near country is
-    // unmeasured) — no extra engines or probes are added; the
-    // existing race then runs exactly as under a manual lock.
-    // An explicit lock (including IR) is always honoured as-is.
+    // every winner must prove a foreign exit. The pool is fast
+    // Europe + US + Geph-free Europe (GB/FR/DE/NL/US/PL/LT);
+    // one unmeasured/stale country is explored per connect, then
+    // the best ping+speed score wins. An explicit lock
+    // (including IR) is always honoured as-is.
     final bestPing = lock == 'BEST';
     final autoForeign = auto && bestPing;
     String? effectiveLock = bestPing ? null : lock;
+    var bestDeliverable = const <String>{};
     if (bestPing) {
-      final deliverable = <String>{
-        for (final a in adapters)
+      bestDeliverable = <String>{
+        for (final a in adapters) ...[
           if (a.name == 'TIP PoW') ...?a.deliverableCountries,
-      };
+          if (a.name == 'Geph') ...CountryPingCache.gephFreeCountries,
+        ],
+      }.intersection(CountryPingCache.bestPool);
+      if (bestDeliverable.isEmpty) {
+        bestDeliverable = CountryPingCache.bestPool;
+      }
       final target = countryPings.target(
-          deliverable: deliverable.isEmpty
-              ? CountryPingCache.exploreCountries.toSet()
-              : deliverable,
-          score: qualityScore);
+          deliverable: bestDeliverable,
+          score: countryScore,
+          exclude: excludeCountries);
       effectiveLock = target?.country;
       onStep?.call(ConnectionStep('Auto', StepPhase.scan, StepState.testing,
           detail: target == null
-              ? 'best-country: foreign only, no cached ping yet'
+              ? 'best-country: foreign only, no pool country deliverable'
               : 'best-country: target ${target.country}'
-                  '${target.exploring ? ' (exploring, one country per connect)' : ' (best cached ping ${target.pingMs}ms)'}'
-                  '; direct/IR excluded'));
+                  '${target.exploring ? ' (exploring, one country per connect)' : ' (best cached ping ${target.pingMs}ms speed ${target.speedMbps?.toStringAsFixed(1) ?? 'unknown'}Mbps)'}'
+                  '; pool US+fast Europe; direct/IR excluded'));
     }
     final pool = adapters
         .where((a) => manualEngine == null
@@ -580,11 +647,10 @@ class Orchestrator {
         return first.result;
       }
       proven.add(first.result);
-      countryPings.record(
-          country: first.result.exitCountry,
-          engine: first.result.engine,
-          pingMs: first.result.pingMs,
-          score: qualityScore);
+      // No pre-TUN ping enters the country cache: only the
+      // winner's post-TUN ping (+ real speed in BEST) is recorded.
+      // The 3.0.42 cache stored GB's 628ms pre-TUN sample and
+      // targeted it while the in-TUN ping was 1989ms.
       final ping = first.result.pingMs;
       final firstEngine = first.result.engine;
       final pendingNames = [
@@ -623,6 +689,7 @@ class Orchestrator {
     // winner, Tor was cancelled, and no app opened anything).
     final byName = {for (final a in pool) a.name: a};
     EngineResult? winner;
+    double? winnerSpeedMbps;
     var reprobedTop = false;
     var switchedForDegradation = false;
     EngineAdapter? degradedFallback;
@@ -761,7 +828,7 @@ class Orchestrator {
                 country: candidate.exitCountry,
                 engine: candidate.engine,
                 pingMs: tunPing,
-                score: qualityScore);
+                clearSpeed: autoForeign);
             await adapter.stop();
             continue;
           }
@@ -779,6 +846,48 @@ class Orchestrator {
           await adapter.stop();
           continue;
         }
+        // Best-ping only: real download speed through the
+        // winner's own SOCKS, after TUN and before "connected".
+        // Other modes never pay for this probe. A failed probe
+        // leaves speed unknown (neutral) and never rejects the
+        // healthy connection by itself; user cancel still wins.
+        double? speedMbps;
+        if (autoForeign) {
+          try {
+            speedMbps = await adapter
+                .probeSpeed()
+                .timeout(const Duration(seconds: 10));
+          } catch (e) {
+            if ((cancelToken?.isCancelled ?? false) ||
+                (e is EngineException &&
+                    e.code == EngineErrorCode.cancelled)) {
+              st(StepState.skipped, detail: 'cancelled by user');
+              raceOver = true;
+              for (final a in pool) {
+                unawaited(a.stop());
+              }
+              return EngineResult(
+                  engine: candidate.engine,
+                  connected: false,
+                  reason: 'cancelled',
+                  steps: steps);
+            }
+            speedMbps = null;
+            st(StepState.done,
+                detail: 'best-country speed probe failed for '
+                    '${candidate.exitCountry} (speed unknown): $e',
+                pingMs: tunPing);
+          }
+          if (speedMbps != null) {
+            st(StepState.done,
+                detail: 'best-country speed ${candidate.exitCountry} '
+                    '${speedMbps.toStringAsFixed(1)}Mbps '
+                    '(real download via ${candidate.engine} SOCKS, '
+                    'ping=${tunPing}ms)',
+                pingMs: tunPing);
+          }
+        }
+        winnerSpeedMbps = speedMbps;
         final connectedStep = ConnectionStep(
             candidate.engine, StepPhase.connected, StepState.done,
             detail: 'via ${candidate.engine}',
@@ -789,11 +898,15 @@ class Orchestrator {
             engine: candidate.engine,
             exitCountry: candidate.exitCountry,
             exitIp: candidate.exitIp);
+        // Latest real measurement always replaces the cache
+        // entry: post-TUN ping + measured speed (BEST), so a
+        // degraded country stops winning on an old good sample.
         countryPings.record(
             country: candidate.exitCountry,
             engine: candidate.engine,
             pingMs: tunPing,
-            score: qualityScore);
+            speedMbps: speedMbps,
+            clearSpeed: autoForeign);
         winner = EngineResult(
             engine: candidate.engine,
             connected: true,
@@ -802,6 +915,7 @@ class Orchestrator {
             exitCountry: candidate.exitCountry,
             // One displayed ping: the post-TUN proof latency.
             pingMs: tunPing,
+            speedMbps: speedMbps,
             steps: steps);
       }
       if (winner != null) break;
@@ -856,7 +970,49 @@ class Orchestrator {
     for (final a in pool.where((a) => a.name != winner?.engine)) {
       unawaited(a.stop());
     }
-    if (winner != null) return winner;
+    if (winner != null) {
+      // Best-ping quality gate (once per connect): a winner with
+      // post-TUN ping > 1200ms or real speed < 3Mbps is not
+      // delivered as connected while another pool country can be
+      // tried. The degraded country was already recorded above,
+      // so it cannot be re-targeted; tear this TUN down and let
+      // connect() re-race excluding it. Second attempt is final.
+      final badCountry = winner.exitCountry;
+      final tooSlow = autoForeign &&
+          allowBestSwitch &&
+          badCountry != null &&
+          ((winner.pingMs ?? 0) > bestMaxPingMs ||
+              (winnerSpeedMbps != null &&
+                  winnerSpeedMbps < bestMinMbps));
+      if (tooSlow &&
+          countryPings.target(
+                  deliverable: bestDeliverable,
+                  score: countryScore,
+                  exclude: {...excludeCountries, badCountry}) !=
+              null) {
+        onStep?.call(ConnectionStep(
+            winner.engine, StepPhase.tun, StepState.rejected,
+            detail: 'best-country: $badCountry rejected '
+                'ping=${winner.pingMs}ms speed='
+                '${winnerSpeedMbps?.toStringAsFixed(1) ?? 'unknown'}Mbps '
+                '(limits ${bestMaxPingMs}ms/${bestMinMbps}Mbps); '
+                'recorded degraded, switching country once',
+            pingMs: winner.pingMs));
+        final adapter = byName[winner.engine];
+        if (adapter != null) await adapter.stop();
+        return EngineResult(
+            engine: winner.engine,
+            connected: false,
+            reason: 'best-country switch',
+            exitIp: winner.exitIp,
+            exitCountry: badCountry,
+            pingMs: winner.pingMs,
+            speedMbps: winnerSpeedMbps,
+            switchCountry: badCountry,
+            steps: winner.steps);
+      }
+      return winner;
+    }
     return EngineResult(
         engine: 'auto',
         connected: false,

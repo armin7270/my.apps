@@ -113,6 +113,10 @@ abstract class NativeEngineAdapter extends EngineAdapter {
       bridge.probeThroughTun(engineId, cancelToken: cancelToken);
 
   @override
+  Future<double?> probeSpeed() =>
+      bridge.probeSpeed(engineId, cancelToken: cancelToken);
+
+  @override
   Future<void> stop() {
     if (!_active) return Future.value();
     // Collapse concurrent stops (race losers + failure cleanup) into one.

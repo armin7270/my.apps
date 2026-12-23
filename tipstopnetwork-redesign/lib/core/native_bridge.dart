@@ -133,6 +133,10 @@ class PhaseTimeouts {
     this.proveExit = const Duration(seconds: 35),
     this.startTun = const Duration(seconds: 30),
     this.probeThroughTun = const Duration(seconds: 35),
+    // Native caps the download itself at ~8s and answers inside
+    // this budget, so the handler watchdog never tears a healthy
+    // connection down over a slow speed sample.
+    this.probeSpeed = const Duration(seconds: 12),
     this.stop = const Duration(seconds: 10),
   });
 
@@ -142,6 +146,7 @@ class PhaseTimeouts {
   final Duration proveExit;
   final Duration startTun;
   final Duration probeThroughTun;
+  final Duration probeSpeed;
   final Duration stop;
 
   Duration forMethod(String method) => switch (method) {
@@ -151,6 +156,7 @@ class PhaseTimeouts {
         'proveExit' => proveExit,
         'startTun' => startTun,
         'probeThroughTun' => probeThroughTun,
+        'probeSpeed' => probeSpeed,
         'stop' => stop,
         _ => const Duration(seconds: 30),
       };
@@ -401,6 +407,22 @@ class NativeBridge {
     if (raw is num) return raw.toInt();
     final map = _asMap(raw, 'probeThroughTun', engine);
     return _asInt(map['pingMs'], 'pingMs', 'probeThroughTun', engine);
+  }
+
+  /// Real download speed (Mbps) through the engine's own SOCKS.
+  /// Null when the native engine cannot measure it; failures throw
+  /// and the caller treats speed as unknown, never as a rejection.
+  Future<double?> probeSpeed(
+    String engine, {
+    Map<String, dynamic> params = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final raw = await call('probeSpeed',
+        engine: engine, params: params, cancelToken: cancelToken);
+    if (raw is num) return raw.toDouble();
+    final map = _asMap(raw, 'probeSpeed', engine);
+    final mbps = map['mbps'];
+    return mbps is num ? mbps.toDouble() : null;
   }
 
   /// Android VPN consent (VpnService.prepare). True on Windows / when

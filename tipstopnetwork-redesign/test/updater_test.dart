@@ -11,9 +11,9 @@ void main() {
     expect(url, isNot(contains('github')));
   });
 
-  test('current version is 3.0.42+2043', () {
-    expect(currentVersion, '3.0.42');
-    expect(currentVersionCode, 2043);
+  test('current version is 3.0.43+2044', () {
+    expect(currentVersion, '3.0.43');
+    expect(currentVersionCode, 2044);
   });
 
   test('android update never self-installs (Play Protect)', () {
