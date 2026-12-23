@@ -319,7 +319,8 @@ def build_singbox_config(req: OutputRequest) -> dict:
             "default_domain_resolver": "local-dns",
         },
     }
-    experimental: dict = {"cache_file": {"enabled": True}}
+    experimental: dict = {"cache_file": {"enabled": True,
+                                         "store_dns": True}}
     if req.stats_port:
         experimental["clash_api"] = {
             "external_controller": f"127.0.0.1:{int(req.stats_port)}",
