@@ -818,6 +818,10 @@ class PowCoordinator(BaseCoordinator):
                 self.progress(f"Psiphon connected region={region}")
         elif kind in ("Diagnostic", "ActiveTunnel"):
             self._diagnostic = str(kind)
+        elif kind == "LocalProxyError":
+            # TUN coming up can emit this while the tunnel stays
+            # healthy (Android 3.0.38/39); never treat as death.
+            pass
 
     def _psiphon_ladder(self, helper, entries, strategies, outer_port,
                         lock, cancel, deadline, outcome) -> Session:
@@ -1249,9 +1253,16 @@ class TorCoordinator(BaseCoordinator):
             self._bridges = parsed + [b for b in self._bridges
                                       if b.line not in seen]
         warm = str(self.store.memory.get("last_good_bridge") or "")
+        cached = self.store.memory.get("live_bridges") or []
+        if cached:
+            order = {line: i for i, line in enumerate(cached)}
+            self._bridges.sort(key=lambda b: order.get(b.line, 999))
         result = scan.scan_bridges(self._bridges, warm_line=warm,
                                    progress=self.progress, cancel=cancel)
         self._ranked = result.ranked
+        if result.live:
+            self.store.remember(
+                live_bridges=[b.line for b, _ms in result.live[:16]])
         accepted = len(result.live) if result.live else min(
             len(result.ranked), int(self.store.settings.get(
                 "batch_size", 8)))
@@ -2648,7 +2659,12 @@ class EngineCoordinator:
                                       exit_ip=trace.ip)
             return _Proven(coord, outcome, ping, trace)
         except BaseException as exc:
-            if not (isinstance(exc, EngineError)
+            if isinstance(exc, EngineError) and exc.code == "CANCELLED":
+                # Normal race-loser/user cancel is not an error
+                # (Android 3.0.38: last-error was a normal Tor cancel).
+                coord.store.update_status(phase="idle", detail="",
+                                          last_error="")
+            elif not (isinstance(exc, EngineError)
                     and exc.code == "LOCK_UNDELIVERABLE"):
                 coord.set_phase("error", str(exc))
                 coord.store.update_status(last_error=str(exc))
@@ -2728,7 +2744,7 @@ class EngineCoordinator:
         for thread in threads:
             thread.start()
         fast_ping = float(self.auto_store.settings.get(
-            "fast_ping_ms", 1800))
+            "fast_ping_ms", 2500))
         proven_list: list[_Proven] = []
         window_end: float | None = None
         while True:
@@ -2746,10 +2762,12 @@ class EngineCoordinator:
                 first_ping = min(p.ping_ms for p in proven_list)
                 if first_ping <= fast_ping or not alive:
                     break
-                window = (float(self.auto_store.settings.get(
-                    "race_window_s", 25)) if first_ping > 4000 else
+                # Cap the quality window: a proven engine must not
+                # sit waiting ~40s for PoW (Android 3.0.38 Auto).
+                window = min(8.0, float(self.auto_store.settings.get(
+                    "race_window_s", 8)) if first_ping > 4000 else
                     float(self.auto_store.settings.get(
-                        "race_window_mid_s", 10)))
+                        "race_window_mid_s", 5)))
                 window_end = time.monotonic() + window
                 self.log(f"[auto] first proof ping={first_ping:.0f}ms; "
                          f"waiting {window:.0f}s for a faster engine")
@@ -2854,11 +2872,12 @@ class EngineCoordinator:
         mode = getattr(request, "mode", "")
 
         def work():
+            time.sleep(3.0)  # let TUN settle; don't contend proof
             try:
                 if listen_port:
                     started = time.monotonic()
                     trace = proof.fetch_exit_via_socks(
-                        listen_port, timeout=20.0)
+                        listen_port, timeout=8.0)
                     https_ms = (time.monotonic() - started) * 1000
                     self.log(
                         f"{mode.upper()} verified: HTTPS "
