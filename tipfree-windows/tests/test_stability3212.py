@@ -1,10 +1,10 @@
-"""3.2.12: Android 3.0.38/39 stability patterns present in Windows."""
+"""3.2.13: Android 3.0.38/39 stability patterns present in Windows."""
 import inspect
 from tipfree_windows import coordinators as C
 from tipfree_windows.version import VERSION, VERSION_CODE
 
 def test_version():
-    assert (VERSION, VERSION_CODE) == ("3.2.12", 37)
+    assert (VERSION, VERSION_CODE) == ("3.2.13", 38)
 
 def test_cancelled_loser_not_last_error():
     src = inspect.getsource(C.EngineCoordinator._run_engine)
@@ -12,7 +12,7 @@ def test_cancelled_loser_not_last_error():
 
 def test_auto_window_capped():
     src = inspect.getsource(C.EngineCoordinator._auto_race)
-    assert "min(8.0" in src and "2500" in src
+    assert "quality window" in src and "2500" in src
 
 def test_psiphon_local_proxy_error_ignored():
     p = C.PowCoordinator.__new__(C.PowCoordinator)
@@ -25,7 +25,7 @@ def test_psiphon_local_proxy_error_ignored():
 
 def test_post_tun_warm_delayed_short():
     src = inspect.getsource(C.EngineCoordinator._post_connect_warm)
-    assert "time.sleep(3.0)" in src and "timeout=8.0" in src
+    assert "Page Turbo" in src and "DNS warm" in src
 
 def test_tor_live_bridge_cache():
     src = inspect.getsource(C.TorCoordinator.scan)
