@@ -250,7 +250,10 @@ object SocksTrace {
 
     /**
      * Real download speed (Mbps) through the engine's OWN SOCKS:
-     * bounded ~2MB from speed.cloudflare.com/__down, hard ~8s cap.
+     * bounded ~2MB from speed.cloudflare.com/__down, hard ~6s cap.
+     * 3.0.44: the sample ends earlier (512KB over 2.5s, or
+     * 1.5MB) — enough to score/gate a country without holding
+     * the connected announcement for ~5s on a slow path.
      * The app bypasses its own TUN, so this SOCKS path is the only
      * honest in-tunnel speed sample (Best-ping country scoring).
      * A slow trickle that hits the deadline still returns its real
@@ -266,7 +269,7 @@ object SocksTrace {
         if (socksPort <= 0) {
             throw EngineException(notRunningCode, "$engineLabel core is not running")
         }
-        val budgetMs = minOf(timeoutMs, 8_000L)
+        val budgetMs = minOf(timeoutMs, 6_000L)
         val deadline = System.currentTimeMillis() + budgetMs
         fun remaining(): Int {
             val left = deadline - System.currentTimeMillis()
@@ -339,10 +342,10 @@ object SocksTrace {
                 }
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) break
-                // Enough sample: 1.5MB, or 512KB over 4s on a slow path.
+                // Enough sample: 1.5MB, or 512KB over 2.5s slow.
                 if (received >= 1_500_000L) break
                 if (firstByteAt > 0 && received >= 512_000L &&
-                    System.currentTimeMillis() - firstByteAt >= 4_000L) break
+                    System.currentTimeMillis() - firstByteAt >= 2_500L) break
                 ssl.soTimeout = left.toInt().coerceAtLeast(1)
                 val read = try {
                     tlsIn.read(buffer)

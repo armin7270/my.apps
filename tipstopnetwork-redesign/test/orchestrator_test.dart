@@ -580,8 +580,9 @@ void qualityRaceContracts() {
     final direct = Fake('TIP Direct', 'IR',
         ping: 1, deliverable: const {'IR'}, networkDecided: true);
     final game = Fake('GameDNS', 'IR', ping: 2, deliverable: const {});
-    final pow = Fake('TIP PoW', 'GB',
+    final pow = Fake('TIP PoW', 'NL',
         ping: 564,
+        exitFollowsLock: true,
         deliverable: const {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'});
     final seen = <ConnectionStep>[];
     final cache = CountryPingCache();
@@ -590,18 +591,18 @@ void qualityRaceContracts() {
         .connect(lock: 'BEST');
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP PoW');
-    expect(r.exitCountry, 'GB');
+    expect(r.exitCountry, 'NL');
     expect(direct.tun, isFalse);
     expect(game.tun, isFalse);
     expect(
-        seen.any((s) => s.detail.contains('best-country: target GB')),
+        seen.any((s) => s.detail.contains('best-country: target NL')),
         isTrue);
     expect(
         seen.any((s) => s.detail.contains('direct/IR excluded')), isTrue);
     // Measured ping is cached for the next connect.
     expect(cache.best(
         deliverable: const {'GB', 'FR', 'DE', 'NL'},
-        score: Orchestrator.countryScore)?.country, 'GB');
+        score: Orchestrator.countryScore)?.country, 'NL');
   });
 
   test('3.0.41: NL post-TUN degradation switches to proven Geph',
@@ -646,7 +647,7 @@ void qualityRaceContracts() {
 
   const poolPings = {
     'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060,
-    'US': 900, 'PL': 950, 'LT': 980,
+    'US': 900, 'PL': 950, 'LT': 980, 'CA': 1000,
   };
   const powDeliverable = {'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG'};
 
@@ -674,8 +675,9 @@ void qualityRaceContracts() {
         1989);
   });
 
-  test('3.0.43: BEST slow real speed switches country once', () async {
-    final cache = bestCache(poolPings);
+  test('3.0.44: BEST slow speed switches to clearly better measured country',
+      () async {
+    final cache = bestCache(poolPings, speeds: const {'FR': 25});
     final pow = Fake('TIP PoW', 'GB',
         ping: 600,
         deliverable: powDeliverable,
@@ -729,8 +731,8 @@ void qualityRaceContracts() {
     expect(tracker.any((t) => t.startsWith('speed:')), isFalse);
   });
 
-  test('3.0.43: BEST explores US after fast Europe is measured', () async {
-    final cache = bestCache({'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060});
+  test('3.0.44: BEST explores US after Europe is measured', () async {
+    final cache = bestCache({'NL': 1060, 'DE': 843, 'PL': 950, 'GB': 628, 'FR': 729, 'LT': 980});
     final pow = Fake('TIP PoW', 'US',
         ping: 800,
         deliverable: powDeliverable,
@@ -745,9 +747,8 @@ void qualityRaceContracts() {
     expect(seen.any((s) => s.detail.contains('target US')), isTrue);
   });
 
-  test('3.0.43: BEST explores PL via Geph, PoW honestly skipped', () async {
-    final cache =
-        bestCache({'GB': 628, 'FR': 729, 'DE': 843, 'NL': 1060, 'US': 900});
+  test('3.0.44: BEST explores PL via Geph early, PoW honestly skipped', () async {
+    final cache = bestCache({'NL': 1060, 'DE': 843});
     final pow = Fake('TIP PoW', 'GB',
         ping: 600, deliverable: powDeliverable, exitFollowsLock: true);
     final geph = Fake('Geph', 'PL',
@@ -782,5 +783,90 @@ void qualityRaceContracts() {
     expect(r.connected, isTrue);
     expect(r.exitCountry, 'GB');
     expect(r.speedMbps, isNull);
+  });
+
+  test('3.0.44: usable slow BEST winner is kept, not torn down', () async {
+    // Device 2026-12-25: GB 623ms/2.0Mbps was killed by the hard
+    // 3Mbps gate and the re-race landed on worse FR. Only
+    // unexplored countries remain here, so no clear alternative.
+    expect(
+        Orchestrator.bestShouldSwitch(
+            pingMs: 623,
+            speedMbps: 2.0,
+            currentScore: 1557,
+            alternativeScore: null),
+        isFalse);
+    expect(
+        Orchestrator.bestShouldSwitch(
+            pingMs: 623,
+            speedMbps: 2.0,
+            currentScore: 1557,
+            alternativeScore: 700),
+        isTrue);
+    expect(
+        Orchestrator.bestShouldSwitch(
+            pingMs: 1989,
+            speedMbps: 20,
+            currentScore: 1989,
+            alternativeScore: null),
+        isTrue);
+    expect(
+        Orchestrator.bestShouldSwitch(
+            pingMs: 600,
+            speedMbps: 0.5,
+            currentScore: 2000,
+            alternativeScore: null),
+        isTrue);
+    expect(
+        Orchestrator.bestShouldSwitch(
+            pingMs: 600,
+            speedMbps: null,
+            currentScore: 600,
+            alternativeScore: 100),
+        isFalse);
+  });
+
+  test('3.0.44: BEST keeps GB at 2Mbps when alternative not clearly better',
+      () async {
+    final cache = bestCache(poolPings);
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 600,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 623, 'FR': 781},
+        speeds: const {'GB': 2.0, 'FR': 2.4});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow], countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, 'GB');
+    expect(r.speedMbps, 2.0);
+    expect(seen.any((s) => s.detail.contains('keeping usable GB')), isTrue);
+    expect(seen.any((s) => s.detail.contains('switching once')), isFalse);
+  });
+
+  test('3.0.44: Geph preflight skips GB before scan in BEST', () async {
+    final cache = bestCache(poolPings);
+    final tracker = <String>[];
+    final pow = Fake('TIP PoW', 'GB',
+        ping: 600,
+        deliverable: powDeliverable,
+        exitFollowsLock: true,
+        tunPings: const {'GB': 623},
+        speeds: const {'GB': 20});
+    final geph = Fake('Geph', 'GB',
+        ping: 500, exitFollowsLock: true, tracker: tracker);
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow, geph],
+            countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    expect(geph.lastLock, isNull);
+    expect(tracker.any((t) => t.contains('Geph')), isFalse);
+    expect(
+        seen.any((s) =>
+            s.engine == 'Geph' && s.detail.contains('geph preflight')),
+        isTrue);
   });
 }

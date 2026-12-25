@@ -15,8 +15,10 @@ import 'dart:convert';
 /// download-speed sample, and selection scores ping x speed.
 ///
 /// Exploration is bounded and one-country-per-connect over the
-/// fast pool: near full-throughput Europe first (GB, FR, DE, NL),
-/// then US, then the Geph-free European exits (PL, LT). Tor-only
+/// fast pool. NL leads (PoW and Geph can both deliver it, so the
+/// race can pick a single-tunnel Geph exit instead of the double
+/// WARP+Psiphon path), then DE, PL (Geph), GB, FR, LT, US, CA.
+/// Tor-only
 /// European countries are deliberately not in the pool: Tor
 /// throughput would make the speed problem worse, not better.
 class CountryPing {
@@ -44,10 +46,14 @@ class CountryPingCache {
   static const freshFor = Duration(hours: 24);
   static const maxEntries = 32;
 
-  /// Best-ping pool, exploration order: fast Europe, US, then
-  /// Geph-free Europe. One unmeasured/stale country per connect.
-  static const exploreCountries = ['GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT'];
-  static const bestPool = {'GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT'};
+  /// Best-ping pool, exploration order (3.0.44): NL first because
+  /// both TIP PoW and Geph deliver it, then DE, PL (Geph), GB, FR,
+  /// LT, US and CA (Geph/PoW). One unmeasured/stale country per
+  /// connect; exploration never tears down a usable winner.
+  static const exploreCountries = [
+    'NL', 'DE', 'PL', 'GB', 'FR', 'LT', 'US', 'CA'
+  ];
+  static const bestPool = {'NL', 'DE', 'PL', 'GB', 'FR', 'LT', 'US', 'CA'};
 
   /// Geph free-account exits (device-proven CA/LT/NL/PL); the
   /// European ones join the BEST pool alongside the PoW regions.

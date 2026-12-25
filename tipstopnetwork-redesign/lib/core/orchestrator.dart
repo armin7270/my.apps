@@ -92,11 +92,38 @@ class Orchestrator {
     return qualityScore(e.engine, e.pingMs) * speedFactor;
   }
 
-  /// Best-ping switch thresholds: a winner slower than this is
-  /// not delivered as "connected" when another pool country can
-  /// be tried once instead (Telegram dead at 1989ms post-TUN).
+  /// Best-ping switch thresholds (3.0.44): only a truly unusable
+  /// winner is torn down for one country switch — post-TUN ping
+  /// above [bestMaxPingMs] (Telegram dead at 1989ms), dead
+  /// throughput below [bestDeadMbps], or speed below
+  /// [bestMinMbps] when a cached alternative is expected to be
+  /// clearly better. Device 2026-12-25: GB proved usable at
+  /// 623ms/2.0Mbps, the old hard 3Mbps gate killed it and the
+  /// full re-race landed on worse FR 781ms/2.4Mbps after 50s.
+  /// A usable-but-slow winner is now kept, recorded degraded,
+  /// and exploration/scoring picks a better country next connect.
   static const bestMaxPingMs = 1200;
   static const bestMinMbps = 3.0;
+  static const bestDeadMbps = 1.0;
+
+  /// Pure BEST switch decision, unit-tested. [alternativeScore]
+  /// is the best cached ping+speed score of another pool country
+  /// (null = only unexplored countries remain, no clear winner).
+  static bool bestShouldSwitch({
+    required int? pingMs,
+    required double? speedMbps,
+    required double currentScore,
+    required double? alternativeScore,
+  }) {
+    if ((pingMs ?? 0) > bestMaxPingMs) return true;
+    if (speedMbps == null) return false;
+    if (speedMbps < bestDeadMbps) return true;
+    if (speedMbps >= bestMinMbps) return false;
+    // Usable but slow: switch only for a clearly better expected
+    // alternative, never for an unexplored guess.
+    return alternativeScore != null &&
+        alternativeScore <= currentScore * 0.6;
+  }
 
   /// Bounded wait for a better engine after the first proof.
   Duration windowFor(String engine, int? pingMs,
@@ -538,6 +565,33 @@ class Orchestrator {
         return true;
       });
     }
+    if (autoForeign &&
+        effectiveLock != null &&
+        !CountryPingCache.gephFreeCountries.contains(effectiveLock)) {
+      // Geph preflight (3.0.44): BEST targets are chosen from the
+      // free-account pool, so a target outside CA/LT/NL/PL can
+      // never be a Geph exit. Skip before scan so first-run
+      // account proof-of-work (~26s on device 2026-12-25) is not
+      // burned for a country Geph cannot deliver. Manual Geph and
+      // explicit locks still scan normally (Plus accounts).
+      pool.removeWhere((a) {
+        if (a.name != 'Geph') return false;
+        final detail = 'geph preflight: no free exit in '
+            '$effectiveLock (free: CA,LT,NL,PL); '
+            'account proof-of-work not started';
+        onStep?.call(ConnectionStep(
+            a.name, StepPhase.scan, StepState.skipped, detail: detail));
+        prefiltered.add(EngineResult(
+            engine: a.name,
+            connected: false,
+            reason: detail,
+            steps: [
+              ConnectionStep(a.name, StepPhase.scan, StepState.skipped,
+                  detail: detail)
+            ]));
+        return true;
+      });
+    }
     if (effectiveLock != null) {
       pool.removeWhere((a) {
         final deliverable = a.deliverableCountries;
@@ -846,17 +900,24 @@ class Orchestrator {
           await adapter.stop();
           continue;
         }
-        // Best-ping only: real download speed through the
-        // winner's own SOCKS, after TUN and before "connected".
-        // Other modes never pay for this probe. A failed probe
-        // leaves speed unknown (neutral) and never rejects the
-        // healthy connection by itself; user cancel still wins.
+        // Connected is declared as soon as TUN + post-TUN domain
+        // proof pass (3.0.44): the BEST speed sample no longer
+        // holds the announcement hostage for ~5s. The probe still
+        // runs right after, bounded and shorter, only to score
+        // this country and decide a clearly-better switch.
+        final connectedStep = ConnectionStep(
+            candidate.engine, StepPhase.connected, StepState.done,
+            detail: 'via ${candidate.engine} '
+                'exit=${candidate.exitCountry} ping=${tunPing}ms',
+            pingMs: tunPing);
+        steps.add(connectedStep);
+        onStep?.call(connectedStep);
         double? speedMbps;
         if (autoForeign) {
           try {
             speedMbps = await adapter
                 .probeSpeed()
-                .timeout(const Duration(seconds: 10));
+                .timeout(const Duration(seconds: 6));
           } catch (e) {
             if ((cancelToken?.isCancelled ?? false) ||
                 (e is EngineException &&
@@ -888,12 +949,6 @@ class Orchestrator {
           }
         }
         winnerSpeedMbps = speedMbps;
-        final connectedStep = ConnectionStep(
-            candidate.engine, StepPhase.connected, StepState.done,
-            detail: 'via ${candidate.engine}',
-            pingMs: tunPing);
-        steps.add(connectedStep);
-        onStep?.call(connectedStep);
         memory.store(networkFp, effectiveLock,
             engine: candidate.engine,
             exitCountry: candidate.exitCountry,
@@ -971,19 +1026,40 @@ class Orchestrator {
       unawaited(a.stop());
     }
     if (winner != null) {
-      // Best-ping quality gate (once per connect): a winner with
-      // post-TUN ping > 1200ms or real speed < 3Mbps is not
-      // delivered as connected while another pool country can be
-      // tried. The degraded country was already recorded above,
-      // so it cannot be re-targeted; tear this TUN down and let
-      // connect() re-race excluding it. Second attempt is final.
+      // Best-ping quality gate (once per connect, 3.0.44): only
+      // an unusable winner (ping > 1200ms, dead speed, or slow
+      // speed with a clearly better cached alternative) is torn
+      // down for one switch. A usable winner is kept even below
+      // 3Mbps; it was already recorded degraded above, so the
+      // next connect explores/scores away from it instead of
+      // paying a full re-race now for a guess.
       final badCountry = winner.exitCountry;
+      final alternative = badCountry == null
+          ? null
+          : countryPings.best(
+              deliverable: bestDeliverable,
+              score: countryScore,
+              exclude: {...excludeCountries, badCountry});
       final tooSlow = autoForeign &&
           allowBestSwitch &&
           badCountry != null &&
-          ((winner.pingMs ?? 0) > bestMaxPingMs ||
-              (winnerSpeedMbps != null &&
-                  winnerSpeedMbps < bestMinMbps));
+          bestShouldSwitch(
+            pingMs: winner.pingMs,
+            speedMbps: winnerSpeedMbps,
+            currentScore: countryScore(CountryPing(
+                country: badCountry,
+                engine: winner.engine,
+                pingMs: winner.pingMs ?? 1 << 30,
+                atMs: 0,
+                speedMbps: winnerSpeedMbps)),
+            // Unknown alternative speed is not a clear win: the
+            // neutral factor made unexplored FR look better than
+            // measured GB on device and the re-race was worse.
+            alternativeScore: (alternative == null ||
+                    alternative.speedMbps == null)
+                ? null
+                : countryScore(alternative),
+          );
       if (tooSlow &&
           countryPings.target(
                   deliverable: bestDeliverable,
@@ -995,7 +1071,8 @@ class Orchestrator {
             detail: 'best-country: $badCountry rejected '
                 'ping=${winner.pingMs}ms speed='
                 '${winnerSpeedMbps?.toStringAsFixed(1) ?? 'unknown'}Mbps '
-                '(limits ${bestMaxPingMs}ms/${bestMinMbps}Mbps); '
+                '(unusable or clearly better alternative '
+                '${alternative?.country ?? 'none'}); '
                 'recorded degraded, switching country once',
             pingMs: winner.pingMs));
         final adapter = byName[winner.engine];
@@ -1010,6 +1087,18 @@ class Orchestrator {
             speedMbps: winnerSpeedMbps,
             switchCountry: badCountry,
             steps: winner.steps);
+      }
+      if (autoForeign &&
+          winnerSpeedMbps != null &&
+          winnerSpeedMbps < bestMinMbps) {
+        onStep?.call(ConnectionStep(
+            winner.engine, StepPhase.connected, StepState.done,
+            detail: 'best-country: keeping usable ${winner.exitCountry} '
+                'ping=${winner.pingMs}ms '
+                'speed=${winnerSpeedMbps.toStringAsFixed(1)}Mbps '
+                '(below ${bestMinMbps}Mbps but no clearly better '
+                'alternative; recorded for next-connect scoring)',
+            pingMs: winner.pingMs));
       }
       return winner;
     }

@@ -104,6 +104,27 @@ class GephEngine(private val context: Context) : NativeEngine {
             )
         }
         var secret = readSecret()
+        // Preflight before first-run account proof-of-work
+        // (3.0.44): with no stored account the account will be
+        // Free, whose exits are CA/LT/NL/PL (device-proven). A
+        // lock outside that set can never be delivered, so reject
+        // now instead of burning ~26s of PoW first (device
+        // 2026-12-25, GB/FR BEST targets). An existing account
+        // (possibly Plus) still scans normally.
+        if (secret == null && wantedLock != null &&
+            wantedLock !in setOf("CA", "LT", "NL", "PL")
+        ) {
+            progress(
+                "Geph preflight: no free exit in $wantedLock " +
+                    "(free: CA,LT,NL,PL); account proof-of-work not started",
+            )
+            return mapOf(
+                "checked" to 0, "total" to 0, "accepted" to 0,
+                "selected" to null,
+                "detail" to "geph-no-exit lock=$wantedLock " +
+                    "level=Free available=CA,LT,NL,PL preflight=true",
+            )
+        }
         // Query engine (dry run, dummy credential) for account work +
         // net_status; stopped before scan returns.
         val query = startProcess(

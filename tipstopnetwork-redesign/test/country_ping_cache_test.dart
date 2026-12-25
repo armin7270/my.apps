@@ -3,7 +3,7 @@ import 'package:tipstopnetwork/core/country_ping_cache.dart';
 import 'package:tipstopnetwork/core/orchestrator.dart';
 
 void main() {
-  const deliverable = {'GB', 'FR', 'DE', 'NL', 'US', 'PL', 'LT'};
+  const deliverable = {'NL', 'DE', 'PL', 'GB', 'FR', 'LT', 'US', 'CA'};
   final now = DateTime(2026, 12, 23, 19);
 
   CountryPingCache seeded(Map<String, int> pings,
@@ -26,24 +26,16 @@ void main() {
                 score: Orchestrator.countryScore,
                 now: now)
             ?.country,
-        'GB');
-    c = seeded({'GB': 564});
+        'NL');
+    c = seeded({'NL': 564});
     final t = c.target(
         deliverable: deliverable, score: Orchestrator.countryScore, now: now);
-    expect(t?.country, 'FR');
+    expect(t?.country, 'DE');
     expect(t?.exploring, isTrue);
   });
 
-  test('3.0.43: US, PL and LT are explored after fast Europe', () {
-    var c = seeded({'GB': 564, 'FR': 605, 'DE': 784, 'NL': 900});
-    expect(
-        c.target(
-                deliverable: deliverable,
-                score: Orchestrator.countryScore,
-                now: now)
-            ?.country,
-        'US');
-    c = seeded({'GB': 564, 'FR': 605, 'DE': 784, 'NL': 900, 'US': 817});
+  test('3.0.44: NL and PL (Geph) explore early, CA joins pool', () {
+    var c = seeded({'NL': 900, 'DE': 784});
     expect(
         c.target(
                 deliverable: deliverable,
@@ -51,20 +43,20 @@ void main() {
                 now: now)
             ?.country,
         'PL');
-    c = seeded(
-        {'GB': 564, 'FR': 605, 'DE': 784, 'NL': 900, 'US': 817, 'PL': 700});
+    c = seeded({'NL': 900, 'DE': 784, 'PL': 700, 'GB': 564, 'FR': 605,
+      'LT': 650, 'US': 817});
     expect(
         c.target(
                 deliverable: deliverable,
                 score: Orchestrator.countryScore,
                 now: now)
             ?.country,
-        'LT');
+        'CA');
   });
 
   test('after exploration targets best ping+speed score', () {
     final c = seeded(
-        {'GB': 564, 'FR': 605, 'DE': 784, 'NL': 1420, 'US': 817, 'PL': 700, 'LT': 650});
+        {'GB': 564, 'FR': 605, 'DE': 784, 'NL': 1420, 'US': 817, 'PL': 700, 'LT': 650, 'CA': 900});
     final t = c.target(
         deliverable: deliverable, score: Orchestrator.countryScore, now: now);
     expect(t?.country, 'GB');
@@ -75,7 +67,7 @@ void main() {
   test('3.0.43: real speed beats a lower ping with dead speed', () {
     // GB ping looks best but downloads at 1Mbps; FR is faster.
     final c = seeded(
-        {'GB': 500, 'FR': 700, 'DE': 784, 'NL': 900, 'US': 817, 'PL': 750, 'LT': 800},
+        {'GB': 500, 'FR': 700, 'DE': 784, 'NL': 900, 'US': 817, 'PL': 750, 'LT': 800, 'CA': 950},
         speeds: {'GB': 1, 'FR': 30});
     final t = c.target(
         deliverable: deliverable, score: Orchestrator.countryScore, now: now);
@@ -109,7 +101,7 @@ void main() {
   test('stale after 24h is re-explored, IR/T1 never recorded', () {
     final old = now.subtract(const Duration(hours: 25));
     final c = seeded(
-        {'GB': 564, 'FR': 605, 'DE': 784, 'NL': 900, 'US': 817, 'PL': 700, 'LT': 650},
+        {'GB': 564, 'FR': 605, 'DE': 784, 'NL': 900, 'US': 817, 'PL': 700, 'LT': 650, 'CA': 950},
         at: old);
     expect(
         c.target(
@@ -117,7 +109,7 @@ void main() {
                 score: Orchestrator.countryScore,
                 now: now)
             ?.country,
-        'GB');
+        'NL');
     c.record(country: 'IR', engine: 'TIP Direct', pingMs: 1, now: now);
     c.record(country: 'T1', engine: 'Tor+WebTunnel', pingMs: 1, now: now);
     expect(c.encode(), isNot(contains('"IR"')));
@@ -149,6 +141,6 @@ void main() {
         score: Orchestrator.countryScore,
         exclude: const {'GB'},
         now: now);
-    expect(t?.country, 'DE');
+    expect(t?.country, 'NL');
   });
 }

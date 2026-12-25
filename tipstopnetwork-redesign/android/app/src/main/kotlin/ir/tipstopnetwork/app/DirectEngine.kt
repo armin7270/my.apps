@@ -79,6 +79,14 @@ class DirectEngine(private val context: Context) : NativeEngine {
     // loser's stop() from killing the winner's core/TUN.
     private val owners = mutableSetOf<String>()
     @Volatile private var tunOwner: String? = null
+    // Warm outer-leg grace (3.0.44): a BEST country switch stops
+    // the winner and immediately re-races; killing the MASQUE
+    // core there forced a 12-16s rebuild on device 2026-12-25
+    // even though the same outer leg could carry the next
+    // country. The core now stays warm briefly after the last
+    // owner leaves (TUN is already down) and is reused by the
+    // next acquire, or stopped when the grace expires.
+    @Volatile private var warmGeneration = 0
 
     /** Local SOCKS port of the running outer core, or -1. */
     fun socksPortValue(): Int = if (running) socksPort else -1
@@ -367,7 +375,17 @@ class DirectEngine(private val context: Context) : NativeEngine {
     fun acquire(owner: String, selected: String?, timeoutMs: Long, cancelled: () -> Boolean) {
         if (selected != null) selectedPeer = selected
         if (running && worker?.isAlive == true && DirectNative.isReady()) {
+            val reusedWarm = owners.isEmpty()
             owners.add(owner)
+            warmGeneration++
+            if (reusedWarm) {
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: outer leg reused warm core " +
+                        "peer=${selectedPeer ?: "auto"} sni=$selectedSni " +
+                        "(no rebuild)",
+                )
+            }
             return
         }
         // Ready contract (2026-12-18 device log): isReady()+listening
@@ -451,6 +469,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     "candidates peer=${peer ?: "auto"} " +
                     "sni=$sni budgetMs=$attemptBudget",
             )
+            val routeStartedAt = System.currentTimeMillis()
             try {
                 // Root cause 2026-12-22: thorough makes the core sweep
                 // its whole range + 24s validation before listening
@@ -466,7 +485,8 @@ class DirectEngine(private val context: Context) : NativeEngine {
                     name,
                     "Direct/WARP stage: outer leg ready on fallback " +
                         "route ${index + 1} of ${routeList.size} candidates " +
-                        "peer=${peer ?: "auto"} sni=$sni",
+                        "peer=${peer ?: "auto"} sni=$sni " +
+                        "elapsedMs=${System.currentTimeMillis() - routeStartedAt}",
                 )
                 return
             } catch (e: EngineException) {
@@ -977,13 +997,41 @@ class DirectEngine(private val context: Context) : NativeEngine {
             TipsVpnService.instance?.let { runCatching { it.stopTun() } }
         }
         if (owners.isNotEmpty()) return
-        running = false
         traceCache = null
         ConnectionState.markDisconnected(context, name)
-        worker?.let { stopCore(it) }
-        worker = null
-        socksPort = -1
-        selectedPeer = null
+        val task = worker
+        if (task == null || !running) {
+            running = false
+            worker = null
+            socksPort = -1
+            selectedPeer = null
+            return
+        }
+        // Keep the proven outer core warm for a possible immediate
+        // re-race (BEST country switch / reconnect). TUN is down;
+        // only the local SOCKS core idles, bounded by the grace.
+        val generation = ++warmGeneration
+        EngineProgress.emit(
+            name,
+            "Direct/WARP stage: outer leg kept warm ${WARM_GRACE_MS}ms " +
+                "for reuse (peer=${selectedPeer ?: "auto"} sni=$selectedSni)",
+        )
+        Thread({
+            Thread.sleep(WARM_GRACE_MS)
+            synchronized(this) {
+                if (warmGeneration == generation && owners.isEmpty()) {
+                running = false
+                worker?.let { stopCore(it) }
+                worker = null
+                socksPort = -1
+                selectedPeer = null
+                EngineProgress.emit(
+                    name,
+                    "Direct/WARP stage: warm outer leg grace expired; core stopped",
+                )
+                }
+            }
+        }, "direct-warm-grace").apply { isDaemon = true }.start()
     }
 
     private fun stopCore(task: Thread) {
@@ -1012,6 +1060,7 @@ class DirectEngine(private val context: Context) : NativeEngine {
         const val MAX_ROUTE_BUDGET_MS = 20_000L
         const val FIRST_ROUTE_BUDGET_MS = 30_000L
         const val CACHE_MAX_AGE_MS = 86_400_000L
+        const val WARM_GRACE_MS = 75_000L
         const val CONNECT_PROBE_MS = 3_000L
         const val TLS_PROBE_MS = 4_000L
     }
