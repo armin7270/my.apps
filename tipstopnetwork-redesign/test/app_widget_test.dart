@@ -18,7 +18,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
-    expect(find.text('قفل کشور'), findsOneWidget);
+    expect(find.text('قفل کشور'), findsWidgets);
     expect(find.text('ترافیک زنده'), findsOneWidget);
     expect(find.text('قطع — آماده برای اتصال امن'), findsOneWidget);
     expect(find.text('00:00:00'), findsOneWidget);
@@ -94,9 +94,13 @@ void countryPickerTests() {
     await tester.pumpWidget(const TipsTopApp());
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.takeException(), isNull);
-    // No version row in the header any more (Stitch preview);
-    // version lives in Settings.
-    expect(find.text('TipFree'), findsOneWidget);
+    // Approved redesign header: wordmark + TipFree/version line
+    // + green Free chip on one aligned line.
+    expect(find.textContaining('TipFree · نسخه'), findsOneWidget);
+    expect(find.byKey(const ValueKey('free-chip')), findsOneWidget);
+    expect(find.text('رایگان'), findsOneWidget);
+    expect(find.byKey(const ValueKey('state-pills')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-tiles')), findsOneWidget);
     expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
     for (final label in ['اتصال', 'موتورها', 'فعالیت', 'کانفیگ', 'تنظیمات']) {
       final finder = find.text(label);
@@ -233,11 +237,11 @@ void originalLayoutTests() {
     final disc = tester.getRect(find.byKey(const ValueKey('power-disc')));
     expect((disc.center.dx - 195).abs(), lessThan(2),
         reason: 'power disc must sit on the exact screen centre');
-    expect(disc.width, 192, reason: 'exact Stitch halo wrap diameter');
+    expect(disc.width, 232, reason: 'disc 176 + symmetric halo room');
     expect(find.byKey(const ValueKey('engine-grid')), findsNothing,
         reason: 'engines moved out of the connect tab');
     expect(find.text('ترافیک زنده'), findsOneWidget);
-    expect(find.text('قفل کشور'), findsOneWidget);
+    expect(find.text('قفل کشور'), findsWidgets);
     expect(find.byKey(const ValueKey('connect-timer')), findsOneWidget);
     expect(find.byKey(const ValueKey('state-halo')), findsOneWidget);
     expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
@@ -268,7 +272,7 @@ void previewLayoutTests() {
     // Engines live in their own tab now: 8 rows + preview subtitles.
     await tester.tap(find.text('موتورها').last);
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('موتورهای اتصال'), findsOneWidget);
+    expect(find.text('موتورها و کشورها'), findsOneWidget);
     for (final name in [
       'Auto',
       'Xray',
@@ -289,7 +293,7 @@ void previewLayoutTests() {
       'تونل مقاوم اثبات کار',
       'مسیر مستقیم پرسرعت',
       'ناشناس‌سازی وب‌تانل',
-      'دور زدن چندلایه',
+      'رایگان: هلند، لهستان، لیتوانی، کانادا',
       'اسکنر آی‌پی تمیز',
       'کاهش پینگ بازی',
     ]) {
@@ -299,13 +303,14 @@ void previewLayoutTests() {
     await tester.tap(find.text('اتصال').last);
     await tester.pump(const Duration(milliseconds: 600));
     for (final code in [
-      'none', 'US', 'DE', 'NL', 'GB', 'FR', 'CA', 'JP', 'SG', 'HK', 'AE', 'IR'
+      'none', 'BEST', 'NL', 'PL', 'LT', 'CA', 'DE', 'GB', 'FR', 'US', 'JP',
+      'SG', 'HK', 'AE', 'IR'
     ]) {
       expect(find.byKey(ValueKey('lock-chip-$code')), findsOneWidget,
           reason: 'lock chip $code');
     }
     expect(find.text('Auto'), findsWidgets);
-    expect(find.byKey(const ValueKey('country-all-button')), findsNothing, reason: 'exact Stitch has no more-button');
+    expect(find.byKey(const ValueKey('country-all-button')), findsNothing, reason: 'no more-button in redesign');
     // Tapping a chip really changes the lock (location card follows).
     final usChip = find.byKey(const ValueKey('lock-chip-US'));
     await tester.ensureVisible(usChip);
@@ -324,7 +329,7 @@ void previewLayoutTests() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('preview checklist: 5 stages from real steps',
+  testWidgets('live steps: small top box only, from real steps',
       (tester) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1.0;
@@ -340,19 +345,13 @@ void previewLayoutTests() {
     ));
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.takeException(), isNull);
+    // One compact live-step box at the top of home; the full
+    // step list lives in Activity, never a big home panel.
     expect(find.byKey(const ValueKey('connect-checklist')), findsOneWidget);
-    for (var i = 0; i < 5; i++) {
-      expect(find.byKey(ValueKey('checklist-stage-$i')), findsOneWidget,
-          reason: 'checklist stage $i');
-    }
-    for (final title in ['تشخیص اپراتور', 'اسکن رنج شبکه', 'انتخاب آی‌پی تمیز', 'تست پایداری و پینگ', 'برقراری تونل']) {
-      expect(
-          find.byWidgetPredicate((w) =>
-              w is RichText && w.text.toPlainText().contains(title)),
-          findsWidgets,
-          reason: title);
-    }
-    expect(find.text('مراحل اتصال'), findsOneWidget);
+    expect(find.textContaining('TIP PoW'), findsWidgets);
+    expect(find.textContaining('تست ترافیک واقعی'), findsOneWidget);
+    expect(find.byKey(const ValueKey('checklist-stage-0')), findsNothing);
+    expect(find.text('مراحل اتصال'), findsNothing);
   });
 
   testWidgets('preview connected EN: disc text + activity log tab',
@@ -375,7 +374,7 @@ void previewLayoutTests() {
     expect(tester.takeException(), isNull);
     expect(find.text('Connected'), findsWidgets);
     expect(find.text('Connected — your traffic is protected'), findsOneWidget);
-    expect(find.text('Engines'), findsOneWidget);
+    expect(find.text('Engines'), findsWidgets); // tile + nav
     await tester.tap(find.text('Activity').last);
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const ValueKey('live-log-card')), findsOneWidget);
@@ -421,7 +420,7 @@ void previewLayoutTests() {
     expect(find.byKey(const ValueKey('lang-chip-en')), findsOneWidget);
     expect(find.byKey(const ValueKey('theme-chip-light')), findsOneWidget);
     expect(find.byKey(const ValueKey('theme-chip-dark')), findsOneWidget);
-    expect(find.byKey(const ValueKey('theme-chip-system')), findsNothing, reason: 'exact Stitch segmented is light/dark only');
+    expect(find.byKey(const ValueKey('theme-chip-system')), findsNothing, reason: 'segmented is light/dark only');
   });
 
   testWidgets('language choice is saved through the seam', (tester) async {

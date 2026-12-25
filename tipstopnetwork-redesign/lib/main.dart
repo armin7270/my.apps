@@ -88,44 +88,60 @@ enum ShellThemeMode { system, light, dark, black }
 ShellThemeMode shellThemeFromName(String? name) => ShellThemeMode.values
     .firstWhere((m) => m.name == name, orElse: () => ShellThemeMode.light);
 
-/// v3 design tokens (light / approved navy dark / true black),
-/// straight from the approved preview.
+/// TipFree design tokens — approved TipPro-language redesign
+/// (Armin, 2026-12-26), dark navy + clean light/white, one token
+/// source for every screen. Dark: bg #0A1F44 -> #071633, surface
+/// #163468, elevated #26508F, brand #2196F3, cyan #22D3EE, ice
+/// #C9EFFF, text #E8EEF7, muted #8CA3BF, green #22C55E, amber
+/// #F59E0B, red #FF3344, ring orange #FF8A1E. Light mirrors the
+/// same geometry on white cards with navy text; state colours
+/// deepen only where the dark token would fail contrast on white.
+class _D {
+  static const double pagePad = 20;
+  static const double cardPad = 16;
+  static const double cardGap = 12;
+  static const double cardRadius = 20;
+  static const double innerRadius = 16;
+  static const double navRadius = 33;
+  static const Color brand = Color(0xFF2196F3);
+  static const Color cyan = Color(0xFF22D3EE);
+  static const Color ice = Color(0xFFC9EFFF);
+  static const Color ringOrange = Color(0xFFFF8A1E);
+}
+
 class _T {
   const _T(this.mode);
   final ShellThemeMode mode; // effective: light, dark or black
   bool get dark => mode != ShellThemeMode.light;
   bool get black => mode == ShellThemeMode.black;
-  // Exact raw-Stitch tokens (tipfree_design_system.md / tailwind
-  // config in every code.html): light bg #F6F8FB surface #FFFFFF
-  // variant #E9F0FA outline #C7D6EA primary #1565C0 container
-  // #D1E4FF on-container #001D36 success #0F764A warning #B45309
-  // error #C62828; dark bg #0A1F44 surface #163468 variant
-  // #1E427E outline #2C5496 primary #63B0FF container #00497D
-  // on-container #D1E4FF success #34D399 warning #FBBF24 error
-  // #FF897D. Black mode is a superset extra (not in Stitch).
   Color get bg => black
       ? Colors.black
       : dark
           ? const Color(0xFF0A1F44)
           : const Color(0xFFF6F8FB);
-  Color get bgMid => bg;
-  Color get bg2 => bg;
-  // Frosted surface: white .85 light, #163468 .80 dark.
-  Color get surface => black
-      ? const Color(0xFF05080F)
+  Color get bgTop => bg;
+  Color get bgBottom => black
+      ? Colors.black
       : dark
-          ? const Color(0xFF163468).withValues(alpha: 0.80)
-          : Colors.white.withValues(alpha: 0.85);
-  Color get solid => black
+          ? const Color(0xFF071633)
+          : const Color(0xFFE8F1FC);
+  Color get bgMid => bg;
+  Color get bg2 => bgBottom;
+  Color get surface => black
       ? const Color(0xFF05080F)
       : dark
           ? const Color(0xFF163468)
           : Colors.white;
-  Color get surfaceElevated => surface;
+  Color get solid => surface;
+  Color get surfaceElevated => black
+      ? const Color(0xFF0B1220)
+      : dark
+          ? const Color(0xFF26508F)
+          : const Color(0xFFF2F7FE);
   Color get surfaceVariant => black
       ? const Color(0xFF0B1220)
       : dark
-          ? const Color(0xFF1E427E)
+          ? const Color(0xFF122B57)
           : const Color(0xFFE9F0FA);
   Color get primary => dark ? const Color(0xFF63B0FF) : const Color(0xFF1565C0);
   Color get onPrimary => dark ? const Color(0xFF001D36) : Colors.white;
@@ -134,37 +150,35 @@ class _T {
   Color get onPrimaryContainer =>
       dark ? const Color(0xFFD1E4FF) : const Color(0xFF001D36);
   Color get outline => border;
-  Color get text => dark ? const Color(0xFFF0F6FF) : const Color(0xFF0A1F44);
-  Color get muted => dark ? const Color(0xFFB8CCE8) : const Color(0xFF3B5175);
-  Color get accent => const Color(0xFF2196F3);
-  Color get cyan => accent;
-  Color get amber => dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
-  Color get orange => const Color(0xFFFF8A1E);
-  Color get green => dark ? const Color(0xFF34D399) : const Color(0xFF0F764A);
-  Color get red => dark ? const Color(0xFFFF897D) : const Color(0xFFC62828);
+  Color get text => dark ? const Color(0xFFE8EEF7) : const Color(0xFF0A1F44);
+  Color get muted => dark ? const Color(0xFF8CA3BF) : const Color(0xFF5B718C);
+  Color get accent => _D.brand;
+  Color get cyan => dark ? _D.cyan : const Color(0xFF0E7C9C);
+  Color get ice => _D.ice;
+  Color get amber => dark ? const Color(0xFFF59E0B) : const Color(0xFFB45309);
+  Color get orange => _D.ringOrange;
+  Color get green => dark ? const Color(0xFF22C55E) : const Color(0xFF15803D);
+  Color get red => dark ? const Color(0xFFFF7A86) : const Color(0xFFC62828);
   Color get border => black
       ? Colors.white.withValues(alpha: 0.14)
       : dark
-          ? const Color(0xFF2C5496)
-          : const Color(0xFFC7D6EA);
-  // Stitch disc radial stops (#7FC4FF -> #2F7FE0 -> #174A9E).
+          ? _D.ice.withValues(alpha: 0.13)
+          : const Color(0xFF0A1F44).withValues(alpha: 0.10);
   Color get disc1 => const Color(0xFF174A9E);
   Color get discA1 => const Color(0xFF2F7FE0);
   Color get discA2 => const Color(0xFF7FC4FF);
   Color get discHi => const Color(0xFF7FC4FF);
-  double get shadowA => dark ? 0.55 : 0.11;
+  double get shadowA => dark ? 0.40 : 0.10;
 
-  /// Preview card shadow: layered, soft, with the top edge
-  /// highlight carried by the card border/inset in _glassCard.
-  // .glass-card shadow verbatim: light 0 12px 32px -8px
-  // rgba(10,31,68,.11); dark 0 16px 36px -8px rgba(2,10,28,.55).
+  /// One soft layered shadow, straight down — never a coloured
+  /// side glow that reads as a bad shadow above the disc/cards.
   List<BoxShadow> cardShadow(Color glow) => [
         BoxShadow(
             color: (dark ? const Color(0xFF020A1C) : const Color(0xFF0A1F44))
-                .withValues(alpha: dark ? 0.55 : 0.11),
-            blurRadius: dark ? 36 : 32,
+                .withValues(alpha: dark ? 0.40 : 0.10),
+            blurRadius: dark ? 28 : 24,
             spreadRadius: -8,
-            offset: Offset(0, dark ? 16 : 12)),
+            offset: const Offset(0, 12)),
       ];
 }
 
@@ -1934,7 +1948,7 @@ class _HomePageState extends State<HomePage>
                           child: Text(t('پیشنهادی', 'Suggested'),
                               style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: tk.muted)),
+                                  color: const Color(0xFF5F7FA6))),
                         ),
                         for (final c in _countries
                             .where((c) => _suggestedCountries.contains(c.$1)))
@@ -2025,7 +2039,7 @@ class _HomePageState extends State<HomePage>
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(_D.pagePad, 12, _D.pagePad, 4),
                       child: _header(),
                     ),
                     Expanded(
@@ -2072,22 +2086,28 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _background() {
-    // Stitch .soft-blue-ambient: radial glow at 50% / 35%,
-    // rgba(33,150,243,.14) light / .22 dark, over the flat
-    // background token. No vertical gradient in Stitch.
+    // Approved redesign: vertical navy gradient (dark) / clean
+    // white-to-ice (light) with ONE symmetric soft glow centred
+    // at the top — no offset blobs, no clipped halo.
     return DecoratedBox(
-      decoration: BoxDecoration(color: tk.bg),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [tk.bgTop, tk.bgBottom],
+        ),
+      ),
       child: LayoutBuilder(
         builder: (context, c) => Stack(children: [
           Positioned(
             left: c.maxWidth / 2 - c.maxWidth * 0.65,
-            top: c.maxHeight * 0.35 - c.maxHeight * 0.65,
+            top: -c.maxHeight * 0.45,
             child: Container(
               width: c.maxWidth * 1.3,
-              height: c.maxHeight * 1.3,
+              height: c.maxHeight * 0.9,
               decoration: BoxDecoration(
                 gradient: RadialGradient(colors: [
-                  tk.accent.withValues(alpha: tk.dark ? 0.22 : 0.14),
+                  tk.accent.withValues(alpha: tk.dark ? 0.20 : 0.12),
                   tk.accent.withValues(alpha: 0),
                 ], stops: const [0, 0.65]),
               ),
@@ -2099,27 +2119,104 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _header() {
-    // Exact Stitch header: 44px TipsTopNetwork emblem (C-arc +
-    // icy peaks) + "TipFree" headline-md, spacer, EN pill and
-    // round theme button (h-9, surface, outline border). No
-    // wordmark text, no orange chip, no bottom border in Stitch.
+    // Approved redesign header, one aligned line: ice double-peak
+    // mark in a rounded well, TipsTopNetwork wordmark (Network in
+    // brand blue) over «TipFree · version», green Free chip, then
+    // language + theme round buttons. The theme button flips
+    // light/dark and the choice persists via onThemeModeChanged.
     return Row(
       children: [
-        SizedBox(
+        Container(
           key: const ValueKey('brand-header'),
-          width: 44,
-          height: 44,
-          child: CustomPaint(painter: DoublePeakPainter(dark: tk.dark)),
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: tk.accent.withValues(alpha: tk.dark ? 0.16 : 0.10),
+            border: Border.all(color: tk.border),
+          ),
+          child: SizedBox(
+            width: 30,
+            height: 24,
+            child: CustomPaint(painter: DoublePeakPainter(dark: tk.dark)),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                    key: const ValueKey('brand-title'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('TipsTop',
+                          style: TextStyle(
+                              fontSize: 18,
+                              height: 1.25,
+                              fontWeight: FontWeight.w900,
+                              color: tk.text)),
+                      Text('Network',
+                          style: TextStyle(
+                              fontSize: 18,
+                              height: 1.25,
+                              fontWeight: FontWeight.w900,
+                              color: tk.dark
+                                  ? const Color(0xFF4DB2FF)
+                                  : tk.primary)),
+                    ],
+                  ),
+                ),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: t('TipFree · نسخه ', 'TipFree · v')),
+                    TextSpan(
+                        text: currentVersion,
+                        style: const TextStyle(fontFamily: 'monospace')),
+                  ]),
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: tk.muted),
+                ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(width: 8),
-        Text('TipFree',
-            key: const ValueKey('brand-title'),
-            style: TextStyle(
-                fontSize: 18,
-                height: 26 / 18,
-                fontWeight: FontWeight.w700,
-                color: tk.text)),
-        const Spacer(),
+        Container(
+          key: const ValueKey('free-chip'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: tk.green.withValues(alpha: tk.dark ? 0.16 : 0.10),
+            border: Border.all(
+                color: tk.green.withValues(alpha: tk.dark ? 0.55 : 0.45)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration:
+                  BoxDecoration(shape: BoxShape.circle, color: tk.green),
+            ),
+            const SizedBox(width: 6),
+            Text(t('رایگان', 'Free'),
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: tk.green)),
+          ]),
+        ),
+        const SizedBox(width: 8),
         _circleLabel(widget.fa ? 'EN' : 'FA', widget.onToggleLang),
         const SizedBox(width: 8),
         _circleIcon(
@@ -2193,7 +2290,7 @@ class _HomePageState extends State<HomePage>
       builder: (context, c) {
         final wide = c.maxWidth >= 760;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          padding: const EdgeInsets.fromLTRB(_D.pagePad, 8, _D.pagePad, 104),
           children: [
             Center(
               child: ConstrainedBox(
@@ -2283,65 +2380,271 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // State halo law (Armin, 2026-12-20): disconnected = clean calm red
-  // halo, connecting = spinning amber, connected = luminous green
-  // halo with a slow pulse; visible in light and dark alike.
+  // State ring law (approved redesign): disconnected = orange
+  // ring, connecting = spinning amber, connected = green,
+  // paused = amber. Same in light and dark.
   Color get _haloColor => connected
-      ? const Color(0xFF10B981)
-      : (busy ? tk.orange : const Color(0xFFE53935));
+      ? const Color(0xFF22C55E)
+      : (busy || paused)
+          ? const Color(0xFFF59E0B)
+          : _D.ringOrange;
 
-  // Stitch connect-states pills: قطع / در حال اتصال / متصل in a
-  // glass rounded-full p-6 grid; the real state is highlighted.
+  /// Three-state pill (قطع / در حال اتصال / متصل): the real state
+  /// is tinted in its ring colour with a dot; the others stay
+  /// muted. Display only — tapping the disc drives the state.
   Widget _statePills() {
-    final states = <(String, bool)>[
-      (t('قطع', 'Disconnected'), !busy && !connected && !paused),
-      (t('در حال اتصال', 'Connecting'), busy),
-      (t('متصل', 'Connected'), connected || paused),
+    final states = <(String, bool, Color)>[
+      (t('قطع', 'Disconnected'), !busy && !connected && !paused, _D.ringOrange),
+      (t('در حال اتصال', 'Connecting'), busy, tk.amber),
+      (t('متصل', 'Connected'), connected || paused, tk.green),
     ];
     return Container(
       key: const ValueKey('state-pills'),
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        color: tk.solid,
+        color: tk.surfaceVariant,
         border: Border.all(color: tk.border),
-        boxShadow: tk.cardShadow(tk.accent),
       ),
       child: Row(children: [
-        for (final (label, active) in states)
+        for (final (label, active, color) in states)
           Expanded(
+            flex: label.length > 8 ? 13 : 10,
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              height: 38,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
-                gradient: active
-                    ? const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFF1668C4), Color(0xFF0D47A1)],
-                      )
+                color: active
+                    ? color.withValues(alpha: tk.dark ? 0.20 : 0.14)
                     : null,
               ),
-              child: Text(label,
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: 12,
-                      height: 16 / 12,
-                      fontWeight: FontWeight.w500,
-                      color: active ? Colors.white : tk.muted)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: active ? color : tk.muted.withValues(alpha: 0.5)),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: active
+                                ? (tk.dark
+                                    ? color
+                                    : (color == _D.ringOrange
+                                        ? const Color(0xFFC2410C)
+                                        : color))
+                                : tk.muted)),
+                  ),
+                ],
+              ),
             ),
           ),
       ]),
     );
   }
 
+  /// Compact live-step box — the ONLY live-step surface on home,
+  /// pinned at the top (Armin's law). Shows the current real
+  /// step (clean-IP scan included) + progress; tap opens the
+  /// full Activity log. No big steps panel on home.
+  Widget _liveStepBox() {
+    final active = steps.lastWhere(
+      (e) => e.state == StepState.testing || e.state == StepState.queued,
+      orElse: () => steps.last,
+    );
+    final done = steps.where((e) => e.state == StepState.done).length;
+    final detail = _cleanDetail(active);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const ValueKey('connect-checklist'),
+        onTap: () => setState(() => tab = 2),
+        borderRadius: BorderRadius.circular(_D.innerRadius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(_D.innerRadius),
+            color: tk.amber.withValues(alpha: tk.dark ? 0.12 : 0.10),
+            border: Border.all(
+                color: tk.amber.withValues(alpha: tk.dark ? 0.45 : 0.55)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                _PulseDot(color: tk.amber),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${active.engine} · ${switch (active.phase) {
+                      StepPhase.scan => t('اسکن IP تمیز', 'clean-IP scan'),
+                      StepPhase.start => t('شروع موتور', 'engine start'),
+                      StepPhase.traffic => t('تست ترافیک واقعی', 'real-traffic test'),
+                      StepPhase.exit => t('اثبات کشور خروجی', 'exit proof'),
+                      StepPhase.tun => t('برقراری TUN', 'TUN up'),
+                      StepPhase.connected => t('متصل', 'connected'),
+                    }}'
+                    '${detail.isEmpty ? '' : ' · $detail'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: tk.text),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text('$done/${steps.length}',
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: tk.amber)),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: steps.isEmpty ? null : done / steps.length,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(999),
+                color: tk.amber,
+                backgroundColor: tk.amber.withValues(alpha: 0.22),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Four aligned home tiles (preview): engines / countries /
+  /// clean scan / security. Real destinations only.
+  Widget _homeTiles() {
+    Widget tile(String key, IconData icon, String title, String sub,
+        VoidCallback onTap) {
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey(key),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(_D.cardRadius),
+            child: Container(
+              height: 90,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(_D.cardRadius),
+                color: tk.surface,
+                border: Border.all(color: tk.border),
+                boxShadow: tk.cardShadow(tk.accent),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 22, color: tk.cyan),
+                  const SizedBox(height: 6),
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: tk.text)),
+                  const SizedBox(height: 2),
+                  Text(sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: tk.muted)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      key: const ValueKey('home-tiles'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        tile('home-tile-engines', Icons.hub_outlined, t('موتورها', 'Engines'),
+            t('۸ موتور', '8 engines'), () => setState(() => tab = 1)),
+        const SizedBox(width: 10),
+        tile('home-tile-countries', Icons.public, t('کشورها', 'Countries'),
+            t('قفل کشور', 'Country lock'), _pickCountry),
+        const SizedBox(width: 10),
+        tile('home-tile-clean', Icons.radar, t('اسکن تمیز', 'Clean scan'),
+            'Clean IP', () => setState(() => tab = 1)),
+        const SizedBox(width: 10),
+        tile('home-tile-security', Icons.shield_outlined,
+            t('امنیت', 'Security'), 'Kill Switch',
+            () => setState(() => tab = 4)),
+      ],
+    );
+  }
+
+  /// «چرا این انتخاب شد؟» — factual only: the winning engine and
+  /// proven exit that real traffic already passed through.
+  Widget _whyCard() {
+    final engineName = connectedEngine ?? engine;
+    final country = _countryNameOnly(exitCountry);
+    final ping = lastPingMs == null ? '' : ' · $lastPingMs ms';
+    return Container(
+      key: const ValueKey('why-card'),
+      padding: const EdgeInsets.all(_D.cardPad),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(_D.cardRadius),
+        color: tk.cyan.withValues(alpha: tk.dark ? 0.08 : 0.07),
+        border: Border.all(
+            color: tk.cyan.withValues(alpha: tk.dark ? 0.30 : 0.40)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.lightbulb_outline, size: 18, color: tk.cyan),
+            const SizedBox(width: 8),
+            Text(t('چرا این انتخاب شد؟', 'Why this route?'),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: tk.dark ? tk.ice : tk.text)),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+            t('$engineName با خروجی $country ترافیک واقعی رو رد کرد$ping؛ برای همین «متصل» اعلام شد.',
+                '$engineName passed real traffic via $country$ping — that is why it shows connected.'),
+            style: TextStyle(fontSize: 12.5, height: 1.8, color: tk.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _connectMain() {
-    // Exact Stitch connect frame: disc (timer inside), status
-    // dot line, location card, country-lock chips, live-traffic
-    // card. Connecting switches to the exact checklist frame:
-    // state pills, disc, status, 5-step card, location card.
-    // Superset extras (pause, speed, magic) stay below the fold.
+    // Approved redesign home: status headline, centred disc with
+    // symmetric halo, three-state pill, location card with ping
+    // chip + three real stats, why-card when connected, four
+    // tiles, then the existing country lock / traffic / pause /
+    // speed / magic surfaces. Live steps only in the small top
+    // box while connecting. «Connected» still only after real
+    // traffic (logic untouched).
     final statusText = paused
         ? t('مکث — اینترنت مستقیم می‌رود', 'Paused — traffic goes direct')
         : connected
@@ -2352,64 +2655,66 @@ class _HomePageState extends State<HomePage>
                     'Establishing the secure tunnel in 5 steps...')
                 : t('قطع — آماده برای اتصال امن',
                     'Disconnected — ready for a secure connection');
-    final discSection = Column(children: [
-      Center(
-          child: KeyedSubtree(
-              key: const ValueKey('power-disc'), child: _powerDisc(160))),
-      const SizedBox(height: 12),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration:
-              BoxDecoration(shape: BoxShape.circle, color: _haloColor),
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(statusText,
-              key: const ValueKey('connect-status'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 14, height: 22 / 14, color: tk.muted)),
-        ),
-      ]),
-    ]);
-    if (busy || (steps.isNotEmpty && !connected && !paused)) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _statePills(),
-          const SizedBox(height: 16),
-          Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: discSection),
-          const SizedBox(height: 16),
-          _glassCard(child: _connectChecklist()),
-          const SizedBox(height: 16),
-          _myLocationCard(),
-          if (status.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(status,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: tk.red)),
-          ],
-        ],
-      );
-    }
+    final headline = paused
+        ? t('اتصال در مکثه', 'Connection paused')
+        : connected
+            ? t('اتصال امن برقراره', 'Secure connection is on')
+            : busy
+                ? t('در حال برقراری اتصال امن', 'Building your secure route')
+                : t('آماده‌ی اتصال امن', 'Ready for a secure connection');
+    final headlineColor = connected
+        ? tk.green
+        : busy
+            ? tk.amber
+            : tk.text;
+    final showLiveBox = busy || (steps.isNotEmpty && !connected && !paused);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: discSection),
-        const SizedBox(height: 16),
+        if (showLiveBox) ...[
+          _liveStepBox(),
+          const SizedBox(height: _D.cardGap),
+        ],
+        Text(headline,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+                color: headlineColor)),
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration:
+                BoxDecoration(shape: BoxShape.circle, color: _haloColor),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(statusText,
+                key: const ValueKey('connect-status'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.5, color: tk.muted)),
+          ),
+        ]),
+        Center(
+            child: KeyedSubtree(
+                key: const ValueKey('power-disc'), child: _powerDisc(176))),
+        _statePills(),
+        const SizedBox(height: _D.cardGap),
         _myLocationCard(),
-        const SizedBox(height: 16),
+        if (connected) ...[
+          const SizedBox(height: _D.cardGap),
+          _whyCard(),
+        ],
+        const SizedBox(height: _D.cardGap),
+        _homeTiles(),
+        const SizedBox(height: _D.cardGap),
         _countryLockCard(),
-        const SizedBox(height: 16),
+        const SizedBox(height: _D.cardGap),
         _trafficRow(),
         if (connected || paused) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: _D.cardGap),
           Row(children: [
             Expanded(
               child: !paused
@@ -2438,17 +2743,17 @@ class _HomePageState extends State<HomePage>
             ),
           ]),
           if (speedResult.isNotEmpty) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: _D.cardGap),
             _speedResultCard(),
           ],
         ],
         if (status.isNotEmpty && !connected) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: _D.cardGap),
           Text(status,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: tk.red)),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: _D.cardGap),
         _magicCard(),
       ],
     );
@@ -2749,13 +3054,13 @@ class _HomePageState extends State<HomePage>
               : t('قطع — برای اتصال بزن', 'Disconnected — tap to connect');
 
   Widget _powerDisc(double size) {
-    // Exact Stitch disc: 192 wrap, 160 disc, radial
-    // #7FC4FF/#2F7FE0/#174A9E at 32%/24%, 3px #FF8A1E ring,
-    // power icon 36, label-lg word, mono timer inside. Halo:
-    // disconnected 0 0 0 8px red.14 + 0 0 38px 10px red.30;
-    // connecting rotating amber conic ring; connected
-    // 0 0 0 10px green.16 + 0 0 44px 14px green.38, pulsing.
-    final wrap = size + 32; // 192 when size is 160
+    // Approved redesign disc: ONE symmetric radial halo centred
+    // behind the disc (never clipped — the wrap reserves halo
+    // room on every side), a state-colour ring inside the disc
+    // edge (orange / amber / green), spinning amber arc while
+    // connecting, and a single soft shadow straight below.
+    // No offset coloured shadows, no bad top shadow.
+    final wrap = size + 56;
     final timerText = (connected || paused)
         ? _elapsedText
         : busy
@@ -2774,34 +3079,30 @@ class _HomePageState extends State<HomePage>
               alignment: Alignment.center,
               clipBehavior: Clip.none,
               children: [
-                if (!busy)
-                  Transform.scale(
-                    scale: connected ? 1 + 0.04 * _breathe.value : 1.0,
-                    child: Container(
-                      key: const ValueKey('state-halo'),
-                      width: size,
-                      height: size,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                              color: _haloColor.withValues(
-                                  alpha: connected ? 0.16 : 0.14),
-                              spreadRadius: connected ? 10 : 8),
-                          BoxShadow(
-                              color: _haloColor.withValues(
-                                  alpha: connected ? 0.38 : 0.30),
-                              blurRadius: connected ? 36 : 30,
-                              spreadRadius: connected ? 8 : 6),
+                Transform.scale(
+                  scale: connected ? 1 + 0.03 * _breathe.value : 1.0,
+                  child: Container(
+                    key: const ValueKey('state-halo'),
+                    width: wrap,
+                    height: wrap,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          _haloColor.withValues(
+                              alpha: tk.dark ? 0.30 : 0.22),
+                          _D.cyan.withValues(alpha: tk.dark ? 0.12 : 0.08),
+                          _haloColor.withValues(alpha: 0),
                         ],
+                        stops: const [0, 0.55, 0.72],
                       ),
                     ),
                   ),
+                ),
                 if (busy)
                   CustomPaint(
-                    key: const ValueKey('state-halo'),
-                    size: Size(wrap - 8, wrap - 8),
-                    painter: _OrbitPainter(_orbit.value, tk.orange,
+                    size: Size(size + 28, size + 28),
+                    painter: _OrbitPainter(_orbit.value, const Color(0xFFF59E0B),
                         thick: true),
                   ),
                 Material(
@@ -2814,59 +3115,66 @@ class _HomePageState extends State<HomePage>
                       height: size,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: const RadialGradient(
-                          center: Alignment(-0.36, -0.52),
-                          radius: 1.0,
-                          colors: [
-                            Color(0xFF7FC4FF),
-                            Color(0xFF2F7FE0),
-                            Color(0xFF174A9E),
-                          ],
-                          stops: [0, 0.52, 1],
+                        gradient: RadialGradient(
+                          center: const Alignment(-0.36, -0.52),
+                          radius: 1.05,
+                          colors: tk.dark
+                              ? const [
+                                  Color(0xFF7FC4FF),
+                                  Color(0xFF2F7FE0),
+                                  Color(0xFF174A9E),
+                                ]
+                              : const [
+                                  Color(0xFFA8DCFF),
+                                  Color(0xFF3B8FE0),
+                                  Color(0xFF1B5CB4),
+                                ],
+                          stops: const [0, 0.52, 1],
                         ),
-                        border: Border.all(color: tk.orange, width: 3),
                         boxShadow: [
                           BoxShadow(
-                              color: tk.orange.withValues(alpha: 0.45),
-                              blurRadius: 14),
-                          BoxShadow(
-                              color: const Color(0xFF174A9E)
-                                  .withValues(alpha: 0.55),
-                              blurRadius: 44,
-                              spreadRadius: -10,
-                              offset: const Offset(0, 20)),
+                              color: const Color(0xFF0A3D7A)
+                                  .withValues(alpha: tk.dark ? 0.55 : 0.35),
+                              blurRadius: 36,
+                              spreadRadius: -12,
+                              offset: const Offset(0, 18)),
                         ],
                       ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.power_settings_new,
-                              size: 36, color: Colors.white),
-                          const SizedBox(height: 4),
-                          Text(
-                            _discTitle,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            style: const TextStyle(
-                                fontSize: 14,
-                                height: 20 / 14,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white),
-                          ),
-                          const SizedBox(height: 4),
-                          Directionality(
-                            textDirection: TextDirection.ltr,
-                            child: Text(timerText,
-                                key: const ValueKey('connect-timer'),
-                                style: TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 12,
-                                    height: 16 / 12,
-                                    fontWeight: FontWeight.w500,
-                                    color:
-                                        Colors.white.withValues(alpha: 0.9))),
-                          ),
-                        ],
+                      child: Container(
+                        margin: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: _haloColor, width: 2.5),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.power_settings_new,
+                                size: 42, color: Colors.white),
+                            const SizedBox(height: 6),
+                            Text(
+                              _discTitle,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white),
+                            ),
+                            const SizedBox(height: 4),
+                            Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Text(timerText,
+                                  key: const ValueKey('connect-timer'),
+                                  style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white
+                                          .withValues(alpha: 0.9))),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2879,21 +3187,23 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  BoxDecoration _cardDeco(Color glow, {double radius = 24}) => BoxDecoration(
+  BoxDecoration _cardDeco(Color glow, {double radius = _D.cardRadius}) =>
+      BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         color: tk.surface,
         border: Border.all(color: tk.border),
         boxShadow: tk.cardShadow(glow),
       );
 
-  /// Stitch glass card: rounded-xl (24), surface/85 light or
-  /// surface/80 dark, backdrop-blur-xl, outline border, p-16.
+  /// Approved redesign card: radius 20, solid surface (white in
+  /// light, #163468 in dark), hairline border, one soft shadow,
+  /// 16 padding. Same geometry in both themes.
   Widget _glassCard({
     Key? key,
     required Widget child,
     Color? glow,
-    double radius = 24,
-    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+    double radius = _D.cardRadius,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(_D.cardPad),
     EdgeInsetsGeometry? margin,
     Color? fill,
     Color? borderColor,
@@ -2904,25 +3214,14 @@ class _HomePageState extends State<HomePage>
       margin: margin,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
+        color: fill ?? tk.surface,
+        border: Border.all(
+            color: borderColor ?? tk.border, width: borderWidth),
         boxShadow: tk.cardShadow(glow ?? tk.accent),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              color: fill ?? tk.surface,
-              border: Border.all(
-                  color: borderColor ?? tk.border, width: borderWidth),
-            ),
-            child: Padding(
-              padding: padding,
-              child: Material(color: Colors.transparent, child: child),
-            ),
-          ),
-        ),
+      child: Padding(
+        padding: padding,
+        child: Material(color: Colors.transparent, child: child),
       ),
     );
   }
@@ -2955,13 +3254,13 @@ class _HomePageState extends State<HomePage>
               end: Alignment.bottomCenter,
               colors: alt
                   ? const [Color(0xFFFFA040), Color(0xFFF57C00)]
-                  : const [Color(0xFF1668C4), Color(0xFF0D47A1)],
+                  : const [Color(0xFF2196F3), Color(0xFF1565C0)],
             ),
             boxShadow: [
               BoxShadow(
                 color: (alt
                         ? const Color(0xFFFF8A1E)
-                        : const Color(0xFF0D47A1))
+                        : const Color(0xFF1565C0))
                     .withValues(alpha: onTap == null ? 0.15 : 0.45),
                 blurRadius: 20,
                 spreadRadius: -4,
@@ -3067,7 +3366,7 @@ class _HomePageState extends State<HomePage>
                 ? const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xFF1668C4), Color(0xFF0D47A1)],
+                    colors: [Color(0xFF2196F3), Color(0xFF1565C0)],
                   )
                 : null,
             color: selected ? null : tk.solid,
@@ -3102,9 +3401,9 @@ class _HomePageState extends State<HomePage>
       children: [
         Text(title,
             style: TextStyle(
-                fontSize: 24,
-                height: 32 / 24,
-                fontWeight: FontWeight.w700,
+                fontSize: 21,
+                height: 1.4,
+                fontWeight: FontWeight.w900,
                 color: tk.text)),
         if (subtitle != null) ...[
           const SizedBox(height: 4),
@@ -3124,7 +3423,7 @@ class _HomePageState extends State<HomePage>
     bool selected = false,
     VoidCallback? onTap,
     EdgeInsetsGeometry padding = const EdgeInsets.all(16),
-    double radius = 24,
+    double radius = _D.cardRadius,
   }) {
     final box = Container(
       key: key,
@@ -3227,7 +3526,7 @@ class _HomePageState extends State<HomePage>
                     end: Alignment.bottomCenter,
                     colors: amberSelected
                         ? const [Color(0xFFFFB74D), Color(0xFFF59E0B)]
-                        : const [Color(0xFF1668C4), Color(0xFF0D47A1)],
+                        : const [Color(0xFF2196F3), Color(0xFF1565C0)],
                   )
                 : null,
           ),
@@ -3249,93 +3548,113 @@ class _HomePageState extends State<HomePage>
     return String.fromCharCodes(up.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
   }
 
-  /// Exact Stitch Engines tab: title + selected-engine badge,
-  /// 2-column grid of 8 engine cards (rounded-lg 20, p-12,
-  /// 36 round icon, check_circle when selected, title-md name,
-  /// body-md subtitle; selected primary-container + 2px accent).
+  /// Approved redesign Engines + Countries page: aligned engine
+  /// rows in one card (icon well, name + subtitle on one line,
+  /// radio/check), Auto marked «پیشنهادی», Geph free countries
+  /// in green, then the country-lock card. Selection behaviour
+  /// (_selectEngine) unchanged.
   Widget _enginesTab() {
-    Widget card(String name) {
+    Widget row(String name, bool last) {
       final selected = engine == name;
       return Material(
         color: Colors.transparent,
         child: InkWell(
           key: ValueKey('engine-tile-$name'),
           onTap: () => _selectEngine(name),
-          borderRadius: BorderRadius.circular(20),
           child: Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
               color: selected
-                  ? tk.primaryContainer.withValues(alpha: tk.dark ? 0.8 : 0.9)
-                  : tk.surface,
-              border: Border.all(
-                  color: selected ? tk.accent : tk.border,
-                  width: selected ? 2 : 1),
-              boxShadow: tk.cardShadow(tk.accent),
+                  ? tk.green.withValues(alpha: tk.dark ? 0.10 : 0.08)
+                  : null,
+              border: last
+                  ? null
+                  : Border(bottom: BorderSide(color: tk.border)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: selected ? tk.primary : tk.surfaceVariant,
-                      ),
-                      child: Icon(_railMeta[name]!.$2,
-                          size: 16,
-                          color: selected ? tk.onPrimary : tk.primary),
-                    ),
-                    if (selected)
-                      Icon(Icons.check_circle, size: 16, color: tk.accent)
-                    else
-                      const SizedBox(width: 16, height: 16),
-                  ],
+            child: Row(children: [
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  color: tk.surfaceVariant,
+                  border: Border.all(color: tk.border),
                 ),
-                const SizedBox(height: 8),
-                Column(
+                child: Icon(_railMeta[name]!.$2, size: 18, color: tk.cyan),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Align(
-                        alignment: widget.fa
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
+                    Row(children: [
+                      Directionality(
+                        textDirection: TextDirection.ltr,
                         child: Text(name,
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 16,
-                                height: 24 / 16,
-                                fontWeight: FontWeight.w600,
-                                color: selected
-                                    ? tk.onPrimaryContainer
-                                    : tk.text)),
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w900,
+                                color: tk.text)),
                       ),
-                    ),
-                    const SizedBox(height: 4),
+                      if (name == 'Auto') ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color: tk.green
+                                .withValues(alpha: tk.dark ? 0.15 : 0.10),
+                            border: Border.all(
+                                color: tk.green.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(t('پیشنهادی', 'Recommended'),
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: tk.green)),
+                        ),
+                      ],
+                    ]),
+                    const SizedBox(height: 2),
                     Text(
-                        widget.fa
-                            ? _engineSubtitle[name]!.$1
-                            : _engineSubtitle[name]!.$2,
-                        style: TextStyle(
-                            fontSize: 14,
-                            height: 22 / 14,
-                            color: selected
-                                ? tk.onPrimaryContainer
-                                : tk.muted)),
+                      name == 'Geph'
+                          ? t('رایگان: هلند، لهستان، لیتوانی، کانادا',
+                              'Free: Netherlands, Poland, Lithuania, Canada')
+                          : widget.fa
+                              ? _engineSubtitle[name]!.$1
+                              : _engineSubtitle[name]!.$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: name == 'Geph' ? tk.green : tk.muted),
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: selected ? tk.green : null,
+                  border: Border.all(
+                      color: selected
+                          ? tk.green
+                          : tk.muted.withValues(alpha: 0.55),
+                      width: 2),
+                ),
+                child: selected
+                    ? const Icon(Icons.check, size: 14, color: Colors.white)
+                    : null,
+              ),
+            ]),
           ),
         ),
       );
@@ -3347,45 +3666,38 @@ class _HomePageState extends State<HomePage>
         children: [
           Expanded(
             child: _screenTitle(
-                t('موتورهای اتصال', 'Connection engines'),
-                t('هسته و پروتکل تونل را انتخاب کنید',
-                    'Choose the tunnel core & protocol')),
+                t('موتورها و کشورها', 'Engines & countries'),
+                t('Auto خودش بهترین موتور و کشور رو پیدا می‌کنه',
+                    'Auto finds the best engine and country itself')),
           ),
           const SizedBox(width: 8),
           Container(
             key: const ValueKey('selected-engine-badge'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(999),
-              color: tk.primaryContainer,
-              border: Border.all(color: tk.accent),
+              color: tk.accent.withValues(alpha: tk.dark ? 0.18 : 0.10),
+              border: Border.all(color: tk.accent.withValues(alpha: 0.45)),
             ),
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(engine,
-                  style: TextStyle(
-                      fontSize: 12,
-                      height: 16 / 12,
-                      fontWeight: FontWeight.w500,
-                      color: tk.onPrimaryContainer)),
-            ),
+            child: Text(t('۸ موتور', '8 engines'),
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: tk.dark ? tk.ice : tk.primary)),
           ),
         ],
       ),
-      const SizedBox(height: 16),
-      for (var r = 0; r < engines.length; r += 2) ...[
-        if (r > 0) const SizedBox(height: 12),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: card(engines[r])),
-              const SizedBox(width: 12),
-              Expanded(child: card(engines[r + 1])),
-            ],
-          ),
-        ),
-      ],
+      const SizedBox(height: _D.cardGap),
+      _glassCard(
+        key: const ValueKey('engine-list-card'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Column(children: [
+          for (var i = 0; i < engines.length; i++)
+            row(engines[i], i == engines.length - 1),
+        ]),
+      ),
+      const SizedBox(height: _D.cardGap),
+      _countryLockCard(keyPrefix: 'engines-lock-chip'),
     ]);
   }
 
@@ -3474,14 +3786,58 @@ class _HomePageState extends State<HomePage>
     return code;
   }
 
-  /// Stitch location card: 44 round flag, country title-md,
-  /// exit IP mono-md muted, ping label + mono success value.
-  /// Real values only: country/IP/ping or —, never invented.
+  /// Approved redesign location card: pin well, country title,
+  /// exit IP / route subtitle, green ping chip, and three real
+  /// stats (duration / winning engine / download rate).
+  /// Real values only: country/IP/ping/rate or —, never invented.
+  /// Tap opens the full country list (unchanged behaviour).
   Widget _myLocationCard() {
-    final code = connected ? exitCountry : lock;
+    final live = connected && !paused;
+    final title = connected
+        ? _countryNameOnly(exitCountry)
+        : lock == 'BEST'
+            ? t('بهترین کشور (BEST)', 'Best country (BEST)')
+            : lock != null
+                ? _countryNameOnly(lock)
+                : t('خودکار — بهترین مسیر', 'Auto — best route');
+    final subtitle = connected && exitIp != null
+        ? null
+        : busy
+            ? t('در حال ساخت مسیر امن…', 'Building the secure route…')
+            : '${t('موتور', 'Engine')} ${connectedEngine ?? engine} · ${t('انتخاب خودکار سریع‌ترین مسیر', 'fastest route picked automatically')}';
+    Widget stat(String label, String value) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_D.innerRadius),
+              color: tk.surfaceVariant,
+              border: Border.all(color: tk.border),
+            ),
+            child: Column(children: [
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: tk.text)),
+              ),
+              const SizedBox(height: 3),
+              Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tk.muted)),
+            ]),
+          ),
+        );
     return _glassCard(
       key: const ValueKey('my-location-card'),
-      padding: const EdgeInsets.all(16),
       child: Semantics(
         button: true,
         label: t('انتخاب کشور از کارت لوکیشن من',
@@ -3490,89 +3846,107 @@ class _HomePageState extends State<HomePage>
           color: Colors.transparent,
           child: InkWell(
             onTap: _pickCountry,
-            borderRadius: BorderRadius.circular(24),
-            child: Row(children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: tk.border),
-                  color: tk.surfaceVariant,
-                ),
-                child: ClipOval(
-                  child: CustomPaint(
-                      painter: _FlagPainter(code?.toUpperCase())),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      connected
-                          ? _countryNameOnly(exitCountry)
-                          : lock != null
-                              ? _countryNameOnly(lock)
-                              : '—',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 16,
-                          height: 24 / 16,
-                          fontWeight: FontWeight.w600,
-                          color: tk.text),
+            borderRadius: BorderRadius.circular(_D.cardRadius),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(15),
+                      color: tk.cyan.withValues(alpha: tk.dark ? 0.14 : 0.10),
+                      border: Border.all(
+                          color: tk.cyan
+                              .withValues(alpha: tk.dark ? 0.30 : 0.40)),
                     ),
-                    const SizedBox(height: 4),
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Align(
-                        alignment: widget.fa
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: Text(
-                          connected && exitIp != null ? exitIp! : '—',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 13,
-                              height: 20 / 13,
-                              fontWeight: FontWeight.w500,
-                              color: tk.muted),
+                    child: Icon(Icons.location_on_outlined,
+                        size: 23, color: tk.cyan),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w900,
+                                color: tk.text)),
+                        const SizedBox(height: 2),
+                        Directionality(
+                          textDirection:
+                              widget.fa ? TextDirection.rtl : TextDirection.ltr,
+                          child: subtitle != null
+                              ? Text(subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: tk.muted))
+                              : Text.rich(
+                                  TextSpan(children: [
+                                    TextSpan(
+                                        text:
+                                            '${t('IP خروجی', 'Exit IP')} '),
+                                    TextSpan(
+                                        text: exitIp,
+                                        style: const TextStyle(
+                                            fontFamily: 'monospace')),
+                                  ]),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: tk.muted)),
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(t('پینگ', 'Ping'),
-                      style: TextStyle(
-                          fontSize: 12,
-                          height: 16 / 12,
-                          fontWeight: FontWeight.w500,
-                          color: tk.muted)),
-                  const SizedBox(height: 4),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(
-                      lastPingMs == null ? '—' : '$lastPingMs ms',
-                      style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 13,
-                          height: 20 / 13,
-                          fontWeight: FontWeight.w500,
-                          color: tk.green),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ]),
+                  const SizedBox(width: 10),
+                  Container(
+                    key: const ValueKey('ping-chip'),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: tk.green
+                          .withValues(alpha: tk.dark ? 0.14 : 0.10),
+                      border: Border.all(
+                          color: tk.green
+                              .withValues(alpha: tk.dark ? 0.45 : 0.50)),
+                    ),
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                          lastPingMs == null ? '— ms' : '$lastPingMs ms',
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: tk.green)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  stat(t('سرعت دانلود', 'Download'),
+                      live ? '${(downRate * 8 / 1000000).toStringAsFixed(1)} Mbps' : '—'),
+                  const SizedBox(width: 8),
+                  stat(t('موتور برنده', 'Winning engine'),
+                      connectedEngine ?? engine),
+                  const SizedBox(width: 8),
+                  stat(t('مدت اتصال', 'Duration'),
+                      (connected || paused) ? _elapsedText : '—'),
+                ]),
+              ],
+            ),
           ),
         ),
       ),
@@ -3595,75 +3969,157 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// Stitch country-lock section (no card): title row with
-  /// «قفل کشور» + «موتور: X» primary hint, wrap of 12 chips.
-  /// Full picker stays on the location card / Settings (superset).
-  Widget _countryLockCard() {
+  /// Approved redesign country-lock card: BEST chip, aligned
+  /// country chips, Geph-free countries (NL/PL/LT/CA) marked
+  /// with a green chip label. Lock behaviour unchanged.
+  Widget _countryLockCard({String keyPrefix = 'lock-chip'}) {
     const codes = <String?>[
       null,
       'BEST',
-      'US',
-      'DE',
       'NL',
+      'PL',
+      'LT',
+      'CA',
+      'DE',
       'GB',
       'FR',
-      'CA',
+      'US',
       'JP',
       'SG',
       'HK',
       'AE',
       'IR'
     ];
-    return Column(
-      key: const ValueKey('country-lock-card'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(t('قفل کشور', 'Country lock'),
-                style: TextStyle(
-                    fontSize: 14,
-                    height: 20 / 14,
-                    fontWeight: FontWeight.w600,
-                    color: tk.text)),
-            Directionality(
-              textDirection: widget.fa ? TextDirection.rtl : TextDirection.ltr,
-              child: Text(
-                  '${t('موتور:', 'Engine:')} ${connectedEngine ?? engine}',
+    const gephFree = {'NL', 'PL', 'LT', 'CA'};
+    return _glassCard(
+      key: ValueKey('country-lock-card-$keyPrefix'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.lock_outline, size: 18, color: tk.cyan),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(t('قفل کشور', 'Country lock'),
                   style: TextStyle(
-                      fontSize: 12,
-                      height: 16 / 12,
-                      fontWeight: FontWeight.w500,
-                      color: tk.primary)),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: tk.text)),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final code in codes)
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: _previewChip(
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                color: tk.green.withValues(alpha: tk.dark ? 0.14 : 0.10),
+                border: Border.all(
+                    color: tk.green.withValues(alpha: 0.45)),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle, color: tk.green)),
+                const SizedBox(width: 6),
+                Text(t('رایگان Geph', 'Geph free'),
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: tk.green)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(
+            t('کشورهای سبز رایگان‌اند؛ قفل کن تا همیشه از همون کشور وصل شی.',
+                'Green countries are free; lock one to always exit there.'),
+            style: TextStyle(fontSize: 12, height: 1.7, color: tk.muted),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final code in codes)
+                _lockChip(
                   code == null
                       ? t('بدون قفل', 'No lock')
                       : code == 'BEST'
-                          ? t('بهترین پینگ', 'Best ping')
-                          : code,
-                  key: ValueKey('lock-chip-${code ?? 'none'}'),
+                          ? t('بهترین BEST', 'Best (BEST)')
+                          : '${_countryNameOnly(code)} $code',
+                  key: ValueKey('$keyPrefix-${code ?? 'none'}'),
                   selected: lock == code,
+                  free: gephFree.contains(code),
                   onTap: () {
                     setState(() => lock = code);
                     _log('country lock selected: ${code ?? 'auto'}');
                   },
                 ),
-              ),
-          ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Directionality(
+            textDirection: widget.fa ? TextDirection.rtl : TextDirection.ltr,
+            child: Text(
+                '${t('موتور:', 'Engine:')} ${connectedEngine ?? engine}',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: tk.primary)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lockChip(String label,
+      {Key? key,
+      required bool selected,
+      required bool free,
+      required VoidCallback onTap}) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            gradient: selected
+                ? const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFF2196F3), Color(0xFF1565C0)],
+                  )
+                : null,
+            color: selected ? null : tk.surfaceVariant,
+            border: Border.all(
+                color: selected
+                    ? Colors.transparent
+                    : free
+                        ? tk.green.withValues(alpha: 0.55)
+                        : tk.border),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (free) ...[
+              Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? Colors.white : tk.green)),
+              const SizedBox(width: 6),
+            ],
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Colors.white : tk.text)),
+          ]),
         ),
-      ],
+      ),
     );
   }
 
@@ -3792,234 +4248,6 @@ class _HomePageState extends State<HomePage>
     return d.length > 90 ? '${d.substring(0, 90)}…' : d;
   }
 
-  /// 5-stage connect checklist from the approved preview, driven
-  /// only by real step data: operator -> fetch list -> clean-IP
-  /// scan -> real-traffic test -> in-TUN proof.
-  Widget _connectChecklist() {
-    bool anyPhase(Set<StepPhase> phases, StepState state) =>
-        steps.any((e) => phases.contains(e.phase) && e.state == state);
-    bool anyLater(Set<StepPhase> phases) => steps.any((e) =>
-        phases.contains(e.phase) &&
-        (e.state == StepState.testing || e.state == StepState.done));
-    String detailFor(Set<StepPhase> phases, String fallback) {
-      for (final e in steps.reversed) {
-        if (phases.contains(e.phase) && _cleanDetail(e).isNotEmpty) {
-          return _cleanDetail(e);
-        }
-      }
-      return fallback;
-    }
-
-    // stage state: 0 waiting, 1 in progress, 2 done, 3 failed
-    int stageState({
-      required bool done,
-      required bool testing,
-      required bool failed,
-    }) =>
-        done ? 2 : (testing ? 1 : (failed ? 3 : 0));
-    final scanFailed = !busy &&
-        !anyLater({
-          StepPhase.start,
-          StepPhase.traffic,
-          StepPhase.exit,
-          StepPhase.tun,
-          StepPhase.connected
-        }) &&
-        steps.any((e) =>
-            e.phase == StepPhase.scan &&
-            (e.state == StepState.rejected || e.state == StepState.skipped));
-    final testFailed = !busy &&
-        !connected &&
-        !anyPhase({StepPhase.exit, StepPhase.tun}, StepState.done) &&
-        steps.any((e) =>
-            (e.phase == StepPhase.traffic || e.phase == StepPhase.exit) &&
-            e.state == StepState.rejected);
-    final tunFailed =
-        !busy && !connected && anyPhase({StepPhase.tun}, StepState.rejected);
-    final stages = <(String, String, int)>[
-      (
-        operatorName.isNotEmpty
-            ? t('۱. تشخیص اپراتور ($operatorName)',
-                '1. Detect operator ($operatorName)')
-            : t('۱. تشخیص اپراتور', '1. Detect operator'),
-        operatorName.isNotEmpty ? operatorName : '--',
-        stageState(
-          done: operatorName.isNotEmpty || steps.isNotEmpty,
-          testing: busy,
-          failed: false,
-        ),
-      ),
-      (
-        t('۲. اسکن رنج شبکه', '2. Scan network range'),
-        detailFor({StepPhase.scan}, '--'),
-        stageState(
-          done: anyPhase({StepPhase.scan}, StepState.testing) ||
-              anyPhase({StepPhase.scan}, StepState.done) ||
-              anyLater({
-                StepPhase.start,
-                StepPhase.traffic,
-                StepPhase.exit,
-                StepPhase.tun
-              }),
-          testing: anyPhase({StepPhase.scan}, StepState.queued),
-          failed: scanFailed,
-        ),
-      ),
-      (
-        t('۳. انتخاب آی‌پی تمیز', '3. Pick clean IP'),
-        detailFor({StepPhase.scan}, '--'),
-        stageState(
-          done: anyPhase({StepPhase.scan}, StepState.done) ||
-              anyLater({
-                StepPhase.start,
-                StepPhase.traffic,
-                StepPhase.exit,
-                StepPhase.tun
-              }),
-          testing: anyPhase({StepPhase.scan}, StepState.testing),
-          failed: scanFailed,
-        ),
-      ),
-      (
-        t('۴. تست پایداری و پینگ', '4. Stability & ping test'),
-        detailFor({StepPhase.traffic, StepPhase.exit}, '--'),
-        stageState(
-          done: anyPhase({StepPhase.exit}, StepState.done) ||
-              anyLater({StepPhase.tun, StepPhase.connected}) ||
-              connected,
-          testing:
-              anyPhase({StepPhase.traffic, StepPhase.exit}, StepState.testing),
-          failed: testFailed,
-        ),
-      ),
-      (
-        t('۵. برقراری تونل ${connectedEngine ?? engine}',
-            '5. Establish ${connectedEngine ?? engine} tunnel'),
-        detailFor({StepPhase.tun, StepPhase.connected}, '--'),
-        stageState(
-          done: connected ||
-              anyPhase({StepPhase.tun, StepPhase.connected}, StepState.done),
-          testing: anyPhase({StepPhase.tun}, StepState.testing) ||
-              anyPhase({StepPhase.tun}, StepState.queued),
-          failed: tunFailed,
-        ),
-      ),
-    ];
-    final doneCount = stages.where((e) => e.$3 == 2).length;
-    final activeCount = stages.any((e) => e.$3 == 1) ? 1 : 0;
-    final shown = (doneCount + activeCount).clamp(0, 5);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => setState(() => tab = 2),
-        borderRadius: BorderRadius.circular(24),
-        child: Container(
-          key: const ValueKey('connect-checklist'),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(t('مراحل اتصال', 'Connection steps'),
-                      style: TextStyle(
-                          fontSize: 16,
-                          height: 24 / 16,
-                          fontWeight: FontWeight.w600,
-                          color: tk.text)),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text('$shown / 5',
-                        style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            height: 16 / 12,
-                            fontWeight: FontWeight.w500,
-                            color: tk.primary)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              for (var i = 0; i < stages.length; i++) ...[
-                if (i > 0) const SizedBox(height: 8),
-                Row(
-                  key: ValueKey('checklist-stage-$i'),
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: switch (stages[i].$3) {
-                          2 => tk.green.withValues(alpha: 0.15),
-                          1 => tk.amber.withValues(alpha: 0.15),
-                          3 => tk.red.withValues(alpha: 0.15),
-                          _ => tk.surfaceVariant,
-                        },
-                      ),
-                      child: Icon(
-                        switch (stages[i].$3) {
-                          2 => Icons.check_circle,
-                          1 => Icons.sync,
-                          3 => Icons.cancel,
-                          _ => Icons.radio_button_unchecked,
-                        },
-                        size: 16,
-                        color: switch (stages[i].$3) {
-                          2 => tk.green,
-                          1 => tk.amber,
-                          3 => tk.red,
-                          _ => tk.muted,
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(stages[i].$1,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: stages[i].$3 == 1 ? 16 : 14,
-                              height: stages[i].$3 == 1 ? 24 / 16 : 22 / 14,
-                              fontWeight: stages[i].$3 == 1
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: stages[i].$3 == 0 ? tk.muted : tk.text)),
-                    ),
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 110),
-                      child: Directionality(
-                        textDirection: TextDirection.ltr,
-                        child: Text(stages[i].$3 == 0 ? '--' : stages[i].$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 12,
-                                height: 16 / 12,
-                                fontWeight: FontWeight.w500,
-                                color: switch (stages[i].$3) {
-                                  2 => tk.green,
-                                  1 => tk.amber,
-                                  3 => tk.red,
-                                  _ => tk.muted,
-                                })),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _stepsCard() {
     return Container(
       margin: const EdgeInsets.only(top: 12),
@@ -4044,7 +4272,7 @@ class _HomePageState extends State<HomePage>
 
   Widget _page(List<Widget> children) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      padding: const EdgeInsets.fromLTRB(_D.pagePad, 8, _D.pagePad, 104),
       children: children,
     );
   }
@@ -4100,10 +4328,12 @@ class _HomePageState extends State<HomePage>
       _ => logLines,
     };
     Color lineColor(String l) {
-      if (l.contains('[WARN]') || _isWarnLine(l)) return tk.amber;
-      if (l.contains('[OK]')) return tk.green;
-      if (_isErrorLine(l)) return tk.red;
-      return tk.text;
+      if (l.contains('[WARN]') || _isWarnLine(l)) {
+        return const Color(0xFFFCD34D);
+      }
+      if (l.contains('[OK]')) return const Color(0xFF4ADE80);
+      if (_isErrorLine(l)) return const Color(0xFFFF8A94);
+      return const Color(0xFFA9C6E8);
     }
 
     return _page([
@@ -4118,7 +4348,119 @@ class _HomePageState extends State<HomePage>
               onTap: hasLog ? _copyLog : null),
         ],
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: _D.cardGap),
+      _glassCard(
+        key: const ValueKey('diagnostic-status-card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  color: tk.cyan.withValues(alpha: tk.dark ? 0.14 : 0.10),
+                  border: Border.all(
+                      color: tk.cyan.withValues(alpha: tk.dark ? 0.30 : 0.40)),
+                ),
+                child: Icon(Icons.monitor_heart_outlined,
+                    size: 20, color: tk.cyan),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      connected
+                          ? t('متصل · ${connectedEngine ?? engine} · ${_countryNameOnly(exitCountry)}',
+                              'Connected · ${connectedEngine ?? engine} · ${_countryNameOnly(exitCountry)}')
+                          : busy
+                              ? t('در حال اتصال · $engine',
+                                  'Connecting · $engine')
+                              : t('قطع · موتور $engine',
+                                  'Disconnected · $engine'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: tk.text),
+                    ),
+                    const SizedBox(height: 2),
+                    Directionality(
+                      textDirection:
+                          widget.fa ? TextDirection.rtl : TextDirection.ltr,
+                      child: Text(
+                        connected && exitIp != null
+                            ? '${t('IP خروجی', 'Exit IP')} ${exitIp!}${lastPingMs == null ? '' : ' · $lastPingMs ms'}'
+                            : t('وضعیت زنده و گزارش آماده‌ی ارسال',
+                                'Live status, report ready to send'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: tk.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              _chip(
+                  connected
+                      ? 'OK'
+                      : busy
+                          ? t('در حال اتصال', 'Connecting')
+                          : t('قطع', 'Off'),
+                  connected ? tk.green : busy ? tk.amber : tk.muted),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              for (final (label, value) in [
+                (t('شبکه', 'Network'),
+                    operatorName.isEmpty ? '—' : operatorName),
+                (t('خطای آخر', 'Errors'), '$errors'),
+                (t('نسخه', 'Version'), currentVersion),
+              ]) ...[
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 9),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(_D.innerRadius),
+                      color: tk.surfaceVariant,
+                      border: Border.all(color: tk.border),
+                    ),
+                    child: Column(children: [
+                      Text(value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                              color: tk.text)),
+                      const SizedBox(height: 3),
+                      Text(label,
+                          maxLines: 1,
+                          style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: tk.muted)),
+                    ]),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+            ]),
+          ],
+        ),
+      ),
+      const SizedBox(height: _D.cardGap),
       _glassCard(
         key: const ValueKey('diagnostic-card'),
         fill: tk.primaryContainer,
@@ -4190,6 +4532,8 @@ class _HomePageState extends State<HomePage>
       const SizedBox(height: 16),
       _glassCard(
         key: const ValueKey('live-log-card'),
+        fill: const Color(0xFF050F24),
+        borderColor: const Color(0xFFC9EFFF).withValues(alpha: 0.16),
         child: Directionality(
           textDirection: TextDirection.ltr,
           child: Column(
@@ -4204,14 +4548,14 @@ class _HomePageState extends State<HomePage>
                           fontSize: 12,
                           height: 16 / 12,
                           fontWeight: FontWeight.w500,
-                          color: tk.muted)),
+                          color: const Color(0xFF5F7FA6))),
                   Row(children: [
                     Container(
                       width: 8,
                       height: 8,
                       decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Color(0xFF10B981)),
+                          color: Color(0xFF22C55E)),
                     ),
                     const SizedBox(width: 4),
                     Text('LIVE',
@@ -4220,12 +4564,14 @@ class _HomePageState extends State<HomePage>
                             fontSize: 12,
                             height: 16 / 12,
                             fontWeight: FontWeight.w500,
-                            color: tk.green)),
+                            color: const Color(0xFF4ADE80))),
                   ]),
                 ],
               ),
               const SizedBox(height: 8),
-              Divider(height: 1, color: tk.border),
+              Divider(
+                  height: 1,
+                  color: const Color(0xFFC9EFFF).withValues(alpha: 0.14)),
               const SizedBox(height: 8),
               SizedBox(
                 height: 220,
@@ -4272,6 +4618,10 @@ class _HomePageState extends State<HomePage>
         _surfaceBtn(t('ذخیره لاگ', 'Save log'),
             key: const ValueKey('activity-save-log'),
             icon: Icons.save_alt,
+            onTap: hasLog ? _shareLog : null),
+        _surfaceBtn(t('اشتراک لاگ', 'Share log'),
+            key: const ValueKey('activity-share-log'),
+            icon: Icons.share,
             onTap: hasLog ? _shareLog : null),
         _surfaceBtn(t('پاک‌کردن', 'Clear'),
             icon: Icons.delete_outline, onTap: hasLog ? _clearLog : null),
@@ -6623,9 +6973,11 @@ class _HomePageState extends State<HomePage>
           key: key,
           value: value,
           activeThumbColor: Colors.white,
-          activeTrackColor: tk.primary,
-          inactiveThumbColor: tk.dark ? tk.text : Colors.white,
-          inactiveTrackColor: tk.surfaceVariant,
+          activeTrackColor: const Color(0xFF22C55E),
+          inactiveThumbColor: Colors.white,
+          inactiveTrackColor: tk.dark
+              ? Colors.white.withValues(alpha: 0.20)
+              : const Color(0xFFC3D2E4),
           trackOutlineColor: WidgetStatePropertyAll(tk.border),
           onChanged: onChanged,
         ),
@@ -6663,9 +7015,10 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _settingsTab() {
-    // Exact Stitch Settings: 4 glass groups (language/theme,
-    // kill/tracker/boot, bypass/LAN/GPS, update). Every other
-    // feature stays reachable below (superset).
+    // Approved redesign Settings: aligned rows in radius-20
+    // cards, green switches, light/dark segmented control wired
+    // to the persisted theme choice. Every existing feature
+    // stays reachable below (superset).
     final lan = (extras['lan'] as Map?) ?? const {};
     final gps = (extras['gps'] as Map?) ?? const {};
     Widget title16(String text) => Text(text,
@@ -6715,8 +7068,11 @@ class _HomePageState extends State<HomePage>
     }
 
     return _page([
-      _screenTitle(t('تنظیمات', 'Settings')),
-      const SizedBox(height: 16),
+      _screenTitle(
+          t('تنظیمات', 'Settings'),
+          t('ظاهر، امنیت و رفتار اتصال رو از اینجا تنظیم کن',
+              'Appearance, security and connection behaviour')),
+      const SizedBox(height: _D.cardGap),
       _glassCard(
         key: const ValueKey('settings-language-card'),
         child: Column(
@@ -6752,7 +7108,7 @@ class _HomePageState extends State<HomePage>
                   const ValueKey('theme-chip-light')
                 ),
                 (
-                  t('تاریک', 'Dark'),
+                  t('تیره', 'Dark'),
                   widget.themeMode == ShellThemeMode.dark,
                   () => widget.onThemeModeChanged(ShellThemeMode.dark),
                   const ValueKey('theme-chip-dark')
@@ -6998,7 +7354,7 @@ class _HomePageState extends State<HomePage>
   Widget _changelogTab() {
     final items = widget.fa
         ? const [
-            'نسخه 3.0.44: اصلاح سرعت BEST از روی لاگ ۲۵ دسامبر — اتصال قابل‌استفاده فقط به‌خاطر سرعت زیر ۳ مگابیت قطع نمی‌شود؛ هلند و لهستان زودتر بررسی می‌شوند، کانادا به رقابت آمد، Geph برای کشوری که خروجی ندارد قبل از ساخت حساب رد می‌شود، اتصال بلافاصله بعد از اثبات TUN اعلام می‌شود و لایه WARP برای تعویض کشور گرم می‌ماند.\nنسخه 3.0.43: بهترین پینگ از ریشه درست شد؛ آمریکا و اروپای سریع (GB/FR/DE/NL/US/PL/LT) وارد رقابت شدن، انتخاب با پینگ و سرعت واقعی دانلود از داخل تونل است، کش با آخرین اندازه‌گیری واقعی به‌روز می‌شود نه بهترین پینگ قدیمی، و اگه کشور برنده پینگ بالای ۱۲۰۰ یا سرعت زیر ۳ مگ داشت همان اتصال یک بار خودکار می‌رود کشور بعدی.\nنسخه 3.0.42: Auto معمولی بدون قفل برگشت تا خروجی ایران هم ممکن باشد؛ بهترین پینگ حالا چیپ جدا کنار بدون قفل است و فقط وقتی خودت انتخابش کنی بهترین کشور خارجی بر اساس پینگ با قفل کشور گرفته می‌شود و مسیر مستقیم کنار می‌ماند.\nنسخه 3.0.41: Auto بدون قفل بهترین کشور خارجی را بر اساس پینگ انتخاب می‌کرد و مسیر مستقیم و خروجی ایران را کنار می‌گذاشت؛ پینگ واقعی کشورها سبک کش می‌شود، هر اتصال حداکثر یک کشور نزدیکِ اندازه‌گیری‌نشده را امتحان می‌کند و بعد بهترینِ کش‌شده را می‌گیرد، بدون موتور یا پروب اضافه. افت پینگ بعد از TUN هم با پروب دوم محدود و تعویض یک‌باره به پشتیبان بهتر گرفته می‌شود و خطای قدیمی تلاش قبلی دیگر «آخرین خطا» نیست.\nنسخه 3.0.40: سرعت TIP PoW مثل نسخه اصلی تنظیم شد؛ MTU زنجیره ۱۴۰۰، بافر TCP ‏۲۵۶ کیلوبایت، سقف جلسه ۴۰۹۶، کش DNS بزرگ‌تر و UDP از مسیر TCP، و رقابت Psiphon با ۱۶ کاندید و ۶ کارگر تا جلسه MASQUE شلوغ نشود.\nنسخه 3.0.39: علت واقعی قطع و وصل دوباره تونل TIP PoW بعد از بالا آمدن TUN پیدا و درست شد؛ هسته Psiphon باید بداند در حالت VPN هستیم، وگرنه TUN خودمان را تغییر شبکه حساب می‌کرد و تونل را از نو می‌زد. اثبات بعد از TUN سریع‌تر شد و پینگ نمایشی همان پینگ اثبات داخل تونل است و پینگ تست سرعت جدا برچسب خورد. پنجره مسابقه Auto از ۴۰ به ۱۲ ثانیه رسید تا Tor آماده معطل نماند، لغو Tor دیگر «آخرین خطا» نیست، اسکن پل‌های Tor روی همان شبکه کش می‌شود، اثبات T1 روشن و بدون تکرار شد، برچسب مسیر WARP واضح شد، روی وای‌فای اپراتور سیم‌کارت نشان داده نمی‌شود و لاگ تلاش پروتکل‌ها خلاصه شد.\nنسخه 3.0.36: علت برنده‌نشدن TIP PoW در Auto آمریکا از ریشه درست شد؛ هسته بیرونی با اسکن thorough خودش قبل از شنیدن پورت، کل رنج را می‌چرخید و با بودجه مسیر ما وسط اسکن کشته می‌شد و اصلاً به Psiphon نمی‌رسید. حالا مسیر اول با peerهای اثبات‌شده اسکن خودمان و حالت turbo شروع می‌شود، اسکن چند مسیر پشتیبان نگه می‌دارد، اثبات GameDNS کند رد می‌شود و Tor بدون قفل برای کشور نامشخص مدار اضافه نمی‌سازد.\nنسخه 3.0.35: طراحی عین خروجی استیچ تأییدشده پیاده شد، بدون هیچ تغییر رنگ و چیدمان و متن: سربرگ لوگو و TipFree، دیسک اتصال با تایمر و هاله سه‌حالته، کارت لوکیشن و قفل کشور و ترافیک زنده، موتورها، فعالیت و گزارش تشخیصی برای آنا، کانفیگ‌ها، تنظیمات، برنامه‌های دور زدن، اسکن QR، افزودن کانفیگ، چک‌لیست مراحل اتصال، تست سرعت و آپدیت؛ روشن و تیره و فارسی و انگلیسی. با شماره نسخه بالاتر از 3.0.34 منتشر شد تا روی گوشی‌هایی که 3.0.34 رو داشتن حتماً آپدیت بشه؛ رفتار موتورها عوض نشده.\nنسخه 3.0.34: طراحی تازه بر پایه پیش‌نمایش تأییدشده استیچ پیاده شد؛ ناوبری پنج‌تبه اتصال/موتورها/فعالیت/کانفیگ/تنظیمات، دیسک برآمده با هاله سه‌حالته، کارت‌های شیشه‌ای مات و سربرگ یک‌ردیفه، روشن و تیره و فارسی و انگلیسی کامل. همه موتورها و امکانات و گزارش تشخیصی سر جایشان ماندند و رفتار موتورها عوض نشد.\nنسخه 3.0.33: اتصال TIP PoW مثل نسخه اصلی سریع شد؛ اسکن دیگه همه ۲۸۸ مسیر رو کامل نمی‌چرخه، اولین مسیر سالم با سه نمونه تأیید می‌شه و همون لحظه اتصال شروع می‌شه، مسیر سالم کش می‌شه و دفعه بعد اول امتحان می‌شه و کش کهنه پاک می‌شه. انتخاب پروتکل Psiphon بومی و یک‌مرحله‌ای شد با رقابت هم‌زمان همه پروتکل‌ها، بدون ری‌استارت استراتژی دوم. اثبات بعد از TUN هم قطع لحظه‌ای تونل رو رد می‌کنه و دوباره امتحان می‌کنه.\nنسخه 3.0.32: هسته Direct/PoW دیگه قبل از آماده‌شدن کشته نمی‌شه؛ شروع اول بودجه واقعی بلوغ می‌گیره و پروب ناموفق تا پایان مهلت روی همان هسته دوباره امتحان می‌شه، کش endpoint مسموم پاک می‌شه و اسکن WARP بین موتورهای Auto مشترک شد. GameDNS با دامنه و از DNS بازی خودش اثبات می‌شه، نه IP مستقیم فیلترشده. خودآزمایی گزارش تشخیصی صادقانه می‌گه پروبش مسیر مستقیم زیر تونله و وضعیت VPN واقعی خوانده می‌شه. Tor کند هم کاربر را معطل PoW مرده نگه نمی‌دارد.\nنسخه 3.0.31: دکمه «گزارش تشخیصی برای آنا» در تب فعالیت و تنظیمات آمد؛ با یک لمس گزارش کامل کپی یا ذخیره می‌شود: نسخه برنامه و هسته‌ها، دستگاه و سیستم‌عامل، آخرین اقدام‌ها و نقطه گیر، کد و متن آخرین خطا، وضعیت شبکه و IP خروجی و پینگ، تنظیمات با راز پوشیده، نتیجه خودآزمایی زنده، تعداد و پروتکل کانفیگ‌ها بدون راز و ساعت دقیق همه اتفاق‌ها.\nنسخه 3.0.30: علت وصل‌نشدن TIP PoW از ریشه درست شد؛ کتابخانه نیتیو Psiphon در بسته‌بندی حذف شده بود و کلاسش بدون ثبت نیتیو می‌مرد، حالا با اسم خودش libgopsi کنار کتابخانه Xray هست و هر پروسس کتابخانه خودش را بار می‌کند، استراتژی دوم Psiphon در پروسس تازه اجرا می‌شود و خطای هر دو استراتژی در لاگ می‌ماند. مسیرهای مرده WARP هم سریع‌تر رها می‌شوند تا PoW در مسابقه Auto شانس واقعی داشته باشد.\nنسخه 3.0.29: سپر ایمنی گوگل هنگام نصب کمتر گیر می‌دهد؛ مجوز نصب پکیج و نصب داخلی آپدیت حذف شد و دانلود آپدیت اندروید از لینک رسمی درایو در مرورگر باز می‌شود، موقعیت تقریبی اضافی حذف شد و پشتیبان‌گیری و ترافیک بدون رمز بسته شد.\nنسخه 3.0.28: قفل کشور Tor از ریشه درست شد؛ کد کشور با حروف کوچک به Tor داده می‌شود، قفل روی دیمن زنده دوباره اعمال و مدارهای از پیش ساخته‌شده بسته می‌شوند تا خروجی واقعاً کشور قفل‌شده باشد. برای همه لوکیشن‌ها مدار تازه اضافه شد: اگه اثبات خروجی کشور اشتباه یا نامشخص بود، Tor مدار تازه می‌سازد و چند بار دوباره امتحان می‌کند تا خروجی واقعی ثابت شود یا صادقانه رد شود. مسیرهای تازه PoW برای همه قفل‌ها: اسکن تازه با endpoint و SNI چرخیده، peer مرده کنار گذاشته می‌شود، مسیر مرده سریع رها و مسیر بعدی امتحان می‌شود و لایه WARP تا سه دور تازه می‌گیرد. گیر bootstrap زودتر رها می‌شود و دسته پل بعدی سریع‌تر شروع می‌شود. پنجره مسابقه Auto هم Tor آماده را وقتی مسیرهای PoW یکی‌یکی می‌میرند بی‌جهت معطل نمی‌کند.\nنسخه 3.0.26: ظاهر برنامه دقیقاً به پیش‌نمایش تأییدشده رسید: کارت موتورها با گرید دو ستونه هر ۸ موتور و حاشیه نارنجی انتخاب، دیسک آبی ثابت با متن وضعیت و موتور و قفل/خروجی و پینگ داخلش و هاله سه‌حالته بدون برچسب، کارت قفل کشور با چیپ‌های درجا، چک‌لیست پنج‌مرحله‌ای اتصال از داده واقعی قدم‌ها، کارت جادوی اتصال روی خانه با پروب واقعی و دکمه اتصال با پیشنهاد، تنظیمات سه‌کارته پیش‌نمایش با ردیف تنظیمات PoW و چیپ زبان/ظاهر و دکمه‌های قرصی گرادیانی، لاگ فعالیت روی خانه در حالت وصل، سربرگ یک‌ردیفه لوگو و TipsTopNetwork و قرص نارنجی TipFree، تیره سرمه‌ای به بنفش و کارت شیشه‌ای بلوردار با شعاع ۲۴، و ذخیره زبان انتخابی بعد بستن برنامه. همه امکانات نسخه قبل سر جایشان ماندند.\nنسخه 3.0.25: همه امکانات باقی‌مانده اضافه شد: واردکردن کانفیگ Xray با QR و فایل و اشتراک‌گذاری، دریافت خودکار کانفیگ با کلید ECH، سازنده کانفیگ، تست سرعت مسیر و گراف زنده ترافیک، جعل GPS، اشتراک LAN، تایل تنظیمات سریع، ویجت، دفتر ترافیک ماهانه، بلاک‌لیست ردیاب، اتصال خودکار بعد از بوت و مکث/ادامه.\nنسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز به‌روز شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
+            'نسخه 3.0.44: طراحی تازه نزدیک TipPro در هر دو حالت تیره‌ی سرمه‌ای و روشن/سفید — دیسک اتصال با هاله‌ی واحد متقارن و حلقه‌ی وضعیت نارنجی/کهربایی/سبز، هدر مرتب با چیپ سبز رایگان، کارت‌های یکدست و ناوبری قرصی شناور؛ کارکرد و موتورها دست‌نخورده. اصلاح سرعت BEST از روی لاگ ۲۵ دسامبر — اتصال قابل‌استفاده فقط به‌خاطر سرعت زیر ۳ مگابیت قطع نمی‌شود؛ هلند و لهستان زودتر بررسی می‌شوند، کانادا به رقابت آمد، Geph برای کشوری که خروجی ندارد قبل از ساخت حساب رد می‌شود، اتصال بلافاصله بعد از اثبات TUN اعلام می‌شود و لایه WARP برای تعویض کشور گرم می‌ماند.\nنسخه 3.0.43: بهترین پینگ از ریشه درست شد؛ آمریکا و اروپای سریع (GB/FR/DE/NL/US/PL/LT) وارد رقابت شدن، انتخاب با پینگ و سرعت واقعی دانلود از داخل تونل است، کش با آخرین اندازه‌گیری واقعی به‌روز می‌شود نه بهترین پینگ قدیمی، و اگه کشور برنده پینگ بالای ۱۲۰۰ یا سرعت زیر ۳ مگ داشت همان اتصال یک بار خودکار می‌رود کشور بعدی.\nنسخه 3.0.42: Auto معمولی بدون قفل برگشت تا خروجی ایران هم ممکن باشد؛ بهترین پینگ حالا چیپ جدا کنار بدون قفل است و فقط وقتی خودت انتخابش کنی بهترین کشور خارجی بر اساس پینگ با قفل کشور گرفته می‌شود و مسیر مستقیم کنار می‌ماند.\nنسخه 3.0.41: Auto بدون قفل بهترین کشور خارجی را بر اساس پینگ انتخاب می‌کرد و مسیر مستقیم و خروجی ایران را کنار می‌گذاشت؛ پینگ واقعی کشورها سبک کش می‌شود، هر اتصال حداکثر یک کشور نزدیکِ اندازه‌گیری‌نشده را امتحان می‌کند و بعد بهترینِ کش‌شده را می‌گیرد، بدون موتور یا پروب اضافه. افت پینگ بعد از TUN هم با پروب دوم محدود و تعویض یک‌باره به پشتیبان بهتر گرفته می‌شود و خطای قدیمی تلاش قبلی دیگر «آخرین خطا» نیست.\nنسخه 3.0.40: سرعت TIP PoW مثل نسخه اصلی تنظیم شد؛ MTU زنجیره ۱۴۰۰، بافر TCP ‏۲۵۶ کیلوبایت، سقف جلسه ۴۰۹۶، کش DNS بزرگ‌تر و UDP از مسیر TCP، و رقابت Psiphon با ۱۶ کاندید و ۶ کارگر تا جلسه MASQUE شلوغ نشود.\nنسخه 3.0.39: علت واقعی قطع و وصل دوباره تونل TIP PoW بعد از بالا آمدن TUN پیدا و درست شد؛ هسته Psiphon باید بداند در حالت VPN هستیم، وگرنه TUN خودمان را تغییر شبکه حساب می‌کرد و تونل را از نو می‌زد. اثبات بعد از TUN سریع‌تر شد و پینگ نمایشی همان پینگ اثبات داخل تونل است و پینگ تست سرعت جدا برچسب خورد. پنجره مسابقه Auto از ۴۰ به ۱۲ ثانیه رسید تا Tor آماده معطل نماند، لغو Tor دیگر «آخرین خطا» نیست، اسکن پل‌های Tor روی همان شبکه کش می‌شود، اثبات T1 روشن و بدون تکرار شد، برچسب مسیر WARP واضح شد، روی وای‌فای اپراتور سیم‌کارت نشان داده نمی‌شود و لاگ تلاش پروتکل‌ها خلاصه شد.\nنسخه 3.0.36: علت برنده‌نشدن TIP PoW در Auto آمریکا از ریشه درست شد؛ هسته بیرونی با اسکن thorough خودش قبل از شنیدن پورت، کل رنج را می‌چرخید و با بودجه مسیر ما وسط اسکن کشته می‌شد و اصلاً به Psiphon نمی‌رسید. حالا مسیر اول با peerهای اثبات‌شده اسکن خودمان و حالت turbo شروع می‌شود، اسکن چند مسیر پشتیبان نگه می‌دارد، اثبات GameDNS کند رد می‌شود و Tor بدون قفل برای کشور نامشخص مدار اضافه نمی‌سازد.\nنسخه 3.0.35: طراحی عین خروجی استیچ تأییدشده پیاده شد، بدون هیچ تغییر رنگ و چیدمان و متن: سربرگ لوگو و TipFree، دیسک اتصال با تایمر و هاله سه‌حالته، کارت لوکیشن و قفل کشور و ترافیک زنده، موتورها، فعالیت و گزارش تشخیصی برای آنا، کانفیگ‌ها، تنظیمات، برنامه‌های دور زدن، اسکن QR، افزودن کانفیگ، چک‌لیست مراحل اتصال، تست سرعت و آپدیت؛ روشن و تیره و فارسی و انگلیسی. با شماره نسخه بالاتر از 3.0.34 منتشر شد تا روی گوشی‌هایی که 3.0.34 رو داشتن حتماً آپدیت بشه؛ رفتار موتورها عوض نشده.\nنسخه 3.0.34: طراحی تازه بر پایه پیش‌نمایش تأییدشده استیچ پیاده شد؛ ناوبری پنج‌تبه اتصال/موتورها/فعالیت/کانفیگ/تنظیمات، دیسک برآمده با هاله سه‌حالته، کارت‌های شیشه‌ای مات و سربرگ یک‌ردیفه، روشن و تیره و فارسی و انگلیسی کامل. همه موتورها و امکانات و گزارش تشخیصی سر جایشان ماندند و رفتار موتورها عوض نشد.\nنسخه 3.0.33: اتصال TIP PoW مثل نسخه اصلی سریع شد؛ اسکن دیگه همه ۲۸۸ مسیر رو کامل نمی‌چرخه، اولین مسیر سالم با سه نمونه تأیید می‌شه و همون لحظه اتصال شروع می‌شه، مسیر سالم کش می‌شه و دفعه بعد اول امتحان می‌شه و کش کهنه پاک می‌شه. انتخاب پروتکل Psiphon بومی و یک‌مرحله‌ای شد با رقابت هم‌زمان همه پروتکل‌ها، بدون ری‌استارت استراتژی دوم. اثبات بعد از TUN هم قطع لحظه‌ای تونل رو رد می‌کنه و دوباره امتحان می‌کنه.\nنسخه 3.0.32: هسته Direct/PoW دیگه قبل از آماده‌شدن کشته نمی‌شه؛ شروع اول بودجه واقعی بلوغ می‌گیره و پروب ناموفق تا پایان مهلت روی همان هسته دوباره امتحان می‌شه، کش endpoint مسموم پاک می‌شه و اسکن WARP بین موتورهای Auto مشترک شد. GameDNS با دامنه و از DNS بازی خودش اثبات می‌شه، نه IP مستقیم فیلترشده. خودآزمایی گزارش تشخیصی صادقانه می‌گه پروبش مسیر مستقیم زیر تونله و وضعیت VPN واقعی خوانده می‌شه. Tor کند هم کاربر را معطل PoW مرده نگه نمی‌دارد.\nنسخه 3.0.31: دکمه «گزارش تشخیصی برای آنا» در تب فعالیت و تنظیمات آمد؛ با یک لمس گزارش کامل کپی یا ذخیره می‌شود: نسخه برنامه و هسته‌ها، دستگاه و سیستم‌عامل، آخرین اقدام‌ها و نقطه گیر، کد و متن آخرین خطا، وضعیت شبکه و IP خروجی و پینگ، تنظیمات با راز پوشیده، نتیجه خودآزمایی زنده، تعداد و پروتکل کانفیگ‌ها بدون راز و ساعت دقیق همه اتفاق‌ها.\nنسخه 3.0.30: علت وصل‌نشدن TIP PoW از ریشه درست شد؛ کتابخانه نیتیو Psiphon در بسته‌بندی حذف شده بود و کلاسش بدون ثبت نیتیو می‌مرد، حالا با اسم خودش libgopsi کنار کتابخانه Xray هست و هر پروسس کتابخانه خودش را بار می‌کند، استراتژی دوم Psiphon در پروسس تازه اجرا می‌شود و خطای هر دو استراتژی در لاگ می‌ماند. مسیرهای مرده WARP هم سریع‌تر رها می‌شوند تا PoW در مسابقه Auto شانس واقعی داشته باشد.\nنسخه 3.0.29: سپر ایمنی گوگل هنگام نصب کمتر گیر می‌دهد؛ مجوز نصب پکیج و نصب داخلی آپدیت حذف شد و دانلود آپدیت اندروید از لینک رسمی درایو در مرورگر باز می‌شود، موقعیت تقریبی اضافی حذف شد و پشتیبان‌گیری و ترافیک بدون رمز بسته شد.\nنسخه 3.0.28: قفل کشور Tor از ریشه درست شد؛ کد کشور با حروف کوچک به Tor داده می‌شود، قفل روی دیمن زنده دوباره اعمال و مدارهای از پیش ساخته‌شده بسته می‌شوند تا خروجی واقعاً کشور قفل‌شده باشد. برای همه لوکیشن‌ها مدار تازه اضافه شد: اگه اثبات خروجی کشور اشتباه یا نامشخص بود، Tor مدار تازه می‌سازد و چند بار دوباره امتحان می‌کند تا خروجی واقعی ثابت شود یا صادقانه رد شود. مسیرهای تازه PoW برای همه قفل‌ها: اسکن تازه با endpoint و SNI چرخیده، peer مرده کنار گذاشته می‌شود، مسیر مرده سریع رها و مسیر بعدی امتحان می‌شود و لایه WARP تا سه دور تازه می‌گیرد. گیر bootstrap زودتر رها می‌شود و دسته پل بعدی سریع‌تر شروع می‌شود. پنجره مسابقه Auto هم Tor آماده را وقتی مسیرهای PoW یکی‌یکی می‌میرند بی‌جهت معطل نمی‌کند.\nنسخه 3.0.26: ظاهر برنامه دقیقاً به پیش‌نمایش تأییدشده رسید: کارت موتورها با گرید دو ستونه هر ۸ موتور و حاشیه نارنجی انتخاب، دیسک آبی ثابت با متن وضعیت و موتور و قفل/خروجی و پینگ داخلش و هاله سه‌حالته بدون برچسب، کارت قفل کشور با چیپ‌های درجا، چک‌لیست پنج‌مرحله‌ای اتصال از داده واقعی قدم‌ها، کارت جادوی اتصال روی خانه با پروب واقعی و دکمه اتصال با پیشنهاد، تنظیمات سه‌کارته پیش‌نمایش با ردیف تنظیمات PoW و چیپ زبان/ظاهر و دکمه‌های قرصی گرادیانی، لاگ فعالیت روی خانه در حالت وصل، سربرگ یک‌ردیفه لوگو و TipsTopNetwork و قرص نارنجی TipFree، تیره سرمه‌ای به بنفش و کارت شیشه‌ای بلوردار با شعاع ۲۴، و ذخیره زبان انتخابی بعد بستن برنامه. همه امکانات نسخه قبل سر جایشان ماندند.\nنسخه 3.0.25: همه امکانات باقی‌مانده اضافه شد: واردکردن کانفیگ Xray با QR و فایل و اشتراک‌گذاری، دریافت خودکار کانفیگ با کلید ECH، سازنده کانفیگ، تست سرعت مسیر و گراف زنده ترافیک، جعل GPS، اشتراک LAN، تایل تنظیمات سریع، ویجت، دفتر ترافیک ماهانه، بلاک‌لیست ردیاب، اتصال خودکار بعد از بوت و مکث/ادامه.\nنسخه 3.0.25: نسخه تمیز لغو شد و همه موتورها برگشتند: Xray و TIP Direct و Clean IP و GameDNS کنار TIP PoW و Tor و Geph. اسکن WARP گسترده و چندزیرشبکه شد، اسکنر SNI و کانفیگ Xray و اشتراک و پشتیبانی و تشخیص اپراتور اضافه شد. سه ایراد از ریشه درست شد. Kill Switch روشن دیگر Auto را خراب نمی‌کند: موقع اتصال اینترنت بقیه برنامه‌ها بسته می‌ماند ولی فقط خود برنامه و موتورها (اسکن و WARP زیر PoW و Psiphon و Tor و Geph) عبور می‌کنند، DNS موتورها از DNS واقعی شبکه می‌رود نه آدرس جعلی، و لغو یا شکست اتصال هم اینترنت را بسته نگه می‌دارد تا نشت نشود. انتخاب برنامه‌های عبور مستقیم واقعاً ذخیره می‌شود، بعد بستن و باز کردن برنامه می‌ماند و همان لحظه روی اتصال فعلی اعمال می‌شود. راهنمای جادویی بر اساس تست واقعی DNS و trace و HTTPS پیشنهاد می‌دهد، نه یک جواب ثابت. در Auto دیگر Tor فقط چون زودتر رسید برنده نمی‌شود؛ کیفیت واقعی (پینگ و کلاس سرعت موتور) معیار است و PoW سالم فرصت محدود دارد تا برنده شود. لایه WARP مسیر مرده را سریع رها می‌کند، peer و SNI را متنوع امتحان می‌کند و یک بار با اسکن تازه دوباره تلاش می‌کند؛ اثبات دامنه‌ای بعد TUN هم با چند میزبان و تلاش دوباره انجام می‌شود تا یک خطای گذرا اتصال سالم را رد نکند.\nنسخه 3.0.24: ارور نصب روی نسخه قبلی از ریشه درست شد؛ هر سه فایل نصب (یونیورسال و ۶۴بیتی و ۳۲بیتی) حالا یک کد نسخه یکسان و بالاتر از همه نسخه‌های قبلی دارند و با همان امضای همیشگی روی نسخه نصب‌شده نصب می‌شوند، بدون حذف برنامه.\nنسخه 3.0.23: شماره نسخه لاگ و آپدیت با نسخه واقعی یکی شد. لایه WARP زیر PoW مثل ویندوز شد: لیست لبه‌های تمیز اسکن به هسته داده می‌شود، ابفاسکیشن دوباره تلاش می‌شود و مسیرها روی peerهای متفاوت پخش می‌شوند تا یک peer مرده همه بودجه را نخورد. Tor سریع‌تر بالا می‌آید: دسته اول فقط سریع‌ترین پل‌های زنده و دسته گیرکرده زودتر رها می‌شود.\nنسخه 3.0.22: طراحی پریمیوم تازه با دیسک برآمده و سایه‌دار و کارت‌های شیشه‌ای، روشن و تیره و فارسی و انگلیسی کامل. لغو اتصال وسط وصل‌شدن فوری شد و تعویض موتور وسط اتصال ممکن شد. Auto فقط بعد از اثبات واقعی دامنه‌ای داخل تونل وصل اعلام می‌شود و تا آن لحظه موتور پشتیبان نگه داشته می‌شود؛ اگر اثبات رد شود خودش به پشتیبان برمی‌گردد. نسخه تمیز شد: فقط Auto و TIP PoW و Tor+WebTunnel و Geph ماندند و TIP Direct و Clean IP و GameDNS حذف شدند؛ Auto فقط بین همین سه موتور انتخاب می‌کند.\nنسخه 3.0.21: حلقه آپدیت ویندوز اصلاح شد؛ نسخه هر پلتفرم جدا خوانده می‌شود و Setup ویندوز 3.0.21 هم منتشر شد تا آپدیت از 3.0.20 واقعاً انجام شود و تکرار نشود. کرش بستن سوکت Tor بعد از بالا آمدن TUN از ریشه اصلاح شد؛ نخ relay دیگه با SocketException برنامه رو نمی‌کشه. Clean IP و GameDNS واقعی شدن: Clean IP اسکن تمیز و اتصال از هسته WARP با اثبات ترافیک و کشور از مسیر خودش و TUN؛ GameDNS اسکن واقعی سرورهای DNS بازی، انتخاب سریع‌ترین و TUN با همان DNS، بدون عوض‌کردن کشور خروجی. Geph رایگان هم اگه خروجی کشور قفل‌شده رو نداشته باشه کشورهای موجود رو روشن نشون می‌ده.\nنسخه 3.0.20: اسم نمایشی برنامه TipFree شد (برند TipsTopNetwork و لوگوی واحد سر جاشونن و آپدیت روی نسخه قبلی نصب می‌شه). موتور Geph واقعی شد؛ حساب رایگان خودش ساخته می‌شه، خروجی‌های واقعی اسکن و سبک‌ترین خروجی مجاز انتخاب می‌شه و کشور خروجی از مسیر خودش ثابت می‌شه. Auto دیگه با Tor کند برنده نمی‌شه وقتی PoW سالم سریع‌تر در راهه؛ کم‌پینگ‌ترین اثبات‌شده برنده‌ست. شمارنده اسکن 96/48 درست شد، بسته‌شدن وسط کار Tor با سقف سشن و لاگ کرش قابل‌مشاهده اصلاح شد و آپدیت ویندوز دیگه فایل اندروید رو دانلود نمی‌کنه؛ Setup ویندوز رو از Drive می‌گیره، بررسی می‌کنه و اجرا می‌کنه. Split tunneling آمد: برنامه‌های تیک‌خورده مستقیم می‌روند و بقیه از VPN (ویندوز هم با انتخاب برنامه/پروسس). Kill Switch هم آمد تا قطع VPN نشت مستقیم ندهد و بستن برنامه از اخیرها VPN را قطع نمی‌کند؛ اعلان دائمی با دکمه قطع دارد.\nنسخه 3.0.19: استراتژی اتصال ویندوز به‌روز شد: کانفیگ هسته ویندوز درست شد تا PoW همان اول با فیلد ناشناخته رد نشود، Tor هر دسته پوشه جدا دارد تا پروسس مانده قفلش نکند و تونل کل دستگاه ویندوز با TUN واقعی و DNS و پاک‌سازی بعد قطع فعال شد.\nنسخه 3.0.18: نسخه ویندوز فایل نصبی واقعی گرفت، مثل برنامه قبلی، با میانبر دسکتاپ و استارت و حذف نصب. بسته‌شدن بی‌صدای برنامه ویندوز هنگام اتصال هم از ریشه درست شد و اگه خطای پیش‌بینی‌نشده‌ای پیش بیاد، برنامه دلیلش رو نشون می‌ده و لاگش رو ذخیره می‌کنه.\nنسخه 3.0.17: حالت پوسته مثل TipClient چهارحالته شد و فقط توی تنظیماته: پیش‌فرض سیستم، روشن، تیره سرمه‌ای و مشکی. پیش‌فرض برنامه روشنه و تا خودت از تنظیمات عوضش نکنی همون روشن می‌مونه؛ انتخابت ذخیره می‌شه. دکمه پوسته از کنار زبان توی هدر حذف شد. Tor هم روی دستگاه با خروجی واقعی فرانسه و آمریکا ثابت شد.\nنسخه 3.0.16: اثبات کشور خروجی Tor درست شد؛ کشور از پاسخ واقعی خوانده می‌شه و اگه نامشخص بود منبع دوم هم از مسیر خود Tor چک می‌شه و برای مدار تازه بیشتر صبر می‌کنه. هدر لاگ هم نسخه واقعی نصب‌شده رو نشون می‌ده و دانلود آپدیت Drive مقاوم‌تر شد.\nنسخه 3.0.15: موتور Tor+WebTunnel واقعی شد؛ اسکن پل‌ها، درصد واقعی بوت‌استرپ توی قدم‌های زنده، حافظه پل سالم و برگشت خودکار fragment. Xray و TIP Panel و TIP SSH و اشتراک‌ها از این برنامه حذف شدن و فقط توی TipClient می‌مونن، چون سرور رایگان ندارن و موتور کانفیگ/سرور کاربرن؛ این برنامه فقط موتورهای رایگان خودش رو داره.\nنسخه 3.0.14: کتابخانه هسته PoW با اسم اصلی خودش برگشت، چون تغییر اسمش باعث کرش پروسه و وصل‌نشدن می‌شد. Direct هم حالا فقط وقتی آماده اعلام می‌شه که ترافیک TLS واقعی ازش رد بشه و مسیر مرده سریع می‌ره سراغ مسیر بعدی.\nنسخه 3.0.13: علت وصل‌نشدن PoW پیدا و از ریشه درست شد؛ کلاس‌های لازم هسته Psiphon حالا داخل برنامه هستن و توی CI هم تعریف واقعی کلاس‌ها چک می‌شه، نه فقط اسمشون. Direct هم دیگه با شنیدن پورت آماده اعلام نمی‌شه؛ اول یه اتصال واقعی ازش رد می‌شه و اگه مسیر اول مرده بود خودش مسیر بعدی اسکن رو امتحان می‌کنه. حالت تیره هم سرمه‌ای واقعی شد و دکمه وسط شیشه‌ای و درخشان شد.',
             'نسخه 3.0.12: حالت تیره روشن‌تر و شادتر شد؛ نصب آپدیت درون‌برنامه‌ای درست شد؛ فایل آپدیت حالا در مسیر cache ذخیره می‌شود که نصب‌کننده سیستم به آن دسترسی دارد.',
             'نسخه 3.0.11: زیر قفل کشور خارجی، Direct که خروجی‌اش ایران است از اول رد می‌شود و لایه مشترک را اشغال نمی‌کند؛ Direct و PoW دیگر همزمان شروع نمی‌شوند تا هسته مشترک خفه نشود؛ چرخه عمر Psiphon اصلاح شد تا تلاش دوم با پروسه در حال مرگ رقابت نکند و مهلت سنجش ترافیک واقعی بیشتر شد.',
             'نسخه 3.0.10: پیشرفت دانلود آپدیت روی بنر بالای صفحه اصلی و در تنظیمات با نوار و درصد دیده می‌شود؛ اگر دانلود متوقف یا قطع شود، دلیلش روشن گفته می‌شود و دکمه تلاش دوباره می‌آید و فایل ناقص پاک می‌شود.',
@@ -7013,7 +7369,7 @@ class _HomePageState extends State<HomePage>
             'تب فعالیت: کپی، ذخیره/اشتراک‌گذاری و پاک‌کردن لاگ واقعی اتصال.',
           ]
         : const [
-            'Version 3.0.44: BEST speed fix from the 2026-12-25 device log — a usable winner is no longer torn down just for measuring under 3Mbps (GB 623ms/2.0Mbps was killed and the re-race landed on worse FR after 50s); only unusable ping/dead speed or a clearly better cached alternative switches once. NL and PL (Geph-deliverable) explore earlier, CA joins the pool, Geph skips countries it cannot deliver before account proof-of-work, connected is announced right after the post-TUN proof, the speed sample is shorter, and the WARP outer leg stays warm briefly so a country switch reuses it instead of rebuilding.\nVersion 3.0.43: Best ping fixed at the root; US and fast Europe (GB/FR/DE/NL/US/PL/LT) now compete, selection uses ping plus real in-tunnel download speed, the cache keeps the latest real measurement instead of the best old ping, and a winner above 1200ms ping or below 3Mbps switches once to the next country inside the same connect.\nVersion 3.0.42: plain Auto with no lock is back, so an Iran exit is possible again; Best ping is now a separate chip beside No lock and only when you pick it does Auto lock to the best foreign country by ping, excluding direct routes.\nVersion 3.0.41: Auto with no lock picked the best foreign country by ping and excluded direct/IR exits; real country pings are cached lightly, each connect explores at most one unmeasured near country and then targets the best cached one, with no extra engines or probes. Post-TUN ping degradation is caught by one bounded re-probe and a one-time switch to a better proven backup, and a stale error from an earlier attempt is no longer the diagnostic last-error.\nVersion 3.0.40: TIP PoW throughput now mirrors the original chain — MTU 1400, 256KiB TCP buffers, 4096 sessions, larger DNS cache, UDP-over-TCP, and a 16-candidate/6-worker Psiphon race so the MASQUE session is not contended.\nVersion 3.0.39: the real root of the TIP PoW tunnel drop/re-dial after TUN up is fixed — Psiphon is now told it is in VPN mode, so its network monitor no longer treats our own TUN as a network change and re-dials. Post-TUN proof is faster, the displayed ping is the in-TUN proof ping and speed-test ping is labelled separately. The Auto quality window drops from 40s to 12s so a ready Tor is not parked, cancelled Tor is no longer the diagnostic last-error, Tor bridge scans are cached per network, T1 exit proof is single-source-labelled and honest, the WARP fallback-route label is clear, Wi-Fi no longer reports the SIM operator, and protocol-attempt logs are summarized.\nVersion 3.0.38: PoW TUN disallowed our own package (necessary, but the device log proved it was not sufficient on its own — see 3.0.39); fast stage disables tactics so no meek dials, fewer concurrent candidates for lower ping, Geph skips unsupported locks from cache, Xray without a profile stays out of Auto, Tor stops once the winner TUN is up, diagnostic last-error and self-test error are honest, post-TUN ping is the successful attempt latency.\nVersion 3.0.37: diagnostic report no longer calls a healthy connection stuck; the benign LocalProxyError notices Psiphon emits while its tunnel re-establishes after TUN up, and normal Auto eligibility skips, are not reported as stuck-point or last-error when connected. TIP PoW ping: low-latency protocols (SSH/OSSH/TLS-OSSH/Shadowsocks-OSSH) race first and slow meek polling only enters the fallback stage, so a slow meek server cannot win and the post-TUN tunnel re-establish re-dials only fast protocols.\nVersion 3.0.36: TIP PoW not winning Auto US fixed at the root; the outer core in thorough mode swept its whole range before listening and our route budget killed it mid-scan, so it never reached Psiphon. The first route now starts turbo over scan-proven peers, the scan keeps fallback routes, slow GameDNS proof is rejected, and Tor builds no extra circuit for an unverifiable country with no lock.\nVersion 3.0.35: the approved Stitch design implemented exactly, with no color, layout or text changes: logo + TipFree header, connect disc with timer and three-state halo, location, country lock and live traffic cards, engines, activity with the Diagnostic report for Ana, configs, settings, direct-bypass apps, QR scanner, add-config sheet, connect checklist, speed test and update sheet; light/dark and Persian/English. Released above 3.0.34 so phones already on 3.0.34 update for sure; engine behavior is unchanged.\nVersion 3.0.34: the approved Stitch-based design is implemented: five-tab navigation (Connect/Engines/Activity/Configs/Settings), raised disc with three-state halo, frosted glass cards and a clean single-row header, complete light/dark and Persian/English. All engines, features and the diagnostic report stay; engine behavior is unchanged.\nVersion 3.0.33: TIP PoW now connects like the original app; the scan no longer walks all 288 routes, the first healthy route is verified with three samples and connecting starts at once, the healthy route is cached and tried first next time and stale cache is dropped. Psiphon protocol selection is native and single-stage with all protocols racing, no second-strategy restart. The post-TUN proof rides out the brief tunnel re-establish and retries.\nVersion 3.0.32: the Direct/PoW core is no longer killed before it matures; the first start gets a realistic budget, failed probes retry on the same core until the deadline, a poisoned endpoint cache is dropped, and the WARP scan is shared across Auto engines. GameDNS proves itself by domain through its own game DNS, not a filtered direct IP. The diagnostic self-test honestly labels its probe as the direct underlay and VPN state is read for real. Slow Tor no longer holds the user for a dead PoW.\nVersion 3.0.31: one-tap Diagnostic report for Ana in Activity and Settings; copies or saves the full report: app and core versions, device and OS, recent actions and stuck point, last error code and text, network state, exit IP and ping, secret-free settings, live self-test result, config counts by protocol with no secrets, and exact timestamps for every event.\nVersion 3.0.30: TIP PoW root-cause fix — the Psiphon native library was stripped during packaging, so its class died with no native registration; it now ships as libgopsi beside the Xray library and each process loads its own gomobile runtime, the second Psiphon strategy runs in a fresh process, both strategy errors stay in the log, and dead WARP routes are dropped faster so PoW gets a real chance in the Auto race.\nVersion 3.0.29: fewer Google Play Protect install warnings — the install-packages permission and in-app APK self-install are gone, Android updates open the official Drive download in the browser, the redundant coarse-location permission is removed, and backup/cleartext traffic are disabled.\nVersion 3.0.28: Tor country lock fixed at the root — the country code now reaches Tor lowercase, the lock is re-applied on the live daemon and prebuilt circuits are closed so the exit really is the locked country. Fresh circuits for every location: a wrong-country or unverifiable exit proof rebuilds the Tor circuit and retries several times until the real exit is proven or honestly rejected. Fresh PoW routes for every lock: rescans rotate endpoints and SNI, dead peers are excluded, dead routes are dropped fast for the next one, and the WARP leg gets up to three fresh rounds. Stalled bootstrap batches are dropped sooner, and the Auto quality window no longer holds a proven Tor while PoW routes die one by one.\nVersion 3.0.26: the app now matches the approved preview exactly: 2-column engine grid card with all 8 engines and an orange selected outline, fixed blue disc with status, engine, lock/exit and ping inside and the three-state halo with no labels, country-lock card with inline chips, 5-stage connect checklist from real step data, connection-magic card on home with a real probe and Connect with suggestion, three-card preview settings with the PoW settings row, language/appearance chips and gradient pill buttons, activity log on home when connected, one-row header with logo, TipsTopNetwork and the orange TipFree pill, navy-to-purple dark theme, blurred glass cards with radius 24, and the chosen language now persists. Every previous feature stays.\nVersion 3.0.25: every remaining feature added: Xray profile QR/file import and sharing, automatic config fetch with ECH keys, config builder, route speed test and live traffic graph, GPS spoofing, LAN sharing, Quick Settings tile, home widget, monthly traffic ledger, tracker blocklist, boot auto-connect and pause/resume.\nVersion 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy updated: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
+            'Version 3.0.44: new TipPro-like design in both deep-navy dark and clean light/white — centred connect disc with one symmetric halo and orange/amber/green state ring, tidy header with green Free chip, uniform cards and floating pill nav; behaviour and engines unchanged. BEST speed fix from the 2026-12-25 device log — a usable winner is no longer torn down just for measuring under 3Mbps (GB 623ms/2.0Mbps was killed and the re-race landed on worse FR after 50s); only unusable ping/dead speed or a clearly better cached alternative switches once. NL and PL (Geph-deliverable) explore earlier, CA joins the pool, Geph skips countries it cannot deliver before account proof-of-work, connected is announced right after the post-TUN proof, the speed sample is shorter, and the WARP outer leg stays warm briefly so a country switch reuses it instead of rebuilding.\nVersion 3.0.43: Best ping fixed at the root; US and fast Europe (GB/FR/DE/NL/US/PL/LT) now compete, selection uses ping plus real in-tunnel download speed, the cache keeps the latest real measurement instead of the best old ping, and a winner above 1200ms ping or below 3Mbps switches once to the next country inside the same connect.\nVersion 3.0.42: plain Auto with no lock is back, so an Iran exit is possible again; Best ping is now a separate chip beside No lock and only when you pick it does Auto lock to the best foreign country by ping, excluding direct routes.\nVersion 3.0.41: Auto with no lock picked the best foreign country by ping and excluded direct/IR exits; real country pings are cached lightly, each connect explores at most one unmeasured near country and then targets the best cached one, with no extra engines or probes. Post-TUN ping degradation is caught by one bounded re-probe and a one-time switch to a better proven backup, and a stale error from an earlier attempt is no longer the diagnostic last-error.\nVersion 3.0.40: TIP PoW throughput now mirrors the original chain — MTU 1400, 256KiB TCP buffers, 4096 sessions, larger DNS cache, UDP-over-TCP, and a 16-candidate/6-worker Psiphon race so the MASQUE session is not contended.\nVersion 3.0.39: the real root of the TIP PoW tunnel drop/re-dial after TUN up is fixed — Psiphon is now told it is in VPN mode, so its network monitor no longer treats our own TUN as a network change and re-dials. Post-TUN proof is faster, the displayed ping is the in-TUN proof ping and speed-test ping is labelled separately. The Auto quality window drops from 40s to 12s so a ready Tor is not parked, cancelled Tor is no longer the diagnostic last-error, Tor bridge scans are cached per network, T1 exit proof is single-source-labelled and honest, the WARP fallback-route label is clear, Wi-Fi no longer reports the SIM operator, and protocol-attempt logs are summarized.\nVersion 3.0.38: PoW TUN disallowed our own package (necessary, but the device log proved it was not sufficient on its own — see 3.0.39); fast stage disables tactics so no meek dials, fewer concurrent candidates for lower ping, Geph skips unsupported locks from cache, Xray without a profile stays out of Auto, Tor stops once the winner TUN is up, diagnostic last-error and self-test error are honest, post-TUN ping is the successful attempt latency.\nVersion 3.0.37: diagnostic report no longer calls a healthy connection stuck; the benign LocalProxyError notices Psiphon emits while its tunnel re-establishes after TUN up, and normal Auto eligibility skips, are not reported as stuck-point or last-error when connected. TIP PoW ping: low-latency protocols (SSH/OSSH/TLS-OSSH/Shadowsocks-OSSH) race first and slow meek polling only enters the fallback stage, so a slow meek server cannot win and the post-TUN tunnel re-establish re-dials only fast protocols.\nVersion 3.0.36: TIP PoW not winning Auto US fixed at the root; the outer core in thorough mode swept its whole range before listening and our route budget killed it mid-scan, so it never reached Psiphon. The first route now starts turbo over scan-proven peers, the scan keeps fallback routes, slow GameDNS proof is rejected, and Tor builds no extra circuit for an unverifiable country with no lock.\nVersion 3.0.35: the approved Stitch design implemented exactly, with no color, layout or text changes: logo + TipFree header, connect disc with timer and three-state halo, location, country lock and live traffic cards, engines, activity with the Diagnostic report for Ana, configs, settings, direct-bypass apps, QR scanner, add-config sheet, connect checklist, speed test and update sheet; light/dark and Persian/English. Released above 3.0.34 so phones already on 3.0.34 update for sure; engine behavior is unchanged.\nVersion 3.0.34: the approved Stitch-based design is implemented: five-tab navigation (Connect/Engines/Activity/Configs/Settings), raised disc with three-state halo, frosted glass cards and a clean single-row header, complete light/dark and Persian/English. All engines, features and the diagnostic report stay; engine behavior is unchanged.\nVersion 3.0.33: TIP PoW now connects like the original app; the scan no longer walks all 288 routes, the first healthy route is verified with three samples and connecting starts at once, the healthy route is cached and tried first next time and stale cache is dropped. Psiphon protocol selection is native and single-stage with all protocols racing, no second-strategy restart. The post-TUN proof rides out the brief tunnel re-establish and retries.\nVersion 3.0.32: the Direct/PoW core is no longer killed before it matures; the first start gets a realistic budget, failed probes retry on the same core until the deadline, a poisoned endpoint cache is dropped, and the WARP scan is shared across Auto engines. GameDNS proves itself by domain through its own game DNS, not a filtered direct IP. The diagnostic self-test honestly labels its probe as the direct underlay and VPN state is read for real. Slow Tor no longer holds the user for a dead PoW.\nVersion 3.0.31: one-tap Diagnostic report for Ana in Activity and Settings; copies or saves the full report: app and core versions, device and OS, recent actions and stuck point, last error code and text, network state, exit IP and ping, secret-free settings, live self-test result, config counts by protocol with no secrets, and exact timestamps for every event.\nVersion 3.0.30: TIP PoW root-cause fix — the Psiphon native library was stripped during packaging, so its class died with no native registration; it now ships as libgopsi beside the Xray library and each process loads its own gomobile runtime, the second Psiphon strategy runs in a fresh process, both strategy errors stay in the log, and dead WARP routes are dropped faster so PoW gets a real chance in the Auto race.\nVersion 3.0.29: fewer Google Play Protect install warnings — the install-packages permission and in-app APK self-install are gone, Android updates open the official Drive download in the browser, the redundant coarse-location permission is removed, and backup/cleartext traffic are disabled.\nVersion 3.0.28: Tor country lock fixed at the root — the country code now reaches Tor lowercase, the lock is re-applied on the live daemon and prebuilt circuits are closed so the exit really is the locked country. Fresh circuits for every location: a wrong-country or unverifiable exit proof rebuilds the Tor circuit and retries several times until the real exit is proven or honestly rejected. Fresh PoW routes for every lock: rescans rotate endpoints and SNI, dead peers are excluded, dead routes are dropped fast for the next one, and the WARP leg gets up to three fresh rounds. Stalled bootstrap batches are dropped sooner, and the Auto quality window no longer holds a proven Tor while PoW routes die one by one.\nVersion 3.0.26: the app now matches the approved preview exactly: 2-column engine grid card with all 8 engines and an orange selected outline, fixed blue disc with status, engine, lock/exit and ping inside and the three-state halo with no labels, country-lock card with inline chips, 5-stage connect checklist from real step data, connection-magic card on home with a real probe and Connect with suggestion, three-card preview settings with the PoW settings row, language/appearance chips and gradient pill buttons, activity log on home when connected, one-row header with logo, TipsTopNetwork and the orange TipFree pill, navy-to-purple dark theme, blurred glass cards with radius 24, and the chosen language now persists. Every previous feature stays.\nVersion 3.0.25: every remaining feature added: Xray profile QR/file import and sharing, automatic config fetch with ECH keys, config builder, route speed test and live traffic graph, GPS spoofing, LAN sharing, Quick Settings tile, home widget, monthly traffic ledger, tracker blocklist, boot auto-connect and pause/resume.\nVersion 3.0.25: the clean version is revoked and every engine is back: Xray, TIP Direct, Clean IP and GameDNS alongside TIP PoW, Tor and Geph. Wide multi-subnet WARP scan, SNI Scanner, Xray configs/subscription, support and operator detection added. Three root-cause fixes. Kill Switch on no longer breaks Auto: while connecting, other apps stay sealed but only the app and its engines (scan, WARP under PoW, Psiphon, Tor, Geph) pass, engine DNS uses the real network resolvers instead of the fake address, and cancelling or failing a connect keeps traffic sealed with no leak. Split-tunneling app selection now really persists, survives closing the app, and applies to the live connection immediately. The quick-start wizard recommends from real DNS, trace and HTTPS probes instead of one fixed answer. In Auto, Tor no longer wins just for arriving first; real quality (ping and engine throughput class) decides and a healthy PoW gets a bounded chance to win. The WARP layer drops dead routes fast, diversifies peer and SNI, and retries once with a fresh scan; the post-TUN domain proof retries across hosts so one transient failure cannot reject a healthy connection.\nVersion 3.0.24: fixed the install error over the previous version at the root — all three APKs (universal, 64-bit, 32-bit) now carry one identical version code above every earlier build and the same fixed signature, so they install over the installed app without uninstalling.\nVersion 3.0.23: log/update version now matches the real installed version. The WARP layer under PoW matches Windows: scan-proven clean edges seed the core, obfuscation retries, and routes spread over distinct peers so one dead peer cannot eat the whole budget. Tor bootstraps faster: first batch is only the fastest live bridges and a stalled batch is dropped sooner.\nVersion 3.0.22: new premium design with a raised shadowed disc and glass cards, light and dark, Persian and English complete. Cancelling while connecting is instant and switching engines mid-connect works. Auto declares connected only after a real in-tunnel domain proof and keeps the backup engine until then, falling back to it if the proof fails. Clean release: only Auto, TIP PoW, Tor+WebTunnel and Geph remain; TIP Direct, Clean IP and GameDNS were removed and Auto chooses only among those three.\nVersion 3.0.21: fixed the Windows update loop — each platform now reads its own version, and the Windows 3.0.21 Setup ships so updating from 3.0.20 really completes instead of repeating. Fixed the Tor socket-close crash after TUN came up at the root; the relay thread no longer kills the app with SocketException. Clean IP and GameDNS are real: Clean IP scans clean peers and connects via the WARP core with own-path traffic/country proof and TUN; GameDNS scans real game DNS servers, picks the fastest and TUNs through it without changing exit country. Geph Free now clearly lists available countries when the locked country has no free exit.\nVersion 3.0.20: the app display name is now TipFree (TipsTopNetwork brand and the single logo stay, and it installs over the previous version). Geph is real now — the free account is created automatically, real exits are scanned and the lightest allowed exit is picked, and the exit country is proven through Geph itself. Auto no longer lets slow Tor win while a healthy faster PoW is on its way; the lowest proven ping wins. The 96/48 scan counter is fixed, the Tor mid-work close is bounded with a visible crash log, and Windows update no longer downloads the Android file — it fetches, verifies and launches the Windows Setup from Drive. Split tunneling is here: ticked apps go direct, the rest via VPN (Windows app/process picker too). Kill Switch blocks leaks on disconnect, and swiping the app from Recents no longer drops the VPN; the ongoing notification has a Disconnect button.\nVersion 3.0.19: Windows connection strategy updated: the Windows core config is fixed so PoW no longer dies on an unknown field, Tor batches use isolated data dirs so a stale process cannot lock them, and whole-device Windows TUN with DNS and cleanup is real.\nVersion 3.0.18: Windows now ships a real installer like the previous app, with desktop and Start shortcuts and an uninstaller. The silent Windows close on Connect is fixed at the root, and any unexpected error is now shown and logged instead of vanishing.\nVersion 3.0.17: theme mode is now four-way like TipClient and lives only in Settings: system default, light, navy dark and black. The app defaults to light and stays light until you change it in Settings; your choice is saved. The header theme button beside the language button is gone. Tor is now device-proven with real FR and US exits.\nVersion 3.0.16: Tor exit-country proof is fixed — the country is read from the real response, a second independent source is checked through Tor itself when unclear, and new circuits get more time. The log header shows the real installed version and Drive update downloads are more resilient.\nVersion 3.0.15: the Tor+WebTunnel engine is real now — visible bridge scan, real bootstrap percent in the live steps, healthy-bridge memory and automatic fragment fallback. Xray, TIP Panel, TIP SSH and subscriptions were removed from this app and live only in TipClient, since they have no free server and are config/user-server engines; this app keeps only its own free engines.\nVersion 3.0.14: the PoW core library is back under its original name; renaming it crash-looped the process. Direct now reports ready only after real TLS traffic passes, and a dead route quickly falls through to the next one.\nVersion 3.0.13: the root cause of PoW not connecting is fixed; the Psiphon core classes are now actually inside the app and CI verifies real class definitions, not just names. Direct no longer reports ready just because its port listens; a real connection must pass first, and a dead first route falls through to the next scanned route automatically. Dark mode is now a true deep navy with a bright glassy glowing centre disc.',
             'Version 3.0.12: brighter, cheerier dark mode; in-app update install fixed; the update file now lands in the cache path the system installer can read.',
             'Version 3.0.11: under a foreign country lock, Direct (whose exit is Iran) is rejected up front instead of occupying the shared layer; Direct and PoW no longer start at the same time, so the shared core is not starved; the Psiphon lifecycle was fixed so the second strategy no longer races a dying process, and the real-traffic probe deadline is longer.',
             'Version 3.0.10: update download progress now shows on the home banner and in Settings with a bar and percent; if the download stalls or drops, the clear reason is shown with a retry button and the partial file is deleted.',
@@ -7070,25 +7426,35 @@ class _HomePageState extends State<HomePage>
   // ------------------------------------------------------------------- nav
 
   Widget _navBar() {
-    // Exact Stitch bottom nav: glass rounded-full px-8 py-4,
-    // 5 tabs shield/hub/terminal/dns/settings, selected
-    // glossy-primary pill, icon 16 + label-sm 12.
+    // Approved redesign bottom nav: floating pill, radius 33,
+    // selected tab filled brand blue, icon over label, aligned
+    // in both themes. All five existing tabs stay.
     final tabs = <(IconData, String)>[
-      (Icons.shield, t('اتصال', 'Connect')),
-      (Icons.hub, t('موتورها', 'Engines')),
-      (Icons.terminal, t('فعالیت', 'Activity')),
-      (Icons.dns, t('کانفیگ', 'Configs')),
-      (Icons.settings, t('تنظیمات', 'Settings')),
+      (Icons.power_settings_new, t('اتصال', 'Connect')),
+      (Icons.hub_outlined, t('موتورها', 'Engines')),
+      (Icons.monitor_heart_outlined, t('فعالیت', 'Activity')),
+      (Icons.dns_outlined, t('کانفیگ', 'Configs')),
+      (Icons.settings_outlined, t('تنظیمات', 'Settings')),
     ];
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        key: const ValueKey('bottom-nav'),
+        padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          color: tk.solid.withValues(alpha: 0.90),
+          borderRadius: BorderRadius.circular(_D.navRadius),
+          color: tk.dark
+              ? const Color(0xFF0D2650).withValues(alpha: 0.94)
+              : Colors.white.withValues(alpha: 0.96),
           border: Border.all(color: tk.border),
-          boxShadow: tk.cardShadow(tk.accent),
+          boxShadow: [
+            BoxShadow(
+                color: const Color(0xFF020A1C)
+                    .withValues(alpha: tk.dark ? 0.50 : 0.18),
+                blurRadius: 32,
+                spreadRadius: -10,
+                offset: const Offset(0, 14)),
+          ],
         ),
         child: Row(
           children: [
@@ -7101,26 +7467,18 @@ class _HomePageState extends State<HomePage>
                     onTap: () => setState(() => tab = i),
                     borderRadius: BorderRadius.circular(999),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      height: 54,
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(999),
-                        gradient: tab == i
-                            ? const LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Color(0xFF1668C4),
-                                  Color(0xFF0D47A1)
-                                ],
-                              )
-                            : null,
+                        color: tab == i ? tk.accent : null,
                         boxShadow: tab == i
                             ? [
                                 BoxShadow(
-                                    color: const Color(0xFF0D47A1)
+                                    color: tk.accent
                                         .withValues(alpha: 0.45),
-                                    blurRadius: 20,
-                                    spreadRadius: -4,
+                                    blurRadius: 18,
+                                    spreadRadius: -6,
                                     offset: const Offset(0, 8)),
                               ]
                             : null,
@@ -7129,16 +7487,16 @@ class _HomePageState extends State<HomePage>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(tabs[i].$1,
-                              size: 16,
+                              size: 20,
                               color: tab == i ? Colors.white : tk.muted),
+                          const SizedBox(height: 3),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(tabs[i].$2,
                                 maxLines: 1,
                                 style: TextStyle(
-                                    fontSize: 12,
-                                    height: 16 / 12,
-                                    fontWeight: FontWeight.w500,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
                                     color:
                                         tab == i ? Colors.white : tk.muted)),
                           ),
@@ -7395,7 +7753,8 @@ class _OrbitPainter extends CustomPainter {
     final rect = (Offset.zero & size).deflate(4);
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
+      ..strokeWidth = thick ? 5 : 3
+      ..strokeCap = StrokeCap.round
       ..shader = SweepGradient(
         startAngle: -math.pi / 2,
         endAngle: math.pi * 1.5,
@@ -7421,236 +7780,70 @@ class DoublePeakPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Exact Stitch emblem SVG (viewBox 48x48): C-shaped arc
-    // stroke url(#cArc) #FF8A1E -> #2196F3 width 3.2, peaks
-    // path fill url(#peakMain) #7FC4FF/#2196F3/#174A9E, white
-    // snow caps, and the tiny TipsTopNetwork arc text (4.4px in
-    // the SVG; drawn along the lower arc, same size/colour).
-    final k = size.width / 48;
-    canvas.save();
-    canvas.scale(k, k);
-    final arc = Path()
-      ..moveTo(37, 11.5)
-      ..cubicTo(33.5, 7.5, 28.5, 5.5, 23, 6)
-      ..cubicTo(13.5, 6.8, 6.5, 14.5, 6.5, 24)
-      ..cubicTo(6.5, 33.5, 13.8, 41.2, 23.2, 42)
-      ..cubicTo(28.8, 42.4, 33.8, 40.2, 37.2, 36.4);
-    canvas.drawPath(
-      arc,
+    // The single TipsTopNetwork logo: pale ice-blue double peak
+    // with a soft cyan glow (brand law — never another logo).
+    // On the light/white theme the same peaks deepen to brand
+    // blue so the mark stays readable; shape never changes.
+    final w = size.width;
+    final h = size.height;
+    Offset pt(double x, double y) => Offset(w * x, h * y);
+    // Soft glow behind the peaks.
+    canvas.drawCircle(
+      Offset(w * 0.5, h * 0.58),
+      w * 0.42,
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.2
-        ..strokeCap = StrokeCap.round
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFF8A1E), Color(0xFF2196F3)],
-        ).createShader(const Rect.fromLTWH(6, 8, 36, 32)),
+        ..shader = RadialGradient(colors: [
+          const Color(0xFF38BDF8).withValues(alpha: dark ? 0.35 : 0.22),
+          const Color(0xFF38BDF8).withValues(alpha: 0),
+        ]).createShader(Rect.fromCircle(
+            center: Offset(w * 0.5, h * 0.58), radius: w * 0.42)),
     );
-    final peaks = Path()
-      ..moveTo(13, 33)
-      ..lineTo(21.5, 15)
-      ..lineTo(27.5, 26)
-      ..lineTo(31.5, 19.5)
-      ..lineTo(38, 33)
+    // Small peak (left), cyan gradient.
+    final small = Path()
+      ..moveTo(pt(0.04, 0.92).dx, pt(0.04, 0.92).dy)
+      ..lineTo(pt(0.36, 0.22).dx, pt(0.36, 0.22).dy)
+      ..lineTo(pt(0.56, 0.62).dx, pt(0.56, 0.62).dy)
+      ..lineTo(pt(0.62, 0.92).dx, pt(0.62, 0.92).dy)
       ..close();
     canvas.drawPath(
-      peaks,
+      small,
       Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF7FC4FF),
-            Color(0xFF2196F3),
-            Color(0xFF174A9E)
-          ],
-          stops: [0, 0.55, 1],
-        ).createShader(const Rect.fromLTWH(12, 10, 24, 28)),
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xFF9BE7FB), Color(0xFF35B6E9)]
+              : const [Color(0xFF35B6E9), Color(0xFF1565C0)],
+        ).createShader(Offset.zero & size),
     );
-    final cap = Paint()..color = Colors.white;
+    // Big peak (right), ice-white gradient (deepens on light).
+    final big = Path()
+      ..moveTo(pt(0.42, 0.92).dx, pt(0.42, 0.92).dy)
+      ..lineTo(pt(0.68, 0.08).dx, pt(0.68, 0.08).dy)
+      ..lineTo(pt(0.96, 0.92).dx, pt(0.96, 0.92).dy)
+      ..close();
     canvas.drawPath(
-        Path()
-          ..moveTo(21.5, 15)
-          ..lineTo(18.2, 22)
-          ..lineTo(21.5, 20.5)
-          ..lineTo(24.2, 22)
-          ..close(),
-        cap);
-    canvas.drawPath(
-        Path()
-          ..moveTo(31.5, 19.5)
-          ..lineTo(29.2, 24.5)
-          ..lineTo(31.5, 23.5)
-          ..lineTo(33.8, 24.8)
-          ..close(),
-        cap);
-    // Tiny arc wordmark, letter by letter along r=15 (SVG
-    // textPath M 9,24 A 15,15 0 1,1 37,33, startOffset 12%).
-    const word = 'TipsTopNetwork';
-    const cx = 24.0, cy = 24.0, r = 15.0;
-    var angle = math.pi * 0.92;
-    for (final ch in word.split('')) {
-      final tp = TextPainter(
-        text: TextSpan(
-            text: ch,
-            style: const TextStyle(
-                fontSize: 4.4,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF1565C0))),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      canvas.save();
-      canvas.translate(
-          cx + r * math.cos(angle), cy + r * math.sin(angle));
-      canvas.rotate(angle + math.pi / 2);
-      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-      canvas.restore();
-      angle += (tp.width + 0.4) / r;
-    }
-    canvas.restore();
+      big,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xFFFFFFFF), Color(0xFFC9EFFF)]
+              : const [Color(0xFF7FC4FF), Color(0xFF2196F3)],
+        ).createShader(Offset.zero & size),
+    );
+    // Snow cap on the big peak.
+    final cap = Path()
+      ..moveTo(pt(0.60, 0.34).dx, pt(0.60, 0.34).dy)
+      ..lineTo(pt(0.68, 0.08).dx, pt(0.68, 0.08).dy)
+      ..lineTo(pt(0.76, 0.34).dx, pt(0.76, 0.34).dy)
+      ..lineTo(pt(0.68, 0.27).dx, pt(0.68, 0.27).dy)
+      ..close();
+    canvas.drawPath(cap, Paint()..color = Colors.white);
   }
 
   @override
   bool shouldRepaint(covariant DoublePeakPainter oldDelegate) =>
       oldDelegate.dark != dark;
-}
-
-/// Round flag for the location card. DE is the exact Stitch SVG
-/// (36x36: #111827 / #DC2626 / #FBBF24 horizontal thirds); the
-/// other lock-chip countries use their real flag colours in the
-/// same round frame. Unknown/no lock shows a globe disc.
-class _FlagPainter extends CustomPainter {
-  const _FlagPainter(this.code);
-  final String? code;
-
-  void _h(Canvas c, Size s, List<Color> colors, [List<double>? stops]) {
-    final n = colors.length;
-    for (var i = 0; i < n; i++) {
-      final top = stops == null ? s.height * i / n : s.height * stops[i];
-      final bottom =
-          stops == null ? s.height * (i + 1) / n : s.height * stops[i + 1];
-      c.drawRect(Rect.fromLTRB(0, top, s.width, bottom),
-          Paint()..color = colors[i]);
-    }
-  }
-
-  void _v(Canvas c, Size s, List<Color> colors) {
-    final n = colors.length;
-    for (var i = 0; i < n; i++) {
-      c.drawRect(
-          Rect.fromLTRB(s.width * i / n, 0, s.width * (i + 1) / n, s.height),
-          Paint()..color = colors[i]);
-    }
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    switch (code) {
-      case 'DE':
-        _h(canvas, size, const [
-          Color(0xFF111827),
-          Color(0xFFDC2626),
-          Color(0xFFFBBF24)
-        ]);
-      case 'NL':
-        _h(canvas, size, const [
-          Color(0xFFAE1C28),
-          Colors.white,
-          Color(0xFF21468B)
-        ]);
-      case 'FR':
-        _v(canvas, size, const [
-          Color(0xFF0055A4),
-          Colors.white,
-          Color(0xFFEF4135)
-        ]);
-      case 'GB':
-        canvas.drawRect(Offset.zero & size,
-            Paint()..color = const Color(0xFF012169));
-        final white = Paint()..color = Colors.white;
-        canvas.drawRect(
-            Rect.fromLTWH(size.width * 0.4, 0, size.width * 0.2, size.height),
-            white);
-        canvas.drawRect(
-            Rect.fromLTWH(0, size.height * 0.4, size.width, size.height * 0.2),
-            white);
-        final red = Paint()..color = const Color(0xFFC8102E);
-        canvas.drawRect(
-            Rect.fromLTWH(
-                size.width * 0.44, 0, size.width * 0.12, size.height),
-            red);
-        canvas.drawRect(
-            Rect.fromLTWH(
-                0, size.height * 0.44, size.width, size.height * 0.12),
-            red);
-      case 'US':
-        _h(canvas, size, const [
-          Color(0xFFB22234),
-          Colors.white,
-          Color(0xFFB22234),
-          Colors.white,
-          Color(0xFFB22234),
-          Colors.white,
-          Color(0xFFB22234)
-        ]);
-        canvas.drawRect(Rect.fromLTWH(0, 0, size.width * 0.5, size.height * 0.54),
-            Paint()..color = const Color(0xFF3C3B6E));
-      case 'CA':
-        _v(canvas, size, const [
-          Color(0xFFFF0000),
-          Colors.white,
-          Colors.white,
-          Color(0xFFFF0000)
-        ]);
-        canvas.drawCircle(size.center(Offset.zero), size.width * 0.14,
-            Paint()..color = const Color(0xFFFF0000));
-      case 'JP':
-        canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
-        canvas.drawCircle(size.center(Offset.zero), size.width * 0.2,
-            Paint()..color = const Color(0xFFBC002D));
-      case 'SG':
-        _h(canvas, size, const [Color(0xFFEF3340), Colors.white]);
-      case 'HK':
-        canvas.drawRect(Offset.zero & size,
-            Paint()..color = const Color(0xFFDE2910));
-        canvas.drawCircle(size.center(Offset.zero), size.width * 0.16,
-            Paint()..color = Colors.white);
-      case 'AE':
-        _h(canvas, size, const [
-          Color(0xFF00732F),
-          Colors.white,
-          Colors.black
-        ]);
-        canvas.drawRect(Rect.fromLTWH(0, 0, size.width * 0.3, size.height),
-            Paint()..color = const Color(0xFFFF0000));
-      case 'IR':
-        _h(canvas, size, const [
-          Color(0xFF239F40),
-          Colors.white,
-          Color(0xFFDA0000)
-        ]);
-      default:
-        canvas.drawRect(Offset.zero & size,
-            Paint()..color = const Color(0xFF1565C0));
-        final line = Paint()
-          ..color = Colors.white.withValues(alpha: 0.85)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6;
-        canvas.drawCircle(
-            size.center(Offset.zero), size.width * 0.3, line);
-        canvas.drawLine(Offset(size.width * 0.2, size.height / 2),
-            Offset(size.width * 0.8, size.height / 2), line);
-        canvas.drawOval(
-            Rect.fromCenter(
-                center: size.center(Offset.zero),
-                width: size.width * 0.28,
-                height: size.width * 0.6),
-            line);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _FlagPainter oldDelegate) =>
-      oldDelegate.code != code;
 }

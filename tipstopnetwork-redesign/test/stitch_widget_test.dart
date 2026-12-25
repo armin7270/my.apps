@@ -1,6 +1,7 @@
-// Approved Stitch preview structure: 5-tab nav, every screen
-// renders light/dark FA/EN at 360x800 and narrow 320 without
-// exception/overflow; configs + changelog + sheets reachable.
+// Approved TipPro-language redesign structure (dark navy +
+// light/white): 5-tab nav, every screen renders light/dark
+// FA/EN at 360x800 and narrow 320 without exception/overflow;
+// configs + changelog + sheets reachable.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' hide StepState;
 import 'package:flutter/services.dart';
@@ -51,7 +52,7 @@ void main() {
       expect(find.text(label), findsWidgets, reason: label);
     }
     final expectations = <int, String>{
-      1: 'موتورهای اتصال',
+      1: 'موتورها و کشورها',
       2: 'گزارش فعالیت',
       3: 'کانفیگ‌های Xray',
       4: 'تنظیمات',
@@ -78,9 +79,12 @@ void main() {
               _app(tab: tab, fa: fa, theme: theme, connected: tab == 0));
           await tester.pump(const Duration(milliseconds: 250));
           expect(tester.takeException(), isNull);
-          // Header wordmark + chip always present, never truncated away.
+          // Header wordmark + Free chip always present in both
+          // themes, never truncated away.
           expect(find.byKey(const ValueKey('brand-header')), findsOneWidget);
           expect(find.byKey(const ValueKey('brand-title')), findsOneWidget);
+          expect(find.byKey(const ValueKey('free-chip')), findsOneWidget);
+          expect(find.byKey(const ValueKey('bottom-nav')), findsOneWidget);
         });
       }
     }

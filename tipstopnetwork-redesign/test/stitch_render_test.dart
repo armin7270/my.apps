@@ -1,5 +1,5 @@
-// Render QA harness (3.0.40 exact Stitch): captures all 11
-// Stitch screens light+dark FA (connect disconnected light,
+// Render QA harness (approved TipPro-language redesign):
+// captures all screens light+dark FA (connect disconnected light,
 // connected dark, connecting checklist, engines, activity,
 // configs, settings, bypass sheet, QR sheet, add-config sheet,
 // update dialog) + EN connect/settings at 390x844 to PNGs under
@@ -170,7 +170,7 @@ void main() {
     await shoot(tester, key, name);
   }
 
-  testWidgets('render exact stitch screens', (tester) async {
+  testWidgets('render redesign screens light and dark', (tester) async {
     await _loadFonts();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
