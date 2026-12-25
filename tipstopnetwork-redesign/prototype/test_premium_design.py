@@ -1,11 +1,12 @@
-"""Contract tests for the EXACT Stitch Android design (3.0.36,
-exact preview approved by Armin 2026-12-21 23:50 Tehran).
+"""Contract tests for the TipPro-like premium Android design
+(3.0.44, preview approved by Armin 2026-12-26 Tehran).
 
-Stitch output exactly: raw design-system tokens, 160 disc with
-timer inside, three-state halo (#E53935/#FF8A1E/#10B981), logo +
-TipFree header (no wordmark text, no orange chip), five-tab nav,
-FA/EN, and behaviours that must survive (cancel while
-connecting, diagnostic report).
+Deep-navy dark (#0A1F44 -> #071633) and clean light/white
+(#F6F8FB -> #E8F1FC) tokens, centred connect disc with timer
+inside, one symmetric halo with orange/amber/green state ring
+(#FF8A1E disconnected / #F59E0B connecting / #22C55E connected),
+logo + TipFree header, floating pill nav, FA/EN, and behaviours
+that must survive (cancel while connecting, diagnostic report).
 """
 import pathlib
 import unittest
@@ -15,11 +16,19 @@ MAIN = (pathlib.Path(__file__).resolve().parent.parent / "lib" / "main.dart").re
 
 class PremiumDesignContract(unittest.TestCase):
     def test_light_and_dark_tokens(self):
-        for token in ("0xFFF6F8FB", "0xFF0A1F44", "0xFF163468",
-                      "0xFFE9F0FA", "0xFF1E427E", "0xFFC7D6EA",
-                      "0xFF2C5496", "0xFF1565C0", "0xFF63B0FF",
-                      "0xFFD1E4FF", "0xFF00497D", "0xFF2196F3",
-                      "0xFFFF8A1E", "0xFF1668C4", "0xFF0D47A1"):
+        # Dark: bg gradient, surface / elevated / variant, text,
+        # muted, brand + cyan + ice accents, state colours.
+        # Light: bg gradient, variant / elevated surfaces, navy
+        # text, muted, darker green. Primary pair both modes.
+        for token in ("0xFF0A1F44", "0xFF071633", "0xFF163468",
+                      "0xFF26508F", "0xFF122B57", "0xFFE8EEF7",
+                      "0xFF8CA3BF", "0xFF2196F3", "0xFF22D3EE",
+                      "0xFFC9EFFF", "0xFF22C55E", "0xFFF59E0B",
+                      "0xFFFF8A1E",
+                      "0xFFF6F8FB", "0xFFE8F1FC", "0xFFE9F0FA",
+                      "0xFFF2F7FE", "0xFF5B718C", "0xFF15803D",
+                      "0xFF1565C0", "0xFF63B0FF", "0xFFD1E4FF",
+                      "0xFF00497D"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
@@ -41,19 +50,27 @@ class PremiumDesignContract(unittest.TestCase):
         self.assertIn("connect cancelled by user", MAIN)
 
     def test_structure_survives(self):
-        for token in ("power-disc", "_connectChecklist", "_enginesTab",
+        # _connectChecklist became the compact _liveStepBox (the
+        # only live-step surface on home, key 'connect-checklist');
+        # frosted-glass BackdropFilter became solid surfaces with
+        # the layered cardShadow. Everything else survives as-is.
+        for token in ("power-disc", "_liveStepBox",
+                      "ValueKey('connect-checklist')", "_enginesTab",
                       "_configsTab", "_magicCard", "_countryLockCard",
-                      "_navBar", "DoublePeakPainter", "BackdropFilter",
+                      "_navBar", "DoublePeakPainter", "cardShadow",
                       "گزارش تشخیصی برای آنا", "_statePills",
                       "_openQrScanner", "_openXrayProfiles",
                       "_pickSplitApps", "_speedResultCard"):
             self.assertIn(token, MAIN)
 
     def test_state_halo_three_states(self):
+        # State ring law: disconnected orange, connecting/paused
+        # amber, connected green — same in light and dark.
         self.assertIn("ValueKey('state-halo')", MAIN)
-        self.assertIn("0xFFE53935", MAIN)
-        self.assertIn("0xFFFF8A1E", MAIN)
-        self.assertIn("0xFF10B981", MAIN)
+        self.assertIn("_haloColor", MAIN)
+        self.assertIn("0xFFFF8A1E", MAIN)  # ringOrange, disconnected
+        self.assertIn("0xFFF59E0B", MAIN)  # amber, connecting
+        self.assertIn("0xFF22C55E", MAIN)  # green, connected
 
     def test_brand_header_exact_stitch(self):
         self.assertIn("ValueKey('brand-header')", MAIN)
