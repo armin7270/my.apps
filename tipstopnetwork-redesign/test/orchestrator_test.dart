@@ -23,7 +23,9 @@ class Fake extends EngineAdapter {
       this.speeds,
       this.exitFollowsLock = false,
       this.speedThrows = false,
-      this.startDelay = const Duration(milliseconds: 30)});
+      this.startDelay = const Duration(milliseconds: 30),
+      this.probeFailures = 0,
+      this.retrySelected});
   @override
   final String name;
   final String? country;
@@ -46,6 +48,10 @@ class Fake extends EngineAdapter {
   final bool exitFollowsLock;
   final bool speedThrows;
   final Duration startDelay;
+  int probeFailures;
+  final String? retrySelected;
+  bool _retryUsed = false;
+  final List<String?> startedSelected = [];
   String? lastLock;
   bool tun = false;
   bool stopped = false;
@@ -70,6 +76,7 @@ class Fake extends EngineAdapter {
 
   @override
   Future<void> start(ScanResult scan) async {
+    startedSelected.add(scan.selected);
     tracker?.add('start:$name');
     if (cancelOnStart) {
       throw const EngineException(
@@ -80,8 +87,22 @@ class Fake extends EngineAdapter {
   }
 
   @override
-  Future<int> probeTraffic() async =>
-      probePings?.isNotEmpty == true ? probePings!.removeAt(0) : ping;
+  Future<int> probeTraffic() async {
+    if (probeFailures > 0) {
+      probeFailures--;
+      throw const EngineException(
+          EngineErrorCode.timeout, 'probeTraffic timed out');
+    }
+    return probePings?.isNotEmpty == true ? probePings!.removeAt(0) : ping;
+  }
+
+  @override
+  ScanResult? retryScanAfterProbeFailure() {
+    if (_retryUsed || retrySelected == null) return null;
+    _retryUsed = true;
+    return ScanResult(
+        checked: 1, total: 1, accepted: 1, selected: retrySelected);
+  }
 
   @override
   Future<ExitProof> proveExit() async => proofs?.isNotEmpty == true
@@ -921,5 +942,58 @@ void qualityRaceContracts() {
         const Duration(seconds: 8));
     expect(o.windowFor('Geph', 660, fasterClassPending: false),
         Duration.zero);
+  });
+
+  test('3.0.46: BEST complete failure tries next country once (NL log)',
+      () async {
+    // Device 2026-12-26: BEST targeted cached NL, every engine
+    // died in traffic, no second country was tried and the
+    // excellent cache locked onto dead NL.
+    final cache = CountryPingCache();
+    cache.record(country: 'NL', engine: 'Geph', pingMs: 305, speedMbps: 3.4);
+    final geph = Fake('Geph', 'NL',
+        ping: 500, exitFollowsLock: true, probeFailures: 99,
+        startDelay: const Duration(milliseconds: 5));
+    final pow = Fake('TIP PoW', 'NL',
+        ping: 600, exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 5));
+    // PoW proves only on the second country: fail NL probe via
+    // a one-shot failure, then succeed.
+    pow.probeFailures = 1;
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([geph, pow],
+            countryPings: cache, onStep: seen.add)
+        .connect(lock: 'BEST');
+    expect(r.connected, isTrue);
+    expect(r.exitCountry, isNot('NL'));
+    expect(
+        seen.any((s) => s.detail.contains('race failed completely')),
+        isTrue);
+    // NL demoted in cache so it cannot lock BEST again.
+    final nl = cache.best(
+        deliverable: {'NL'}, score: Orchestrator.countryScore);
+    expect(nl!.pingMs, greaterThan(1200));
+  });
+
+  test('3.0.46: Geph alternate exit retry after probe failure', () async {
+    final geph = Fake('Geph', 'NL',
+        ping: 500, exitFollowsLock: true, probeFailures: 1,
+        retrySelected: 'LT|Siauliai',
+        startDelay: const Duration(milliseconds: 5));
+    final r = await Orchestrator([geph]).connect(lock: 'NL');
+    expect(r.connected, isTrue);
+    expect(geph.startedSelected, contains('LT|Siauliai'));
+  });
+
+  test('3.0.46: Auto race sets 12s probe and race mode, manual does not',
+      () async {
+    final a = Fake('Geph', 'NL', ping: 300, exitFollowsLock: true);
+    await Orchestrator([a]).connect(lock: 'NL');
+    expect(a.raceMode, isTrue);
+    expect(a.probeTrafficTimeout, const Duration(seconds: 12));
+    final m = Fake('Geph', 'NL', ping: 300, exitFollowsLock: true);
+    await Orchestrator([m]).connect(lock: 'NL', manualEngine: 'Geph');
+    expect(m.raceMode, isFalse);
+    expect(m.probeTrafficTimeout, isNull);
   });
 }

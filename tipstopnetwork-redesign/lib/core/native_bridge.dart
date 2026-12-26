@@ -353,9 +353,13 @@ class NativeBridge {
     String engine, {
     Map<String, dynamic> params = const {},
     CancelToken? cancelToken,
+    Duration? timeout,
   }) async {
     final raw = await call('probeTraffic',
-        engine: engine, params: params, cancelToken: cancelToken);
+        engine: engine,
+        params: params,
+        cancelToken: cancelToken,
+        timeout: timeout);
     if (raw is num) return raw.toInt();
     final map = _asMap(raw, 'probeTraffic', engine);
     return _asInt(map['pingMs'], 'pingMs', 'probeTraffic', engine);

@@ -183,10 +183,19 @@ class PowEngine(
 
         // Outer leg: reuse the shared core if Direct already raised it
         // in the Auto race; otherwise start it with the scan winner.
+        // Race cap (3.0.46): bounded start budget = Auto race;
+        // outer leg gets at most 45s and one round, reserving
+        // time for Psiphon. Manual keeps 90s x up to 3 rounds.
+        val raceCapped = timeoutMs <= 90_000
+        val outerBudgetMs = if (raceCapped) {
+            minOf(45_000L, (remaining() - 20_000).coerceAtLeast(15_000))
+        } else {
+            minOf(remaining(), OUTER_BUDGET_MS)
+        }
         EngineProgress.emit(
             name,
             "TIP PoW stage: scan done; preparing Direct/WARP outer leg " +
-                "budgetMs=${minOf(remaining(), OUTER_BUDGET_MS)}",
+                "budgetMs=$outerBudgetMs",
         )
         val outerStartedAt = System.currentTimeMillis()
         // Fresh WARP routes for every lock (Armin 2026-12-21 04:20:
@@ -196,11 +205,11 @@ class PowEngine(
         // and dead peers excluded, never the same routes again.
         var outerSelected = selected
         var outerError: EngineException? = null
-        for (round in 1..3) {
+        for (round in 1..(if (raceCapped) 1 else 3)) {
             try {
                 outer.acquire(
                     name, outerSelected,
-                    minOf(remaining(), OUTER_BUDGET_MS), cancelled,
+                    minOf(remaining(), outerBudgetMs), cancelled,
                 )
                 outerError = null
                 break

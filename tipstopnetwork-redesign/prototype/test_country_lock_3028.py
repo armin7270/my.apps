@@ -36,7 +36,7 @@ class CountryLock3028(unittest.TestCase):
     def test_pow_fresh_routes_and_honest_list(self):
         powk = read(K + "PowEngine.kt"); direct = read(K + "DirectEngine.kt")
         ad = read("lib/core/adapters.dart")
-        self.assertIn("for (round in 1..3)", powk)
+        self.assertIn("for (round in 1..(if (raceCapped) 1 else 3))", powk)
         self.assertIn("runningLock == lock", powk)
         self.assertIn("failedPeers", direct)
         self.assertIn("MAX_ROUTE_BUDGET_MS = 20_000L", direct)

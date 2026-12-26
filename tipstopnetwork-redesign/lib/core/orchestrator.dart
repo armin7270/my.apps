@@ -243,7 +243,34 @@ class Orchestrator {
           detail: 'elapsedMs=${phaseWatch.elapsedMilliseconds}');
       phase = StepPhase.traffic;
       st(StepPhase.traffic, StepState.testing);
-      final ping = await a.probeTraffic();
+      int ping;
+      try {
+        ping = await a.probeTraffic();
+      } catch (e) {
+        // One alternate-route retry after a traffic-probe
+        // failure (3.0.46, UAC second-chance law): Geph's
+        // lightest exit was session-up but traffic-dead on
+        // device NL 2026-12-26 and that single attempt was
+        // Geph's whole race. Retry once on the next exit from
+        // the same scan; a second failure is honest rejection.
+        final retry = (auto && isCancelled?.call() != true)
+            ? a.retryScanAfterProbeFailure()
+            : null;
+        if (retry == null) rethrow;
+        st(StepPhase.traffic, StepState.rejected,
+            detail: 'traffic probe failed ($e); retrying alternate '
+                'route ${retry.selected}');
+        await a.stop();
+        phase = StepPhase.start;
+        st(StepPhase.start, StepState.testing,
+            detail: 'alternate route ${retry.selected}');
+        await a.start(retry);
+        st(StepPhase.start, StepState.done,
+            detail: 'alternate route started');
+        phase = StepPhase.traffic;
+        st(StepPhase.traffic, StepState.testing);
+        ping = await a.probeTraffic();
+      }
       st(StepPhase.traffic, StepState.done,
           detail: 'real traffic verified', pingMs: ping);
 
@@ -465,6 +492,26 @@ class Orchestrator {
       final bad = r.switchCountry;
       if (bad == null) return r;
       exclude.add(bad);
+      if (!r.connected && r.reason != 'best-country switch') {
+        // Complete race failure (3.0.46, device NL 2026-12-26):
+        // every engine died in traffic and BEST had no second
+        // country — the excellent cache locked onto dead NL.
+        // Demote it in cache and race once more on the next
+        // pool country, same one-switch budget as slow winners.
+        countryPings.markFailed(country: bad, engine: r.engine);
+        if (cancelToken?.isCancelled ?? false) {
+          return EngineResult(
+              engine: 'auto',
+              connected: false,
+              reason: 'cancelled',
+              steps: r.steps);
+        }
+        onStep?.call(ConnectionStep('Auto', StepPhase.scan,
+            StepState.testing,
+            detail: 'best-country: $bad race failed completely; '
+                'recorded degraded, trying next pool country once'));
+        continue;
+      }
       if (cancelToken?.isCancelled ?? false) {
         return EngineResult(
             engine: 'auto',
@@ -532,6 +579,18 @@ class Orchestrator {
         .toList();
     for (final a in pool) {
       if (a is NativeEngineAdapter) a.cancelToken = cancelToken;
+      // UAC budget law (3.0.46): Auto races are bounded — short
+      // traffic probe, capped outer leg — while manual keeps
+      // the generous historical budgets.
+      a.raceMode = auto;
+      a.probeTrafficTimeout =
+          auto ? const Duration(seconds: 12) : null;
+    }
+    if (auto) {
+      onStep?.call(ConnectionStep('Auto', StepPhase.scan,
+          StepState.testing,
+          detail: 'race profile=balanced budgetMs=66000 '
+              'probeMs=12000 outerCapMs=45000'));
     }
     final remembered = memory.lookup(networkFp, effectiveLock)?['engine'];
     int rank(EngineAdapter a) {
@@ -681,7 +740,26 @@ class Orchestrator {
       ];
       ({String name, EngineResult result})? first;
       if (windowEndsAt == null) {
-        first = await Future.any(tagged);
+        if (auto && proven.isEmpty) {
+          // Overall Auto budget (UAC budget_ms=66000): no proof
+          // inside the budget ends the race honestly instead of
+          // parking the user in "connecting" past 90s (device
+          // NL 2026-12-26). BEST then tries the next country.
+          final left = const Duration(seconds: 66) -
+              DateTime.now().difference(raceStartedAt);
+          if (left <= Duration.zero) break;
+          first = await Future.any(tagged)
+              .timeout(left, onTimeout: () => null);
+          if (first == null && !cancelled()) {
+            onStep?.call(ConnectionStep('Auto', StepPhase.scan,
+                StepState.rejected,
+                detail: 'race budget 66s exhausted with no proven '
+                    'engine; ending race'));
+            break;
+          }
+        } else {
+          first = await Future.any(tagged);
+        }
       } else {
         final left = windowEndsAt.difference(DateTime.now());
         if (left <= Duration.zero) break;
@@ -1121,6 +1199,15 @@ class Orchestrator {
         connected: false,
         reason: failures.map((f) => '${f.engine}: ${f.reason}').join('; '),
         error: failures.isEmpty ? null : failures.first.error,
+        // BEST complete-failure fallback signal (3.0.46): the
+        // targeted country is excluded and demoted, then the
+        // next pool country races once. Never on user cancel.
+        switchCountry: (autoForeign &&
+                allowBestSwitch &&
+                effectiveLock != null &&
+                !(cancelToken?.isCancelled ?? false))
+            ? effectiveLock
+            : null,
         steps: [for (final f in failures) ...f.steps]);
   }
 }

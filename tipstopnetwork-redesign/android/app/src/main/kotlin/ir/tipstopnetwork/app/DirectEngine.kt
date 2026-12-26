@@ -415,7 +415,12 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 routes.add(distinctPeers[i - 1].first to alternateSni)
             }
         }
-        val routeList = routes.distinct().take(14)
+        // Race cap (3.0.46, UAC budget law): a bounded start
+        // budget (Auto race, <=45s) tries at most 3 routes and
+        // never extends its deadline; the full route ladder
+        // stays for manual connects with generous budgets.
+        val raceCapped = timeoutMs <= 45_000
+        val routeList = routes.distinct().take(if (raceCapped) 3 else 14)
             .ifEmpty { listOf(null to selectedSni) }
         var deadline = System.currentTimeMillis() + timeoutMs
         var lastError: EngineException? = null
@@ -429,10 +434,11 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // route after earlier routes ate the 45s cap). Extend
             // the deadline so every route gets a realistic minimum;
             // cancel still interrupts within ~50ms.
-            if (remaining < MIN_ROUTE_BUDGET_MS) {
+            if (!raceCapped && remaining < MIN_ROUTE_BUDGET_MS) {
                 deadline += MIN_ROUTE_BUDGET_MS - remaining
                 remaining = MIN_ROUTE_BUDGET_MS
             }
+            if (raceCapped && remaining <= 3_000) break
             // Reserve budget for later routes: one dead peer must not
             // eat the whole start deadline, and no route gets less
             // than the realistic minimum while routes remain.
@@ -450,6 +456,11 @@ class DirectEngine(private val context: Context) : NativeEngine {
             // realistic maturation budget and only a proven-dead
             // candidate (fail-fast below) ends it early.
             val attemptBudget = when {
+                raceCapped && index == 0 ->
+                    minOf(FIRST_ROUTE_BUDGET_MS, remaining - 12_000)
+                        .coerceAtLeast(8_000)
+                raceCapped ->
+                    (remaining / routesLeft).coerceAtLeast(6_000)
                 index == 0 -> maxOf(
                     MIN_ROUTE_BUDGET_MS,
                     minOf(FIRST_ROUTE_BUDGET_MS, remaining),
@@ -481,6 +492,14 @@ class DirectEngine(private val context: Context) : NativeEngine {
                 // once. Balanced only as a later fallback.
                 acquireOnce(owner, attemptBudget, cancelled,
                     if (index == 1) "balanced" else "turbo")
+                // Learned route (UAC law): only a peer whose real
+                // TLS data passed is remembered and logged as such.
+                rememberHealthyRoute()
+                EngineProgress.emit(
+                    name,
+                    "Direct learned route: peer=${peer ?: "auto"} " +
+                        "sni=$sni payload_verified=true",
+                )
                 EngineProgress.emit(
                     name,
                     "Direct/WARP stage: outer leg ready on fallback " +

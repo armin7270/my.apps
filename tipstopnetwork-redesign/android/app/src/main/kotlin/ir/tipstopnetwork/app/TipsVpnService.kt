@@ -339,6 +339,14 @@ class TipsVpnService : VpnService() {
         }
         tunFd = fd
         hevRunning = true
+        // Stage log (UAC transparency law): TUN shape is a real
+        // measured fact, never fake progress. DNS is hev mapdns
+        // fake-IP resolved inside the tunnel by design.
+        EngineProgress.emit(
+            "tun",
+            "TUN stage: mtu=$relayMtu dns=mapdns(198.18.0.2) " +
+                "ipv4Only=true route=0.0.0.0/0 socks=127.0.0.1:$socksPort",
+        )
         killMode = KillMode.NONE
         ownPackageDisallowed = disallowOwnPackage
         tunSocksPort = socksPort

@@ -75,7 +75,7 @@ void main() {
       'TipFree diagnostic report for Ana',
       'generated: 2026-12-21 11:30:05',
       '[app and cores]',
-      'app-version: 3.0.45+2046',
+      'app-version: 3.0.46+2047',
       'core-classes: psi.Psi=present',
       '[device and OS]',
       'model: Note',
@@ -105,7 +105,7 @@ void main() {
     expect(text, isNot(contains('supersecret')));
     expect(text, contains('[redacted]'));
     expect(diagnosticFileName(DateTime(2026, 12, 21, 11, 30, 5)),
-        'tipfree-diagnostic-3.0.45-20261221-113005.txt');
+        'tipfree-diagnostic-3.0.46-20261221-113005.txt');
   });
   test('benign LocalProxyError and eligibility skips are not errors', () {
     final text = buildDiagnosticReport(

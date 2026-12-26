@@ -92,8 +92,8 @@ abstract class NativeEngineAdapter extends EngineAdapter {
   }
 
   @override
-  Future<int> probeTraffic() =>
-      bridge.probeTraffic(engineId, cancelToken: cancelToken);
+  Future<int> probeTraffic() => bridge.probeTraffic(engineId,
+      cancelToken: cancelToken, timeout: probeTrafficTimeout);
 
   int _proveAttempts = 0;
 
@@ -159,8 +159,12 @@ class PowAdapter extends NativeEngineAdapter {
   /// device (2026-12-19 23:50) and rejected healthy-but-slow starts.
   static const powStartTimeout = Duration(seconds: 210);
 
+  // Race mode (3.0.46): outer leg capped ~45s + Psiphon chance,
+  // total 80s, inside the 66s-class Auto budget; manual keeps
+  // the generous 210s historical budget.
   @override
-  Duration? get startTimeout => powStartTimeout;
+  Duration? get startTimeout =>
+      raceMode ? const Duration(seconds: 80) : powStartTimeout;
 
   @override
   String get name => 'TIP PoW';
@@ -253,6 +257,30 @@ class TorAdapter extends NativeEngineAdapter {
 class GephAdapter extends NativeEngineAdapter {
   GephAdapter(super.bridge);
 
+  String? _alternateExit;
+  bool _retryUsed = false;
+
+  @override
+  ScanResult refineScan(Map<String, dynamic> raw, ScanResult parsed) {
+    _alternateExit = raw['alternateExit']?.toString();
+    _retryUsed = false;
+    return parsed;
+  }
+
+  /// UAC-style second chance (3.0.46): the lightest exit can be
+  /// session-up but traffic-dead (device NL load=0.74, probe
+  /// timeout). Retry once on the next exit from the same scan
+  /// instead of surrendering Geph's whole race share.
+  @override
+  ScanResult? retryScanAfterProbeFailure() {
+    final alt = _alternateExit;
+    if (_retryUsed || alt == null || alt.isEmpty) return null;
+    _retryUsed = true;
+    return ScanResult(
+        checked: 1, total: 1, accepted: 1, selected: alt,
+        detail: 'geph alternate exit retry');
+  }
+
   @override
   String get name => 'Geph';
   @override
@@ -285,7 +313,8 @@ class DirectAdapter extends NativeEngineAdapter {
   @override
   String? get resourceGroup => 'warp-outer';
   @override
-  Duration? get startTimeout => const Duration(seconds: 120);
+  Duration? get startTimeout =>
+      raceMode ? const Duration(seconds: 45) : const Duration(seconds: 120);
 }
 
 /// Clean IP: wide clean-edge scan, then the shared WARP core
@@ -303,7 +332,8 @@ class CleanIpAdapter extends NativeEngineAdapter {
   @override
   String? get resourceGroup => 'warp-outer';
   @override
-  Duration? get startTimeout => const Duration(seconds: 120);
+  Duration? get startTimeout =>
+      raceMode ? const Duration(seconds: 45) : const Duration(seconds: 120);
 }
 
 /// GameDNS: DNS-level routing only; exit country does not change,

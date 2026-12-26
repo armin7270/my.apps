@@ -143,6 +143,23 @@ abstract class EngineAdapter {
   /// selection still works. All release engines are eligible.
   bool get autoEligible => true;
 
+  /// True while this engine races in Auto (set by the
+  /// orchestrator per connect). Race mode bounds budgets the
+  /// UAC way (3.0.46): outer leg capped, probe short; manual
+  /// connects keep the generous historical budgets.
+  bool raceMode = false;
+
+  /// Traffic-probe deadline override for this connect; null =
+  /// bridge default (35s manual). Auto sets 12s so a dead
+  /// engine is declared dead fast (device NL 2026-12-26: Geph
+  /// and Tor each burned the full 35s probe).
+  Duration? probeTrafficTimeout;
+
+  /// One alternate scan to retry after a traffic-probe failure
+  /// (Geph: second exit), or null. Consumed once by the
+  /// orchestrator; never loops.
+  ScanResult? retryScanAfterProbeFailure() => null;
+
   /// True when a wrong-country exit proof can be fixed by asking the
   /// engine for a fresh route/circuit and proving again (Tor NEWNYM,
   /// Armin 2026-12-21 04:20: fresh circuits for EVERY country lock,

@@ -201,6 +201,17 @@ class GephEngine(private val context: Context) : NativeEngine {
             ).first()
             selectedExit = if (best.city.isBlank()) best.country
                 else "${best.country}|${best.city}"
+            // Alternate exit for one traffic-probe retry (3.0.46):
+            // next distinct city in the same pool, lightest first.
+            val alternate = pool.sortedWith(
+                compareBy<GephExit> { if (it.category == "core") 0 else 1 }
+                    .thenBy { it.load },
+            ).firstOrNull {
+                it.country != best.country || it.city != best.city
+            }
+            val alternateExit = alternate?.let {
+                if (it.city.isBlank()) it.country else "${it.country}|${it.city}"
+            }
             progress(
                 "selected exit ${best.country}/${best.city.ifBlank { "-" }} " +
                     "load=${"%.2f".format(best.load)}",
@@ -210,6 +221,7 @@ class GephEngine(private val context: Context) : NativeEngine {
                 "total" to exits.size,
                 "accepted" to pool.size.coerceAtMost(exits.size),
                 "selected" to selectedExit,
+                "alternateExit" to alternateExit,
                 "detail" to "geph exits=${exits.size} allowed=${allowed.size} " +
                     "selected=${best.country}/${best.city} load=${"%.2f".format(best.load)}",
             )

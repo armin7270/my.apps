@@ -111,6 +111,21 @@ class CountryPingCache {
     }
   }
 
+  /// Record a complete BEST race failure for [country] (3.0.46,
+  /// device NL 2026-12-26: every engine died in traffic yet the
+  /// excellent cache kept targeting NL forever). The country is
+  /// demoted hard and fresh, so the next connect explores/scores
+  /// away from it instead of locking onto a dead country.
+  void markFailed({required String? country, required String engine}) {
+    if (!_usable(country)) return;
+    _entries[country!] = CountryPing(
+        country: country,
+        engine: engine,
+        pingMs: 5000,
+        atMs: DateTime.now().millisecondsSinceEpoch);
+    _dirty = true;
+  }
+
   bool _fresh(CountryPing e, DateTime now) =>
       now.millisecondsSinceEpoch - e.atMs <= freshFor.inMilliseconds;
 
