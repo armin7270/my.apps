@@ -43,8 +43,10 @@ void main() {
                 now: now)
             ?.country,
         'PL');
-    c = seeded({'NL': 900, 'DE': 784, 'PL': 700, 'GB': 564, 'FR': 605,
-      'LT': 650, 'US': 817});
+    // All measured countries are mediocre (>800ms), so distant
+    // CA exploration is still allowed (3.0.45 good-cache law).
+    c = seeded({'NL': 1060, 'DE': 943, 'PL': 950, 'GB': 828, 'FR': 829,
+      'LT': 880, 'US': 817});
     expect(
         c.target(
                 deliverable: deliverable,
@@ -52,6 +54,30 @@ void main() {
                 now: now)
             ?.country,
         'CA');
+  });
+
+  test('3.0.45: good cached DE is not preempted by CA exploration', () {
+    // Device 2026-12-26: DE cached 409ms/3.8Mbps, BEST still
+    // explored far CA first and took 22s to land back on DE.
+    final c = seeded(
+        {'NL': 900, 'DE': 409, 'PL': 950, 'GB': 628, 'FR': 729, 'LT': 732, 'US': 900},
+        speeds: {'DE': 3.8, 'LT': 3.7, 'GB': 2.0});
+    final t = c.target(
+        deliverable: deliverable, score: Orchestrator.countryScore, now: now);
+    expect(t?.country, 'DE');
+    expect(t?.exploring, isFalse);
+    expect(t?.pingMs, 409);
+  });
+
+  test('3.0.45: distant exploration waits for a merely good cache', () {
+    // GB 564ms unknown speed is good: US/CA exploration must not
+    // jump ahead of it, near exploration already done here.
+    final c = seeded(
+        {'NL': 900, 'DE': 784, 'PL': 950, 'GB': 564, 'FR': 605, 'LT': 650});
+    final t = c.target(
+        deliverable: deliverable, score: Orchestrator.countryScore, now: now);
+    expect(t?.country, 'GB');
+    expect(t?.exploring, isFalse);
   });
 
   test('after exploration targets best ping+speed score', () {

@@ -136,22 +136,64 @@ class CountryPingCache {
     return winner;
   }
 
-  /// Country Best-ping Auto should target on this connect: the
-  /// first pool country without a fresh measurement (bounded
-  /// one-per-connect exploration), else the best fresh one by
-  /// ping+speed score. [exclude] removes countries already tried
-  /// in this connect (the one automatic switch). Null only when
-  /// no pool country is deliverable at all.
+  /// A fresh cached country this good must not be preempted by
+  /// distant exploration (device 2026-12-26: DE was cached at
+  /// 409ms/3.8Mbps, yet BEST explored far CA first, rejected it
+  /// at 888ms/2.2Mbps and only then landed on DE — 22s total).
+  static const goodPingMs = 800;
+  static const goodSpeedMbps = 3.0;
+
+  /// A fresh cached country this good is targeted directly;
+  /// exploration waits until it degrades or goes stale.
+  static const excellentPingMs = 550;
+
+  static bool _good(CountryPing e) =>
+      e.pingMs <= goodPingMs &&
+      (e.speedMbps == null || e.speedMbps! >= goodSpeedMbps);
+
+  static bool _excellent(CountryPing e) =>
+      e.pingMs <= excellentPingMs &&
+      e.speedMbps != null &&
+      e.speedMbps! >= goodSpeedMbps;
+
+  /// Country Best-ping Auto should target on this connect.
+  /// Exploration is bounded one-country-per-connect in pool
+  /// order (Europe before US/CA), but it never preempts a known
+  /// good country: an excellent fresh cache entry is targeted
+  /// directly, and distant US/CA exploration only runs when no
+  /// fresh good country is known. Otherwise the first pool
+  /// country without a fresh measurement is explored, else the
+  /// best fresh one by ping+speed score wins. [exclude] removes
+  /// countries already tried in this connect (the one automatic
+  /// switch). Null only when no pool country is deliverable.
   ({String country, bool exploring, int? pingMs, double? speedMbps})? target(
       {required Set<String> deliverable,
       required double Function(CountryPing entry) score,
       Set<String> exclude = const {},
       DateTime? now}) {
     final at = now ?? DateTime.now();
+    final b =
+        best(deliverable: deliverable, score: score, exclude: exclude, now: at);
+    ({String country, bool exploring, int? pingMs, double? speedMbps})?
+        exploit() => b == null
+            ? null
+            : (
+                country: b.country,
+                exploring: false,
+                pingMs: b.pingMs,
+                speedMbps: b.speedMbps
+              );
+    if (b != null && _excellent(b)) return exploit();
     for (final c in exploreCountries) {
       if (!deliverable.contains(c) || exclude.contains(c)) continue;
       final e = _entries[c];
       if (e == null || !_fresh(e, at)) {
+        // Distant exploration never jumps ahead of a known good
+        // (nearer) country; near exploration still fills the
+        // European pool while the best cache is merely good.
+        if ((c == 'US' || c == 'CA') && b != null && _good(b)) {
+          return exploit();
+        }
         return (
           country: c,
           exploring: true,
@@ -160,15 +202,7 @@ class CountryPingCache {
         );
       }
     }
-    final b =
-        best(deliverable: deliverable, score: score, exclude: exclude, now: at);
-    if (b == null) return null;
-    return (
-      country: b.country,
-      exploring: false,
-      pingMs: b.pingMs,
-      speedMbps: b.speedMbps
-    );
+    return exploit();
   }
 
   String encode() => jsonEncode({

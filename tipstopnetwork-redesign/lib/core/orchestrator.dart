@@ -51,7 +51,7 @@ class Orchestrator {
   /// to prove is NOT best: Tor throughput is inherently a fraction
   /// of PoW/Geph whatever its ping says. So the winner is the
   /// lowest QUALITY SCORE (ping x throughput-class factor: PoW 1,
-  /// Geph 1.6, Tor 4) among engines proven inside a bounded
+  /// Geph 1.15, Tor 4) among engines proven inside a bounded
   /// window, and a Tor/Geph first proof always opens that window
   /// while a faster-class engine is still racing — even on a fast
   /// Tor ping. A fast PoW proof (ping <= [fastPingMs]) still wins
@@ -73,7 +73,12 @@ class Orchestrator {
     final e = engine.toLowerCase();
     if (e.contains('tor')) return 4.0;
     if (e.contains('gamedns')) return 3.0; // DNS-only, no exit change
-    if (e.contains('geph')) return 1.6;
+    // 3.0.45: Geph is a single tunnel and measured 3.7Mbps on
+    // device, in the same band as PoW's 3.3Mbps; the old 1.6
+    // factor made Geph 660ms (score 1056) lose to PoW 991ms
+    // (device CA 2026-12-26). 1.15 keeps a small class edge for
+    // PoW on close pings, but a clearly better proven ping wins.
+    if (e.contains('geph')) return 1.15;
     return 1.0; // Xray/PoW/Direct/Clean IP: full-throughput class
   }
 
@@ -137,7 +142,16 @@ class Orchestrator {
           ? raceWindowMid
           : raceWindow;
     }
-    if (factor > 1.0) return raceWindowMid; // Geph first: PoW may beat it
+    if (factor > 1.0) {
+      // Geph first: PoW may beat it, but a Geph already proven
+      // with an acceptable ping is not parked for the full mid
+      // window (device CA 2026-12-26: Geph ready at 660ms sat
+      // 8s while Tor proved 2384ms and PoW 991ms). 4s still
+      // gives a healthy PoW its chance; a slow Geph keeps 8s.
+      return (pingMs != null && pingMs <= 800)
+          ? const Duration(seconds: 4)
+          : raceWindowMid;
+    }
     // PoW first: only a slow ping leaves room for a better score.
     if (pingMs != null && pingMs <= fastPingMs) return Duration.zero;
     return raceWindowMid;

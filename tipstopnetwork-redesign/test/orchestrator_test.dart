@@ -732,7 +732,9 @@ void qualityRaceContracts() {
   });
 
   test('3.0.44: BEST explores US after Europe is measured', () async {
-    final cache = bestCache({'NL': 1060, 'DE': 843, 'PL': 950, 'GB': 628, 'FR': 729, 'LT': 980});
+    // All measured countries mediocre (>800ms): distant US
+    // exploration still runs (3.0.45 good-cache law).
+    final cache = bestCache({'NL': 1060, 'DE': 843, 'PL': 950, 'GB': 828, 'FR': 829, 'LT': 980});
     final pow = Fake('TIP PoW', 'US',
         ping: 800,
         deliverable: powDeliverable,
@@ -868,5 +870,56 @@ void qualityRaceContracts() {
         seen.any((s) =>
             s.engine == 'Geph' && s.detail.contains('geph preflight')),
         isTrue);
+  });
+
+  test('3.0.45: Geph 660ms beats PoW 991ms and slow Tor (device CA log)',
+      () async {
+    // Device 2026-12-26 CA race: Geph proved 660ms (re-probe
+    // 842ms), Tor 2384ms, PoW 991ms; old Geph factor 1.6 scored
+    // Geph 1056 and PoW won. Clearly better ping must win now.
+    expect(Orchestrator.qualityScore('Geph', 660),
+        lessThan(Orchestrator.qualityScore('TIP PoW', 991)));
+    expect(Orchestrator.qualityScore('Geph', 842),
+        lessThan(Orchestrator.qualityScore('TIP PoW', 991)));
+    // Close ping still prefers the faster class (stable law).
+    expect(Orchestrator.qualityScore('TIP PoW', 950),
+        lessThan(Orchestrator.qualityScore('Geph', 900)));
+    final geph = Fake('Geph', 'CA',
+        ping: 842,
+        probePings: [660],
+        exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 10));
+    final tor = Fake('Tor+WebTunnel', 'CA',
+        ping: 2384,
+        exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 60));
+    final pow = Fake('TIP PoW', 'CA',
+        ping: 991,
+        exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 120));
+    final r = await Orchestrator([geph, tor, pow]).connect(lock: 'CA');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'Geph');
+    expect(r.exitCountry, 'CA');
+    expect(pow.tun, isFalse);
+    expect(tor.tun, isFalse);
+  });
+
+  test('3.0.45: quality window shortens for acceptable Geph only', () {
+    final o = Orchestrator(const []);
+    // Ready Geph at the device log's 660ms: 4s, not 8s.
+    expect(o.windowFor('Geph', 660, fasterClassPending: true),
+        const Duration(seconds: 4));
+    // Slow Geph still leaves PoW the full mid window.
+    expect(o.windowFor('Geph', 1500, fasterClassPending: true),
+        const Duration(seconds: 8));
+    // Tor law unchanged: fast Tor 12s, slow Tor 8s, so a healthy
+    // PoW is never cancelled by a first Tor proof.
+    expect(o.windowFor('Tor+WebTunnel', 300, fasterClassPending: true),
+        const Duration(seconds: 12));
+    expect(o.windowFor('Tor+WebTunnel', 2384, fasterClassPending: true),
+        const Duration(seconds: 8));
+    expect(o.windowFor('Geph', 660, fasterClassPending: false),
+        Duration.zero);
   });
 }
