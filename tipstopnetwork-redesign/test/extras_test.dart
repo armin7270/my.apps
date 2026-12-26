@@ -127,10 +127,58 @@ void main() {
   });
 
   group('auto-fetch + ECH', () {
-    test('sources are GitHub raw then jsDelivr mirror', () {
-      expect(autoConfigSources.first, contains('raw.githubusercontent.com'));
-      expect(autoConfigSources.last, contains('cdn.jsdelivr.net'));
+    test('sources are jsDelivr mirror first, GitHub raw fallback', () {
+      // 3.0.47: raw GitHub stalls on Irancell, so the reachable
+      // mirror must not wait behind it.
+      expect(autoConfigSources.first, contains('cdn.jsdelivr.net'));
+      expect(autoConfigSources.last, contains('raw.githubusercontent.com'));
       expect(autoConfigSources.join(), contains('patterniha/Free-Configs'));
+    });
+
+    test('3.0.47: dead/empty/invalid source falls through to mirror',
+        () async {
+      final tried = <String>[];
+      final result = await fetchAutoConfigs(
+        sources: const ['https://a.example/list', 'https://b.example/list'],
+        fetchBody: (source) async {
+          tried.add(source);
+          if (source.contains('a.example')) {
+            throw const SocketExceptionForTest();
+          }
+          return '# comment\ntrojan://pw@h.example.com:443#s1\n';
+        },
+      );
+      expect(tried.length, 2);
+      expect(result.ok, isTrue);
+      expect(result.source, 'https://b.example/list');
+      expect(result.configs.length, 1);
+      expect(result.failures.length, 1);
+    });
+
+    test('3.0.47: body with no valid config does not stop the fetch',
+        () async {
+      var calls = 0;
+      final result = await fetchAutoConfigs(
+        sources: const ['https://a.example/list', 'https://b.example/list'],
+        fetchBody: (source) async {
+          calls++;
+          return calls == 1
+              ? '<html>blocked</html>'
+              : 'vless://u@h.example.com:443?security=tls#x';
+        },
+      );
+      expect(result.ok, isTrue);
+      expect(result.configs.length, 1);
+    });
+
+    test('3.0.47: all sources failing reports every failure', () async {
+      final result = await fetchAutoConfigs(
+        sources: const ['https://a.example/list', 'https://b.example/list'],
+        fetchBody: (source) async => throw const SocketExceptionForTest(),
+      );
+      expect(result.ok, isFalse);
+      expect(result.configs, isEmpty);
+      expect(result.failures.length, 2);
     });
 
     test('fetched body parses and caps', () {
@@ -233,4 +281,12 @@ void main() {
       expect(pauseMinuteOptions, [5, 15, 30, 60]);
     });
   });
+}
+
+
+/// Stand-in network failure for auto-fetch fallback tests.
+class SocketExceptionForTest implements Exception {
+  const SocketExceptionForTest();
+  @override
+  String toString() => 'SocketExceptionForTest';
 }

@@ -233,12 +233,19 @@ String? buildXrayLink({
 // Automatic config fetch (Patterniha list + jsDelivr mirror) and ECH
 // ---------------------------------------------------------------------
 
-/// Public free-config list the original app fetches, with the
-/// jsDelivr mirror as fallback when GitHub raw is blocked.
+/// Public free-config list the original app fetches. The jsDelivr
+/// mirror goes first: on Armin's Irancell network raw GitHub is the
+/// leg that stalls, so the reachable mirror must not wait behind it.
+/// Raw GitHub stays as the fallback.
 const autoConfigSources = [
-  'https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt',
   'https://cdn.jsdelivr.net/gh/patterniha/Free-Configs@main/configs.txt',
+  'https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt',
 ];
+
+/// Hard budget for one auto-fetch source (connect + response + body).
+/// 3.0.46 only bounded the connect, so a stalled body hung the button
+/// silently forever.
+const autoConfigSourceTimeout = Duration(seconds: 10);
 
 /// How many auto-fetched configs are kept (fastest-probed by the
 /// Xray engine scan; a bounded list keeps scan time sane).
@@ -247,6 +254,52 @@ const autoConfigCap = 120;
 /// Parse a fetched list body into valid links (plain or base64).
 List<String> parseAutoConfigBody(String body) =>
     extractXrayConfigs(body, cap: autoConfigCap);
+
+/// Outcome of one auto-fetch attempt across [autoConfigSources].
+class AutoConfigFetchResult {
+  const AutoConfigFetchResult({
+    required this.configs,
+    required this.source,
+    required this.failures,
+  });
+  final List<String> configs;
+
+  /// Source that produced [configs], '' when every source failed.
+  final String source;
+
+  /// One short reason per failed source (never config contents).
+  final List<String> failures;
+  bool get ok => configs.isNotEmpty;
+}
+
+/// Try each source in order until one returns a body that actually
+/// parses into configs. A source that throws, times out, returns an
+/// empty body or a body with no valid config falls through to the
+/// next mirror instead of ending the fetch (3.0.47 fix: 3.0.46
+/// stopped at the first non-empty body and never bounded the body
+/// read, so the button looked dead). [fetchBody] does the network
+/// read for one source and throws on HTTP/network failure.
+Future<AutoConfigFetchResult> fetchAutoConfigs({
+  required Future<String> Function(String source) fetchBody,
+  List<String> sources = autoConfigSources,
+}) async {
+  final failures = <String>[];
+  for (final source in sources) {
+    try {
+      final body = await fetchBody(source);
+      final configs = parseAutoConfigBody(body);
+      if (configs.isNotEmpty) {
+        return AutoConfigFetchResult(
+            configs: configs, source: source, failures: failures);
+      }
+      failures.add('$source: no valid config in body');
+    } catch (e) {
+      failures.add('$source: $e');
+    }
+  }
+  return AutoConfigFetchResult(
+      configs: const [], source: '', failures: failures);
+}
 
 /// ECH: extract the `ech=` value from a DNS-over-HTTPS JSON answer
 /// for an HTTPS (SVCB) record, e.g. Cloudflare/Google DoH:
