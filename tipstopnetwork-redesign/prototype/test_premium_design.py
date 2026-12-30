@@ -22,19 +22,19 @@ class PremiumDesignContract(unittest.TestCase):
         # text, muted, darker green. Primary pair both modes.
         # Aurora design (approved 2026-12-30): polar-night dark,
         # aurora-dawn light, green/cyan/violet ribbons.
-        for token in ("0xFF050B1A", "0xFF0A1E38", "0xFF102038",
-                      "0xFF162848", "0xFF1A3050", "0xFFEEF6FF",
+        for token in ("0xFF050B1A", "0xFF0A1E38", "0xFF0C2340",
+                      "0xFF123058", "0xFF163A5E", "0xFFEEF6FF",
                       "0xFF9DB4D0", "0xFF2196F3", "0xFF22D3EE",
                       "0xFFC9EFFF", "0xFF2EE6A8", "0xFFF59E0B",
                       "0xFFFF8A1E", "0xFFF472B6", "0xFFA394FF",
-                      "0xFFE8F4FF", "0xFFEEFBF4", "0xFFE2F0FF",
-                      "0xFFF3EFFF", "0xFF5B718C", "0xFF07976A",
+                      "0xFFE8F4FF", "0xFFEEFBF4", "0xFFDFF6EC",
+                      "0xFFE9FFF4", "0xFF5B718C", "0xFF07976A",
                       "0xFF0284C7", "0xFF38BDF8", "0xFFD9F2E6",
                       "0xFF0B2A4A"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
-        for token in ("0xFF7FC4FF", "0xFF2F7FE0", "0xFF174A9E",
+        for token in ("0xFF2EE6A8", "0xFF22D3EE", "0xFF8B7CF6",
                       "Icons.power_settings_new", "connect-timer",
                       "00:00:00"):
             self.assertIn(token, MAIN)

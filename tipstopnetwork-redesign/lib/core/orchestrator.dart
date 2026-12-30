@@ -700,7 +700,7 @@ class Orchestrator {
     Future<EngineResult> runGroup(List<EngineAdapter> members) async {
       final results = <EngineResult>[];
       for (final a in members) {
-        if (raceOver) break;
+        if (raceOver || (cancelToken?.isCancelled ?? false)) break;
         final r = await _runEngine(a, effectiveLock, networkFp,
             auto: auto,
             deferTun: auto,
@@ -826,6 +826,18 @@ class Orchestrator {
             pingMs: provenFirst.result.pingMs,
             speedMbps: speedMbps,
             steps: [...provenFirst.result.steps, step]);
+      }
+      // GameDNS never changes the exit country: an IR proof is
+      // not a VPN winner (device log 2026-12-30 3.0.48 queued
+      // GameDNS exit IR 880ms in the Auto race).
+      if (first.result.engine == 'GameDNS' &&
+          first.result.exitCountry == 'IR') {
+        onStep?.call(ConnectionStep('GameDNS', StepPhase.exit,
+            StepState.rejected,
+            detail: 'GameDNS exit is IR; not a VPN winner, '
+                'removed from the race queue'));
+        failures.add(first.result);
+        continue;
       }
       proven.add(first.result);
       // No pre-TUN ping enters the country cache: only the

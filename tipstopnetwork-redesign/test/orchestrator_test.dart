@@ -626,6 +626,20 @@ void qualityRaceContracts() {
         score: Orchestrator.countryScore)?.country, 'NL');
   });
 
+  test('3.0.49: GameDNS IR proof never wins the Auto race', () async {
+    final game = Fake('GameDNS', 'IR', ping: 880, deliverable: const {});
+    final pow = Fake('TIP PoW', 'NL',
+        ping: 738,
+        startDelay: const Duration(milliseconds: 30),
+        deliverable: const {'NL', 'DE', 'US'});
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([game, pow], onStep: seen.add).connect();
+    expect(r.connected, isTrue);
+    expect(r.engine, 'TIP PoW');
+    expect(game.tun, isFalse);
+    expect(seen.any((s) => s.detail.contains('not a VPN winner')), isTrue);
+  });
+
   test('3.0.41: NL post-TUN degradation switches to proven Geph',
       () async {
     final pow = Fake('TIP PoW', 'NL',
@@ -728,7 +742,7 @@ void qualityRaceContracts() {
     expect(r.pingMs, 1900);
   });
 
-  test('3.0.48: manual lock never switches, speed sample taken',
+  test('3.0.49: manual lock never switches, speed sample taken',
       () async {
     final tracker = <String>[];
     final pow = Fake('TIP PoW', 'GB',
@@ -997,7 +1011,7 @@ void qualityRaceContracts() {
     expect(m.probeTrafficTimeout, isNull);
   });
 
-  test('3.0.48: slow PoW proof opens window, fast Xray wins (US log)',
+  test('3.0.49: slow PoW proof opens window, fast Xray wins (US log)',
       () async {
     final o = Orchestrator(const []);
     expect(o.windowFor('TIP PoW', 1231, fasterClassPending: true),
@@ -1016,7 +1030,7 @@ void qualityRaceContracts() {
     expect(r.pingMs, 210);
   });
 
-  test('3.0.48: speed sample under country lock and manual (US log)',
+  test('3.0.49: speed sample under country lock and manual (US log)',
       () async {
     final pow = Fake('TIP PoW', 'US',
         ping: 1115, speed: 3.6, exitFollowsLock: true);

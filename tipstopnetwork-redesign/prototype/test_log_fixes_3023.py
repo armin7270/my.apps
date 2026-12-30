@@ -52,7 +52,7 @@ class LogFixes3023(unittest.TestCase):
         self.assertIn("minOf(4, liveBridgeCount)", tor)
         self.assertIn("percent >= 90 -> 20_000", tor)
         self.assertIn('CircuitBuildTimeout 15', tor)
-        self.assertIn("SCAN_WORKERS = 16", tor)
+        self.assertIn("SCAN_WORKERS = 32", tor)
         self.assertIn("BATCH_BOOTSTRAP_MS = 45_000L", tor)
 
     def test_no_fake_connected(self):

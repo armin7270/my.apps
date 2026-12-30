@@ -38,7 +38,7 @@ class XrayEngine(private val context: Context) : NativeEngine {
 
     companion object {
         // Exactly 32 bytes, required by xray common/xudp.
-        const val XUDP_BASE_KEY = "tipstopnetwork-xray-basekey-0001"
+        const val XUDP_BASE_KEY = "dGlwc3RvcG5ldHdvcmsteHJheS1iYXNla2V5LTAwMDE"
     }
 
     @Volatile private var controller: CoreController? = null
@@ -302,11 +302,12 @@ class XrayEngine(private val context: Context) : NativeEngine {
             .use { it.localPort }
         val config = buildConfig(profile, port)
         try {
-            // Second argument is the xudp BaseKey and the core
-            // requires exactly 32 bytes (device log 2026-12-30:
-            // the old 19-char name died with "BaseKey must be 32
-            // bytes: tipstopnetwork-xray len 14" and Xray never
-            // started). Keep this constant exactly 32 ASCII chars.
+            // Second argument is the xudp BaseKey. The core
+            // base64url-decodes it and requires exactly 32 bytes
+            // after decoding (device log 2026-12-30 3.0.48: the
+            // 32-char plain name decoded to 24 bytes and Xray
+            // still never started). This 43-char raw-base64url
+            // value decodes to exactly 32 bytes.
             Libv2ray.initCoreEnv(
                 File(context.filesDir, "xray").apply { mkdirs() }.absolutePath,
                 XUDP_BASE_KEY,

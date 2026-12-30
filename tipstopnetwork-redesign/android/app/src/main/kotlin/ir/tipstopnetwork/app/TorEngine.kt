@@ -126,7 +126,7 @@ class TorEngine(private val context: Context) : NativeEngine {
                 ordered.any { it.line == cached.first.line }
             }
         val emptyHit = scanCacheEmptyKey == cacheKey &&
-            System.currentTimeMillis() - scanCacheEmptyAt < 180_000
+            System.currentTimeMillis() - scanCacheEmptyAt < 600_000
         val live = if (emptyHit) {
             emptyList()
         } else if (cacheHit) {
@@ -138,7 +138,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             }.sortedBy { it.second }
         } else {
             handshakeScan(probeSet, timeoutMs, cancelled).also { fresh ->
-                if (fresh.isEmpty()) {
+                if (fresh.isEmpty() && !cancelled()) {
                     scanCacheEmptyAt = System.currentTimeMillis()
                     scanCacheEmptyKey = cacheKey
                 }
@@ -322,11 +322,11 @@ class TorEngine(private val context: Context) : NativeEngine {
         private const val PREFS = "tor_engine"
         private const val KEY_LAST_GOOD = "last_good_bridge"
         private const val KEY_PT_PROXY_UNSUPPORTED = "pt_proxy_unsupported"
-        private const val MAX_PROBE = 48
-        private const val SCAN_WORKERS = 16
-        private const val SCAN_BUDGET_MS = 5_000L
+        private const val MAX_PROBE = 32
+        private const val SCAN_WORKERS = 32
+        private const val SCAN_BUDGET_MS = 2_500L
         private const val SCAN_CACHE_MS = 10 * 60_000L
-        private const val PROBE_TIMEOUT_MS = 2_500
+        private const val PROBE_TIMEOUT_MS = 1_800
         private const val BATCH = 8
         private const val MAX_BATCHES = 3
         private const val BATCH_BOOTSTRAP_MS = 45_000L
