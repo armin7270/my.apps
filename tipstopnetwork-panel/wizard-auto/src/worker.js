@@ -54,12 +54,23 @@ function safeMessage(message, secrets = []) {
   return out.replace(/Bearer\s+[A-Za-z0-9_\-]+/gi, 'Bearer [redacted]').replace(/\b[a-f0-9]{32}\b/gi, '[account-id]').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[uuid]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// v1.3.3: a panel page may arrive still gzipped (hand-set
+// Content-Encoding that the runtime did not decode for us). Ask for
+// identity and, if gzip bytes show up anyway, decompress before
+// looking for markers — otherwise a healthy panel fails the check
+// with "Panel page check failed (HTTP 200)" (2026-12-30).
+async function responseText(res) {
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const gzipped = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+  if (!gzipped) return new TextDecoder().decode(buf);
+  return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
 async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts = 1) {
   let lastError = 'Panel did not respond yet';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const panel = await fetch(panelUrl, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-      const panelText = await panel.text();
+      const panel = await fetch(panelUrl, { cache: 'no-store', headers: { 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10000) });
+      const panelText = await responseText(panel);
       if (!panel.ok || !panelText.includes('TipsTopNetwork')) throw new Error(`Panel page check failed (HTTP ${panel.status})`);
       // v1.2.2: prove set-password endpoint answers JSON, not HTML 1101.
       const resetUrl = panelUrl.replace(/\/panel$/, '/panel/reset-password');
@@ -67,8 +78,8 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts =
       const probeBody = await probe.json().catch(() => null);
       if (!probeBody || typeof probeBody.success !== 'boolean') throw new Error(`Set-password endpoint check failed (HTTP ${probe.status})`);
       for (const asset of ['panel-assets/style.css', 'panel-assets/script.js']) {
-        const a = await fetch(panelUrl.replace(/\/panel$/, '/' + asset), { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-        if (!a.ok || (await a.text()).length < 1000) throw new Error(`Panel asset check failed (${asset} HTTP ${a.status})`);
+        const a = await fetch(panelUrl.replace(/\/panel$/, '/' + asset), { cache: 'no-store', headers: { 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(15000) });
+        if (!a.ok || (await responseText(a)).length < 1000) throw new Error(`Panel asset check failed (${asset} HTTP ${a.status})`);
       }
       const sub = await fetch(subUrl, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const encoded = (await sub.text()).trim();
