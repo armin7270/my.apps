@@ -31,10 +31,10 @@ def read(p):
 
 class LogFixes3039(unittest.TestCase):
     def test_version(self):
-        self.assertIn("version: 3.0.47+2048", read(R / "pubspec.yaml"))
-        self.assertIn("const currentVersion = '3.0.47';",
+        self.assertIn("version: 3.0.48+2049", read(R / "pubspec.yaml"))
+        self.assertIn("const currentVersion = '3.0.48';",
                       read(R / "lib/core/updater.dart"))
-        self.assertIn("const currentVersionCode = 2048;",
+        self.assertIn("const currentVersionCode = 2049;",
                       read(R / "lib/core/updater.dart"))
 
     def test_psiphon_vpn_mode_is_the_tun_root_fix(self):

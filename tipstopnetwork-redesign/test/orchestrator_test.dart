@@ -302,7 +302,7 @@ void main() {
     expect(r.connected, isTrue);
     expect(r.engine, 'TIP PoW');
     // Direct never started under a US lock; it was skipped up slow.
-    expect(tracker, ['start:TIP PoW', 'started:TIP PoW', 'tunProof:TIP PoW']);
+    expect(tracker, ['start:TIP PoW', 'started:TIP PoW', 'tunProof:TIP PoW', 'speed:TIP PoW:US']);
     expect(
         steps.any((s) =>
             s.engine == 'EngineA' &&
@@ -320,7 +320,7 @@ void main() {
     final r = await Orchestrator([pow, direct]).connect(lock: 'IR');
     expect(r.connected, isTrue);
     expect(r.engine, 'EngineA');
-    expect(tracker, ['start:EngineA', 'started:EngineA', 'tunProof:EngineA']);
+    expect(tracker, ['start:EngineA', 'started:EngineA', 'tunProof:EngineA', 'speed:EngineA:IR']);
   });
 
   test('Auto: slow Tor 5973ms does not beat PoW 1456ms in window',
@@ -728,7 +728,7 @@ void qualityRaceContracts() {
     expect(r.pingMs, 1900);
   });
 
-  test('3.0.43: manual lock never switches and never probes speed',
+  test('3.0.48: manual lock never switches, speed sample taken',
       () async {
     final tracker = <String>[];
     final pow = Fake('TIP PoW', 'GB',
@@ -738,7 +738,7 @@ void qualityRaceContracts() {
     expect(r.connected, isTrue);
     expect(r.exitCountry, 'GB');
     expect(r.pingMs, 1989);
-    expect(tracker.any((t) => t.startsWith('speed:')), isFalse);
+    expect(tracker.any((t) => t.startsWith('speed:')), isTrue);
   });
 
   test('3.0.43: plain Auto no-lock never switches or probes speed',
@@ -995,5 +995,44 @@ void qualityRaceContracts() {
     await Orchestrator([m]).connect(lock: 'NL', manualEngine: 'Geph');
     expect(m.raceMode, isFalse);
     expect(m.probeTrafficTimeout, isNull);
+  });
+
+  test('3.0.48: slow PoW proof opens window, fast Xray wins (US log)',
+      () async {
+    final o = Orchestrator(const []);
+    expect(o.windowFor('TIP PoW', 1231, fasterClassPending: true),
+        const Duration(seconds: 4));
+    expect(o.windowFor('TIP PoW', 570, fasterClassPending: true),
+        Duration.zero);
+    final pow = Fake('TIP PoW', 'US',
+        ping: 1231, exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 5));
+    final xray = Fake('Xray', 'US',
+        ping: 210, exitFollowsLock: true,
+        startDelay: const Duration(milliseconds: 60));
+    final r = await Orchestrator([pow, xray]).connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.engine, 'Xray');
+    expect(r.pingMs, 210);
+  });
+
+  test('3.0.48: speed sample under country lock and manual (US log)',
+      () async {
+    final pow = Fake('TIP PoW', 'US',
+        ping: 1115, speed: 3.6, exitFollowsLock: true);
+    final seen = <ConnectionStep>[];
+    final r = await Orchestrator([pow], onStep: seen.add)
+        .connect(lock: 'US');
+    expect(r.connected, isTrue);
+    expect(r.speedMbps, 3.6);
+    expect(seen.any((s) => s.detail.contains('speed US 3.6Mbps')), isTrue);
+    final manual = Fake('TIP PoW', 'US',
+        ping: 1115, speed: 3.6, exitFollowsLock: true);
+    final seen2 = <ConnectionStep>[];
+    final r2 = await Orchestrator([manual], onStep: seen2.add)
+        .connect(lock: 'US', manualEngine: 'TIP PoW');
+    expect(r2.connected, isTrue);
+    expect(r2.speedMbps, 3.6);
+    expect(seen2.any((s) => s.detail.contains('speed US 3.6Mbps')), isTrue);
   });
 }

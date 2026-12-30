@@ -17,6 +17,9 @@ import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Xray engine (restored, Armin 2026-12-20 22:47): user profiles
@@ -32,6 +35,11 @@ import java.net.URLDecoder
  */
 class XrayEngine(private val context: Context) : NativeEngine {
     override val name: String = "xray"
+
+    companion object {
+        // Exactly 32 bytes, required by xray common/xudp.
+        const val XUDP_BASE_KEY = "tipstopnetwork-xray-basekey-0001"
+    }
 
     @Volatile private var controller: CoreController? = null
     @Volatile private var socksPort = -1
@@ -63,21 +71,60 @@ class XrayEngine(private val context: Context) : NativeEngine {
                 "detail" to "no Xray profile saved; add one in Settings",
             )
         }
-        val probed = mutableListOf<Pair<XrayProfile, Long>>()
-        for (profile in profiles) {
-            if (cancelled()) throw EngineException("CANCELLED", "xray scan cancelled")
-            val ms = tcpProbe(profile.host, profile.port, 3_000)
-            EngineProgress.emit(
-                name,
-                "xray probe ${profile.protocol} ${profile.label} " +
-                    if (ms != null) "${ms}ms" else "unreachable",
-            )
-            if (ms != null) probed.add(profile to ms)
+        // Country lock (3.0.48, device log 2026-12-30): a US lock
+        // probed all 63 auto-fetched configs serially (7.5s) and
+        // still selected a non-US profile. Known other-country
+        // profiles are now excluded, matching-country profiles are
+        // preferred over unknown-country ones, and probes run in
+        // parallel so the race is not parked on Xray scanning.
+        val lockCode = lock?.uppercase()?.takeIf { it.isNotBlank() && it != "BEST" }
+        val tiered = profiles.map { it to countryTier(it.label, lockCode) }
+        val candidates = if (lockCode == null) {
+            tiered
+        } else {
+            tiered.filter { it.second >= 0 }
         }
-        probed.sortBy { it.second }
+        if (candidates.isEmpty()) {
+            selectedProfile = null
+            return mapOf(
+                "checked" to 0, "total" to profiles.size, "accepted" to 0,
+                "selected" to null,
+                "detail" to "no Xray profile for lock $lockCode",
+            )
+        }
+        val t0 = System.nanoTime()
+        val pool = Executors.newFixedThreadPool(16)
+        val probed = mutableListOf<Triple<XrayProfile, Long, Int>>()
+        try {
+            val futures = candidates.map { (profile, tier) ->
+                pool.submit(Callable {
+                    if (cancelled()) null
+                    else tcpProbe(profile.host, profile.port, 1_500)
+                        ?.let { Triple(profile, it, tier) }
+                })
+            }
+            val deadlineMs = minOf(timeoutMs, 8_000L).coerceAtLeast(1_000L)
+            for (future in futures) {
+                if (cancelled()) throw EngineException("CANCELLED", "xray scan cancelled")
+                val left = deadlineMs - (System.nanoTime() - t0) / 1_000_000
+                if (left <= 0) break
+                runCatching { future.get(left, TimeUnit.MILLISECONDS) }
+                    .getOrNull()?.let { probed.add(it) }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+        probed.sortWith(compareBy({ it.third }, { it.second }))
         selectedProfile = probed.firstOrNull()?.first
+        val elapsed = (System.nanoTime() - t0) / 1_000_000
+        EngineProgress.emit(
+            name,
+            "xray probe summary checked=${candidates.size}/${profiles.size} " +
+                "reachable=${probed.size} lock=${lockCode ?: "none"} " +
+                "selected=${selectedProfile?.label ?: "none"} elapsedMs=$elapsed",
+        )
         return mapOf(
-            "checked" to profiles.size,
+            "checked" to candidates.size,
             "total" to profiles.size,
             "accepted" to probed.size,
             "selected" to selectedProfile?.label,
@@ -90,6 +137,48 @@ class XrayEngine(private val context: Context) : NativeEngine {
                 mapOf("peer" to it.first.label, "pingMs" to it.second.toInt())
             },
         )
+    }
+
+    // 0 = label country matches the lock, 1 = country unknown,
+    // -1 = known other country (excluded under a lock).
+    private fun countryTier(label: String, lockCode: String?): Int {
+        if (lockCode == null) return 0
+        val country = labelCountry(label) ?: return 1
+        return if (country == lockCode) 0 else -1
+    }
+
+    private fun labelCountry(label: String): String? {
+        // Flag emoji: regional indicator pairs. More than one flag
+        // (anycast lists) means the exit country is not certain.
+        val points = label.codePoints().toArray()
+        val flags = mutableListOf<String>()
+        var i = 0
+        while (i + 1 < points.size) {
+            if (points[i] in 0x1F1E6..0x1F1FF && points[i + 1] in 0x1F1E6..0x1F1FF) {
+                flags.add(
+                    "" + ('A' + (points[i] - 0x1F1E6)) +
+                        ('A' + (points[i + 1] - 0x1F1E6)),
+                )
+                i += 2
+            } else {
+                i++
+            }
+        }
+        if (flags.size == 1) return if (flags[0] == "UK") "GB" else flags[0]
+        if (flags.size > 1) return null
+        val upper = label.uppercase()
+        val names = listOf(
+            "UNITED STATES" to "US", "USA" to "US", "JAPAN" to "JP",
+            "SINGAPORE" to "SG", "GERMANY" to "DE", "NETHERLANDS" to "NL",
+            "FRANCE" to "FR", "UNITED KINGDOM" to "GB", "CANADA" to "CA",
+            "POLAND" to "PL", "LITHUANIA" to "LT", "INDONESIA" to "ID",
+            "TURKEY" to "TR", "KOREA" to "KR", "AUSTRALIA" to "AU",
+        )
+        for ((name, code) in names) if (upper.contains(name)) return code
+        val token = Regex(
+            "\\b(US|JP|SG|DE|NL|FR|GB|UK|CA|PL|LT|ID|TR|AE|KR|AU|CH|SE|FI|NO|DK|ES|IT|AT|BE|CZ|RO|BG|HU|IE|NZ|BR|IN|HK|TW)\\b",
+        ).find(upper)?.value
+        return if (token == "UK") "GB" else token
     }
 
     private fun loadProfiles(timeoutMs: Long, cancelled: () -> Boolean): List<XrayProfile> {
@@ -213,9 +302,14 @@ class XrayEngine(private val context: Context) : NativeEngine {
             .use { it.localPort }
         val config = buildConfig(profile, port)
         try {
+            // Second argument is the xudp BaseKey and the core
+            // requires exactly 32 bytes (device log 2026-12-30:
+            // the old 19-char name died with "BaseKey must be 32
+            // bytes: tipstopnetwork-xray len 14" and Xray never
+            // started). Keep this constant exactly 32 ASCII chars.
             Libv2ray.initCoreEnv(
                 File(context.filesDir, "xray").apply { mkdirs() }.absolutePath,
-                "tipstopnetwork-xray",
+                XUDP_BASE_KEY,
             )
         } catch (_: Throwable) {
             // Already initialised in this process; startLoop decides.

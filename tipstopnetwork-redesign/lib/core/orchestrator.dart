@@ -31,7 +31,7 @@ class Orchestrator {
       {ConnectionMemory? memory,
       this.maxExitRetries = 2,
       this.onStep,
-      this.fastPingMs = 2500,
+      this.fastPingMs = 800,
       this.raceWindow = const Duration(seconds: 12),
       this.raceWindowMid = const Duration(seconds: 8),
       CountryPingCache? countryPings})
@@ -152,9 +152,13 @@ class Orchestrator {
           ? const Duration(seconds: 4)
           : raceWindowMid;
     }
-    // PoW first: only a slow ping leaves room for a better score.
+    // PoW/Xray first (3.0.48, US log 2026-12-30): a slow proof
+    // (PoW 1231ms) used to win instantly under the old 2500ms
+    // fast threshold while a same-class Xray could prove far
+    // lower. Above fastPingMs a bounded 4s window lets a
+    // challenger prove; a fast proof still wins at once.
     if (pingMs != null && pingMs <= fastPingMs) return Duration.zero;
-    return raceWindowMid;
+    return const Duration(seconds: 4);
   }
 
   Duration windowForPing(int? pingMs) =>
@@ -789,8 +793,39 @@ class Orchestrator {
         continue;
       }
       if (!auto) {
-        // Manual: _runEngine already raised TUN; done.
-        return first.result;
+        // Manual: _runEngine already raised TUN. Still take the
+        // bounded speed sample (3.0.48: manual US log had ping
+        // only, no speed to judge the 3.6Mbps ceiling against).
+        final provenFirst = first;
+        final adapter =
+            pool.firstWhere((a) => a.name == provenFirst.result.engine);
+        double? speedMbps;
+        try {
+          speedMbps = await adapter
+              .probeSpeed()
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {
+          speedMbps = null;
+        }
+        final step = ConnectionStep(provenFirst.result.engine, StepPhase.tun,
+            StepState.done,
+            detail: speedMbps == null
+                ? 'speed probe failed (speed unknown)'
+                : 'speed ${provenFirst.result.exitCountry} '
+                    '${speedMbps.toStringAsFixed(1)}Mbps '
+                    '(real download via ${provenFirst.result.engine} SOCKS, '
+                    'ping=${provenFirst.result.pingMs}ms)',
+            pingMs: provenFirst.result.pingMs);
+        onStep?.call(step);
+        return EngineResult(
+            engine: provenFirst.result.engine,
+            connected: true,
+            reason: provenFirst.result.reason,
+            exitIp: provenFirst.result.exitIp,
+            exitCountry: provenFirst.result.exitCountry,
+            pingMs: provenFirst.result.pingMs,
+            speedMbps: speedMbps,
+            steps: [...provenFirst.result.steps, step]);
       }
       proven.add(first.result);
       // No pre-TUN ping enters the country cache: only the
@@ -804,8 +839,11 @@ class Orchestrator {
           if (pending.containsKey(e.key))
             for (final a in e.value) a.name,
       ];
+      // Challenger = any pending engine that could beat the
+      // score: faster class, or same/near class (Xray/Geph vs a
+      // slow PoW proof, 3.0.48). Tor/GameDNS never challenge.
       final fasterPending = pendingNames.any((n) =>
-          classFactor(n) < classFactor(firstEngine));
+          n != firstEngine && classFactor(n) < 3.0);
       final window = windowFor(firstEngine, ping,
           fasterClassPending: fasterPending);
       onStep?.call(ConnectionStep(first.result.engine, StepPhase.traffic,
@@ -1005,7 +1043,9 @@ class Orchestrator {
         steps.add(connectedStep);
         onStep?.call(connectedStep);
         double? speedMbps;
-        if (autoForeign) {
+        // 3.0.48: speed sample also under an explicit country
+        // lock (US log had no speed at all), not only BEST.
+        if (autoForeign || effectiveLock != null) {
           try {
             speedMbps = await adapter
                 .probeSpeed()
@@ -1027,13 +1067,13 @@ class Orchestrator {
             }
             speedMbps = null;
             st(StepState.done,
-                detail: 'best-country speed probe failed for '
+                detail: 'speed probe failed for '
                     '${candidate.exitCountry} (speed unknown): $e',
                 pingMs: tunPing);
           }
           if (speedMbps != null) {
             st(StepState.done,
-                detail: 'best-country speed ${candidate.exitCountry} '
+                detail: 'speed ${candidate.exitCountry} '
                     '${speedMbps.toStringAsFixed(1)}Mbps '
                     '(real download via ${candidate.engine} SOCKS, '
                     'ping=${tunPing}ms)',

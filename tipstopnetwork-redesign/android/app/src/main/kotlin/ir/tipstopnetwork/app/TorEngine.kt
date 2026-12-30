@@ -90,6 +90,13 @@ class TorEngine(private val context: Context) : NativeEngine {
     @Volatile private var scanCacheKey = ""
     @Volatile private var scanCacheLive: List<Pair<Bridge, Long>> = emptyList()
     @Volatile private var scanCacheProbed = 0
+    // Negative cache (3.0.48, US log 2026-12-30): 0 live bridges
+    // still launched an unprobed batch and bootstrapped to 25%,
+    // burning race time. A zero-live scan is now honest
+    // (accepted=0, no bootstrap) and cached briefly per network
+    // so repeat connects do not repay the ~5s scan.
+    @Volatile private var scanCacheEmptyAt = 0L
+    @Volatile private var scanCacheEmptyKey = ""
 
     // ------------------------------------------------------------------
     // Scan: visible WebTunnel bridge handshake check.
@@ -118,7 +125,11 @@ class TorEngine(private val context: Context) : NativeEngine {
             scanCacheLive.all { cached ->
                 ordered.any { it.line == cached.first.line }
             }
-        val live = if (cacheHit) {
+        val emptyHit = scanCacheEmptyKey == cacheKey &&
+            System.currentTimeMillis() - scanCacheEmptyAt < 180_000
+        val live = if (emptyHit) {
+            emptyList()
+        } else if (cacheHit) {
             // Rebind cached measurements to this load's Bridge
             // objects, fastest first, no network probes at all.
             val byLine = ordered.associateBy { it.line }
@@ -127,6 +138,10 @@ class TorEngine(private val context: Context) : NativeEngine {
             }.sortedBy { it.second }
         } else {
             handshakeScan(probeSet, timeoutMs, cancelled).also { fresh ->
+                if (fresh.isEmpty()) {
+                    scanCacheEmptyAt = System.currentTimeMillis()
+                    scanCacheEmptyKey = cacheKey
+                }
                 if (fresh.isNotEmpty()) {
                     scanCacheAt = System.currentTimeMillis()
                     scanCacheKey = cacheKey
@@ -151,7 +166,7 @@ class TorEngine(private val context: Context) : NativeEngine {
             append("bridges=${ordered.size} probed=$probedCount live=${live.size}")
             if (cacheHit) append(" scan-cache=hit")
             if (warm != null) append(" warm=last-good-first")
-            if (live.isEmpty()) append(" probe found none live; launching unprobed batch")
+            if (live.isEmpty()) append(" probe found none live; Tor skipped, no bootstrap")
         }
         progress(
             if (cacheHit) {
@@ -164,11 +179,10 @@ class TorEngine(private val context: Context) : NativeEngine {
         return mapOf(
             "checked" to probedCount,
             "total" to ordered.size,
-            // accepted==0 would make the orchestrator drop Tor even
-            // though unprobed bridges may work; when the probe found
-            // none we honestly report the launch candidates and say
-            // so in detail instead of faking live bridges.
-            "accepted" to if (live.isNotEmpty()) live.size else minOf(ordered.size, BATCH),
+            // Honest zero (3.0.48): no live bridge = Tor leaves
+            // the race at once instead of bootstrapping unprobed
+            // bridges and burning the quality window.
+            "accepted" to live.size,
             "selected" to ranked.firstOrNull()?.label,
             "detail" to detail,
         )
