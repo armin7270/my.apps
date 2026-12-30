@@ -95,7 +95,15 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts =
         if (valid && u.protocol === 'trojan:' && path.startsWith('/tr/')) trojan++;
       }
       if (!vless && !trojan) throw new Error('Config subscription returned no valid VLESS/Trojan WebSocket configs');
-      return { attempts: attempt, total: lines.length, vless, trojan };
+      // v1.3.4: prove the proxy WebSocket upgrade itself answers 101.
+      // Panel/sub checks passed on 2026-12-30 while every config got
+      // HTTP 500 at handshake (upgrade forwarded over a service
+      // binding), so a config list alone is not proof of a working
+      // panel. No credentials are sent; auth happens inside the WS.
+      const wsProbe = await fetch(`https://${workerHost}/vl/healthcheck`, { cache: 'no-store', headers: { Upgrade: 'websocket' }, signal: AbortSignal.timeout(15000) });
+      try { wsProbe.webSocket?.accept(); wsProbe.webSocket?.close(); } catch {}
+      if (wsProbe.status !== 101) throw new Error(`Proxy WebSocket check failed (HTTP ${wsProbe.status})`);
+      return { attempts: attempt, total: lines.length, vless, trojan, ws: true };
     } catch (e) { lastError = e.message; if (attempt < maxAttempts) await sleep(2000); }
   }
   throw new Error(lastError);

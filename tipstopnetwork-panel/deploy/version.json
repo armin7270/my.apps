@@ -1,6 +1,6 @@
 {
   "bundle": "deploy/main/modules.json",
-  "notes": "Panel 1.2.2 / wizard 1.3.3: fix raw-gzip panel/login pages (hand-set Content-Encoding did not reach browser; pages now decompressed once per isolate and served plain, edge gzips). Wizard health check sends Accept-Encoding identity and decompresses gzipped responses before marker check. Bundles embedded in wizard, bindings verified after upload, health check separate browser-driven invocation.",
-  "panelVersion": "1.2.2",
-  "wizardVersion": "1.3.3"
+  "notes": "Panel 1.2.3 / wizard 1.3.4: fix every VLESS/Trojan config failing with HTTP 500 at WebSocket handshake on fresh installs (2026-12-30): the main worker forwarded Upgrade requests to the ws-app worker over a service binding; upgrades are now handled in the main worker via a dynamic-import ws chunk (parsed only on upgrade, panel pages stay light). Wizard health check now also probes the proxy WebSocket upgrade and requires HTTP 101, so a panel whose configs cannot connect is not delivered as healthy. Bundles embedded in wizard, bindings verified after upload.",
+  "panelVersion": "1.2.3",
+  "wizardVersion": "1.3.4"
 }

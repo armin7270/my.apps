@@ -2,9 +2,9 @@
   "main": "worker.js",
   "modules": [
     "chunk-F27BVIBF.js",
-    "error-THP25UB4.js",
-    "ttn_error-html-JCEQI7RY.js",
-    "ttn_proxy-ip-html-3QLYQG4S.js",
+    "error-WZXEGVP3.js",
+    "ttn_error-html-OBGYW7WJ.js",
+    "ttn_proxy-ip-html-BS4YFLD2.js",
     "worker.js"
   ]
 }

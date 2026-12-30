@@ -7,6 +7,9 @@ import worker from '../src/worker.js';
 // health check false-failed a healthy install. When set, the mock
 // panel serves gzipped page/assets exactly like that.
 let gzipPanel = false;
+// Regression 2026-12-30 (2): panel/sub healthy but every config got
+// HTTP 500 at WS handshake. When set, the mock proxy upgrade 500s.
+let wsBroken = false;
 
 const TOKEN = 'test_token_1234567890abcdef';
 const ACCT = 'a'.repeat(32);
@@ -36,6 +39,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (/\/panel-assets\/(style\.css|script\.js)$/.test(new URL(u).pathname)) return gzipPanel ? new Response(gzipSync('a'.repeat(2000)), { headers: { 'content-encoding': 'gzip' } }) : new Response('a'.repeat(2000));
   if (/\/panel$/.test(new URL(u).pathname)) return gzipPanel ? new Response(gzipSync('<title>TipsTopNetwork Panel</title>'), { headers: { 'content-encoding': 'gzip' } }) : new Response('<title>TipsTopNetwork Panel</title>');
   if (u.includes('/sub/raw?app=xray')) { const host = new URL(u).host; const configs = [`vless://11111111-2222-4333-8444-555555555555@${host}:443?encryption=none&host=${host}&type=ws&security=tls&path=%2Fvl%2Ftest&sni=${host}#VLESS`, `trojan://secret@${host}:443?host=${host}&type=ws&security=tls&path=%2Ftr%2Ftest&sni=${host}#Trojan`].join('\n'); return new Response(Buffer.from(configs).toString('base64')); }
+  if (/\/vl\/healthcheck$/.test(new URL(u).pathname)) return wsBroken ? new Response('Panel error', { status: 500 }) : { status: 101, webSocket: { accept() {}, close() {} } };
   throw new Error('unexpected fetch ' + u);
 };
 const req = (path, body) => new Request('https://wizard.example' + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://wizard.example' }, body: JSON.stringify(body) });
@@ -43,7 +47,7 @@ const req = (path, body) => new Request('https://wizard.example' + path, { metho
 test('homepage renders branded wizard', async () => {
   const r = await worker.fetch(new Request('https://wizard.example/'));
   const t = await r.text();
-  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.3\.3 · Panel v1\.2\.2/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
+  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.3\.4 · Panel v1\.2\.3/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
 });
 test('verify returns accounts, no token echo', async () => {
   const r = await worker.fetch(req('/api/verify', { token: TOKEN }));
@@ -67,7 +71,7 @@ test('full deploy stream installs panel with secret bindings', async () => {
   const hr = await worker.fetch(req('/api/health', { panelUrl: result.panelUrl, subUrl: result.subUrl, host: result.host }));
   const hd = await hr.json();
   assert.equal(hd.ok, true);
-  assert.deepEqual(hd.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1 });
+  assert.deepEqual(hd.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1, ws: true });
   assert.match(result.panelUrl, /^https:\/\/tipstopnetwork-panel-[a-z0-9]+\.myname\.workers\.dev\/[A-Za-z0-9]{16}\/panel$/);
   assert.match(result.subUrl, /\/sub\/raw\?app=xray$/);
   assert.ok(!t.includes(TOKEN));
@@ -144,6 +148,20 @@ test('health check passes when panel page arrives gzipped (regression 2026-12-30
     }));
     const hd = await hr.json();
     assert.equal(hd.ok, true, JSON.stringify(hd));
-    assert.deepEqual(hd.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1 });
+    assert.deepEqual(hd.configCheck, { attempts: 1, total: 2, vless: 1, trojan: 1, ws: true });
   } finally { gzipPanel = false; }
+});
+test('health check fails when proxy WebSocket upgrade returns 500 (regression 2026-12-30)', async () => {
+  wsBroken = true;
+  try {
+    const host = 'tipstopnetwork-panel-abc123.myname.workers.dev';
+    const hr = await worker.fetch(req('/api/health', {
+      panelUrl: `https://${host}/AbCdEfGh12345678/panel`,
+      subUrl: `https://${host}/AbCdEfGh12345678/sub/raw?app=xray`,
+      host
+    }));
+    const hd = await hr.json();
+    assert.equal(hd.ok, false, JSON.stringify(hd));
+    assert.match(hd.error, /Proxy WebSocket check failed \(HTTP 500\)/);
+  } finally { wsBroken = false; }
 });
