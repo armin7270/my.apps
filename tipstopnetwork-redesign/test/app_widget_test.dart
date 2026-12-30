@@ -479,31 +479,31 @@ void themeModeTests() {
     // buttons in the header; four-way picker stays in Settings.
     final saved = <ShellThemeMode>[];
     await pumpApp(tester, onSaved: saved.add);
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(scaffoldBg(tester), const Color(0xFFE8F4FF));
     expect(find.byIcon(Icons.dark_mode), findsOneWidget);
     await tester.tap(find.byIcon(Icons.dark_mode));
     await tester.pump(const Duration(milliseconds: 400));
     expect(saved.last, ShellThemeMode.dark);
-    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(scaffoldBg(tester), const Color(0xFF050B1A));
     expect(find.byIcon(Icons.light_mode), findsOneWidget);
   });
 
   testWidgets('each saved mode renders its own background', (tester) async {
     await pumpApp(tester, saved: ShellThemeMode.dark);
-    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(scaffoldBg(tester), const Color(0xFF050B1A));
     await pumpApp(tester, saved: ShellThemeMode.black);
     expect(scaffoldBg(tester), Colors.black);
     await pumpApp(tester, saved: ShellThemeMode.light);
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(scaffoldBg(tester), const Color(0xFFE8F4FF));
   });
 
   testWidgets('system follows platform only when chosen', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await pumpApp(tester); // no saved choice: stays light on dark system
-    expect(scaffoldBg(tester), const Color(0xFFF6F8FB));
+    expect(scaffoldBg(tester), const Color(0xFFE8F4FF));
     await pumpApp(tester, saved: ShellThemeMode.system);
-    expect(scaffoldBg(tester), const Color(0xFF0A1F44));
+    expect(scaffoldBg(tester), const Color(0xFF050B1A));
   });
 
   testWidgets('settings picker: four modes, choice saved and reopens selected',

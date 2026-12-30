@@ -20,15 +20,17 @@ class PremiumDesignContract(unittest.TestCase):
         # muted, brand + cyan + ice accents, state colours.
         # Light: bg gradient, variant / elevated surfaces, navy
         # text, muted, darker green. Primary pair both modes.
-        for token in ("0xFF0A1F44", "0xFF071633", "0xFF163468",
-                      "0xFF26508F", "0xFF122B57", "0xFFE8EEF7",
-                      "0xFF8CA3BF", "0xFF2196F3", "0xFF22D3EE",
-                      "0xFFC9EFFF", "0xFF22C55E", "0xFFF59E0B",
-                      "0xFFFF8A1E",
-                      "0xFFF6F8FB", "0xFFE8F1FC", "0xFFE9F0FA",
-                      "0xFFF2F7FE", "0xFF5B718C", "0xFF15803D",
-                      "0xFF1565C0", "0xFF63B0FF", "0xFFD1E4FF",
-                      "0xFF00497D"):
+        # Aurora design (approved 2026-12-30): polar-night dark,
+        # aurora-dawn light, green/cyan/violet ribbons.
+        for token in ("0xFF050B1A", "0xFF0A1E38", "0xFF102038",
+                      "0xFF162848", "0xFF1A3050", "0xFFEEF6FF",
+                      "0xFF9DB4D0", "0xFF2196F3", "0xFF22D3EE",
+                      "0xFFC9EFFF", "0xFF2EE6A8", "0xFFF59E0B",
+                      "0xFFFF8A1E", "0xFFF472B6", "0xFFA394FF",
+                      "0xFFE8F4FF", "0xFFEEFBF4", "0xFFE2F0FF",
+                      "0xFFF3EFFF", "0xFF5B718C", "0xFF07976A",
+                      "0xFF0284C7", "0xFF38BDF8", "0xFFD9F2E6",
+                      "0xFF0B2A4A"):
             self.assertIn(token, MAIN)
 
     def test_raised_disc_state_gradients(self):
