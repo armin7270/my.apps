@@ -1,5 +1,5 @@
-"""Custom-painted widgets exactly as Armin's Stitch frames:
-white glass connect disc with orange ring and three-state halo
+"""Custom-painted widgets in Armin's approved aurora theme:
+glass connect disc with aurora ring and three-state halo
 (calm red disconnected / rotating amber connecting / luminous green
 connected), navy-teal pill toggle, real ping sparkline and the
 activity traffic chart. All values painted are real app data;
@@ -12,8 +12,8 @@ import math
 
 from PySide6.QtCore import (Property, QEasingCurve, QPointF, QPropertyAnimation,
                             QRectF, Qt, QTimer)
-from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QRadialGradient)
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QLinearGradient,
+                           QPainter, QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QPushButton, QWidget
 
 from . import theme as theme_mod
@@ -42,24 +42,67 @@ def _rgba(value: str) -> QColor:
 
 
 class RootWidget(QWidget):
-    """Window background: #FAF9FF / #081329 with the soft cyan
-    ambient halo behind the hero, as in the frames."""
+    """Aurora background: polar-night / aurora-dawn gradient with
+    soft aurora ribbons (green -> cyan -> violet -> pink) and, in
+    dark, stars. Matches Armin's approved preview 2026-12-30."""
 
     def __init__(self, theme: str):
         super().__init__(objectName="root")
         self._theme = theme
 
     def paintEvent(self, _event):
+        dark = self._theme == "dark"
         t = theme_mod.tokens(self._theme)
         painter = QPainter(self)
-        grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0, QColor(t["bg"]))
-        grad.setColorAt(1, QColor(t["bg2"]))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        grad = QLinearGradient(0, 0, w, h)
+        if dark:
+            grad.setColorAt(0, QColor("#03060F"))
+            grad.setColorAt(0.55, QColor("#06122A"))
+            grad.setColorAt(1, QColor("#081A33"))
+        else:
+            grad.setColorAt(0, QColor("#A7F3D0"))
+            grad.setColorAt(0.38, QColor("#BAE6FD"))
+            grad.setColorAt(0.72, QColor("#DDD6FE"))
+            grad.setColorAt(1, QColor("#FBCFE8"))
         painter.fillRect(self.rect(), grad)
-        # ambient cyan halo, centred on the main workspace
+        # aurora ribbons: three soft bezier bands across the top
+        ribbons = [("#2EE6A8", 0.10, 0.30), ("#22D3EE", 0.22, 0.24),
+                   ("#8B7CF6", 0.36, 0.18), ("#F472B6", 0.50, 0.13)]
+        if not dark:
+            ribbons = [("#10B981", 0.08, 0.20), ("#0EA5E9", 0.20, 0.16),
+                       ("#8B5CF6", 0.34, 0.13), ("#EC4899", 0.48, 0.10)]
+        painter.setPen(Qt.PenStyle.NoPen)
+        for i, (hex_color, y0, alpha) in enumerate(ribbons):
+            color = QColor(hex_color)
+            color.setAlphaF(alpha if dark else alpha)
+            path = QPainterPath()
+            top = h * y0
+            path.moveTo(-w * 0.1, top + h * 0.16)
+            path.cubicTo(w * 0.25, top - h * 0.10, w * 0.55,
+                         top + h * 0.22, w * 1.1, top - h * 0.04)
+            path.lineTo(w * 1.1, top + h * (0.16 + i * 0.02))
+            path.cubicTo(w * 0.55, top + h * 0.34, w * 0.25,
+                          top + h * 0.04, -w * 0.1, top + h * 0.30)
+            path.closeSubpath()
+            painter.setBrush(color)
+            painter.drawPath(path)
+        if dark:
+            # deterministic stars
+            painter.setBrush(QColor(255, 255, 255, 170))
+            seed = 1234567
+            for _ in range(90):
+                seed = (seed * 1103515245 + 12345) % (2 ** 31)
+                x = seed % max(w, 1)
+                seed = (seed * 1103515245 + 12345) % (2 ** 31)
+                y = seed % max(int(h * 0.7), 1)
+                r = 1.0 + (seed % 3) * 0.5
+                painter.drawEllipse(QPointF(x, y), r, r)
+        # ambient halo behind the hero
         rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
-        cx = self.width() * (0.40 if rtl else 0.60)
-        cy = self.height() * 0.42
+        cx = w * (0.40 if rtl else 0.60)
+        cy = h * 0.42
         glow = QRadialGradient(cx, cy, 430)
         color = _rgba(t["glow"])
         glow.setColorAt(0, color)
@@ -113,13 +156,14 @@ class PremiumToggle(QPushButton):
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         if self.isChecked() or self._pos > 0.5:
             grad = QLinearGradient(0, 0, 0, self.height())
-            grad.setColorAt(0, QColor("#0B86B4"))
-            grad.setColorAt(1, QColor("#005F7E"))
+            grad.setColorAt(0, QColor("#2EE6A8"))
+            grad.setColorAt(0.55, QColor("#0EA5E9"))
+            grad.setColorAt(1, QColor("#8B5CF6"))
             painter.setBrush(grad)
             painter.setPen(QPen(QColor(255, 255, 255, 70), 1))
         else:
-            painter.setBrush(QColor("#2A344C") if dark
-                             else QColor("#D9E2FF"))
+            painter.setBrush(QColor("#12264A") if dark
+                             else QColor("#DDEBFF"))
             painter.setPen(QPen(QColor(110, 121, 128, 90), 1))
         painter.drawRoundedRect(rect, 13.5, 13.5)
         # Knob travels toward the inline-end when on (RTL mirrors):
@@ -222,7 +266,13 @@ class DiscButton(QPushButton):
         painter.setBrush(QColor(16, 27, 49, 42 if not dark else 90))
         painter.drawEllipse(QPointF(cx, cy + 10), disc_r, disc_r)
         painter.setBrush(grad)
-        painter.setPen(QPen(QColor("#FF8A1E"), 6))
+        ring_grad = QConicalGradient(QPointF(cx, cy), 0)
+        ring_grad.setColorAt(0, QColor("#2EE6A8"))
+        ring_grad.setColorAt(0.35, QColor("#22D3EE"))
+        ring_grad.setColorAt(0.65, QColor("#8B7CF6"))
+        ring_grad.setColorAt(0.85, QColor("#F472B6"))
+        ring_grad.setColorAt(1, QColor("#2EE6A8"))
+        painter.setPen(QPen(ring_grad, 6))
         painter.drawEllipse(QPointF(cx, cy), disc_r, disc_r)
         # inner hairline ring, as in the frames
         painter.setBrush(Qt.BrushStyle.NoBrush)

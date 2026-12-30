@@ -1,6 +1,6 @@
-"""Exact Stitch theme (Armin's Google Stitch output, 2026-12-21).
+"""Aurora theme (Armin approved preview, 2026-12-30).
 
-Light #FAF9FF is the default hero; a saved user theme always wins.
+Light aurora dawn is the default hero; a saved user theme always wins.
 Fonts and line icons ship inside the package; disc/toggle/sparkline
 are real QPainter widgets, never decorative fakes.
 """
@@ -38,15 +38,15 @@ def test_light_is_default_and_saved_theme_wins(tmp_path):
 
 def test_preview_tokens_both_themes():
     light, dark = theme.tokens("light"), theme.tokens("dark")
-    assert light["bg"] == "#FAF9FF" and light["text"] == "#101B31"
-    assert light["surface2"] == "#E9EDFF"
-    assert light["accent"] == "#006687" and light["connected"] == "#10B981"
-    assert dark["bg"] == "#081329" and dark["text"] == "#D9E2FF"
-    assert dark["connected"] == "#10B981"
+    assert light["bg"] == "#DFF6EE" and light["text"] == "#0B1E3A"
+    assert light["surface"] == "rgba(255,255,255,0.55)"
+    assert light["accent"] == "#047857" and light["connected"] == "#059669"
+    assert dark["bg"] == "#03060F" and dark["text"] == "#EEF6FF"
+    assert dark["connected"] == "#2EE6A8"
     for name in ("light", "dark"):
         qss = theme.stylesheet(name, "fa")
         assert "Vazirmatn" in qss and "border-radius: 20px" in qss
-        assert "#006687" in qss
+        assert "#047857" in qss or "#2EE6A8" in qss
 
 
 def test_bundled_fonts_present():
@@ -95,7 +95,7 @@ def test_disc_state_halo_colors_light_and_dark(app):
                    for c in samples), (state, samples)
         # Composited over light and dark, the halo still shifts the
         # background visibly toward the state colour.
-        for bg in (QColor("#FAF9FF"), QColor("#081329")):
+        for bg in (QColor("#DFF6EE"), QColor("#03060F")):
             c = max(samples, key=lambda x: x.alpha())
             a = c.alpha() / 255.0
             comp = tuple(int(c.red() * a + bg.red() * (1 - a))

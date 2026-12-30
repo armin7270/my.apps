@@ -20,9 +20,9 @@ def test_eight_preview_pages():
 
 def test_stitch_tokens():
     light, dark = theme.tokens("light"), theme.tokens("dark")
-    assert light["bg"] == "#FAF9FF" and light["side"] == "#E9EDFF"
-    assert light["accent"] == "#006687" and light["ring"] == "#FF8A1E"
-    assert dark["bg"] == "#081329"
+    assert light["bg"] == "#DFF6EE"
+    assert light["accent"] == "#047857" and light["ring"] == "#10B981"
+    assert dark["bg"] == "#03060F" and dark["ring"] == "#2EE6A8"
 
 
 @pytest.fixture(scope="module")

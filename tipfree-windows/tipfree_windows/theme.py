@@ -1,45 +1,45 @@
-"""TipFree Windows UI exactly as Armin's Google Stitch output
-(2026-12-21, frames 01-12 + design system): premium raised glass,
-bright minimal light (#FAF9FF, sidebar/inner #E9EDFF) and deep navy
-dark (#081329), primary #006687, orange disc ring #FF8A1E, pill
-navigation/segments, white raised selection pills. Persian RTL
-Vazirmatn default, English LTR Rubik. No colour/layout/text changes
-from the Stitch frames; sample data is replaced by real app data in
-ui.py. Qt has no backdrop-filter, so frosted glass is compensated
-with near-solid cards over the fixed background + soft cyan halo
-painted by widgets.RootWidget (plus Mica on Windows 11)."""
+"""TipFree Windows aurora theme (Armin approved preview 2026-12-30):
+dark "polar night" (#03060F -> #081A33, aurora ribbons
+#2EE6A8 -> #22D3EE -> #8B7CF6 -> #F472B6, stars, glass cards) and
+light "aurora dawn" (#A7F3D0 -> #BAE6FD -> #DDD6FE -> #FBCFE8,
+frosted white cards), extracted from the TipFree Android /
+TipPro Windows / TipPro Android aurora previews. Layout, behaviour
+and engines unchanged. Persian RTL Vazirmatn, English LTR Rubik.
+Qt has no backdrop-filter, so frosted glass is compensated with
+translucent cards over aurora ribbons painted by
+widgets.RootWidget (plus Mica on Windows 11)."""
 
 from __future__ import annotations
 
 TOKENS = {
     "light": dict(
-        bg="#FAF9FF", bg2="#F1F3FF", surface="rgba(255,255,255,0.92)",
-        surface_solid="#FFFFFF", surface2="#E9EDFF",
-        elevated="#E1E8FF", text="#101B31", muted="#3E484F",
-        faint="#6E7980", accent="#006687", cyan="#35B6E9",
-        connecting="#F59E0B", connected="#10B981", error="#EF4444",
-        border="rgba(189,200,208,0.55)", border2="rgba(189,200,208,0.40)",
-        input="#E9EDFF", track="#E9EDFF",
-        side="#E9EDFF", glow="rgba(56,189,248,0.14)",
-        glow2="rgba(53,182,233,0.08)", word1="#101B31",
-        disc1="#FFFFFF", disc2="#F1F3FF", disc3="#D9E2FF", ring="#FF8A1E",
-        shadow="rgba(16,27,49,0.14)", primary="#006687",
-        primary_hi="#0B86B4", primary_lo="#005F7E",
-        brand_card="#0B1730", pill="rgba(255,255,255,0.92)"),
+        bg="#DFF6EE", bg2="#E9E4FF", surface="rgba(255,255,255,0.55)",
+        surface_solid="#F4FBFF", surface2="rgba(255,255,255,0.45)",
+        elevated="#DCEFFF", text="#0B1E3A", muted="#3F5878",
+        faint="#6B7F9C", accent="#047857", cyan="#0EA5E9",
+        connecting="#F59E0B", connected="#059669", error="#EF4444",
+        border="rgba(76,60,180,0.22)", border2="rgba(76,60,180,0.16)",
+        input="rgba(255,255,255,0.65)", track="#DDEBFF",
+        side="rgba(255,255,255,0.45)", glow="rgba(16,185,129,0.20)",
+        glow2="rgba(14,165,233,0.14)", word1="#0B1E3A",
+        disc1="#FFFFFF", disc2="#EAF6FF", disc3="#CFFAFE", ring="#10B981",
+        shadow="rgba(11,30,58,0.16)", primary="#059669",
+        primary_hi="#10B981", primary_lo="#0284C7",
+        brand_card="#06122A", pill="rgba(255,255,255,0.65)"),
     "dark": dict(
-        bg="#081329", bg2="#050D1E", surface="rgba(21,31,54,0.92)",
-        surface_solid="#151F36", surface2="#1F2A41",
-        elevated="#2A344C", text="#D9E2FF", muted="#BDC8D0",
-        faint="#879299", accent="#72D2FF", cyan="#35B6E9",
-        connecting="#F59E0B", connected="#10B981", error="#FFB4AB",
-        border="rgba(135,146,153,0.38)", border2="rgba(135,146,153,0.26)",
-        input="#101B31", track="#1F2A41",
-        side="#0C1834", glow="rgba(56,189,248,0.12)",
-        glow2="rgba(53,182,233,0.07)", word1="#FFFFFF",
-        disc1="#2A344C", disc2="#151F36", disc3="#081329", ring="#FF8A1E",
-        shadow="rgba(0,0,0,0.45)", primary="#006687",
-        primary_hi="#0B86B4", primary_lo="#005F7E",
-        brand_card="#0B1730", pill="rgba(31,42,65,0.92)"),
+        bg="#03060F", bg2="#081A33", surface="rgba(16,30,56,0.72)",
+        surface_solid="#0D1E38", surface2="rgba(18,38,74,0.72)",
+        elevated="#1A3260", text="#EEF6FF", muted="#9DB4D0",
+        faint="#7186A3", accent="#2EE6A8", cyan="#22D3EE",
+        connecting="#F59E0B", connected="#2EE6A8", error="#FF7A90",
+        border="rgba(140,200,255,0.17)", border2="rgba(140,200,255,0.12)",
+        input="rgba(10,24,48,0.72)", track="#12264A",
+        side="rgba(8,20,40,0.72)", glow="rgba(46,230,168,0.16)",
+        glow2="rgba(34,211,238,0.10)", word1="#FFFFFF",
+        disc1="#16325C", disc2="#0D2142", disc3="#06122A", ring="#2EE6A8",
+        shadow="rgba(0,0,0,0.50)", primary="#0E9F7A",
+        primary_hi="#2EE6A8", primary_lo="#0284C7",
+        brand_card="#06122A", pill="rgba(18,38,74,0.72)"),
 }
 
 CURRENT = "light"
@@ -78,11 +78,11 @@ def stylesheet(theme: str, lang: str) -> str:
     # Raised white selection pill (nav / segment / engine) exactly as
     # the frames: near-white in light, lifted navy in dark, hairline
     # border, accent text.
-    sel_bg = ("qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2A344C,"
-              " stop:1 #1F2A41)") if dark else (
+    sel_bg = ("qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1A3260,"
+              " stop:1 #12264A)") if dark else (
         "qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #FFFFFF,"
-        " stop:1 #EDF1FF)")
-    sel_text = "#72D2FF" if dark else "#006687"
+        " stop:1 #EAF6FF)")
+    sel_text = "#2EE6A8" if dark else "#047857"
     primary_grad = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1,"
                     f" stop:0 {t['primary_hi']}, stop:0.55 {t['primary']},"
                     f" stop:1 {t['primary_lo']})")
@@ -94,14 +94,14 @@ QWidget#sidebar {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
     border-left: 1px solid {t['border2']};
     border-right: 1px solid {t['border2']}; }}
 QFrame#brandCard {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-    stop:0 #16264A, stop:1 #0B1730); border: 1px solid rgba(255,255,255,0.22);
+    stop:0 #0B2B4A, stop:1 #06122A); border: 1px solid rgba(255,255,255,0.22);
     border-radius: 16px; }}
 QLabel#brandName {{ font-family: Rubik, Vazirmatn, sans-serif;
     font-size: 17px; font-weight: 700; color: #FFFFFF; }}
 QLabel#brandSub {{ font-family: Rubik, sans-serif; font-size: 11px;
     font-weight: 700; color: #9BE7FB; }}
 QLabel#brandWin {{ font-family: Rubik, sans-serif; font-size: 11px;
-    font-weight: 500; color: #BDC8D0; }}
+    font-weight: 500; color: #9DB4D0; }}
 QLabel#sectionLabel {{ font-size: 12px; font-weight: 700;
     color: {t['muted']}; }}
 QLabel#selectedEngine {{ font-family: Rubik, sans-serif; font-size: 12px;
@@ -146,15 +146,15 @@ QFrame#probeRowBest {{ background: rgba(16,185,129,0.10);
 QFrame#iconWell, QFrame#iconWellBig {{
     background: rgba(53,182,233,0.14);
     border: 1px solid rgba(53,182,233,0.28); border-radius: 12px; }}
-QFrame#iconWellWarm {{ background: rgba(255,138,30,0.16);
-    border: 1px solid rgba(255,138,30,0.30); border-radius: 12px; }}
+QFrame#iconWellWarm {{ background: rgba(244,114,182,0.16);
+    border: 1px solid rgba(244,114,182,0.32); border-radius: 12px; }}
 QFrame#iconWellGreen {{ background: rgba(16,185,129,0.14);
     border: 1px solid rgba(16,185,129,0.30); border-radius: 12px; }}
 QFrame#iconWellRed {{ background: rgba(239,68,68,0.12);
     border: 1px solid rgba(239,68,68,0.28); border-radius: 12px; }}
 QPushButton {{ background: {sel_bg}; border: 1px solid {t['border']};
     border-radius: 16px; padding: 8px 16px; font-weight: 600; }}
-QPushButton:hover {{ border-color: rgba(0,102,135,0.45); }}
+QPushButton:hover {{ border-color: rgba(5,150,105,0.45); }}
 QPushButton:pressed {{ background: {t['track']}; }}
 QPushButton:disabled {{ color: {t['faint']}; }}
 QPushButton#primary, QPushButton#magicPrimary {{
@@ -163,7 +163,7 @@ QPushButton#primary, QPushButton#magicPrimary {{
     padding: 9px 20px; font-weight: 700; }}
 QPushButton#primary:hover, QPushButton#magicPrimary:hover {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-    stop:0 #1298C4, stop:1 {t['primary']}); }}
+    stop:0 #34D399, stop:1 {t['primary']}); }}
 QPushButton#primary:disabled, QPushButton#magicPrimary:disabled {{
     background: {t['track']}; color: {t['faint']}; border: none; }}
 QPushButton#nav {{ text-align: left; background: transparent; border: none;
@@ -172,13 +172,13 @@ QPushButton#nav {{ text-align: left; background: transparent; border: none;
 QPushButton#nav:hover {{ color: {t['text']}; }}
 QPushButton#nav:checked {{ color: {sel_text}; font-weight: 700;
     background: {sel_bg}; border: 1px solid {t['border']}; }}
-QPushButton#engine {{ background: {t['surface2'] if not dark else 'rgba(31,42,65,0.65)'};
+QPushButton#engine {{ background: {t['surface2'] if not dark else 'rgba(18,38,74,0.65)'};
     border: 1px solid {t['border2']}; border-radius: 14px;
     padding: 5px 10px; font-size: 12px; font-weight: 600;
     color: {t['muted']}; }}
 QPushButton#engine:hover {{ color: {t['text']}; }}
 QPushButton#engine:checked {{ color: {t['text']}; font-weight: 700;
-    background: {sel_bg}; border: 1px solid rgba(0,102,135,0.55); }}
+    background: {sel_bg}; border: 1px solid rgba(5,150,105,0.55); }}
 QFrame#segmentTrack {{ background: {t['track']};
     border: 1px solid {t['border2']}; border-radius: 19px; }}
 QPushButton#segment {{ background: transparent; border: none;
@@ -189,7 +189,7 @@ QPushButton#segment:checked {{ color: {sel_text}; font-weight: 700;
 QPushButton#roundBtn {{ background: {sel_bg};
     border: 1px solid {t['border']}; border-radius: 17px;
     font-size: 11.5px; font-weight: 700; color: {sel_text}; padding: 0px; }}
-QPushButton#roundBtn:hover {{ border-color: rgba(0,102,135,0.5); }}
+QPushButton#roundBtn:hover {{ border-color: rgba(5,150,105,0.5); }}
 QPushButton#dataFolder {{ background: {t['surface2']};
     border: 1px solid {t['border']}; border-radius: 14px;
     padding: 8px 12px; font-size: 12px; color: {t['muted']};
@@ -206,7 +206,7 @@ QPushButton#lockChip {{ background: {t['surface2']};
     border: 1px solid {t['border2']}; border-radius: 13px;
     padding: 4px 12px; font-size: 12px; font-weight: 600;
     color: {t['text']}; text-align: center; }}
-QPushButton#lockChip:hover {{ border-color: rgba(0,102,135,0.5); }}
+QPushButton#lockChip:hover {{ border-color: rgba(5,150,105,0.5); }}
 QPushButton#lockChip:checked {{ color: white; font-weight: 600;
     border: 1px solid rgba(255,255,255,0.35); background: {primary_grad}; }}
 QPushButton#pillBtn {{ background: {sel_bg};
@@ -214,7 +214,7 @@ QPushButton#pillBtn {{ background: {sel_bg};
     padding: 6px 16px; font-size: 12.5px; font-weight: 700;
     color: {t['text']}; }}
 QPushButton#pillBtn:checked {{ color: {sel_text};
-    border: 1px solid rgba(0,102,135,0.55); }}
+    border: 1px solid rgba(5,150,105,0.55); }}
 QPushButton#wizardCheck {{ background: {t['surface2']};
     border: 1px solid {t['border2']}; border-radius: 14px;
     padding: 12px 16px; font-size: 13px; font-weight: 600;
