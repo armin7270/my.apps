@@ -40,62 +40,78 @@ export function normalizeLevel(level: unknown): LogLevel {
 export function redact(input: string): string {
     let out = String(input ?? '');
 
-    // Proxy config links carry credentials in the URI itself.
+    // Proxy config links carry credentials in the URI itself; keep only
+    // the protocol and a safe display label.
     out = out.replace(
-        /\b(?:vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard):\/\/\S+/gi,
-        '[redacted-link]'
+        /\b(vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard):\/\/[^\s"'<>]+/gi,
+        (whole, proto: string) => {
+            let label = '';
+            const hash = whole.indexOf('#');
+            if (hash >= 0) {
+                try { label = decodeURIComponent(whole.slice(hash + 1)); } catch { label = whole.slice(hash + 1); }
+                label = label.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
+                if (!label || label.includes('://') || label.includes('@')) label = '';
+            }
+            return proto.toLowerCase() + '://***' + (label ? ' #' + label : '');
+        }
     );
 
-    // Authorization headers / bearer tokens.
-    out = out.replace(/\bBearer\s+[A-Za-z0-9._\-~+/=]+/gi, 'Bearer [redacted]');
+    // Panel/subscription links and URLs with secret query values.
+    out = out.replace(/\b(?:https?|wss?):\/\/[^\s"'<>]+/gi, (whole) => {
+        const suffix = whole.match(/[),.;\]}]+$/)?.[0] ?? '';
+        const raw = suffix ? whole.slice(0, -suffix.length) : whole;
+        try {
+            const url = new URL(raw);
+            if (/(^|\.)workers\.dev$/i.test(url.hostname) || /(^|\.)pages\.dev$/i.test(url.hostname)
+                || /\/(panel|login|sub)(\/|$)/i.test(url.pathname)) {
+                return url.protocol + '//***' + suffix;
+            }
+            if (url.username || url.password) { url.username = '***'; url.password = ''; }
+            for (const key of [...url.searchParams.keys()]) {
+                if (/(token|key|password|passwd|pwd|secret|sub|auth|session|cookie|credential)/i.test(key)) {
+                    url.searchParams.set(key, '***');
+                }
+            }
+            url.pathname = url.pathname.split('/').map(seg =>
+                /^[A-Za-z0-9_-]{24,}$/.test(seg) ? '***' : seg).join('/');
+            return url.toString().replaceAll('%2A%2A%2A', '***') + suffix;
+        } catch {
+            return '***' + suffix;
+        }
+    });
 
-    // key=value secret fields: pass=..., token: ..., password ...
-    out = out.replace(
-        /\b(password|passwd|pass|pwd|token|api[_-]?token|secret|trPass|vlUUID|uuid)\s*[:=]\s*\S+/gi,
-        '$1=[redacted]'
-    );
-
-    // JSON-style secret fields: "password": "..."
-    out = out.replace(
-        /("(?:password|passwd|pwd|token|api[_-]?token|secret|trPass|vlUUID|uuid|authorization)"\s*:\s*")[^"]*(")/gi,
-        '$1[redacted]$2'
-    );
-
-    // key=value / key: value secret assignments.
-    out = out.replace(
-        /\b(password|passwd|pwd|token|api[_-]?token|secret|trPass|vlUUID|uuid|authorization)\b(\s*[:=]\s*)\S+/gi,
-        '$1$2[redacted]'
-    );
-
-    // UUIDs (VLESS ids, account ids, ...).
-    out = out.replace(
-        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
-        '[redacted-uuid]'
-    );
-
-    // Email addresses.
-    out = out.replace(
-        /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-        '[redacted-email]'
-    );
+    out = out
+        .replace(/\b(authorization\s*[:=]\s*)(?:bearer|basic)?\s*[^\s,;]+/gi, '$1***')
+        .replace(/\b(set-cookie|cookie)(\s*[:=]\s*)[^\r\n]+/gi, '$1$2***')
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._\-~+/=]+/gi, '$1 ***')
+        .replace(/(["']?(?:password|passwd|pwd|pass|token|api[_ -]?token|api[_ -]?key|secret|authorization|cookie|session(?:id)?|uuid|trpass|vlUUID|private[_ -]?key)["']?\s*(?::|=|\bis\b)\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi, (whole: string, prefix: string) => {
+            const value = whole.slice(prefix.length);
+            return value.startsWith('***') ? prefix + '***' + value.slice(3) : prefix + '***';
+        })
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '***')
+        .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '***')
+        .replace(/(?:\+98[\s-]?|0098[\s-]?|0)9(?:[\s-]?\d){9}\b/g, '***')
+        .replace(/\+\d{1,3}(?:[\s-]\d{2,4}){2,4}\b/g, '***')
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '***')
+        .replace(/(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){4,7}\b|\b[0-9a-f]{0,4}::[0-9a-f:]+\b)/gi, '***')
+        .replace(/\/[A-Za-z0-9_-]{12,}\/(panel|login|sub)\b/g, '/***/$1');
 
     // The panel secure path segment, wherever it appears (URLs, errors).
     try {
         const { securePath } = getGlobals();
         if (securePath && securePath.length >= 4) {
-            out = out.split(securePath).join('[redacted-path]');
+            out = out.split(securePath).join('***');
         }
     } catch {
         // Globals not initialised (should not happen in a request): the
-        // generic patterns below still apply.
+        // generic patterns above and below still apply.
     }
 
-    // Long hex (hashes, hex tokens, account ids).
-    out = out.replace(/\b[0-9a-f]{32,}\b/gi, '[redacted]');
-
-    // Long base64 / token-shaped strings (Cloudflare API tokens are 40
-    // chars of [A-Za-z0-9_-]; JWT segments and base64 blobs match too).
-    out = out.replace(/\b[A-Za-z0-9+/=_-]{40,}\b/g, '[redacted]');
+    out = out
+        .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, '***')
+        .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '***')
+        .replace(/\b[0-9a-f]{32,}\b/gi, '***')
+        .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '***');
 
     return out;
 }

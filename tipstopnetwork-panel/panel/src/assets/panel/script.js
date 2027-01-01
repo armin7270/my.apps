@@ -2553,7 +2553,7 @@ async function tcRefreshLog() {
         const data = await res.json();
         const entries = data?.body?.entries ?? data?.entries ?? [];
         view.textContent = entries.length
-            ? entries.map(e => `[${new Date(e.ts).toLocaleTimeString('en-GB')}] ${String(e.level || 'INFO').toUpperCase()}  ${e.msg}`).join('\n')
+            ? entries.map(e => tcMaskProblemReport(`[${new Date(e.ts).toLocaleTimeString('en-GB')}] ${String(e.level || 'INFO').toUpperCase()}  ${e.msg}`)).join('\n')
             : 'No log lines yet.';
         view.scrollTop = view.scrollHeight;
     } catch { view.textContent = 'Log is not available right now.'; }
@@ -2566,14 +2566,15 @@ function tcInitLog() {
         if (live?.checked) tcLogTimer = setInterval(() => { if (tcCurrentView === 'settings') tcRefreshLog(); }, 5000);
     };
     live?.addEventListener('change', arm); arm();
-    document.getElementById('tcDiagCopy')?.addEventListener('click', () => tcDiagnosticReportAction(false));
-    document.getElementById('tcDiagSave')?.addEventListener('click', () => tcDiagnosticReportAction(true));
+    document.getElementById('tcReportProblem')?.addEventListener('click', tcProblemReportAction);
+    document.getElementById('tcReportCopy')?.addEventListener('click', tcProblemReportCopy);
+    document.getElementById('tcReportShare')?.addEventListener('click', tcProblemReportShare);
     document.getElementById('tcLogCopy')?.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(tcLogText()); tcLogState('Log copied.'); }
-        catch { tcLogState('Copy failed — select the text manually.'); }
+        const ok = await tcCopyProblemReport(tcMaskProblemReport(tcLogText().split(/\r?\n/).slice(-300).join('\n')));
+        tcLogState(ok ? 'Log copied.' : 'Copy failed — select the text manually.');
     });
     document.getElementById('tcLogSave')?.addEventListener('click', () => {
-        const blob = new Blob([tcLogText()], { type: 'text/plain;charset=utf-8' });
+        const blob = new Blob([tcMaskProblemReport(tcLogText().split(/\r?\n/).slice(-300).join('\n'))], { type: 'text/plain;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = 'tipcloud-live-log.txt';
@@ -2587,153 +2588,216 @@ function tcInitLog() {
     });
 }
 
-// --- Diagnostic report for Ana (v1.1.2) ---
-// One-tap safe report: versions, device/browser/OS, last actions and
-// stuck point, error code/text, network + exit IP + ping, settings
-// with secrets masked, self-test results, config count/protocols
-// without secrets, exact timestamps. The Cloudflare token input is
-// NEVER read here; password/UUID/secure path/Trojan password and
-// subscription links are masked by tcRedactDiagnostic.
-const tcActions = [];
-function tcRecordAction(action) {
-    tcActions.push({ ts: new Date().toISOString(), action: String(action).slice(0, 160) });
-    if (tcActions.length > 30) tcActions.shift();
+/* TC_REPORT_PROBLEM_START */
+/* TipCloud one-tap problem report (idea 1): fixed Persian template,
+   mandatory masking before preview/copy/share, no automatic sending. */
+function tcMaskProblemReport(input) {
+    let out = String(input ?? '');
+    out = out.replace(/\b(vless|vmess|trojan|ss|ssr|hysteria2?|tuic|wireguard):\/\/[^\s"'<>]+/gi, (whole, proto) => {
+        let label = '';
+        const hash = whole.indexOf('#');
+        if (hash >= 0) {
+            try { label = decodeURIComponent(whole.slice(hash + 1)); } catch { label = whole.slice(hash + 1); }
+            label = label.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
+            if (!label || label.includes('://') || label.includes('@')) label = '';
+        }
+        return proto.toLowerCase() + '://***' + (label ? ' #' + label : '');
+    });
+    out = out.replace(/\bhttps?:\/\/[^\s"'<>]+|\bwss?:\/\/[^\s"'<>]+/gi, (whole) => {
+        const suffixMatch = whole.match(/[),.;\]}]+$/);
+        const suffix = suffixMatch ? suffixMatch[0] : '';
+        const raw = suffix ? whole.slice(0, -suffix.length) : whole;
+        try {
+            const url = new URL(raw);
+            if (/(^|\.)workers\.dev$/i.test(url.hostname) || /(^|\.)pages\.dev$/i.test(url.hostname)
+                || /\/(panel|login|sub)(\/|$)/i.test(url.pathname)) {
+                return url.protocol + '//***' + suffix;
+            }
+            if (url.username || url.password) { url.username = '***'; url.password = ''; }
+            for (const key of [...url.searchParams.keys()]) {
+                if (/(token|key|password|passwd|pwd|secret|sub|auth|session|cookie|credential)/i.test(key)) {
+                    url.searchParams.set(key, '***');
+                }
+            }
+            url.pathname = url.pathname.split('/').map(seg =>
+                /^[A-Za-z0-9_-]{24,}$/.test(seg) ? '***' : seg).join('/');
+            return url.toString().replaceAll('%2A%2A%2A', '***') + suffix;
+        } catch {
+            return '***' + suffix;
+        }
+    });
+    out = out
+        .replace(/\b(authorization\s*[:=]\s*)(?:bearer|basic)?\s*[^\s,;]+/gi, '$1***')
+        .replace(/\b(set-cookie|cookie)(\s*[:=]\s*)[^\r\n]+/gi, '$1$2***')
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._\-~+/=]+/gi, '$1 ***')
+        .replace(/(["']?(?:password|passwd|pwd|pass|token|api[_ -]?token|api[_ -]?key|secret|authorization|cookie|session(?:id)?|uuid|trpass|vlUUID|private[_ -]?key)["']?\s*(?::|=|\bis\b)\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi, (whole, prefix) => {
+            const value = whole.slice(prefix.length);
+            return value.startsWith('***') ? prefix + '***' + value.slice(3) : prefix + '***';
+        })
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '***')
+        .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '***')
+        .replace(/(?:\+98[\s-]?|0098[\s-]?|0)9(?:[\s-]?\d){9}\b/g, '***')
+        .replace(/\+\d{1,3}(?:[\s-]\d{2,4}){2,4}\b/g, '***')
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '***')
+        .replace(/(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){4,7}\b|\b[0-9a-f]{0,4}::[0-9a-f:]+\b)/gi, '***')
+        .replace(/\/[A-Za-z0-9_-]{12,}\/(panel|login|sub)\b/g, '/***/$1')
+        .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, '***')
+        .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '***')
+        .replace(/\b[0-9a-f]{32,}\b/gi, '***')
+        .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '***');
+    return out;
 }
-document.addEventListener('click', e => {
-    const el = e.target?.closest?.('button, a, [data-view]');
-    if (el) tcRecordAction('click: ' + (el.id || el.dataset?.view || el.textContent?.trim().slice(0, 60) || el.tagName));
-}, true);
-window.addEventListener('error', e => tcRecordAction('error: ' + (e.message || 'unknown')));
-window.addEventListener('unhandledrejection', e => tcRecordAction('rejection: ' + (e.reason?.message || e.reason || 'unknown')));
-function tcRedactDiagnostic(value, key = '') {
-    const secretKey = /(token|password|passwd|pwd|secret|uuid|securepath|trpass|trojan|apikey|api_key|authorization|cookie|subtoken|private)/i;
-    if (secretKey.test(key)) return '[masked]';
-    if (Array.isArray(value)) return value.map(v => tcRedactDiagnostic(v, key));
-    if (value && typeof value === 'object') {
-        const out = {};
-        for (const [k, v] of Object.entries(value)) out[k] = tcRedactDiagnostic(v, k);
-        return out;
-    }
-    if (typeof value === 'string') {
-        return value
-            .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '[masked-uuid]')
-            .replace(/\b(vless|vmess|trojan|ss):\/\/\S+/gi, '[masked-config]')
-            .replace(/\/[A-Za-z0-9_-]{12,}\/(panel|login|sub)\b/g, '/[masked-path]/$1')
-            .replace(/Bearer\s+[A-Za-z0-9_-]+/gi, 'Bearer [masked]');
-    }
-    return value;
+function tcProblemReportTime(date = new Date()) {
+    const pad = n => String(n).padStart(2, '0');
+    const offsetMin = -date.getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMin);
+    let zone = '';
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+        + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds())
+        + sign + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60)
+        + (zone ? ' (' + zone + ')' : '');
 }
-async function tcTimedFetch(url, options) {
-    const start = performance.now();
+function tcBuildProblemReport(options = {}) {
+    const field = value => tcMaskProblemReport(String(value ?? 'نامشخص')).replace(/[\r\n]+/g, ' ').trim() || 'نامشخص';
+    const rawLog = String(options.log ?? '').trim();
+    const emptyLog = !rawLog || rawLog === 'No log lines yet.' || rawLog === 'Log is not available right now.';
+    const logLines = emptyLog ? [] : tcMaskProblemReport(rawLog).split(/\r?\n/).slice(-300);
+    return [
+        'TipsTopNetwork — گزارش مشکل',
+        'اپ: ' + field(options.app),
+        'نسخه: ' + field(options.version),
+        'دستگاه: ' + field(options.device),
+        'شبکه: ' + field(options.network),
+        'وضعیت: ' + field(options.status),
+        'زمان: ' + field(options.time || tcProblemReportTime()),
+        '--- لاگ (ماسک‌شده، حداکثر ۳۰۰ خط آخر) ---',
+        logLines.length ? logLines.join('\n') : 'لاگی ثبت نشده',
+        '--- پایان گزارش ---'
+    ].join('\n');
+}
+async function tcProblemReportDevice() {
+    const ua = navigator.userAgent || '';
+    let model = '', platform = '', platformVersion = '';
     try {
-        const res = await fetch(url, { cache: 'no-store', ...options });
-        return { res, ms: Math.round(performance.now() - start) };
-    } catch (e) {
-        return { res: null, ms: Math.round(performance.now() - start), error: e?.message || String(e) };
+        const data = navigator.userAgentData;
+        platform = data?.platform || '';
+        if (data?.getHighEntropyValues) {
+            const high = await data.getHighEntropyValues(['model', 'platform', 'platformVersion']);
+            model = high.model || '';
+            platform = high.platform || platform;
+            platformVersion = high.platformVersion || '';
+        }
+    } catch {}
+    let os = platform || 'نامشخص';
+    const android = ua.match(/Android\s+([\d.]+)(?:;\s*([^;)]+))?/i);
+    const ios = ua.match(/(?:iPhone|iPad).*OS\s+([\d_]+)/i);
+    const windows = ua.match(/Windows NT\s+([\d.]+)/i);
+    const mac = ua.match(/Mac OS X\s+([\d_]+)/i);
+    if (android) { os = 'Android ' + android[1]; if (!model && android[2]) model = android[2].replace(/\s+Build\/.*$/i, '').trim(); }
+    else if (ios) { os = 'iOS ' + ios[1].replaceAll('_', '.'); if (!model) model = /iPad/i.test(ua) ? 'iPad' : 'iPhone'; }
+    else if (windows) os = 'Windows ' + ({ '10.0': '10/11', '6.3': '8.1', '6.2': '8', '6.1': '7' }[windows[1]] || windows[1]);
+    else if (mac) os = 'macOS ' + mac[1].replaceAll('_', '.');
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    else if (platformVersion) os = platform + ' ' + platformVersion;
+    const browser = /Edg\//.test(ua) ? 'Edge'
+        : /OPR\//.test(ua) ? 'Opera'
+        : /Firefox\//.test(ua) ? 'Firefox'
+        : /Chrome\//.test(ua) ? 'Chrome'
+        : /Safari\//.test(ua) ? 'Safari' : 'مرورگر';
+    return (model || platform || 'دستگاه نامشخص') + ' / ' + os + ' · ' + browser;
+}
+function tcProblemReportNetwork() {
+    if (navigator.onLine === false) return 'قطع';
+    const type = navigator.connection?.type || '';
+    if (type === 'wifi') return 'Wi-Fi';
+    if (type === 'cellular') return 'داده موبایل';
+    if (type === 'ethernet') return 'اترنت';
+    const effective = navigator.connection?.effectiveType || '';
+    return effective ? 'نامشخص (' + effective.toUpperCase() + ')' : 'نامشخص';
+}
+async function tcCopyProblemReport(text) {
+    const masked = tcMaskProblemReport(text);
+    try {
+        await navigator.clipboard.writeText(masked);
+        return true;
+    } catch {
+        const area = document.createElement('textarea');
+        area.value = masked;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch {}
+        area.remove();
+        return ok;
     }
 }
-async function tcBuildDiagnosticReport() {
-    const now = new Date();
-    const lines = [];
-    const push = (k, v) => lines.push(k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v)));
-    lines.push('TipCloud diagnostic report for Ana');
-    push('generatedAt', now.toISOString());
-    push('generatedAtLocal', now.toString());
-    push('panelVersion', document.querySelector('.panel-version')?.textContent?.trim() || 'unknown');
-    const selfTest = {};
-    let settings = null, wizardVersion = 'unknown', latestVersion = 'unknown';
-    const settingsProbe = await tcTimedFetch('./panel/settings');
-    selfTest.settings = settingsProbe.res ? settingsProbe.res.status : ('error: ' + settingsProbe.error);
-    selfTest.settingsPingMs = settingsProbe.ms;
-    if (settingsProbe.res) {
-        const data = await settingsProbe.res.json().catch(() => null);
-        settings = data?.body?.proxySettings ?? null;
-        if (settings?.panelVersion) push('panelVersionFromSettings', settings.panelVersion);
-    }
-    const updateProbe = await tcTimedFetch('./panel/update-check');
-    selfTest.updateCheck = updateProbe.res ? updateProbe.res.status : ('error: ' + updateProbe.error);
-    if (updateProbe.res) {
-        const data = await updateProbe.res.json().catch(() => null);
-        wizardVersion = data?.body?.wizardVersion || wizardVersion;
-        latestVersion = data?.body?.latest || latestVersion;
-    }
-    push('wizardVersion', wizardVersion);
-    push('latestPanelVersion', latestVersion);
-    push('userAgent', navigator.userAgent);
-    push('platform', navigator.userAgentData?.platform || navigator.platform || 'unknown');
-    push('language', navigator.language);
-    push('screen', screen.width + 'x' + screen.height + ' @' + (window.devicePixelRatio || 1));
-    push('online', navigator.onLine);
-    push('connection', navigator.connection ? {
-        effectiveType: navigator.connection.effectiveType,
-        downlink: navigator.connection.downlink,
-        rtt: navigator.connection.rtt
-    } : 'unknown');
-    const ipProbe = await tcTimedFetch('./panel/my-ip');
-    selfTest.myIp = ipProbe.res ? ipProbe.res.status : ('error: ' + ipProbe.error);
-    selfTest.myIpPingMs = ipProbe.ms;
-    if (ipProbe.res) {
-        const data = await ipProbe.res.json().catch(() => null);
-        push('exitIp', data?.body?.ip || data?.body || 'unknown');
-        push('exitCountry', data?.body?.country || 'unknown');
-    }
-    const logProbe = await tcTimedFetch('./panel/logs');
-    selfTest.logs = logProbe.res ? logProbe.res.status : ('error: ' + logProbe.error);
-    let logEntries = [];
-    if (logProbe.res) {
-        const data = await logProbe.res.json().catch(() => null);
-        logEntries = data?.body?.entries ?? [];
-    }
-    const subProbe = await tcTimedFetch('./sub/raw?app=xray');
-    selfTest.subscription = subProbe.res ? subProbe.res.status : ('error: ' + subProbe.error);
-    selfTest.subscriptionPingMs = subProbe.ms;
-    let configCount = 0; const protocols = {};
-    if (subProbe.res?.ok) {
-        const encoded = (await subProbe.res.text()).trim();
-        let decoded = '';
-        try { decoded = atob(encoded); } catch {}
-        for (const line of decoded.split(/\r?\n/).map(x => x.trim()).filter(Boolean)) {
-            configCount++;
-            const proto = line.split('://')[0] || 'unknown';
-            protocols[proto] = (protocols[proto] || 0) + 1;
+async function tcShareProblemReport(text) {
+    const masked = tcMaskProblemReport(text);
+    if (navigator.share) {
+        try {
+            await navigator.share({ title: 'TipsTopNetwork — گزارش مشکل', text: masked });
+            return 'shared';
+        } catch (error) {
+            if (error?.name === 'AbortError') return 'cancelled';
         }
     }
-    push('configCount', configCount);
-    push('configProtocols', protocols);
-    push('selfTest', selfTest);
-    push('currentView', typeof tcCurrentView !== 'undefined' ? tcCurrentView : location.hash || 'unknown');
-    push('lastActions', tcActions.slice(-15));
-    const errors = logEntries.filter(e => /error|warn/i.test(e.level || '')).slice(-10)
-        .map(e => ({ ts: new Date(e.ts).toISOString(), level: e.level, msg: e.msg }));
-    push('recentErrors', errors);
-    push('stuckPoint', errors.length ? errors[errors.length - 1] : (tcActions[tcActions.length - 1] || 'none recorded'));
-    lines.push('settingsMasked: ' + JSON.stringify(tcRedactDiagnostic(settings || {}), null, 2));
-    lines.push('liveLogTail:');
-    lines.push(logEntries.slice(-30).map(e =>
-        '[' + new Date(e.ts).toISOString() + '] ' + String(e.level || 'INFO').toUpperCase() + '  ' + e.msg).join('\n') || 'No log lines yet.');
-    return tcRedactDiagnostic(lines.join('\n'));
+    return await tcCopyProblemReport(masked) ? 'copied' : 'failed';
 }
-window.tcBuildDiagnosticReport = tcBuildDiagnosticReport;
-window.tcRedactDiagnostic = tcRedactDiagnostic;
-async function tcDiagnosticReportAction(save) {
-    tcRecordAction(save ? 'diagnostic report save' : 'diagnostic report copy');
-    tcLogState('Building diagnostic report…');
+/* TC_REPORT_PROBLEM_END */
+
+// --- TipCloud one-tap problem report (idea 1) ---
+let tcCurrentProblemReport = '';
+function tcProblemReportLang() {
     try {
-        const report = await tcBuildDiagnosticReport();
-        if (save) {
-            const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'tipcloud-diagnostic-report.txt';
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-            tcLogState('Diagnostic report saved.');
-        } else {
-            await navigator.clipboard.writeText(report);
-            tcLogState('Diagnostic report copied.');
-        }
-    } catch { tcLogState('Diagnostic report failed.'); }
+        const prefs = JSON.parse(localStorage.getItem('ttn-panel-prefs') || '{}');
+        if (prefs.lang === 'en' || prefs.lang === 'fa') return prefs.lang;
+    } catch {}
+    return document.documentElement.lang === 'en' ? 'en' : 'fa';
 }
+async function tcProblemReportAction() {
+    tcLogState(tcProblemReportLang() === 'fa' ? 'در حال ساخت گزارش امن…' : 'Building safe report…');
+    await tcRefreshLog();
+    const versionText = document.querySelector('.panel-version')?.textContent || '';
+    const version = versionText.match(/\d+\.\d+\.\d+/)?.[0] || 'نامشخص';
+    tcCurrentProblemReport = tcBuildProblemReport({
+        app: 'TipCloud Panel وب',
+        version,
+        device: await tcProblemReportDevice(),
+        network: tcProblemReportNetwork(),
+        status: navigator.onLine === false ? 'قطع' : 'پنل باز است؛ اتصال کانفیگ بررسی نشده',
+        log: tcLogText()
+    });
+    const wrap = document.getElementById('tcReportPreviewWrap');
+    const preview = document.getElementById('tcReportPreview');
+    if (preview) preview.value = tcCurrentProblemReport;
+    if (wrap) { wrap.hidden = false; wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    document.getElementById('tcReportCopy')?.removeAttribute('disabled');
+    document.getElementById('tcReportShare')?.removeAttribute('disabled');
+    tcLogState(tcProblemReportLang() === 'fa' ? 'گزارش آماده است؛ رمز و توکن و لینک‌ها پوشیده‌اند.' : 'Report ready; secrets and links are masked.');
+}
+async function tcProblemReportCopy() {
+    if (!tcCurrentProblemReport) return;
+    const ok = await tcCopyProblemReport(tcCurrentProblemReport);
+    tcLogState(ok
+        ? (tcProblemReportLang() === 'fa' ? 'گزارش کپی شد ✓' : 'Report copied ✓')
+        : (tcProblemReportLang() === 'fa' ? 'کپی خودکار نشد؛ متن گزارش را دستی انتخاب کن' : 'Copy failed — select the report text manually.'));
+}
+async function tcProblemReportShare() {
+    if (!tcCurrentProblemReport) return;
+    const result = await tcShareProblemReport(tcCurrentProblemReport);
+    const fa = tcProblemReportLang() === 'fa';
+    tcLogState(result === 'shared' ? (fa ? 'گزارش اشتراک‌گذاری شد ✓' : 'Report shared ✓')
+        : result === 'copied' ? (fa ? 'اشتراک‌گذاری در این مرورگر نیست؛ گزارش کپی شد ✓' : 'Sharing is unavailable here; report copied ✓')
+        : result === 'cancelled' ? (fa ? 'اشتراک‌گذاری لغو شد' : 'Sharing cancelled')
+        : (fa ? 'اشتراک‌گذاری نشد؛ از کپی گزارش استفاده کن' : 'Sharing failed — use Copy report.'));
+}
+window.tcMaskProblemReport = tcMaskProblemReport;
+window.tcBuildProblemReport = tcBuildProblemReport;
 
 function tcLogState(msg) { const el = document.getElementById('tcLogState'); if (el) el.textContent = msg; }
 window.tcClientLog = (level, msg) => {

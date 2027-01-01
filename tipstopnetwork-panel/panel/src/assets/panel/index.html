@@ -319,15 +319,20 @@
         </div>
         <div class="container section tc-log-card">
             <h3>Live log</h3>
-            <p class="locksub">Safe diagnostic log for troubleshooting — token, password, UUID, secure path and configs are always masked. Copy it or save it and send it to Ana.</p>
+            <p class="locksub">One tap builds a masked problem report — token, password, UUID, secure path, subscription links and configs are always hidden. Preview it, then copy or share it yourself; nothing is sent automatically.</p>
             <div class="autoapply-row">
                 <div class="autoapply-meta"><strong>Live stream</strong><span>New lines arrive here as they happen.</span></div>
                 <label class="clean-switch"><input type="checkbox" id="tcLogLive" checked aria-label="Live stream"><span class="clean-slider" aria-hidden="true"></span></label>
             </div>
             <pre id="tcLogView" dir="ltr" aria-label="Live log"></pre>
+            <div id="tcReportPreviewWrap" class="tc-report-preview" hidden>
+                <label for="tcReportPreview">Safe problem report preview</label>
+                <textarea id="tcReportPreview" readonly dir="auto" aria-label="Safe problem report preview"></textarea>
+            </div>
             <div class="scanrow">
-                <button type="button" class="button" id="tcDiagCopy">گزارش تشخیصی برای آنا</button>
-                <button type="button" class="button" id="tcDiagSave">Save diagnostic report</button>
+                <button type="button" class="button" id="tcReportProblem">Report a problem</button>
+                <button type="button" class="button" id="tcReportCopy" disabled>Copy report</button>
+                <button type="button" class="button" id="tcReportShare" disabled>Share</button>
                 <button type="button" class="button" id="tcLogCopy">Copy log</button>
                 <button type="button" class="button" id="tcLogSave">Save log</button>
                 <button type="button" class="button scan-reset" id="tcLogClear">Clear log</button>
@@ -1437,7 +1442,10 @@
             "Check for update": "بررسی آپدیت",
             "Update now": "همین حالا آپدیت کن",
             "Live log": "لاگ زنده",
-            "Safe diagnostic log for troubleshooting — token, password, UUID, secure path and configs are always masked. Copy it or save it and send it to Ana.": "لاگ امن برای عیب‌یابی — توکن و رمز و UUID و مسیر امن و کانفیگ‌ها همیشه پوشیده‌اند. کپی یا ذخیره‌اش کن و برای آنا بفرست.",
+            "One tap builds a masked problem report — token, password, UUID, secure path, subscription links and configs are always hidden. Preview it, then copy or share it yourself; nothing is sent automatically.": "با یک لمس گزارش مشکل ماسک‌شده ساخته می‌شود — توکن و رمز و UUID و مسیر امن و لینک اشتراک و کانفیگ‌ها همیشه پوشیده‌اند. پیش‌نمایشش را ببین، بعد خودت کپی یا اشتراک‌گذاری کن؛ هیچ‌چیز خودکار ارسال نمی‌شود.",
+            "Report a problem": "گزارش مشکل",
+            "Copy report": "کپی گزارش",
+            "Safe problem report preview": "پیش‌نمایش گزارش امن",
             "Live stream": "پخش زنده",
             "New lines arrive here as they happen.": "خط‌های تازه همان لحظه اینجا می‌آیند.",
             "Save diagnostic report": "ذخیره گزارش تشخیصی",
