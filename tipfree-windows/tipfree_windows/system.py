@@ -188,7 +188,10 @@ def redact(text: str) -> str:
     surface shares the same mandatory masking.
     """
     from .report import mask_secrets
-    return mask_secrets(text)
+    out = mask_secrets(text)
+    for pattern, replacement in _SECRET_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
 
 
 def safe_report(log_tail: str = "", session: dict | None = None) -> str:
