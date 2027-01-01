@@ -182,11 +182,13 @@ _SECRET_PATTERNS = (
 
 
 def redact(text: str) -> str:
-    """Strip secret-looking values and personal paths from a report."""
-    out = str(text)
-    for pattern, replacement in _SECRET_PATTERNS:
-        out = pattern.sub(replacement, out)
-    return out
+    """Strip secret-looking values and personal paths from a report.
+
+    Delegates to the problem-report masker (idea 1) so every copyable
+    surface shares the same mandatory masking.
+    """
+    from .report import mask_secrets
+    return mask_secrets(text)
 
 
 def safe_report(log_tail: str = "", session: dict | None = None) -> str:

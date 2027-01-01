@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget, QLineEdit, QApplication,
 )
 
-from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, routing, scan, system, theme as theme_mod, updater, wizard_probe
+from . import elevation, gateway as gateway_mod, icons, install, lifecycle, output as output_mod, paths, report as report_mod, routing, scan, system, theme as theme_mod, updater, wizard_probe
 from .adapter import ConnectRequest, EngineAdapter, EngineNotWired
 from .engines import ENGINES, get_engine
 from .i18n import tr
@@ -1330,6 +1330,11 @@ class MainWindow(QMainWindow):
                 QUrl.fromLocalFile(str(paths.log_file()))))
         row.addWidget(copy_btn)
         row.addWidget(file_btn)
+        report_btn = QPushButton(self.t("report_problem"),
+                                 objectName="pillBtn")
+        report_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        report_btn.clicked.connect(self._show_problem_report)
+        row.addWidget(report_btn)
         row.addStretch(1)
         log_lay.addLayout(row)
         lay.addWidget(log_card)
@@ -1357,6 +1362,54 @@ class MainWindow(QMainWindow):
     def _set_log_filter(self, value: str):
         self._log_filter = value
         self.refresh_activity()
+
+    def _show_problem_report(self):
+        """Idea 1: one-tap masked problem report, copy/share only.
+
+        «متصل» is written only in Phase.CONNECTED, which the state
+        machine reaches solely after real in-tunnel traffic proof.
+        Nothing is sent anywhere automatically.
+        """
+        fa = self.lang == "fa"
+        status = {
+            Phase.CONNECTED: "متصل" if fa else "Connected",
+            Phase.CONNECTING: "در حال اتصال" if fa else "Connecting",
+        }.get(self.state.phase, "قطع" if fa else "Disconnected")
+        text = report_mod.build_report(
+            self.log.tail(report_mod.MAX_LOG_LINES),
+            status=status, lang=self.lang)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.t("report_problem"))
+        dialog.setMinimumSize(560, 460)
+        lay = QVBoxLayout(dialog)
+        hint = QLabel(self.t("report_hint"), objectName="cardHint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        preview = QPlainTextEdit()
+        preview.setReadOnly(True)
+        preview.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        preview.setPlainText(text)
+        lay.addWidget(preview)
+        row = QHBoxLayout()
+        copy_btn = QPushButton(self.t("report_copy"), objectName="pillBtn")
+        copy_btn.clicked.connect(
+            lambda: QApplication.clipboard().setText(text))
+        share_btn = QPushButton(self.t("report_share"),
+                                objectName="pillBtn")
+
+        def _share():
+            path, _ = QFileDialog.getSaveFileName(
+                dialog, self.t("report_share"),
+                "tipfree-problem-report.txt", "Text (*.txt)")
+            if path:
+                Path(path).write_text(text, encoding="utf-8")
+
+        share_btn.clicked.connect(_share)
+        row.addWidget(copy_btn)
+        row.addWidget(share_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        dialog.exec()
 
     # ---------- settings page (Stitch frame 11) ----------
     def _setting_row(self, lay: QVBoxLayout, label_key: str, widget: QWidget):
@@ -2966,6 +3019,11 @@ class MainWindow(QMainWindow):
             f"{self.t('install_' + install.detect_install_type())}",
             objectName="cardTitle")
         about_lay.addWidget(self.install_type_label)
+        report_btn = QPushButton(self.t("report_problem"),
+                                 objectName="pillBtn")
+        report_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        report_btn.clicked.connect(self._show_problem_report)
+        about_lay.addWidget(report_btn)
         lay.addWidget(about)
         lay.addStretch(1)
         return page
