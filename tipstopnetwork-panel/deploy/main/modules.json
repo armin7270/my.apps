@@ -1,11 +1,18 @@
 {
   "main": "worker.js",
   "modules": [
-    "app-router-ws-KQXIXGJX.js",
+    "app-router-ws-WANGVI6R.js",
     "chunk-NTQEL563.js",
     "light-core-TMS7OIZT.js",
     "light-login-WRFSAH54.js",
+    "light-page-MBLJV5KQ.js",
     "light-reset-DYDU5HZF.js",
+    "ttn_login-css-4O7DRAAW.js",
+    "ttn_login-html-KYI3KE77.js",
+    "ttn_login-js-H7DY7YWW.js",
+    "ttn_panel-css-Q5GMPKGA.js",
+    "ttn_panel-html-HM4FTO4H.js",
+    "ttn_panel-js-KFLGDXAC.js",
     "worker.js"
   ]
 }

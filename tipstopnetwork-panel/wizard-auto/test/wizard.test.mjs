@@ -10,6 +10,11 @@ let gzipPanel = false;
 // Regression 2026-12-30 (2): panel/sub healthy but every config got
 // HTTP 500 at WS handshake. When set, the mock proxy upgrade 500s.
 let wsBroken = false;
+// Regression 2027-01-01: identity-encoding health check passed while
+// the owner's browser got Error 1101 on first panel open. When set,
+// the browser-like panel fetch (gzip accepted) 1101s and the login
+// page fails, exactly like that install.
+let browserBroken = false;
 
 const TOKEN = 'test_token_1234567890abcdef';
 const ACCT = 'a'.repeat(32);
@@ -37,7 +42,12 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('tipstopnetwork-panel/deploy/worker-single.js')) return new Response('x'.repeat(100001));
   if (/\/panel\/reset-password$/.test(new URL(u).pathname)) return new Response(JSON.stringify({success:false,status:400,message:'Enter a valid email address.',body:{code:'ERR_EMAIL'}}),{status:400,headers:{'content-type':'application/json'}});
   if (/\/panel-assets\/(style\.css|script\.js)$/.test(new URL(u).pathname)) return gzipPanel ? new Response(gzipSync('a'.repeat(2000)), { headers: { 'content-encoding': 'gzip' } }) : new Response('a'.repeat(2000));
-  if (/\/panel$/.test(new URL(u).pathname)) return gzipPanel ? new Response(gzipSync('<title>TipsTopNetwork Panel</title>'), { headers: { 'content-encoding': 'gzip' } }) : new Response('<title>TipsTopNetwork Panel</title>');
+  if (/\/login$/.test(new URL(u).pathname)) return browserBroken ? new Response('Error 1101', { status: 500 }) : new Response('<title>TipsTopNetwork Login</title>');
+  if (/\/panel$/.test(new URL(u).pathname)) {
+    const enc = init.headers?.['accept-encoding'] || '';
+    if (browserBroken && enc.includes('gzip')) return new Response('Error 1101', { status: 500 });
+    return gzipPanel ? new Response(gzipSync('<title>TipsTopNetwork Panel</title>'), { headers: { 'content-encoding': 'gzip' } }) : new Response('<title>TipsTopNetwork Panel</title>');
+  }
   if (u.includes('/sub/raw?app=xray')) { const host = new URL(u).host; const configs = [`vless://11111111-2222-4333-8444-555555555555@${host}:443?encryption=none&host=${host}&type=ws&security=tls&path=%2Fvl%2Ftest&sni=${host}#VLESS`, `trojan://secret@${host}:443?host=${host}&type=ws&security=tls&path=%2Ftr%2Ftest&sni=${host}#Trojan`].join('\n'); return new Response(Buffer.from(configs).toString('base64')); }
   if (/\/vl\/healthcheck$/.test(new URL(u).pathname)) return wsBroken ? new Response('Panel error', { status: 500 }) : { status: 101, webSocket: { accept() {}, close() {} } };
   throw new Error('unexpected fetch ' + u);
@@ -47,7 +57,7 @@ const req = (path, body) => new Request('https://wizard.example' + path, { metho
 test('homepage renders branded wizard', async () => {
   const r = await worker.fetch(new Request('https://wizard.example/'));
   const t = await r.text();
-  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /گزارش مشکل/); assert.match(t, /Report a problem/); assert.match(t, /id="reportPreview"/); assert.match(t, /id="copyReport"/); assert.match(t, /id="shareReport"/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.3\.5 · Panel v1\.2\.4/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
+  assert.equal(r.status, 200); assert.match(t, /TipsTop/); assert.match(t, /TipCloud/); assert.match(t, /ساخت خودکار توکن/); assert.match(t, /لاگ زنده نصب/); assert.match(t, /کپی لاگ امن/); assert.match(t, /گزارش مشکل/); assert.match(t, /Report a problem/); assert.match(t, /id="reportPreview"/); assert.match(t, /id="copyReport"/); assert.match(t, /id="shareReport"/); assert.match(t, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?/); assert.match(t, /id="target"/); assert.match(t, /<option value="workers" selected/); assert.match(t, /<option value="pages"/); assert.match(t, /TipCloud Wizard v1\.3\.6 · Panel v1\.2\.5/); const script=t.match(/<script>([\s\S]*)<\/script>/)[1]; assert.doesNotThrow(()=>new Function(script));
 });
 test('verify returns accounts, no token echo', async () => {
   const r = await worker.fetch(req('/api/verify', { token: TOKEN }));
@@ -164,4 +174,18 @@ test('health check fails when proxy WebSocket upgrade returns 500 (regression 20
     assert.equal(hd.ok, false, JSON.stringify(hd));
     assert.match(hd.error, /Proxy WebSocket check failed \(HTTP 500\)/);
   } finally { wsBroken = false; }
+});
+test('health check fails when browser-like panel open returns 1101 (regression 2027-01-01)', async () => {
+  browserBroken = true;
+  try {
+    const host = 'tipstopnetwork-panel-abc123.myname.workers.dev';
+    const hr = await worker.fetch(req('/api/health', {
+      panelUrl: `https://${host}/AbCdEfGh12345678/panel`,
+      subUrl: `https://${host}/AbCdEfGh12345678/sub/raw?app=xray`,
+      host
+    }));
+    const hd = await hr.json();
+    assert.equal(hd.ok, false, JSON.stringify(hd));
+    assert.match(hd.error, /Panel browser check failed \(HTTP 500\)/);
+  } finally { browserBroken = false; }
 });

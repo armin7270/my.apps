@@ -2,8 +2,8 @@
   "main": "worker.js",
   "modules": [
     "chunk-MDS6K25W.js",
-    "error-JNSCXEL6.js",
-    "ttn_error-html-VFZSISBL.js",
+    "error-XO56F3EQ.js",
+    "ttn_error-html-YEBLH3JH.js",
     "ttn_login-html-XCXUAGCL.js",
     "ttn_panel-html-CHGZ3BOR.js",
     "worker.js"

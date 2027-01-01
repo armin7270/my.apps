@@ -1,6 +1,1 @@
-{
-  "bundle": "deploy/main/modules.json",
-  "notes": "Panel 1.2.4 / wizard 1.3.5: one-tap masked problem report in the wizard install log and panel live log (2027-01-01), fixed Persian template, preview plus user-chosen copy/share, no automatic sending, mandatory masking of password/token/API key/Bearer/cookie/subscription links/proxy configs/UUID/email/mobile/public IP, 300-line log cap. Includes panel 1.2.3 WebSocket-upgrade fix and wizard 1.3.4 health probe. Bundles embedded in wizard.",
-  "panelVersion": "1.2.4",
-  "wizardVersion": "1.3.5"
-}
+{"bundle":"deploy/main/modules.json","notes":"Panel 1.2.5 / wizard 1.3.6: fix fresh-install Error 1101 on first panel open (2027-01-01) by rendering panel/login pages and assets directly in the main worker instead of the PAGE_APP service-binding hop, with one retry and a friendly self-refreshing retry page; wizard health check adds browser-like panel open and login page checks, and panel links stay hidden until health finishes. Includes panel 1.2.4 problem report, 1.2.3 WebSocket-upgrade fix and wizard 1.3.4 health probe. Bundles embedded in wizard.","panelVersion":"1.2.5","wizardVersion":"1.3.6"}

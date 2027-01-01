@@ -72,6 +72,17 @@ async function verifyPanelAndConfigs(panelUrl, subUrl, workerHost, maxAttempts =
       const panel = await fetch(panelUrl, { cache: 'no-store', headers: { 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10000) });
       const panelText = await responseText(panel);
       if (!panel.ok || !panelText.includes('TipsTopNetwork')) throw new Error(`Panel page check failed (HTTP ${panel.status})`);
+      // v1.3.6: also open the panel the way a browser does (gzip/br
+      // accepted, HTML accept header) and open the login page. On
+      // 2027-01-01 the identity-encoding check passed while the
+      // owner's real browser got Cloudflare Error 1101 on first
+      // panel open, so green must mean the browser path works.
+      const browserPanel = await fetch(panelUrl, { cache: 'no-store', headers: { 'accept': 'text/html,application/xhtml+xml', 'accept-encoding': 'gzip, deflate, br', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }, signal: AbortSignal.timeout(15000) });
+      const browserText = await responseText(browserPanel);
+      if (!browserPanel.ok || !browserText.includes('TipsTopNetwork')) throw new Error(`Panel browser check failed (HTTP ${browserPanel.status})`);
+      const login = await fetch(panelUrl.replace(/\/panel$/, '/login'), { cache: 'no-store', headers: { 'accept': 'text/html,application/xhtml+xml', 'accept-encoding': 'gzip, deflate, br' }, signal: AbortSignal.timeout(15000) });
+      const loginText = await responseText(login);
+      if (!login.ok || !loginText.includes('TipsTopNetwork')) throw new Error(`Panel login check failed (HTTP ${login.status})`);
       // v1.2.2: prove set-password endpoint answers JSON, not HTML 1101.
       const resetUrl = panelUrl.replace(/\/panel$/, '/panel/reset-password');
       const probe = await fetch(resetUrl, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15000) });
