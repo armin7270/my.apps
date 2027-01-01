@@ -36,5 +36,5 @@ class Xray3048(unittest.TestCase):
         self.assertIn("auroraGradient",main)
         self.assertIn("0.80, [Color(0xFF8B7CF6)",main)
     def test_version(self):
-        self.assertIn("version: 3.0.49+2050",read("pubspec.yaml"))
+        self.assertIn("version: 3.0.50+2051",read("pubspec.yaml"))
 if __name__=="__main__": unittest.main()
