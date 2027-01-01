@@ -60,11 +60,26 @@ _PATTERNS = (
 )
 
 
+# The labelled VPN exit IP is diagnostic data, not the user's own
+# public IP (spec: mask the user's IP); keep ``exit_ip:``/``exit_ip=``
+# lines intact while every unlabelled public IP is masked.
+_EXIT_IP = re.compile(
+    r"(?i)\b(exit_ip\s*[:=]\s*)(\d{1,3}(?:\.\d{1,3}){3})\b")
+
+
 def mask_secrets(text: str) -> str:
     """Replace every secret-looking value with ``***``."""
-    out = str(text)
+    kept: list[str] = []
+
+    def _stash(match: re.Match) -> str:
+        kept.append(match.group(0))
+        return f"\x00exit{len(kept) - 1}\x00"
+
+    out = _EXIT_IP.sub(_stash, str(text))
     for pattern, replacement in _PATTERNS:
         out = pattern.sub(replacement, out)
+    for index, original in enumerate(kept):
+        out = out.replace(f"\x00exit{index}\x00", original)
     return out
 
 
