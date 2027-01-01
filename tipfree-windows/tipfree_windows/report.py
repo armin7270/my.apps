@@ -64,7 +64,8 @@ _PATTERNS = (
 # public IP (spec: mask the user's IP); keep ``exit_ip:``/``exit_ip=``
 # lines intact while every unlabelled public IP is masked.
 _EXIT_IP = re.compile(
-    r"(?i)\b(exit_ip\s*[:=]\s*)(\d{1,3}(?:\.\d{1,3}){3})\b")
+    r"(?i)\b(exit_ip\s*[:=]\s*)(\d{1,3}(?:\.\d{1,3}){3})\b"
+    r"|\bsubscription=(?:set \(masked\)|none\b)")
 
 
 def mask_secrets(text: str) -> str:
