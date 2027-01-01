@@ -389,7 +389,7 @@ void previewLayoutTests() {
 
   testWidgets('preview settings: segmented, rows, tools, chips',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 2800);
+    tester.view.physicalSize = const Size(390, 3600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const TipsTopApp(updateCheckerForTest: _upToDate));
@@ -412,6 +412,7 @@ void previewLayoutTests() {
     expect(find.byKey(const ValueKey('sni-scanner')), findsOneWidget);
     expect(find.byKey(const ValueKey('pow-settings')), findsOneWidget);
     expect(find.textContaining('SNI فعلی'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-problem-report')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-diagnostic-copy')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-diagnostic-save')), findsOneWidget);
     expect(find.text('گزارش تشخیصی برای آنا'), findsOneWidget);
